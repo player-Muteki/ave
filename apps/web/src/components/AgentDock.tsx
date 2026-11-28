@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { AveClient } from "@ave/client-sdk";
 import type {
   ApprovalRequest,
@@ -11,6 +11,11 @@ import type {
 } from "@ave/contracts";
 import type { z } from "zod";
 import { ChatGptPanel, type ChatGptBridge } from "../ChatGptPanel.js";
+import {
+  findActiveMention,
+  groupRunEvents,
+  stepPromptHistory,
+} from "../workbench-state.js";
 
 export type AgentDockTab = "stream" | "approvals" | "jobs" | "models";
 type ModelPolicies = z.infer<typeof ModelPolicyListResultSchema>;
@@ -22,7 +27,15 @@ export interface LocalAgentMessage {
   timestamp: string;
 }
 
+export interface QueuedFollowUp {
+  id: string;
+  text: string;
+}
+
 interface AgentDockProps {
+  width: number;
+  focused: boolean;
+  onFocus: () => void;
   tab: AgentDockTab;
   onTabChange: (tab: AgentDockTab) => void;
   client: AveClient | null;
@@ -40,10 +53,16 @@ interface AgentDockProps {
   messages: LocalAgentMessage[];
   runId: string;
   runState: string;
+  runStartedAt: number | null;
   runEvents: EditorEvent[];
   runQuestions: RunQuestion[];
   onAnswerQuestion: (questionId: string, answer: string) => void;
   onStopRun: () => void;
+  onSteerRun: (text: string) => void;
+  queuedMessages: QueuedFollowUp[];
+  onQueueFollowUp: (text: string) => void;
+  onSendQueuedNow: (id: string) => void;
+  onRemoveQueued: (id: string) => void;
   onSendComposer: (text: string) => void;
   policies: ModelPolicies | null;
   onSavePolicy: (provider: string, modelId: string, location: "local" | "cloud") => Promise<void>;
@@ -52,15 +71,27 @@ interface AgentDockProps {
 }
 
 const SLASH_HINTS = [
-  { cmd: "/trim 0 2 保留前2秒", desc: "按起止秒数提交确定性 FFmpeg 裁剪方案" },
-  { cmd: "/cuts", desc: "分析当前素材的场景切点" },
-  { cmd: "/waveform", desc: "提取当前素材的音频波形" },
-  { cmd: "/object", desc: "开启当前片段的去人/对象编辑闭环" },
-  { cmd: "/approve", desc: "批准队列中第一条待审方案并执行" },
-  { cmd: "/help", desc: "显示全部可用快捷命令" },
+  { cmd: "/trim 0 2 保留前2秒", key: "trim", desc: "按起止秒数提交确定性 FFmpeg 裁剪方案" },
+  { cmd: "/cuts", key: "cuts", desc: "分析当前素材的场景切点" },
+  { cmd: "/waveform", key: "waveform", desc: "提取当前素材的音频波形" },
+  { cmd: "/object", key: "object", desc: "开启当前片段的去人/对象编辑闭环" },
+  { cmd: "/approve", key: "approve", desc: "批准队列中第一条待审方案并执行" },
+  { cmd: "/help", key: "help", desc: "显示全部可用快捷命令" },
 ];
 
+const ACTIVE_JOB_STATES = new Set([
+  "analyzing",
+  "rendering_preview",
+  "rendering_final",
+  "validating",
+  "pausing",
+  "paused",
+]);
+
 export function AgentDock({
+  width,
+  focused,
+  onFocus,
   tab,
   onTabChange,
   client,
@@ -78,10 +109,16 @@ export function AgentDock({
   messages,
   runId,
   runState,
+  runStartedAt,
   runEvents,
   runQuestions,
   onAnswerQuestion,
   onStopRun,
+  onSteerRun,
+  queuedMessages,
+  onQueueFollowUp,
+  onSendQueuedNow,
+  onRemoveQueued,
   onSendComposer,
   policies,
   onSavePolicy,
@@ -89,41 +126,134 @@ export function AgentDock({
   onToggleCloudModels,
 }: AgentDockProps) {
   const [composerText, setComposerText] = useState("");
+  const [cursorPos, setCursorPos] = useState(0);
+  const [acIdx, setAcIdx] = useState(0);
+  const [promptHistory, setPromptHistory] = useState<string[]>([]);
+  const [historyIdx, setHistoryIdx] = useState(-1);
+  const [draftBackup, setDraftBackup] = useState("");
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  // Sticky-bottom scroll controller (Paseo bottom-anchor pattern)
+  const streamRef = useRef<HTMLDivElement>(null);
+  const [stickyBottom, setStickyBottom] = useState(true);
+  const [nearBottom, setNearBottom] = useState(true);
+
   const [providerInput, setProviderInput] = useState("openai-compatible");
   const [modelInput, setModelInput] = useState("gpt-4.1-mini");
   const [locationInput, setLocationInput] = useState<"local" | "cloud">("local");
   const [savingPolicy, setSavingPolicy] = useState(false);
 
+  const activeRun = runState === "running" || runState === "awaiting_input";
+
+  // Live elapsed timer for fixed-height TurnFooter
+  useEffect(() => {
+    if (!activeRun || !runStartedAt) {
+      setElapsedSec(0);
+      return;
+    }
+    const tick = () => setElapsedSec(Math.max(0, Math.floor((Date.now() - runStartedAt) / 1000)));
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [activeRun, runStartedAt]);
+
+  // Auto-stick to bottom when stickyBottom is true
+  useEffect(() => {
+    if (tab !== "stream" || !stickyBottom) return;
+    const el = streamRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [tab, stickyBottom, messages.length, runEvents.length, queue.length, snapshot?.jobs.length]);
+
+  const handleStreamScroll = () => {
+    const el = streamRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const isNear = dist <= 24;
+    setNearBottom(isNear);
+    setStickyBottom(isNear);
+  };
+
+  const jumpToBottom = () => {
+    const el = streamRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    setStickyBottom(true);
+    setNearBottom(true);
+  };
+
   const pendingCount = useMemo(
     () => queue.filter((a) => a.status === "pending").length,
     [queue],
   );
-  const activeJobStates = new Set([
-    "analyzing",
-    "rendering_preview",
-    "rendering_final",
-    "validating",
-    "pausing",
-    "paused",
-  ]);
   const runningJobsCount = useMemo(
-    () => (snapshot?.jobs ?? []).filter((j) => activeJobStates.has(j.state)).length,
+    () => (snapshot?.jobs ?? []).filter((j) => ACTIVE_JOB_STATES.has(j.state)).length,
     [snapshot?.jobs],
   );
-  const showSlashMenu = composerText.startsWith("/") && !composerText.includes(" ");
-  const filteredSlashes = useMemo(() => {
-    if (!showSlashMenu) return [];
-    const q = composerText.toLowerCase();
-    return SLASH_HINTS.filter((item) => item.cmd.toLowerCase().startsWith(q));
-  }, [composerText, showSlashMenu]);
+  const groupedEvents = useMemo(() => groupRunEvents(runEvents), [runEvents]);
 
-  const activeRun = runState === "running" || runState === "awaiting_input";
+  const activePolicy = useMemo(
+    () =>
+      policies?.policies.find(
+        (p) =>
+          p.enabled &&
+          p.stages.includes("planning") &&
+          (p.location === "local" || policies.allowCloudModels),
+      ) ?? null,
+    [policies],
+  );
 
-  const handleSubmit = () => {
+  // Cursor-aware `/` and `@` autocomplete
+  const activeMention = useMemo(
+    () => findActiveMention(composerText, cursorPos),
+    [composerText, cursorPos],
+  );
+
+  const acItems = useMemo(() => {
+    if (!activeMention) return [];
+    const q = activeMention.query.toLowerCase();
+    if (activeMention.kind === "/") {
+      return SLASH_HINTS.filter(
+        (s) => s.key.includes(q) || s.cmd.toLowerCase().includes(q),
+      ).map((s) => ({ id: s.cmd, insert: s.cmd, label: s.cmd, desc: s.desc }));
+    }
+    return (snapshot?.assets ?? [])
+      .filter((a) => a.displayName.toLowerCase().includes(q))
+      .map((a) => ({
+        id: a.assetId,
+        insert: `@${a.displayName} `,
+        label: `@${a.displayName}`,
+        desc: `${a.original.bytes} B`,
+      }));
+  }, [activeMention, snapshot?.assets]);
+
+  useEffect(() => {
+    setAcIdx(0);
+  }, [activeMention?.kind, activeMention?.query]);
+
+  const applyAutocomplete = (item: { insert: string }) => {
+    if (!activeMention) return;
+    const next =
+      composerText.slice(0, activeMention.start) +
+      item.insert +
+      composerText.slice(activeMention.end);
+    setComposerText(next);
+    setCursorPos(activeMention.start + item.insert.length);
+  };
+
+  const submitText = (mode: "send" | "steer" | "queue") => {
     const trimmed = composerText.trim();
     if (!trimmed) return;
+    setPromptHistory((prev) => [...prev.slice(-29), trimmed]);
+    setHistoryIdx(-1);
+    setDraftBackup("");
     setComposerText("");
-    onSendComposer(trimmed);
+    setCursorPos(0);
+    setStickyBottom(true);
+    if (mode === "steer") onSteerRun(trimmed);
+    else if (mode === "queue") onQueueFollowUp(trimmed);
+    else onSendComposer(trimmed);
   };
 
   const renderApprovalCard = (a: ApprovalRequest) => (
@@ -164,11 +294,7 @@ export function AgentDock({
           </>
         )}
         {a.status === "approved" && (
-          <button
-            type="button"
-            className="ghost sm"
-            onClick={() => onRevokeApproval(a)}
-          >
+          <button type="button" className="ghost sm" onClick={() => onRevokeApproval(a)}>
             撤销审批
           </button>
         )}
@@ -185,7 +311,7 @@ export function AgentDock({
       (j.state === "awaiting_review" ||
         j.state === "awaiting_delivery_approval" ||
         j.state === "completed");
-    const canCancel = activeJobStates.has(j.state);
+    const canCancel = ACTIVE_JOB_STATES.has(j.state);
     return (
       <div key={j.jobId} className="ave-stream-card job">
         <div className="ave-stream-head">
@@ -216,20 +342,12 @@ export function AgentDock({
             </button>
           )}
           {canLoad && (
-            <button
-              type="button"
-              className="ghost sm"
-              onClick={() => onInspectQa(j)}
-            >
+            <button type="button" className="ghost sm" onClick={() => onInspectQa(j)}>
               QA 摘要
             </button>
           )}
           {canCancel && (
-            <button
-              type="button"
-              className="danger sm"
-              onClick={() => onCancelJob(j)}
-            >
+            <button type="button" className="danger sm" onClick={() => onCancelJob(j)}>
               取消任务
             </button>
           )}
@@ -238,8 +356,15 @@ export function AgentDock({
     );
   };
 
+  const hasContent = composerText.trim().length > 0;
+
   return (
-    <aside className="ave-agent-dock" aria-label="Agent 对话与审批面板">
+    <aside
+      className={`ave-panel-frame ave-agent-dock ${focused ? "focused" : ""}`}
+      style={{ width }}
+      aria-label="Agent 对话与审批面板"
+      onPointerDown={onFocus}
+    >
       <div className="ave-pane-header">
         <div className="ave-pane-tabs" role="tablist" aria-label="Agent 面板标签">
           <button
@@ -281,246 +406,370 @@ export function AgentDock({
         </div>
       </div>
 
-      {/* Main Scrollable Stream / Tab Content */}
-      <div className="ave-agent-stream">
-        {tab === "stream" && (
-          <>
-            {messages.length === 0 && queue.length === 0 && (snapshot?.jobs.length ?? 0) === 0 && (
-              <div className="ave-stream-card">
-                <div className="ave-stream-head">
-                  <strong>AVE Agent 副驾驶</strong>
-                  <span className="ave-badge accent">受控 17 工具</span>
+      <div className="ave-agent-stream-wrap">
+        <div ref={streamRef} className="ave-agent-stream" onScroll={handleStreamScroll}>
+          {tab === "stream" && (
+            <>
+              {messages.length === 0 && queue.length === 0 && (snapshot?.jobs.length ?? 0) === 0 && (
+                <div className="ave-stream-card">
+                  <div className="ave-stream-head">
+                    <strong>AVE Agent 副驾驶</strong>
+                    <span className="ave-badge accent">受控 17 工具</span>
+                  </div>
+                  <p className="ave-status-msg">
+                    输入自然语言剪辑意图，或使用 <code>/trim</code>、<code>/cuts</code>、
+                    <code>/waveform</code>、<code>/object</code>、<code>@素材</code>
+                    引用。所有修改均需人类审批确认后再由原生 FFmpeg / 媒体内核执行。
+                  </p>
                 </div>
-                <p className="ave-status-msg">
-                  在下方输入自然语言剪辑意图，或使用快捷命令（如 <code>/trim 0 2</code>、
-                  <code>/cuts</code>、<code>/waveform</code>、<code>/object</code>
-                  ）。所有剪辑方案均经人类审批门禁确认后再交由 FFmpeg / 媒体内核执行。
-                </p>
-              </div>
-            )}
+              )}
 
-            {messages.map((m) => (
-              <div key={m.id} className={`ave-stream-card ${m.role}`}>
-                <div className="ave-stream-head">
-                  <span>
-                    {m.role === "user" ? "你" : m.role === "assistant" ? "AVE Planner" : "工作台"}
-                  </span>
-                  <span>{m.timestamp}</span>
-                </div>
-                <div style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>{m.text}</div>
-              </div>
-            ))}
-
-            {runId && (
-              <div className="ave-stream-card">
-                <div className="ave-stream-head">
-                  <span>规划运行 · {runId.slice(0, 8)}</span>
-                  <span className={`ave-badge ${activeRun ? "accent" : "ok"}`}>
-                    {runState || "running"}
-                  </span>
-                </div>
-                {runEvents.map((ev) => (
-                  <div key={ev.eventId} className="ave-stream-card tool">
+              {messages.map((m) => (
+                <div key={m.id} className={`ave-stream-card ${m.role}`}>
+                  <div className="ave-stream-head">
                     <span>
-                      ▸ {ev.type} (#{ev.seq})
+                      {m.role === "user" ? "你" : m.role === "assistant" ? "AVE Planner" : "工作台"}
+                    </span>
+                    <span>{m.timestamp}</span>
+                  </div>
+                  <div style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>{m.text}</div>
+                </div>
+              ))}
+
+              {runId && (
+                <div className="ave-stream-card">
+                  <div className="ave-stream-head">
+                    <span>规划运行 · {runId.slice(0, 8)}</span>
+                    <span className={`ave-badge ${activeRun ? "accent" : "ok"}`}>
+                      {runState || "running"}
                     </span>
                   </div>
-                ))}
-                {activeRun && (
-                  <div className="ave-card-actions">
-                    <button type="button" className="danger sm" onClick={onStopRun}>
-                      停止规划
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
 
-            {runQuestions.map((q) => (
-              <div key={q.questionId} className="ave-stream-card approval">
-                <div className="ave-stream-head">
-                  <span>Planner 澄清提问</span>
-                  <span className="ave-badge warn">需要确认</span>
-                </div>
-                <div>{q.text}</div>
-                <div className="ave-card-actions">
-                  {q.choices.map((choice) => (
-                    <button
-                      key={choice}
-                      type="button"
-                      className="secondary sm"
-                      onClick={() => onAnswerQuestion(q.questionId, choice)}
-                    >
-                      {choice}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
-
-            {queue.length > 0 && (
-              <>
-                <div className="ave-stream-head" style={{ paddingTop: 2 }}>
-                  <span>审批队列 ({queue.length})</span>
-                </div>
-                {queue.map(renderApprovalCard)}
-              </>
-            )}
-
-            {(snapshot?.jobs.length ?? 0) > 0 && (
-              <>
-                <div className="ave-stream-head" style={{ paddingTop: 2 }}>
-                  <span>任务与交付 ({snapshot?.jobs.length ?? 0})</span>
-                </div>
-                {(snapshot?.jobs ?? []).map(renderJobCard)}
-              </>
-            )}
-          </>
-        )}
-
-        {tab === "approvals" && (
-          <>
-            {queue.length === 0 ? (
-              <div className="ave-stream-card">
-                <p className="ave-status-msg">
-                  当前没有待审或历史方案审批。提交裁剪方案或通过 Agent 生成计划后会出现在此处。
-                </p>
-              </div>
-            ) : (
-              queue.map(renderApprovalCard)
-            )}
-          </>
-        )}
-
-        {tab === "jobs" && (
-          <>
-            {(snapshot?.jobs.length ?? 0) === 0 ? (
-              <div className="ave-stream-card">
-                <p className="ave-status-msg">尚无渲染或分析任务。</p>
-              </div>
-            ) : (
-              (snapshot?.jobs ?? []).map(renderJobCard)
-            )}
-          </>
-        )}
-
-        {tab === "models" && (
-          <>
-            {desktopBridge?.accountStatus && (
-              <ChatGptPanel
-                key={snapshot?.projectId ?? "settings"}
-                bridge={desktopBridge}
-                client={client}
-                projectId={snapshot?.projectId}
-                assetId={selectedAsset?.assetId}
-              />
-            )}
-
-            <div className="ave-stream-card">
-              <div className="ave-stream-head">
-                <strong>项目模型策略（Planning Gateway）</strong>
-                <span className={`ave-badge ${policies?.allowCloudModels ? "ok" : ""}`}>
-                  {policies?.allowCloudModels ? "允许云模型" : "仅本地策略"}
-                </span>
-              </div>
-              {snapshot ? (
-                <>
-                  <div className="ave-card-actions">
-                    <button
-                      type="button"
-                      className="secondary sm"
-                      onClick={() => void onToggleCloudModels(!(policies?.allowCloudModels ?? false))}
-                    >
-                      {policies?.allowCloudModels ? "关闭云模型许可" : "允许项目使用云模型"}
-                    </button>
-                  </div>
-
-                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                    <input
-                      value={providerInput}
-                      onChange={(e) => setProviderInput(e.target.value)}
-                      placeholder="Provider（如 openai-compatible / local）"
-                    />
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <input
-                        style={{ flex: 1 }}
-                        value={modelInput}
-                        onChange={(e) => setModelInput(e.target.value)}
-                        placeholder="模型 ID"
-                      />
-                      <select
-                        value={locationInput}
-                        onChange={(e) => setLocationInput(e.target.value as "local" | "cloud")}
-                      >
-                        <option value="local">local</option>
-                        <option value="cloud">cloud</option>
-                      </select>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={savingPolicy || !providerInput.trim() || !modelInput.trim()}
-                      onClick={() => {
-                        setSavingPolicy(true);
-                        void onSavePolicy(providerInput.trim(), modelInput.trim(), locationInput).finally(
-                          () => setSavingPolicy(false),
-                        );
-                      }}
-                    >
-                      登记 Planning 策略
-                    </button>
-                  </div>
-
-                  {(policies?.policies ?? []).length > 0 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 4 }}>
-                      {policies!.policies.map((p) => (
-                        <div
-                          key={`${p.provider}:${p.modelId}`}
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            fontSize: 11,
-                            padding: "4px 6px",
-                            background: "var(--bg-canvas)",
-                            borderRadius: 5,
-                          }}
+                  {groupedEvents.map((grp) => {
+                    if (grp.terminal) {
+                      return (
+                        <div key={grp.id} className="ave-status-msg">
+                          ● {grp.label} (#{grp.events[0]!.seq})
+                        </div>
+                      );
+                    }
+                    const open = Boolean(expandedGroups[grp.id]);
+                    return (
+                      <div key={grp.id} className="ave-tool-group">
+                        <button
+                          type="button"
+                          className="ave-tool-group-head"
+                          aria-expanded={open}
+                          onClick={() =>
+                            setExpandedGroups((prev) => ({ ...prev, [grp.id]: !prev[grp.id] }))
+                          }
                         >
                           <span>
-                            {p.provider}/{p.modelId} ({p.location})
+                            {open ? "▾" : "▸"} {grp.label}
                           </span>
-                          <button
-                            type="button"
-                            className="ghost sm"
-                            onClick={() => void onRemovePolicy(p.provider, p.modelId)}
-                          >
-                            移除
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <p className="ave-status-msg">先选择一个项目以管理模型路由策略。</p>
+                          <span>#{grp.events[0]!.seq}..#{grp.events.at(-1)!.seq}</span>
+                        </button>
+                        {open && (
+                          <div className="ave-tool-group-body">
+                            {grp.events.map((ev) => (
+                              <div key={ev.eventId}>
+                                ▸ {ev.type} (#{ev.seq})
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {/* Fixed-height TurnFooter preventing layout jump */}
+                  <div className="ave-turn-footer">
+                    <span>
+                      {activeRun
+                        ? `运行中 · ${String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:${String(elapsedSec % 60).padStart(2, "0")}`
+                        : `状态: ${runState || "settled"}`}
+                    </span>
+                    {activeRun && (
+                      <button type="button" className="danger sm" onClick={onStopRun}>
+                        停止规划
+                      </button>
+                    )}
+                  </div>
+                </div>
               )}
-            </div>
-          </>
+
+              {runQuestions.map((q) => (
+                <div key={q.questionId} className="ave-stream-card approval">
+                  <div className="ave-stream-head">
+                    <span>Planner 澄清提问</span>
+                    <span className="ave-badge warn">需要确认</span>
+                  </div>
+                  <div>{q.text}</div>
+                  <div className="ave-card-actions">
+                    {q.choices.map((choice) => (
+                      <button
+                        key={choice}
+                        type="button"
+                        className="secondary sm"
+                        onClick={() => onAnswerQuestion(q.questionId, choice)}
+                      >
+                        {choice}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ display: "flex", gap: 5 }}>
+                    <input
+                      style={{ flex: 1 }}
+                      value={customAnswers[q.questionId] ?? ""}
+                      onChange={(e) =>
+                        setCustomAnswers((prev) => ({ ...prev, [q.questionId]: e.target.value }))
+                      }
+                      placeholder="或输入自定义补充回答…"
+                    />
+                    <button
+                      type="button"
+                      className="secondary sm"
+                      disabled={!(customAnswers[q.questionId] ?? "").trim()}
+                      onClick={() => {
+                        const ans = (customAnswers[q.questionId] ?? "").trim();
+                        if (!ans) return;
+                        setCustomAnswers((prev) => ({ ...prev, [q.questionId]: "" }));
+                        onAnswerQuestion(q.questionId, ans);
+                      }}
+                    >
+                      提交回答
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {queue.length > 0 && (
+                <>
+                  <div className="ave-stream-head" style={{ paddingTop: 2 }}>
+                    <span>审批队列 ({queue.length})</span>
+                  </div>
+                  {queue.map(renderApprovalCard)}
+                </>
+              )}
+
+              {(snapshot?.jobs.length ?? 0) > 0 && (
+                <>
+                  <div className="ave-stream-head" style={{ paddingTop: 2 }}>
+                    <span>任务与交付 ({snapshot?.jobs.length ?? 0})</span>
+                  </div>
+                  {(snapshot?.jobs ?? []).map(renderJobCard)}
+                </>
+              )}
+            </>
+          )}
+
+          {tab === "approvals" && (
+            <>
+              {queue.length === 0 ? (
+                <div className="ave-stream-card">
+                  <p className="ave-status-msg">
+                    当前没有待审或历史方案审批。提交裁剪方案或通过 Agent 生成计划后会出现在此处。
+                  </p>
+                </div>
+              ) : (
+                queue.map(renderApprovalCard)
+              )}
+            </>
+          )}
+
+          {tab === "jobs" && (
+            <>
+              {(snapshot?.jobs.length ?? 0) === 0 ? (
+                <div className="ave-stream-card">
+                  <p className="ave-status-msg">尚无渲染或分析任务。</p>
+                </div>
+              ) : (
+                (snapshot?.jobs ?? []).map(renderJobCard)
+              )}
+            </>
+          )}
+
+          {tab === "models" && (
+            <>
+              {desktopBridge?.accountStatus && (
+                <ChatGptPanel
+                  key={snapshot?.projectId ?? "settings"}
+                  bridge={desktopBridge}
+                  client={client}
+                  projectId={snapshot?.projectId}
+                  assetId={selectedAsset?.assetId}
+                />
+              )}
+
+              <div className="ave-stream-card">
+                <div className="ave-stream-head">
+                  <strong>项目模型策略（Planning Gateway）</strong>
+                  <span className={`ave-badge ${policies?.allowCloudModels ? "ok" : ""}`}>
+                    {policies?.allowCloudModels ? "允许云模型" : "仅本地策略"}
+                  </span>
+                </div>
+                {snapshot ? (
+                  <>
+                    <div className="ave-card-actions">
+                      <button
+                        type="button"
+                        className="secondary sm"
+                        onClick={() =>
+                          void onToggleCloudModels(!(policies?.allowCloudModels ?? false))
+                        }
+                      >
+                        {policies?.allowCloudModels ? "关闭云模型许可" : "允许项目使用云模型"}
+                      </button>
+                    </div>
+
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                      <input
+                        value={providerInput}
+                        onChange={(e) => setProviderInput(e.target.value)}
+                        placeholder="Provider（如 openai-compatible / local）"
+                      />
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <input
+                          style={{ flex: 1 }}
+                          value={modelInput}
+                          onChange={(e) => setModelInput(e.target.value)}
+                          placeholder="模型 ID"
+                        />
+                        <select
+                          value={locationInput}
+                          onChange={(e) => setLocationInput(e.target.value as "local" | "cloud")}
+                        >
+                          <option value="local">local</option>
+                          <option value="cloud">cloud</option>
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingPolicy || !providerInput.trim() || !modelInput.trim()}
+                        onClick={() => {
+                          setSavingPolicy(true);
+                          void onSavePolicy(
+                            providerInput.trim(),
+                            modelInput.trim(),
+                            locationInput,
+                          ).finally(() => setSavingPolicy(false));
+                        }}
+                      >
+                        登记 Planning 策略
+                      </button>
+                    </div>
+
+                    {(policies?.policies ?? []).length > 0 && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 4 }}>
+                        {policies!.policies.map((p) => (
+                          <div
+                            key={`${p.provider}:${p.modelId}`}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              fontSize: 11,
+                              padding: "4px 6px",
+                              background: "#111114",
+                              borderRadius: 4,
+                            }}
+                          >
+                            <span>
+                              {p.provider}/{p.modelId} ({p.location})
+                            </span>
+                            <button
+                              type="button"
+                              className="ghost sm"
+                              onClick={() => void onRemovePolicy(p.provider, p.modelId)}
+                            >
+                              移除
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="ave-status-msg">先选择一个项目以管理模型路由策略。</p>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+
+        {tab === "stream" && !nearBottom && (
+          <button
+            type="button"
+            className="ave-scroll-bottom-btn"
+            onClick={jumpToBottom}
+            aria-label="回到底部"
+          >
+            ↓ 回到底部
+          </button>
         )}
       </div>
 
-      {/* Paseo-style Pinned Bottom Composer */}
-      <div className="ave-composer-wrap">
-        {filteredSlashes.length > 0 && (
-          <div className="ave-slash-menu" role="listbox" aria-label="快捷指令建议">
-            {filteredSlashes.map((s) => (
+      {/* Paseo-inspired Pinned Bottom Composer */}
+      <div className="ave-composer-wrap" data-focus-scope="composer">
+        {queuedMessages.length > 0 && (
+          <div className="ave-queue-strip" aria-label="排队追问消息">
+            {queuedMessages.map((qm) => (
+              <div key={qm.id} className="ave-queue-item">
+                <span
+                  style={{
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    flex: 1,
+                  }}
+                >
+                  排队：{qm.text}
+                </span>
+                <div style={{ display: "flex", gap: 3 }}>
+                  <button
+                    type="button"
+                    className="ghost sm"
+                    onClick={() => {
+                      setComposerText(qm.text);
+                      onRemoveQueued(qm.id);
+                    }}
+                  >
+                    编辑
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary sm"
+                    onClick={() => onSendQueuedNow(qm.id)}
+                  >
+                    立即发
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost sm"
+                    onClick={() => onRemoveQueued(qm.id)}
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {acItems.length > 0 && (
+          <div className="ave-slash-menu" role="listbox" aria-label="自动补全建议">
+            {acItems.map((item, idx) => (
               <button
-                key={s.cmd}
+                key={item.id}
                 type="button"
-                className="ave-slash-item"
-                onClick={() => setComposerText(s.cmd)}
+                role="option"
+                aria-selected={idx === acIdx}
+                className={`ave-slash-item ${idx === acIdx ? "selected" : ""}`}
+                onMouseEnter={() => setAcIdx(idx)}
+                onClick={() => applyAutocomplete(item)}
               >
-                <code>{s.cmd}</code>
-                <span style={{ color: "var(--text-muted)" }}>{s.desc}</span>
+                <code>{item.label}</code>
+                <span style={{ color: "var(--text-muted)" }}>{item.desc}</span>
               </button>
             ))}
           </div>
@@ -530,17 +779,63 @@ export function AgentDock({
           <textarea
             aria-label="Agent 剪辑指令"
             value={composerText}
-            onChange={(e) => setComposerText(e.target.value)}
+            onChange={(e) => {
+              setComposerText(e.target.value);
+              setCursorPos(e.target.selectionStart ?? e.target.value.length);
+              setHistoryIdx(-1);
+            }}
+            onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? 0)}
+            onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? 0)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (acItems.length > 0) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setAcIdx((i) => (i + 1) % acItems.length);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setAcIdx((i) => (i - 1 + acItems.length) % acItems.length);
+                  return;
+                }
+                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey)) {
+                  e.preventDefault();
+                  applyAutocomplete(acItems[acIdx]!);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setCursorPos(0);
+                  return;
+                }
+              }
+              if (
+                (e.key === "ArrowUp" || e.key === "ArrowDown") &&
+                (composerText === "" || historyIdx !== -1)
+              ) {
+                e.preventDefault();
+                if (historyIdx === -1) setDraftBackup(composerText);
+                const stepped = stepPromptHistory(
+                  promptHistory,
+                  historyIdx,
+                  e.key === "ArrowUp" ? "up" : "down",
+                  draftBackup,
+                );
+                setHistoryIdx(stepped.nextIndex);
+                setComposerText(stepped.text);
+                setCursorPos(stepped.text.length);
+                return;
+              }
               if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                 e.preventDefault();
-                handleSubmit();
+                submitText(activeRun ? "steer" : "send");
               }
             }}
             placeholder={
               selectedAsset
-                ? `向 AVE Agent 下达剪辑指令，或输入 /trim /cuts /waveform /object… (Ctrl+Enter 发送)`
-                : "导入素材后即可使用自然语言或 /命令驱动剪辑…"
+                ? "向 AVE Agent 下达剪辑指令，输入 @ 引用素材或 / 快捷命令（↑ 召回历史 · Ctrl+Enter 发送）"
+                : "导入素材后即可使用自然语言、@引用或 /命令驱动剪辑…"
             }
           />
           <div className="ave-composer-meta">
@@ -555,19 +850,57 @@ export function AgentDock({
               <button
                 type="button"
                 className="ghost sm"
-                onClick={() => setComposerText("/")}
+                onClick={() => onTabChange("models")}
+                title="点击配置或切换 Planning 模型策略"
+              >
+                {activePolicy ? `${activePolicy.modelId}` : "配置模型"}
+              </button>
+              <button
+                type="button"
+                className="ghost sm"
+                onClick={() => {
+                  setComposerText("/");
+                  setCursorPos(1);
+                }}
                 title="查看快捷指令"
               >
                 /命令
               </button>
             </div>
-            <button
-              type="button"
-              disabled={!composerText.trim() || !snapshot}
-              onClick={handleSubmit}
-            >
-              发送
-            </button>
+            <div style={{ display: "flex", gap: 4 }}>
+              {activeRun && !hasContent ? (
+                <button type="button" className="danger sm" onClick={onStopRun}>
+                  停止
+                </button>
+              ) : activeRun && hasContent ? (
+                <>
+                  <button
+                    type="button"
+                    className="secondary sm"
+                    onClick={() => submitText("queue")}
+                    title="排入追问队列，当前规划结束后自动发送"
+                  >
+                    排队
+                  </button>
+                  <button
+                    type="button"
+                    className="sm"
+                    onClick={() => submitText("steer")}
+                    title="实时引导正在运行的 Planner"
+                  >
+                    引导
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!hasContent || !snapshot}
+                  onClick={() => submitText("send")}
+                >
+                  发送
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

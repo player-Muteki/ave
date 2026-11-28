@@ -12,9 +12,11 @@ interface TopBarProps {
   showRail: boolean;
   showTimeline: boolean;
   showAgent: boolean;
+  maximizedPane: "none" | "source" | "program";
   onToggleRail: () => void;
   onToggleTimeline: () => void;
   onToggleAgent: () => void;
+  onToggleMaximize: () => void;
   onOpenPalette: () => void;
 }
 
@@ -27,9 +29,11 @@ export function TopBar({
   showRail,
   showTimeline,
   showAgent,
+  maximizedPane,
   onToggleRail,
   onToggleTimeline,
   onToggleAgent,
+  onToggleMaximize,
   onOpenPalette,
 }: TopBarProps) {
   const ffmpegReady = capabilities?.deterministicBackends?.some(
@@ -97,7 +101,20 @@ export function TopBar({
         <span className={`ave-badge ${connected ? "ok" : "warn"}`}>
           {connected ? "● 已连接" : "○ 未连接"}
         </span>
-        <button type="button" className="ghost sm" onClick={onOpenPalette} title="打开命令面板 (Ctrl/Cmd+K)">
+        <button
+          type="button"
+          className={`ghost sm ${maximizedPane !== "none" ? "active" : ""}`}
+          onClick={onToggleMaximize}
+          title="最大化/还原当前监视器 (`)"
+        >
+          {maximizedPane !== "none" ? "还原视图" : "专注"}
+        </button>
+        <button
+          type="button"
+          className="ghost sm"
+          onClick={onOpenPalette}
+          title="打开命令面板 (Ctrl/Cmd+K)"
+        >
           命令 <span className="ave-kbd">⌘K</span>
         </button>
         <div className="ave-segmented" aria-label="面板显示开关">

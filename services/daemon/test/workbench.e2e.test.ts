@@ -137,9 +137,32 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
     await page.getByRole("tab", { name: "QA 与产物" }).click();
     await page.getByText(/产物清单/).waitFor();
 
-    // Command palette opens via topbar button and closes on Escape
+    // Load rendered candidate and verify 50/50 Comparison Split View + AudioMeter
+    await page.getByRole("button", { name: "校验并加载成片" }).click();
+    await page.getByLabel("音频电平与响度表").waitFor();
+    await page.getByRole("button", { name: "对比 Split" }).click();
+    await page.getByLabel("原片与成片分屏对比").waitFor();
+    await page.getByRole("button", { name: "对比 Split" }).click();
+
+    // Verify Composer @mention autocomplete + ArrowUp history recall
+    await composer.fill("@studio");
+    await page.getByRole("listbox", { name: "自动补全建议" }).waitFor();
+    await composer.press("Tab");
+    expect(await composer.inputValue()).toContain("@studio-demo");
+    await composer.fill("");
+    await composer.press("ArrowUp");
+    expect(await composer.inputValue()).toBe("/approve");
+
+    // Verify Timeline marker, snapping toggle, and resize handles
+    await page.getByRole("button", { name: "+标记" }).click();
+    await page.getByText("1M", { exact: true }).waitFor();
+    await page.getByRole("separator", { name: "调整左侧素材栏宽度" }).waitFor();
+
+    // Command palette opens via topbar button, supports Tab & ArrowDown, closes on Escape
     await page.getByRole("button", { name: "命令 ⌘K" }).click();
     await page.getByRole("dialog", { name: "命令面板" }).waitFor();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Escape");
     await page.getByRole("dialog", { name: "命令面板" }).waitFor({ state: "hidden" });
   });

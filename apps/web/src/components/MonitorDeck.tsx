@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useRef, useState } from "react";
 import type { AveClient } from "@ave/client-sdk";
 import type {
   AssetMetadata,
@@ -19,6 +19,8 @@ import {
   formatTimecode,
   secondsToCleanString,
 } from "../workbench-state.js";
+import { AudioMeter } from "./AudioMeter.js";
+import { HotNumberInput } from "./HotNumberInput.js";
 
 export type RightMonitorTab = "program" | "object" | "qa";
 
@@ -28,9 +30,22 @@ interface MonitorDeckProps {
   selectedAsset: SourceAsset | undefined;
   selectedMetadata: AssetMetadata | null;
   sourceVideoRef: React.RefObject<HTMLVideoElement | null>;
+  programVideoRef: React.RefObject<HTMLVideoElement | null>;
+  focusedPane: string;
+  onFocusPane: (pane: "source" | "program") => void;
+  maximizedPane: "none" | "source" | "program";
+  sourceMuted: boolean;
+  sourcePlaying: boolean;
+  programPlaying: boolean;
+  onSourcePlayState: (playing: boolean) => void;
+  onProgramPlayState: (playing: boolean) => void;
+  sourceMediaUrl: string;
+  onSourceMediaUrlChange: (url: string) => void;
+  shuttleSpeed: number;
   playheadSec: number;
   mediaDurationSec: number;
   onPlayheadChange: (sec: number) => void;
+  onSeek: (sec: number) => void;
   onDurationChange: (sec: number) => void;
   trimIntent: string;
   startSec: string;
@@ -40,6 +55,8 @@ interface MonitorDeckProps {
   onDurSecChange: (val: string) => void;
   onMarkIn: () => void;
   onMarkOut: () => void;
+  onPlayInToOut: () => void;
+  onAddMarker: () => void;
   onStepFrame: (delta: number) => void;
   onTogglePlay: () => void;
   submittingTrim: boolean;
@@ -71,9 +88,22 @@ export function MonitorDeck({
   selectedAsset,
   selectedMetadata,
   sourceVideoRef,
+  programVideoRef,
+  focusedPane,
+  onFocusPane,
+  maximizedPane,
+  sourceMuted,
+  sourcePlaying,
+  programPlaying,
+  onSourcePlayState,
+  onProgramPlayState,
+  sourceMediaUrl,
+  onSourceMediaUrlChange,
+  shuttleSpeed,
   playheadSec,
   mediaDurationSec,
   onPlayheadChange,
+  onSeek,
   onDurationChange,
   trimIntent,
   startSec,
@@ -83,6 +113,8 @@ export function MonitorDeck({
   onDurSecChange,
   onMarkIn,
   onMarkOut,
+  onPlayInToOut,
+  onAddMarker,
   onStepFrame,
   onTogglePlay,
   submittingTrim,
@@ -107,18 +139,55 @@ export function MonitorDeck({
   onLoadQa,
   focusRight,
 }: MonitorDeckProps) {
+  const [compareMode, setCompareMode] = useState(false);
+  const [splitPct, setSplitPct] = useState(50);
+  const compareRef = useRef<HTMLDivElement>(null);
+
   const assetInfo = selectedAsset ? describeAssetMeta(selectedAsset, selectedMetadata) : null;
-  const effectiveDuration =
-    assetInfo?.durationSec ?? (mediaDurationSec > 0 ? mediaDurationSec : 0);
+  const effectiveDuration = Math.max(
+    assetInfo?.durationSec ?? 0,
+    mediaDurationSec > 0 ? mediaDurationSec : 0,
+    Number.parseFloat(startSec) + Number.parseFloat(durSec) || 0,
+    1,
+  );
   const fps = assetInfo?.fps ?? 25;
+  const parsedStart = Math.max(0, Number.parseFloat(startSec) || 0);
+  const parsedDur = Math.max(0.04, Number.parseFloat(durSec) || 2);
+
+  const monitorsClass =
+    maximizedPane === "source"
+      ? "ave-monitors max-source"
+      : maximizedPane === "program"
+        ? "ave-monitors max-program"
+        : focusRight
+          ? "ave-monitors single-right"
+          : "ave-monitors";
+
+  const onDragSplit = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const update = (clientX: number) => {
+      const box = compareRef.current?.getBoundingClientRect();
+      if (!box) return;
+      const pct = Math.max(8, Math.min(92, ((clientX - box.left) / Math.max(1, box.width)) * 100));
+      setSplitPct(pct);
+    };
+    const onMove = (ev: PointerEvent) => update(ev.clientX);
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   return (
-    <section
-      className={`ave-monitors ${focusRight ? "single-right" : ""}`}
-      aria-label="双监视器工作区"
-    >
-      {/* Left: FilmCraft-style Source Monitor */}
-      <div className="ave-monitor-pane" aria-label="源监视器">
+    <section className={monitorsClass} aria-label="双监视器工作区" data-focus-scope="monitor">
+      {/* Left: Source Monitor */}
+      <div
+        className={`ave-panel-frame ${focusedPane === "source" ? "focused" : ""}`}
+        aria-label="源监视器"
+        onPointerDown={() => onFocusPane("source")}
+      >
         <div className="ave-pane-header">
           <div className="ave-pane-tabs">
             <span className="ave-pane-tab active">源监视器 Source</span>
@@ -128,7 +197,12 @@ export function MonitorDeck({
               </span>
             )}
           </div>
-          <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+            {shuttleSpeed !== 0 && (
+              <span className="ave-badge accent" aria-label="穿梭倍速">
+                {shuttleSpeed > 0 ? `+${shuttleSpeed}×` : `${shuttleSpeed}×`}
+              </span>
+            )}
             {assetInfo?.width && assetInfo?.height && (
               <span className="ave-badge">
                 {assetInfo.width}×{assetInfo.height}
@@ -147,25 +221,53 @@ export function MonitorDeck({
               revision={snapshot.revision}
               asset={selectedAsset}
               videoRef={sourceVideoRef}
+              muted={sourceMuted}
               onTimeUpdate={onPlayheadChange}
               onDurationChange={onDurationChange}
+              onPlayStateChange={onSourcePlayState}
+              onMediaUrlChange={onSourceMediaUrlChange}
             />
           ) : (
             <div className="ave-monitor-empty">
               <strong>源监视器就绪</strong>
-              <span>在左侧素材箱导入或选择一个源视频，即可精确预览帧、标记入出点与切点。</span>
+              <span>在左侧素材箱导入或选择一个源视频，支持 J/K/L 穿梭、逐帧步进与三点标记。</span>
             </div>
           )}
         </div>
 
         <div className="ave-transport">
+          {selectedAsset && (
+            <div
+              className="ave-mini-timeline"
+              aria-label="源监视器迷你时间轴"
+              title="点击定位播放头，蓝色区间为当前入出点"
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                onSeek(ratio * effectiveDuration);
+              }}
+            >
+              <div
+                className="ave-mini-range"
+                style={{
+                  left: `${Math.min(100, (parsedStart / effectiveDuration) * 100)}%`,
+                  width: `${Math.max(1.5, Math.min(100, (parsedDur / effectiveDuration) * 100))}%`,
+                }}
+              />
+              <div
+                className="ave-mini-playhead"
+                style={{ left: `${Math.min(100, (playheadSec / effectiveDuration) * 100)}%` }}
+              />
+            </div>
+          )}
+
           <div className="ave-transport-row">
-            <div style={{ display: "flex", alignItems: "baseline", gap: 5 }}>
+            <div style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
               <span className="ave-timecode" title="当前播放头 SMPTE 时间码">
                 {formatTimecode(playheadSec, fps)}
               </span>
               <span className="ave-timecode muted" title="素材总时长">
-                / {formatTimecode(effectiveDuration, fps)}
+                / {formatTimecode(assetInfo?.durationSec ?? mediaDurationSec, fps)}
               </span>
             </div>
 
@@ -184,7 +286,7 @@ export function MonitorDeck({
                 className="secondary sm"
                 disabled={!selectedAsset}
                 onClick={() => onStepFrame(-1)}
-                title="后退一帧"
+                title="后退一帧 (←)"
               >
                 -1f
               </button>
@@ -193,16 +295,16 @@ export function MonitorDeck({
                 className="secondary sm"
                 disabled={!selectedAsset}
                 onClick={onTogglePlay}
-                title="播放/暂停 (Space)"
+                title="播放/暂停 (Space / J K L)"
               >
-                ▶/❚❚
+                {sourcePlaying ? "❚❚" : "▶"}
               </button>
               <button
                 type="button"
                 className="secondary sm"
                 disabled={!selectedAsset}
                 onClick={() => onStepFrame(1)}
-                title="前进一帧"
+                title="前进一帧 (→)"
               >
                 +1f
               </button>
@@ -227,35 +329,29 @@ export function MonitorDeck({
                   onChange={(e) => onTrimIntentChange(e.target.value)}
                   placeholder="剪辑意图（如：保留前 2 秒）"
                 />
-                <button
-                  type="button"
-                  disabled={submittingTrim}
-                  onClick={onSubmitTrimPlan}
-                >
+                <button type="button" disabled={submittingTrim} onClick={onSubmitTrimPlan}>
                   提交裁剪方案
                 </button>
               </div>
               <div className="ave-trim-bar">
-                <label className="ave-field-inline">
-                  <span>起(s)</span>
-                  <input
-                    className="num-input"
-                    aria-label="开始秒数"
-                    value={startSec}
-                    onChange={(e) => onStartSecChange(e.target.value)}
-                    title="起始秒"
-                  />
-                </label>
-                <label className="ave-field-inline">
-                  <span>长(s)</span>
-                  <input
-                    className="num-input"
-                    aria-label="时长秒数"
-                    value={durSec}
-                    onChange={(e) => onDurSecChange(e.target.value)}
-                    title="时长秒"
-                  />
-                </label>
+                <HotNumberInput
+                  label="起(s)"
+                  ariaLabel="开始秒数"
+                  value={startSec}
+                  onChange={onStartSecChange}
+                  min={0}
+                  max={effectiveDuration}
+                  step={1 / fps}
+                />
+                <HotNumberInput
+                  label="长(s)"
+                  ariaLabel="时长秒数"
+                  value={durSec}
+                  onChange={onDurSecChange}
+                  min={0.04}
+                  max={effectiveDuration}
+                  step={1 / fps}
+                />
                 <button
                   type="button"
                   className="secondary sm"
@@ -265,10 +361,28 @@ export function MonitorDeck({
                 >
                   预估时长
                 </button>
+                <button
+                  type="button"
+                  className="ghost sm"
+                  disabled={!selectedAsset}
+                  onClick={onPlayInToOut}
+                  title="试看入点到出点 (Alt+K)"
+                >
+                  In→Out
+                </button>
+                <button
+                  type="button"
+                  className="ghost sm"
+                  disabled={!selectedAsset}
+                  onClick={onAddMarker}
+                  title="在当前位置添加标记 (M)"
+                >
+                  +M
+                </button>
                 {sceneCuts && sceneCuts.cuts.length > 0 && (
                   <div className="ave-chips" style={{ marginLeft: "auto" }}>
                     <span className="ave-status-msg">切点:</span>
-                    {sceneCuts.cuts.slice(0, 5).map((c) => {
+                    {sceneCuts.cuts.slice(0, 4).map((c) => {
                       const sec = Number(c.ptsTime);
                       return (
                         <button
@@ -310,8 +424,12 @@ export function MonitorDeck({
         </div>
       </div>
 
-      {/* Right: Program Monitor + Object Edit Copilot + QA Inspector */}
-      <div className="ave-monitor-pane" aria-label="成片与对象审片监视器">
+      {/* Right: Program Monitor + Comparison View + AudioMeter + Object Edit + QA */}
+      <div
+        className={`ave-panel-frame ${focusedPane === "program" ? "focused" : ""}`}
+        aria-label="成片与对象审片监视器"
+        onPointerDown={() => onFocusPane("program")}
+      >
         <div className="ave-pane-header">
           <div className="ave-pane-tabs" role="tablist" aria-label="右监视器视图">
             <button
@@ -346,59 +464,143 @@ export function MonitorDeck({
             </button>
           </div>
 
-          {selectedAsset && (
-            <button
-              type="button"
-              className="secondary sm"
-              onClick={onOpenObjectEdit}
-            >
-              新建去人/对象编辑
-            </button>
-          )}
+          <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+            {selectedAsset && (
+              <button type="button" className="secondary sm" onClick={onOpenObjectEdit}>
+                新建去人/对象编辑
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="ave-monitor-stage" style={rightTab !== "program" ? { justifyContent: "flex-start" } : undefined}>
-          {rightTab === "program" && (
-            previewUrl ? (
-              <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: 8 }}>
-                <video src={previewUrl} controls style={{ width: "100%", maxHeight: 280, borderRadius: 6 }} />
-                <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                  <span className="ave-badge ok">SHA-256 已校验</span>
-                  <span
-                    className="ave-status-msg"
-                    title={previewLabel}
-                    style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}
-                  >
-                    {previewLabel}
-                  </span>
+        <div
+          className="ave-monitor-stage"
+          style={rightTab !== "program" ? { justifyContent: "flex-start" } : undefined}
+        >
+          {rightTab === "program" &&
+            (previewUrl ? (
+              <div className="ave-program-deck">
+                <div className="ave-program-main">
+                  {compareMode && sourceMediaUrl ? (
+                    <div
+                      ref={compareRef}
+                      className="ave-compare-wrap"
+                      aria-label="原片与成片分屏对比"
+                    >
+                      <video
+                        ref={programVideoRef}
+                        src={previewUrl}
+                        controls
+                        onPlay={() => onProgramPlayState(true)}
+                        onPause={() => onProgramPlayState(false)}
+                        onEnded={() => onProgramPlayState(false)}
+                        style={{ width: "100%", maxHeight: 268 }}
+                      />
+                      <div
+                        className="ave-compare-overlay"
+                        style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
+                      >
+                        <video
+                          src={sourceMediaUrl}
+                          muted
+                          playsInline
+                          style={{ width: "100%", maxHeight: 268 }}
+                        />
+                      </div>
+                      <span className="ave-compare-tag" style={{ left: 8 }}>
+                        SOURCE
+                      </span>
+                      <span className="ave-compare-tag" style={{ right: 8 }}>
+                        PROGRAM
+                      </span>
+                      <div
+                        className="ave-compare-divider"
+                        style={{ left: `${splitPct}%` }}
+                        role="separator"
+                        aria-label="拖动对比分割线"
+                        onPointerDown={onDragSplit}
+                      />
+                    </div>
+                  ) : (
+                    <video
+                      ref={programVideoRef}
+                      src={previewUrl}
+                      controls
+                      onPlay={() => onProgramPlayState(true)}
+                      onPause={() => onProgramPlayState(false)}
+                      onEnded={() => onProgramPlayState(false)}
+                      style={{ width: "100%", maxHeight: 268, borderRadius: 3 }}
+                    />
+                  )}
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                    <span className="ave-badge ok">SHA-256 已校验</span>
+                    <span
+                      className="ave-status-msg"
+                      title={previewLabel}
+                      style={{
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                        flex: 1,
+                      }}
+                    >
+                      {previewLabel}
+                    </span>
+                    {sourceMediaUrl && (
+                      <button
+                        type="button"
+                        className={`secondary sm ${compareMode ? "active" : ""}`}
+                        onClick={() => setCompareMode((v) => !v)}
+                        title="开启/关闭 50-50 原片与成片对比视图"
+                      >
+                        对比 Split
+                      </button>
+                    )}
+                  </div>
                 </div>
+                <AudioMeter
+                  qaSummary={qaSummary}
+                  playing={sourcePlaying || programPlaying}
+                  muted={sourceMuted && !programPlaying}
+                />
               </div>
             ) : (
-              <div className="ave-monitor-empty">
-                <strong>成片审片监视器</strong>
-                <span>提交方案并在右侧审批执行后，可在此 SHA-256 校验并播放预览/成品视频。</span>
-                {latestRenderJob &&
-                  (latestRenderJob.state === "awaiting_review" ||
-                    latestRenderJob.state === "awaiting_delivery_approval" ||
-                    latestRenderJob.state === "completed") && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() => onLoadArtifact(latestRenderJob)}
-                    >
-                      加载最新成片 ({latestRenderJob.kind})
-                    </button>
-                  )}
+              <div className="ave-program-deck" style={{ justifyContent: "center" }}>
+                <div className="ave-monitor-empty" style={{ flex: 1 }}>
+                  <strong>成片审片监视器</strong>
+                  <span>提交方案并在右侧审批执行后，可在此 SHA-256 校验播放，或开启 50/50 原片对比视图。</span>
+                  {latestRenderJob &&
+                    latestRenderJob.artifacts.some(
+                      (a) => a.kind === "export" || a.kind === "candidate",
+                    ) &&
+                    (latestRenderJob.state === "awaiting_review" ||
+                      latestRenderJob.state === "awaiting_delivery_approval" ||
+                      latestRenderJob.state === "completed") && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => onLoadArtifact(latestRenderJob)}
+                      >
+                        加载最新成片 ({latestRenderJob.kind})
+                      </button>
+                    )}
+                </div>
+                <AudioMeter
+                  qaSummary={qaSummary}
+                  playing={sourcePlaying || programPlaying}
+                  muted={sourceMuted}
+                />
               </div>
-            )
-          )}
+            ))}
 
           {rightTab === "object" && (
             <div className="ave-object-wrap">
               {objectEdits.length === 0 ? (
                 <div className="ave-monitor-empty" style={{ margin: "24px auto" }}>
                   <strong>对象编辑工作流（6 态闭环）</strong>
-                  <span>选择源素材与入出点范围后，点击右上角「新建去人/对象编辑」启动人物检测、掩码审片与生成闭环。</span>
+                  <span>
+                    选择源素材与入出点范围后，点击右上角「新建去人/对象编辑」启动人物检测、掩码审片与生成闭环。
+                  </span>
                 </div>
               ) : (
                 client &&
@@ -457,7 +659,10 @@ export function MonitorDeck({
                         )}
                       </div>
                       {qaSummary.gates.map((g) => (
-                        <div key={g.gate} style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}>
+                        <div
+                          key={g.gate}
+                          style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}
+                        >
                           <span>{g.gate}</span>
                           <span className={`ave-badge ${g.status === "pass" ? "ok" : "warn"}`}>
                             {g.status}

@@ -1,13 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
+  nextShuttleSpeed,
+  shouldIgnoreSingleKeyShortcut,
+  snapToTargets,
+} from "../src/keyboard-scope.js";
+import {
   buildSingleTrimDraft,
   clampTrimWindow,
+  deriveProjectHealth,
+  deriveRenderBarStatus,
   describeAssetMeta,
+  findActiveMention,
   formatBytes,
   formatTimecode,
+  groupRunEvents,
   parseComposerCommand,
   readTrimRange,
   secondsToCleanString,
+  slideTrimWindow,
+  stepPromptHistory,
 } from "../src/workbench-state.js";
 
 describe("@ave/web workbench", () => {
@@ -90,7 +101,7 @@ describe("@ave/web workbench", () => {
     expect(() => readTrimRange("0", "0.00")).toThrow();
   });
 
-  it("formats SMPTE timecodes, byte sizes, and clamps timeline trim handles safely", () => {
+  it("formats SMPTE timecodes, byte sizes, clamps and slides timeline trim handles safely", () => {
     expect(formatTimecode(0, 25)).toBe("00:00:00:00");
     expect(formatTimecode(62.4, 25)).toBe("00:01:02:10");
     expect(formatTimecode(-3, 30)).toBe("00:00:00:00");
@@ -99,9 +110,11 @@ describe("@ave/web workbench", () => {
     expect(secondsToCleanString(1.2500001)).toBe("1.25");
     expect(clampTrimWindow(-1, 10, 4)).toEqual({ start: 0, duration: 4 });
     expect(clampTrimWindow(3.5, 2, 4)).toEqual({ start: 3.5, duration: 0.5 });
+    expect(slideTrimWindow(1, 2, 1.5, 4)).toEqual({ start: 2, duration: 2 });
+    expect(slideTrimWindow(1, 2, -2, 4)).toEqual({ start: 0, duration: 2 });
   });
 
-  it("parses Agent composer slash commands and summarizes asset metadata", () => {
+  it("parses Agent composer slash commands, cursor mentions, history recall, and summarizes metadata", () => {
     expect(parseComposerCommand("/trim 0.5 1.5 保留精彩片段")).toEqual({
       kind: "trim",
       start: "0.5",
@@ -114,6 +127,23 @@ describe("@ave/web workbench", () => {
     expect(parseComposerCommand("帮我保留前两秒")).toEqual({
       kind: "prompt",
       text: "帮我保留前两秒",
+    });
+
+    expect(findActiveMention("/tr", 3)).toEqual({ kind: "/", query: "tr", start: 0, end: 3 });
+    expect(findActiveMention("裁剪 @demo", 8)).toEqual({ kind: "@", query: "demo", start: 3, end: 8 });
+    expect(findActiveMention("普通文字", 4)).toBeNull();
+
+    expect(stepPromptHistory(["/cuts", "/trim 0 2"], -1, "up", "")).toEqual({
+      nextIndex: 1,
+      text: "/trim 0 2",
+    });
+    expect(stepPromptHistory(["/cuts", "/trim 0 2"], 1, "up", "")).toEqual({
+      nextIndex: 0,
+      text: "/cuts",
+    });
+    expect(stepPromptHistory(["/cuts", "/trim 0 2"], 1, "down", "draft")).toEqual({
+      nextIndex: -1,
+      text: "draft",
     });
 
     const hash = "b".repeat(64);
@@ -154,5 +184,51 @@ describe("@ave/web workbench", () => {
     expect(meta.fps).toBeCloseTo(29.97, 2);
     expect(meta.videoCodec).toBe("h264");
     expect(meta.audioCodec).toBe("aac");
+  });
+
+  it("computes J/K/L shuttle speeds, focus-scope guards, snapping, project health, render bar, and event groups", () => {
+    expect(nextShuttleSpeed(0, "l")).toBe(1);
+    expect(nextShuttleSpeed(1, "l")).toBe(2);
+    expect(nextShuttleSpeed(4, "l")).toBe(8);
+    expect(nextShuttleSpeed(8, "l")).toBe(8);
+    expect(nextShuttleSpeed(2, "k")).toBe(0);
+    expect(nextShuttleSpeed(0, "j")).toBe(-1);
+    expect(nextShuttleSpeed(-2, "j")).toBe(-4);
+    expect(nextShuttleSpeed(0, "l", true)).toBe(0.25);
+    expect(nextShuttleSpeed(0, "j", true)).toBe(-0.25);
+
+    expect(
+      shouldIgnoreSingleKeyShortcut(
+        { isComposing: true, key: "i", metaKey: false, ctrlKey: false, altKey: false, target: null },
+        false,
+      ),
+    ).toBe(true);
+    expect(
+      shouldIgnoreSingleKeyShortcut(
+        { isComposing: false, key: " ", metaKey: false, ctrlKey: false, altKey: false, target: null },
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      shouldIgnoreSingleKeyShortcut(
+        { isComposing: false, key: "l", metaKey: false, ctrlKey: false, altKey: false, target: null },
+        false,
+      ),
+    ).toBe(false);
+
+    expect(snapToTargets(1.94, [0, 2, 4], 0.1)).toEqual({ snapped: 2, target: 2 });
+    expect(snapToTargets(1.5, [0, 2, 4], 0.1)).toEqual({ snapped: 1.5, target: null });
+
+    expect(deriveProjectHealth(null)).toBe("done");
+    expect(deriveRenderBarStatus(null, false)).toBe("none");
+
+    const grouped = groupRunEvents([
+      { eventId: "e1", projectId: "p", seq: "1", type: "run.tool_call", timestamp: "2026-01-01T00:00:00Z", payload: {} },
+      { eventId: "e2", projectId: "p", seq: "2", type: "run.tool_result", timestamp: "2026-01-01T00:00:01Z", payload: {} },
+      { eventId: "e3", projectId: "p", seq: "3", type: "run.settled", timestamp: "2026-01-01T00:00:02Z", payload: {} },
+    ]);
+    expect(grouped).toHaveLength(2);
+    expect(grouped[0]!.events).toHaveLength(2);
+    expect(grouped[1]!.terminal).toBe(true);
   });
 });

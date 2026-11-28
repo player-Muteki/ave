@@ -6,15 +6,27 @@ import type {
   SourceAsset,
   WaveformSummary,
 } from "@ave/contracts";
+import { snapToTargets } from "../keyboard-scope.js";
 import {
   clampTrimWindow,
   describeAssetMeta,
   formatTimecode,
   rationalToSeconds,
   secondsToCleanString,
+  slideTrimWindow,
+  type RenderBarState,
 } from "../workbench-state.js";
 
+export interface TimelineMarker {
+  id: string;
+  sec: number;
+  label: string;
+}
+
 interface TimelineDeckProps {
+  height: number;
+  focused: boolean;
+  onFocus: () => void;
   selectedAsset: SourceAsset | undefined;
   selectedMetadata: AssetMetadata | null;
   mediaDurationSec: number;
@@ -26,6 +38,21 @@ interface TimelineDeckProps {
   sceneCuts: SceneCuts | null;
   waveform: WaveformSummary | null;
   objectEdits: ObjectEditWorkflow[];
+  renderBarState: RenderBarState;
+  zoom: number;
+  onZoomChange: (next: number) => void;
+  snapEnabled: boolean;
+  onToggleSnap: () => void;
+  markers: TimelineMarker[];
+  onAddMarker: () => void;
+  v1Visible: boolean;
+  v1Locked: boolean;
+  a1Muted: boolean;
+  a1Solo: boolean;
+  onToggleV1Visible: () => void;
+  onToggleV1Locked: () => void;
+  onToggleA1Muted: () => void;
+  onToggleA1Solo: () => void;
   onSelectObjectTrack: () => void;
   onAnalyzeWaveform: () => void;
   onAnalyzeCuts: () => void;
@@ -33,6 +60,9 @@ interface TimelineDeckProps {
 }
 
 export function TimelineDeck({
+  height,
+  focused,
+  onFocus,
   selectedAsset,
   selectedMetadata,
   mediaDurationSec,
@@ -44,13 +74,28 @@ export function TimelineDeck({
   sceneCuts,
   waveform,
   objectEdits,
+  renderBarState,
+  zoom,
+  onZoomChange,
+  snapEnabled,
+  onToggleSnap,
+  markers,
+  onAddMarker,
+  v1Visible,
+  v1Locked,
+  a1Muted,
+  a1Solo,
+  onToggleV1Visible,
+  onToggleV1Locked,
+  onToggleA1Muted,
+  onToggleA1Solo,
   onSelectObjectTrack,
   onAnalyzeWaveform,
   onAnalyzeCuts,
   analyzingMedia,
 }: TimelineDeckProps) {
   const trackAreaRef = useRef<HTMLDivElement>(null);
-  const [zoom, setZoom] = useState(1);
+  const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
 
   const info = selectedAsset ? describeAssetMeta(selectedAsset, selectedMetadata) : null;
   const parsedStart = Math.max(0, Number.parseFloat(startSec) || 0);
@@ -65,8 +110,18 @@ export function TimelineDeck({
 
   const pct = (sec: number) => `${Math.max(0, Math.min(100, (sec / totalSec) * 100))}%`;
 
+  const snapTargets = useMemo(() => {
+    const pts = [0, totalSec, playheadSec];
+    for (const c of sceneCuts?.cuts ?? []) {
+      const n = Number(c.ptsTime);
+      if (Number.isFinite(n)) pts.push(n);
+    }
+    for (const m of markers) pts.push(m.sec);
+    return pts;
+  }, [totalSec, playheadSec, sceneCuts, markers]);
+
   const ticks = useMemo(() => {
-    const count = Math.max(4, Math.min(16, Math.round(8 * zoom)));
+    const count = Math.max(4, Math.min(20, Math.round(8 * zoom)));
     const list: Array<{ sec: number; left: string }> = [];
     for (let i = 0; i <= count; i++) {
       const sec = (totalSec * i) / count;
@@ -83,29 +138,71 @@ export function TimelineDeck({
     return ratio * totalSec;
   };
 
-  const startHandleDrag = (edge: "in" | "out", event: React.PointerEvent) => {
+  const applySnap = (sec: number): number => {
+    if (!snapEnabled) {
+      setSnapGuideSec(null);
+      return sec;
+    }
+    const threshold = Math.max(0.06, (totalSec / zoom) * 0.015);
+    const { snapped, target } = snapToTargets(sec, snapTargets, threshold);
+    setSnapGuideSec(target);
+    return snapped;
+  };
+
+  const startTrimDrag = (mode: "in" | "out" | "slide", event: React.PointerEvent) => {
+    if (v1Locked) return;
     event.preventDefault();
     event.stopPropagation();
+    const origStartStr = startSec;
+    const origDurStr = durSec;
     const origStart = parsedStart;
     const origEnd = parsedStart + parsedDur;
+    const dragOriginSec = clientXToSeconds(event.clientX);
+
     const onMove = (moveEvent: PointerEvent) => {
-      const sec = clientXToSeconds(moveEvent.clientX);
-      if (edge === "in") {
+      const rawSec = clientXToSeconds(moveEvent.clientX);
+      if (mode === "in") {
+        const sec = applySnap(rawSec);
         const nextStart = Math.max(0, Math.min(sec, origEnd - 0.04));
         const clamped = clampTrimWindow(nextStart, origEnd - nextStart, totalSec);
-        onTrimRangeChange(secondsToCleanString(clamped.start), secondsToCleanString(clamped.duration));
-      } else {
+        onTrimRangeChange(
+          secondsToCleanString(clamped.start),
+          secondsToCleanString(clamped.duration),
+        );
+      } else if (mode === "out") {
+        const sec = applySnap(rawSec);
         const nextEnd = Math.max(origStart + 0.04, Math.min(sec, totalSec));
         const clamped = clampTrimWindow(origStart, nextEnd - origStart, totalSec);
-        onTrimRangeChange(secondsToCleanString(clamped.start), secondsToCleanString(clamped.duration));
+        onTrimRangeChange(
+          secondsToCleanString(clamped.start),
+          secondsToCleanString(clamped.duration),
+        );
+      } else {
+        const delta = rawSec - dragOriginSec;
+        const slid = slideTrimWindow(origStart, parsedDur, delta, totalSec);
+        const snappedStart = applySnap(slid.start);
+        const finalSlide = slideTrimWindow(snappedStart, parsedDur, 0, totalSec);
+        onTrimRangeChange(
+          secondsToCleanString(finalSlide.start),
+          secondsToCleanString(finalSlide.duration),
+        );
       }
     };
-    const onUp = () => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        onTrimRangeChange(origStartStr, origDurStr);
+        cleanup();
+      }
+    };
+    const cleanup = () => {
+      setSnapGuideSec(null);
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("keydown", onKey);
     };
     window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("keydown", onKey);
   };
 
   const waveformBars = useMemo(() => {
@@ -117,21 +214,69 @@ export function TimelineDeck({
     return [];
   }, [waveform]);
 
+  const renderLabel =
+    renderBarState === "green"
+      ? "预览已缓存"
+      : renderBarState === "yellow"
+        ? "待审批/渲染"
+        : renderBarState === "red"
+          ? "草稿未提交/待渲染"
+          : "空闲";
+
   return (
-    <section className="ave-timeline" aria-label="多轨非线性时间线">
+    <section
+      className={`ave-panel-frame ave-timeline ${focused ? "focused" : ""}`}
+      style={{ height }}
+      aria-label="多轨非线性时间线"
+      data-focus-scope="timeline"
+      onPointerDown={onFocus}
+    >
       <div className="ave-timeline-toolbar">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
           <span style={{ fontWeight: 600, fontSize: 11.5 }}>时间线 Timeline</span>
           <span className="ave-timecode">{formatTimecode(playheadSec, fps)}</span>
           {selectedAsset && (
             <span className="ave-badge accent">
               入 {secondsToCleanString(parsedStart, 2)}s → 出{" "}
-              {secondsToCleanString(parsedStart + parsedDur, 2)}s ({secondsToCleanString(parsedDur, 2)}s)
+              {secondsToCleanString(parsedStart + parsedDur, 2)}s (
+              {secondsToCleanString(parsedDur, 2)}s)
+            </span>
+          )}
+          {renderBarState !== "none" && (
+            <span
+              className={`ave-badge ${
+                renderBarState === "green"
+                  ? "ok"
+                  : renderBarState === "yellow"
+                    ? "warn"
+                    : "danger"
+              }`}
+              title="渲染状态条：绿=已产出缓存，黄=待审批/进行中，红=草稿变更/失败"
+            >
+              {renderLabel}
             </span>
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+          <button
+            type="button"
+            className={`secondary sm ${snapEnabled ? "active" : ""}`}
+            aria-pressed={snapEnabled}
+            onClick={onToggleSnap}
+            title="磁吸开关 (S)：自动吸附切点、标记与首尾"
+          >
+            吸附 S
+          </button>
+          <button
+            type="button"
+            className="secondary sm"
+            disabled={!selectedAsset}
+            onClick={onAddMarker}
+            title="在播放头位置添加彩色标记 (M)"
+          >
+            +标记
+          </button>
           <button
             type="button"
             className="secondary sm"
@@ -151,18 +296,18 @@ export function TimelineDeck({
           <div className="ave-segmented" aria-label="时间线缩放">
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.max(1, Number((z - 0.5).toFixed(1))))}
-              title="缩小时间线"
+              onClick={() => onZoomChange(Math.max(1, Number((zoom / 1.5).toFixed(2))))}
+              title="缩小时间线 (-)"
             >
               −
             </button>
-            <button type="button" onClick={() => setZoom(1)} title="适配视图">
+            <button type="button" onClick={() => onZoomChange(1)} title="适配全长 (\)">
               {Math.round(zoom * 100)}%
             </button>
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.min(4, Number((z + 0.5).toFixed(1))))}
-              title="放大时间线"
+              onClick={() => onZoomChange(Math.min(6, Number((zoom * 1.5).toFixed(2))))}
+              title="放大时间线 (=)"
             >
               +
             </button>
@@ -172,22 +317,72 @@ export function TimelineDeck({
 
       <div className="ave-timeline-grid">
         <div className="ave-track-headers">
-          <div className="ave-ruler-corner">{fps} FPS</div>
+          <div className="ave-ruler-corner">
+            <span>{fps} FPS</span>
+            <span>{markers.length}M</span>
+          </div>
           <div className="ave-track-head">
             <span className="ave-track-tag">V1</span>
-            <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>主视频</span>
+            <div className="ave-track-controls">
+              <button
+                type="button"
+                className={`ave-track-btn ${v1Visible ? "on" : ""}`}
+                aria-pressed={v1Visible}
+                onClick={onToggleV1Visible}
+                title="切换 V1 视频轨可见性"
+              >
+                显
+              </button>
+              <button
+                type="button"
+                className={`ave-track-btn ${v1Locked ? "warn" : ""}`}
+                aria-pressed={v1Locked}
+                onClick={onToggleV1Locked}
+                title="锁定 V1 轨道防止误拖裁剪"
+              >
+                {v1Locked ? "锁" : "解"}
+              </button>
+            </div>
           </div>
           <div className="ave-track-head">
             <span className="ave-track-tag audio">A1</span>
-            <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>音频波形</span>
+            <div className="ave-track-controls">
+              <button
+                type="button"
+                className={`ave-track-btn ${a1Muted ? "warn" : ""}`}
+                aria-pressed={a1Muted}
+                onClick={onToggleA1Muted}
+                title="A1 音频静音 (Mute)"
+              >
+                M
+              </button>
+              <button
+                type="button"
+                className={`ave-track-btn ${a1Solo ? "on" : ""}`}
+                aria-pressed={a1Solo}
+                onClick={onToggleA1Solo}
+                title="A1 音频独奏 (Solo)"
+              >
+                S
+              </button>
+            </div>
           </div>
           <div className="ave-track-head">
             <span className="ave-track-tag fx">FX</span>
-            <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>对象掩码</span>
+            <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>对象掩码</span>
           </div>
         </div>
 
-        <div className="ave-tracks-canvas">
+        <div
+          className="ave-tracks-canvas"
+          onWheel={(e) => {
+            if (e.altKey) {
+              e.preventDefault();
+              const factor = e.deltaY < 0 ? 1.25 : 0.8;
+              onZoomChange(Math.max(1, Math.min(6, Number((zoom * factor).toFixed(2)))));
+            }
+          }}
+        >
           <div
             ref={trackAreaRef}
             style={{
@@ -199,8 +394,16 @@ export function TimelineDeck({
               flexDirection: "column",
             }}
           >
+            {/* 3px FilmCraft Render Status Bar */}
+            <div className={`ave-render-bar ${renderBarState}`} aria-hidden="true" />
+
             {/* Playhead indicator */}
             <div className="ave-playhead" style={{ left: pct(playheadSec) }} aria-hidden="true" />
+
+            {/* Live Snap Guide */}
+            {snapGuideSec !== null && (
+              <div className="ave-snap-line" style={{ left: pct(snapGuideSec) }} aria-hidden="true" />
+            )}
 
             {/* Timecode ruler */}
             <div
@@ -211,7 +414,11 @@ export function TimelineDeck({
               aria-valuemax={Number(totalSec.toFixed(2))}
               aria-valuenow={Number(playheadSec.toFixed(2))}
               tabIndex={0}
-              onClick={(e) => onSeek(clientXToSeconds(e.clientX))}
+              onClick={(e) => {
+                const sec = applySnap(clientXToSeconds(e.clientX));
+                setSnapGuideSec(null);
+                onSeek(sec);
+              }}
             >
               {ticks.map((t, idx) => (
                 <div key={idx} className="ave-ruler-tick" style={{ left: t.left }}>
@@ -233,26 +440,46 @@ export function TimelineDeck({
                   />
                 );
               })}
+              {markers.map((m) => (
+                <div
+                  key={m.id}
+                  className="ave-user-marker"
+                  style={{ left: pct(m.sec) }}
+                  title={`${m.label} @ ${secondsToCleanString(m.sec, 2)}s`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSeek(m.sec);
+                  }}
+                />
+              ))}
             </div>
 
             {/* V1 Video Track */}
-            <div className="ave-track-lane">
+            <div className={`ave-track-lane ${v1Visible ? "" : "dimmed"}`}>
               {selectedAsset ? (
                 <>
-                  <div className="ave-clip-bar" title={`${selectedAsset.displayName} · ${secondsToCleanString(totalSec, 2)}s`} />
                   <div
-                    className="ave-trim-window"
+                    className="ave-clip-bar"
+                    title={`${selectedAsset.displayName} · ${secondsToCleanString(totalSec, 2)}s`}
+                  />
+                  <div
+                    className={`ave-trim-window ${v1Locked ? "locked" : ""}`}
                     style={{
                       left: pct(parsedStart),
                       width: `${Math.max(1.5, Math.min(100, (parsedDur / totalSec) * 100))}%`,
                     }}
-                    title="拖动左右边缘调整裁剪入出点"
+                    title={
+                      v1Locked
+                        ? "V1 轨道已锁定"
+                        : "拖动中段整体平移选区，拖动左右边缘调整入出点（拖动中按 Esc 取消）"
+                    }
+                    onPointerDown={(e) => startTrimDrag("slide", e)}
                   >
                     <div
                       className="ave-trim-handle left"
                       role="separator"
                       aria-label="拖动调整入点"
-                      onPointerDown={(e) => startHandleDrag("in", e)}
+                      onPointerDown={(e) => startTrimDrag("in", e)}
                     />
                     <div className="ave-clip-label">
                       {selectedAsset.displayName} · {secondsToCleanString(parsedDur, 2)}s
@@ -261,7 +488,7 @@ export function TimelineDeck({
                       className="ave-trim-handle right"
                       role="separator"
                       aria-label="拖动调整出点"
-                      onPointerDown={(e) => startHandleDrag("out", e)}
+                      onPointerDown={(e) => startTrimDrag("out", e)}
                     />
                   </div>
                 </>
@@ -273,18 +500,18 @@ export function TimelineDeck({
             </div>
 
             {/* A1 Audio Waveform Track */}
-            <div className="ave-track-lane">
+            <div className={`ave-track-lane ${a1Muted ? "dimmed" : ""}`}>
               {selectedAsset ? (
                 waveformBars.length > 0 ? (
                   <svg
                     className="ave-waveform-svg"
-                    viewBox={`0 0 ${waveformBars.length * 4} 36`}
+                    viewBox={`0 0 ${waveformBars.length * 4} 34`}
                     preserveAspectRatio="none"
                     aria-label="音频波形图"
                   >
                     {waveformBars.map((amp, i) => {
-                      const h = Math.max(3, amp * 30);
-                      const y = (36 - h) / 2;
+                      const h = Math.max(3, amp * 28);
+                      const y = (34 - h) / 2;
                       return (
                         <rect
                           key={i}
@@ -293,8 +520,8 @@ export function TimelineDeck({
                           width={2.5}
                           height={h}
                           rx={1}
-                          fill="#10b981"
-                          fillOpacity={0.75}
+                          fill="#2d9d78"
+                          fillOpacity={0.85}
                         />
                       );
                     })}
@@ -303,19 +530,21 @@ export function TimelineDeck({
                   <div
                     style={{
                       width: "100%",
-                      height: 32,
+                      height: 30,
                       margin: "0 4px",
-                      borderRadius: 4,
-                      background: "rgba(16, 185, 129, 0.08)",
-                      border: "1px dashed rgba(16, 185, 129, 0.28)",
+                      borderRadius: 3,
+                      background: "rgba(45, 157, 120, 0.08)",
+                      border: "1px dashed rgba(45, 157, 120, 0.28)",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
-                      padding: "0 10px",
+                      padding: "0 9px",
                     }}
                   >
                     <span className="ave-status-msg">
-                      {info?.audioCodec ? `音轨 (${info.audioCodec}) · 尚未提取真实波形` : "当前素材无音轨或未分析"}
+                      {info?.audioCodec
+                        ? `音轨 (${info.audioCodec}) · 尚未提取真实波形`
+                        : "当前素材无音轨或未分析"}
                     </span>
                     <button
                       type="button"

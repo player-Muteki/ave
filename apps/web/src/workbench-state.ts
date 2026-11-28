@@ -1,6 +1,7 @@
 import type {
   AssetMetadata,
   EditPlanDraftV1,
+  EditorEvent,
   ProjectSnapshot,
   Rational,
   SourceAsset,
@@ -68,15 +69,180 @@ export function clampTrimWindow(
   totalDurationSec: number,
   minDurationSec = 0.04,
 ): { start: number; duration: number } {
-  const safeTotal = Number.isFinite(totalDurationSec) && totalDurationSec > 0 ? totalDurationSec : Math.max(startSec + durSec, 1);
+  const safeTotal =
+    Number.isFinite(totalDurationSec) && totalDurationSec > 0
+      ? totalDurationSec
+      : Math.max(startSec + durSec, 1);
   const minDur = Math.min(minDurationSec, safeTotal);
-  const start = Math.max(0, Math.min(Number.isFinite(startSec) ? startSec : 0, Math.max(0, safeTotal - minDur)));
+  const start = Math.max(
+    0,
+    Math.min(Number.isFinite(startSec) ? startSec : 0, Math.max(0, safeTotal - minDur)),
+  );
   const maxDur = Math.max(minDur, safeTotal - start);
   const duration = Math.max(minDur, Math.min(Number.isFinite(durSec) ? durSec : minDur, maxDur));
   return {
     start: Number(start.toFixed(3)),
     duration: Number(duration.toFixed(3)),
   };
+}
+
+export function slideTrimWindow(
+  startSec: number,
+  durSec: number,
+  deltaSec: number,
+  totalDurationSec: number,
+): { start: number; duration: number } {
+  const safeTotal = Math.max(totalDurationSec, durSec, 0.04);
+  const safeDur = Math.min(Math.max(0.04, durSec), safeTotal);
+  const maxStart = Math.max(0, safeTotal - safeDur);
+  const nextStart = Math.max(0, Math.min(maxStart, startSec + deltaSec));
+  return {
+    start: Number(nextStart.toFixed(3)),
+    duration: Number(safeDur.toFixed(3)),
+  };
+}
+
+export type ProjectHealthBucket =
+  | "needs_input"
+  | "failed"
+  | "running"
+  | "attention"
+  | "done";
+
+const ACTIVE_STATES = new Set([
+  "analyzing",
+  "rendering_preview",
+  "rendering_final",
+  "validating",
+  "pausing",
+  "paused",
+]);
+
+export function deriveProjectHealth(snapshot: ProjectSnapshot | null): ProjectHealthBucket {
+  if (!snapshot) return "done";
+  if (snapshot.approvals.some((a) => a.status === "pending")) return "needs_input";
+  if (snapshot.jobs.some((j) => j.state === "failed")) return "failed";
+  if (snapshot.jobs.some((j) => ACTIVE_STATES.has(j.state))) return "running";
+  if (
+    snapshot.jobs.some(
+      (j) => j.state === "awaiting_review" || j.state === "awaiting_delivery_approval",
+    )
+  ) {
+    return "attention";
+  }
+  return "done";
+}
+
+export type RenderBarState = "green" | "yellow" | "red" | "none";
+
+export function deriveRenderBarStatus(
+  snapshot: ProjectSnapshot | null,
+  dirtyDraft = false,
+): RenderBarState {
+  if (!snapshot || snapshot.assets.length === 0) return "none";
+  if (snapshot.jobs.some((j) => j.state === "failed")) return "red";
+  if (dirtyDraft) return "red";
+  if (
+    snapshot.jobs.some(
+      (j) =>
+        (j.kind === "preview" || j.kind === "final" || j.kind === "export") &&
+        (j.state === "awaiting_review" ||
+          j.state === "awaiting_delivery_approval" ||
+          j.state === "completed"),
+    )
+  ) {
+    return "green";
+  }
+  if (
+    snapshot.approvals.some((a) => a.status === "pending") ||
+    snapshot.jobs.some((j) => ACTIVE_STATES.has(j.state))
+  ) {
+    return "yellow";
+  }
+  return "none";
+}
+
+export interface GroupedRunEvents {
+  id: string;
+  label: string;
+  events: EditorEvent[];
+  terminal: boolean;
+}
+
+export function groupRunEvents(events: EditorEvent[]): GroupedRunEvents[] {
+  const groups: GroupedRunEvents[] = [];
+  let bucket: EditorEvent[] = [];
+
+  const flush = () => {
+    if (bucket.length === 0) return;
+    groups.push({
+      id: `grp-${bucket[0]!.eventId}`,
+      label: `工具与规划步骤 (${bucket.length})`,
+      events: bucket,
+      terminal: false,
+    });
+    bucket = [];
+  };
+
+  for (const ev of events) {
+    const isTerminal =
+      ev.type === "run.settled" || ev.type === "run.failed" || ev.type === "run.interrupted";
+    if (isTerminal) {
+      flush();
+      groups.push({
+        id: `term-${ev.eventId}`,
+        label: ev.type,
+        events: [ev],
+        terminal: true,
+      });
+    } else {
+      bucket.push(ev);
+    }
+  }
+  flush();
+  return groups;
+}
+
+export interface ActiveMention {
+  kind: "/" | "@";
+  query: string;
+  start: number;
+  end: number;
+}
+
+export function findActiveMention(text: string, cursorPos: number): ActiveMention | null {
+  const safeCursor = Math.max(0, Math.min(cursorPos, text.length));
+  const before = text.slice(0, safeCursor);
+  // Line-start slash command
+  const slashMatch = /^(\/[^\s]*)$/.exec(before);
+  if (slashMatch) {
+    return { kind: "/", query: slashMatch[1]!.slice(1), start: 0, end: safeCursor };
+  }
+  // Anywhere @asset mention preceded by whitespace or start
+  const atMatch = /(?:^|\s)(@[^\s]*)$/.exec(before);
+  if (atMatch) {
+    const token = atMatch[1]!;
+    const start = safeCursor - token.length;
+    return { kind: "@", query: token.slice(1), start, end: safeCursor };
+  }
+  return null;
+}
+
+export function stepPromptHistory(
+  history: string[],
+  currentIndex: number,
+  direction: "up" | "down",
+  draftBackup: string,
+): { nextIndex: number; text: string } {
+  if (history.length === 0) return { nextIndex: -1, text: draftBackup };
+  if (direction === "up") {
+    const nextIdx = currentIndex === -1 ? history.length - 1 : Math.max(0, currentIndex - 1);
+    return { nextIndex: nextIdx, text: history[nextIdx] ?? "" };
+  }
+  if (currentIndex === -1) return { nextIndex: -1, text: draftBackup };
+  if (currentIndex >= history.length - 1) return { nextIndex: -1, text: draftBackup };
+  const nextIdx = currentIndex + 1;
+  return { nextIndex: nextIdx, text: history[nextIdx] ?? "" };
 }
 
 export type ComposerCommand =

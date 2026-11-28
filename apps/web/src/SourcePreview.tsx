@@ -9,8 +9,11 @@ interface Props {
   revision: string;
   asset: SourceAsset;
   videoRef?: React.RefObject<HTMLVideoElement | null>;
+  muted?: boolean;
   onTimeUpdate?: (currentTime: number) => void;
   onDurationChange?: (duration: number) => void;
+  onPlayStateChange?: (playing: boolean) => void;
+  onMediaUrlChange?: (url: string) => void;
 }
 
 export function SourcePreview({
@@ -19,8 +22,11 @@ export function SourcePreview({
   revision,
   asset,
   videoRef,
+  muted,
   onTimeUpdate,
   onDurationChange,
+  onPlayStateChange,
+  onMediaUrlChange,
 }: Props) {
   const large = BigInt(asset.original.bytes) > BigInt(MAX_DESK_SOURCE_BYTES);
   const [proxy, setProxy] = useState(
@@ -49,18 +55,23 @@ export function SourcePreview({
       if (controller.signal.aborted) return;
       if (result.sha256 !== blob.sha256) throw new Error("素材预览校验失败。");
       const video = new Blob([result.bytes.slice().buffer], { type: blob.mediaType });
-      setMedia({ hash: result.sha256, url: URL.createObjectURL(video) });
+      const url = URL.createObjectURL(video);
+      setMedia({ hash: result.sha256, url });
+      onMediaUrlChange?.(url);
     })().catch((reason) => {
       if (!controller.signal.aborted) setError(formatError(reason));
     });
     return () => controller.abort();
-  }, [client, projectId, id, revision, blob.sha256, blob.mediaType, deferred, media?.hash]);
+  }, [client, projectId, id, revision, blob.sha256, blob.mediaType, deferred, media?.hash, onMediaUrlChange]);
 
   useEffect(
     () => () => {
-      if (media) URL.revokeObjectURL(media.url);
+      if (media) {
+        URL.revokeObjectURL(media.url);
+        onMediaUrlChange?.("");
+      }
     },
-    [media],
+    [media, onMediaUrlChange],
   );
 
   if (deferred) {
@@ -85,15 +96,19 @@ export function SourcePreview({
     );
   }
   return (
-    <figure style={{ margin: 0, width: "100%", display: "flex", flexDirection: "column", gap: 6 }}>
+    <figure style={{ margin: 0, width: "100%", display: "flex", flexDirection: "column", gap: 5 }}>
       <video
         ref={videoRef}
         aria-label="素材预览"
         src={media.url}
         controls
         playsInline
+        muted={muted}
         preload="auto"
-        style={{ display: "block", width: "100%", maxHeight: 270, background: "#000", borderRadius: 6 }}
+        style={{ display: "block", width: "100%", maxHeight: 256, background: "#000", borderRadius: 3 }}
+        onPlay={() => onPlayStateChange?.(true)}
+        onPause={() => onPlayStateChange?.(false)}
+        onEnded={() => onPlayStateChange?.(false)}
         onTimeUpdate={(e) => onTimeUpdate?.(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) => {
           if (Number.isFinite(e.currentTarget.duration)) {
@@ -105,7 +120,7 @@ export function SourcePreview({
           else setError("播放器不支持此视频编码。");
         }}
       />
-      <figcaption className="ave-status-msg" style={{ fontSize: 11, textAlign: "center" }}>
+      <figcaption className="ave-status-msg" style={{ fontSize: 10.5, textAlign: "center" }}>
         {asset.displayName}
         {proxy && " · 无声代理预览"}
       </figcaption>
