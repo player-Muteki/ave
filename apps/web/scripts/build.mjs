@@ -20,4 +20,5 @@ await build({
   jsx: "automatic",
 });
 await copyFile(path.join(webDir, "index.html"), path.join(outDir, "index.html"));
+await copyFile(path.join(webDir, "src/workbench.css"), path.join(outDir, "workbench.css"));
 console.log("Built @ave/web bundle to apps/web/dist/browser/");

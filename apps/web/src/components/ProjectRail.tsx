@@ -1,0 +1,217 @@
+import React, { useRef, useState } from "react";
+import type { AssetMetadata, ProjectSnapshot, SourceAsset } from "@ave/contracts";
+import { describeAssetMeta, formatBytes } from "../workbench-state.js";
+
+interface ProjectItem {
+  projectId: string;
+  title: string;
+  revision: string;
+}
+
+interface ProjectRailProps {
+  connected: boolean;
+  status: string;
+  projects: ProjectItem[];
+  snapshot: ProjectSnapshot | null;
+  newTitle: string;
+  onNewTitleChange: (value: string) => void;
+  onCreateProject: () => void;
+  onSelectProject: (projectId: string) => void;
+  selectedAssetId: string;
+  onSelectAsset: (assetId: string) => void;
+  assetMetadataMap: Record<string, AssetMetadata>;
+  uploading: boolean;
+  uploadProgress: string;
+  onUploadFile: (file: File | undefined) => void;
+  onAnalyzeCuts: () => void;
+  onAnalyzeWaveform: () => void;
+  analyzingMedia: boolean;
+}
+
+export function ProjectRail({
+  connected,
+  status,
+  projects,
+  snapshot,
+  newTitle,
+  onNewTitleChange,
+  onCreateProject,
+  onSelectProject,
+  selectedAssetId,
+  onSelectAsset,
+  assetMetadataMap,
+  uploading,
+  uploadProgress,
+  onUploadFile,
+  onAnalyzeCuts,
+  onAnalyzeWaveform,
+  analyzingMedia,
+}: ProjectRailProps) {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+
+  const renderAssetMeta = (asset: SourceAsset) => {
+    const info = describeAssetMeta(asset, assetMetadataMap[asset.assetId]);
+    const tags: string[] = [];
+    if (info.width && info.height) tags.push(`${info.width}×${info.height}`);
+    if (info.fps) tags.push(`${info.fps}fps`);
+    if (info.durationSec !== null) tags.push(`${info.durationSec.toFixed(2)}s`);
+    if (info.videoCodec) tags.push(info.videoCodec);
+    return tags;
+  };
+
+  return (
+    <aside className="ave-rail" aria-label="项目与素材栏">
+      <div className="ave-rail-section">
+        <div className="ave-section-head">
+          <span>工作区项目</span>
+          <span className="ave-badge">{projects.length}</span>
+        </div>
+        <div className="ave-project-create">
+          <input
+            aria-label="项目名称"
+            value={newTitle}
+            onChange={(e) => onNewTitleChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") onCreateProject();
+            }}
+            placeholder="输入项目名称..."
+          />
+          <button type="button" onClick={onCreateProject}>
+            新建项目
+          </button>
+        </div>
+        <div className="ave-project-list">
+          {projects.length === 0 ? (
+            <p className="ave-status-msg" style={{ padding: "6px 4px" }}>
+              暂无项目，点击「新建项目」开始。
+            </p>
+          ) : (
+            projects.map((p) => {
+              const active = snapshot?.projectId === p.projectId;
+              return (
+                <button
+                  key={p.projectId}
+                  type="button"
+                  className={`ave-project-item ${active ? "active" : ""}`}
+                  onClick={() => onSelectProject(p.projectId)}
+                >
+                  <span className="title">{p.title}</span>
+                  <span className="ave-badge">rev {p.revision}</span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      <div className="ave-rail-section grow">
+        <div className="ave-section-head">
+          <span>素材箱 · 不可变 CAS</span>
+          <span className="ave-badge">{snapshot?.assets.length ?? 0}</span>
+        </div>
+        <div className="ave-bin-body">
+          <div
+            className={`ave-dropzone ${dragging ? "dragging" : ""}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file) onUploadFile(file);
+            }}
+          >
+            <button
+              type="button"
+              disabled={!snapshot || uploading}
+              onClick={() => fileInput.current?.click()}
+            >
+              {uploading ? "正在导入…" : "导入视频"}
+            </button>
+            <span className="ave-dropzone-hint">
+              {snapshot ? "或拖拽 MP4 / MOV / MKV / WebM 到此处" : "先新建或选择一个项目"}
+            </span>
+            <input
+              ref={fileInput}
+              hidden
+              type="file"
+              accept="video/*"
+              onChange={(e) => {
+                const file = e.currentTarget.files?.[0];
+                e.currentTarget.value = "";
+                onUploadFile(file);
+              }}
+            />
+          </div>
+
+          {uploadProgress && (
+            <p role="status" className="ave-status-msg">
+              {uploadProgress}
+            </p>
+          )}
+
+          {snapshot && snapshot.assets.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {snapshot.assets.map((asset) => {
+                const selected = asset.assetId === selectedAssetId;
+                const tags = renderAssetMeta(asset);
+                return (
+                  <button
+                    key={asset.assetId}
+                    type="button"
+                    aria-pressed={selected}
+                    className={`ave-asset-card ${selected ? "selected" : ""}`}
+                    onClick={() => onSelectAsset(asset.assetId)}
+                  >
+                    <span className="ave-asset-card-name">
+                      {asset.displayName} ({asset.original.bytes} B)
+                    </span>
+                    <div className="ave-asset-card-meta">
+                      <span>{formatBytes(asset.original.bytes)}</span>
+                      {tags.map((t) => (
+                        <span key={t}>· {t}</span>
+                      ))}
+                    </div>
+                  </button>
+                );
+              })}
+
+              <div style={{ display: "flex", gap: 6, marginTop: 2 }}>
+                <button
+                  type="button"
+                  className="secondary sm"
+                  style={{ flex: 1 }}
+                  disabled={!selectedAssetId || analyzingMedia}
+                  onClick={onAnalyzeCuts}
+                >
+                  分析切点
+                </button>
+                <button
+                  type="button"
+                  className="secondary sm"
+                  style={{ flex: 1 }}
+                  disabled={!selectedAssetId || analyzingMedia}
+                  onClick={onAnalyzeWaveform}
+                >
+                  分析波形
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="ave-rail-footer">
+        <div className="ave-conn-line" title={status}>
+          <span>{connected ? "在线" : "离线"}</span>
+          <span>·</span>
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{status}</span>
+        </div>
+      </div>
+    </aside>
+  );
+}

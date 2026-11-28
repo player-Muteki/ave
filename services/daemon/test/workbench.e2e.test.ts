@@ -102,3 +102,45 @@ it("previews an imported NTSC clip and submits the default two-second trim for r
     await page.getByText(/awaiting_review/).nth(1).waitFor();
   });
 }, 60_000);
+
+it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-command composer", async () => {
+  await withWorkbench(async (page, home) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByLabel("AVE Studio 顶栏").waitFor();
+    await page.getByLabel("多轨非线性时间线").waitFor();
+    await page.getByLabel("Agent 对话与审批面板").waitFor();
+
+    const clip = path.join(home, "studio-demo.mp4");
+    await promisify(execFile)("ffmpeg", [
+      "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+      "-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", clip,
+    ]);
+    await page.locator('input[type="file"]').setInputFiles(clip);
+    await page.getByText("已导入 studio-demo.mp4", { exact: true }).waitFor();
+
+    // Extract real audio waveform onto A1 track via Agent composer slash command
+    const composer = page.getByLabel("Agent 剪辑指令");
+    await composer.fill("/waveform");
+    await page.getByRole("button", { name: "发送" }).click();
+    await page.getByLabel("音频波形图").waitFor();
+
+    // Submit trim plan and approve directly through Agent composer slash commands
+    await composer.fill("/trim 0.4 1.6 保留中段一点六秒");
+    await page.getByRole("button", { name: "发送" }).click();
+    await page.getByText(/实际时长 1\.6 秒/).waitFor();
+    await composer.fill("/approve");
+    await page.getByRole("button", { name: "发送" }).click();
+    await page.getByText(/awaiting_review/).waitFor();
+
+    // Inspect QA & Artifacts in right monitor tab
+    await page.getByRole("tab", { name: "QA 与产物" }).click();
+    await page.getByText(/产物清单/).waitFor();
+
+    // Command palette opens via topbar button and closes on Escape
+    await page.getByRole("button", { name: "命令 ⌘K" }).click();
+    await page.getByRole("dialog", { name: "命令面板" }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog", { name: "命令面板" }).waitFor({ state: "hidden" });
+  });
+}, 60_000);
