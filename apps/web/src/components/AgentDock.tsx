@@ -182,6 +182,9 @@ const PREVIEW_APPROVALS = 20;
 // Messages mounted by default, and how many more each "载入更早" click adds.
 const MESSAGE_WINDOW = 100;
 
+// Autocomplete suggestions rendered at once; the rest are reachable by typing more.
+const AUTOCOMPLETE_LIMIT = 12;
+
 
 const RowsChunk = React.memo(function RowsChunk({ rows }: { rows: React.ReactNode }) {
   return <>{rows}</>;
@@ -592,7 +595,10 @@ export function AgentDock({
     [composerText, cursorPos],
   );
 
-  const acItems = useMemo(() => {
+  // A bare "@" matches every asset: keep the menu bounded (a 600-row suggestion
+  // list is unusable and costs a full menu of DOM per keystroke) and tell the
+  // reader how many more matches a narrower query would reveal.
+  const acMatches = useMemo(() => {
     if (!activeMention) return [];
     const q = activeMention.query.toLowerCase();
     if (activeMention.kind === "/") {
@@ -609,6 +615,8 @@ export function AgentDock({
         desc: `${a.original.bytes} B`,
       }));
   }, [activeMention, snapshot?.assets]);
+  const acItems = useMemo(() => acMatches.slice(0, AUTOCOMPLETE_LIMIT), [acMatches]);
+  const acHidden = acMatches.length - acItems.length;
 
   useEffect(() => {
     setAcIdx(0);
@@ -1033,6 +1041,11 @@ export function AgentDock({
 
         {acItems.length > 0 && (
           <div className="ave-slash-menu" role="listbox" aria-label="自动补全建议">
+            {acHidden > 0 && (
+              <div className="ave-status-msg" style={{ padding: "2px 6px" }}>
+                还有 {acHidden} 项匹配，继续输入以缩小范围
+              </div>
+            )}
             {acItems.map((item, idx) => (
               <button
                 key={item.id}
