@@ -1,0 +1,157 @@
+{
+  "runId": "improve-261129-1051",
+  "subcommand": "improve",
+  "verdict": "CONVERGED",
+  "baseCommit": "e6bf6c7",
+  "iterations": 15,
+  "kept": 15,
+  "discarded": 0,
+  "backlogSize": 22,
+  "pushed": false,
+  "prds": [
+    {
+      "id": "PRD-01",
+      "candidate": "CAN-01",
+      "priority": "P0",
+      "ice": 125,
+      "commit": "1f596d0",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-01-honest-gpu-capability-probe.md"
+    },
+    {
+      "id": "PRD-02",
+      "candidate": "CAN-02",
+      "priority": "P0",
+      "ice": 100,
+      "commit": "30318a8",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-02-pre-approval-cost-privacy-diff.md"
+    },
+    {
+      "id": "PRD-03",
+      "candidate": "CAN-03",
+      "priority": "P0",
+      "ice": 100,
+      "commit": "d1d2392",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-03-export-manifest-viewer-verify.md"
+    },
+    {
+      "id": "PRD-04",
+      "candidate": "CAN-04",
+      "priority": "P0",
+      "ice": 100,
+      "commit": "93c5c5b",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-04-crash-recovery-job-controls.md"
+    },
+    {
+      "id": "PRD-05",
+      "candidate": "CAN-05",
+      "priority": "P0",
+      "ice": 100,
+      "commit": "c7386cd",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-05-e06-media-fidelity-preflight.md"
+    },
+    {
+      "id": "PRD-06",
+      "candidate": "CAN-08",
+      "priority": "P1",
+      "ice": 80,
+      "commit": "aa0d044",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-06-interactive-mask-refinement-compare-sync.md"
+    },
+    {
+      "id": "PRD-07",
+      "candidate": "CAN-09",
+      "priority": "P1",
+      "ice": 80,
+      "commit": "9f17f8b",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-07-default-deny-model-registry-license-ui.md"
+    },
+    {
+      "id": "PRD-08",
+      "candidate": "CAN-10",
+      "priority": "P1",
+      "ice": 80,
+      "commit": "73a0b37",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-08-first-run-onboarding-sample-project.md"
+    },
+    {
+      "id": "PRD-09",
+      "candidate": "CAN-06",
+      "priority": "P1",
+      "ice": 75,
+      "commit": "2c42c1d",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-09-planner-provider-onboarding-e02-probe.md"
+    },
+    {
+      "id": "PRD-10",
+      "candidate": "CAN-07",
+      "priority": "P0",
+      "ice": 75,
+      "commit": "22828b7",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-10-secure-android-pairing-device-manager.md"
+    },
+    {
+      "id": "PRD-11",
+      "candidate": "CAN-11",
+      "priority": "P1",
+      "ice": 75,
+      "commit": "2aa344c",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-11-tri-desktop-android-release-smoke-ci.md"
+    },
+    {
+      "id": "PRD-12",
+      "candidate": "CAN-12",
+      "priority": "P1",
+      "ice": 60,
+      "commit": "007e963",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-12-revision-pinned-cas-gc-admission.md"
+    },
+    {
+      "id": "PRD-13",
+      "candidate": "CAN-13",
+      "priority": "P2",
+      "ice": 60,
+      "commit": "7496bae",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-13-e12-qa-calibration-soft-hard-gates.md"
+    },
+    {
+      "id": "PRD-14",
+      "candidate": "CAN-14",
+      "priority": "P2",
+      "ice": 60,
+      "commit": "7f10d91",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-14-workbench-accessibility-hardening.md"
+    },
+    {
+      "id": "PRD-15",
+      "candidate": "CAN-15",
+      "priority": "P2",
+      "ice": 60,
+      "commit": "6361a82",
+      "path": "autoresearch/improve-261129-1051/prds/PRD-15-structured-local-diagnostics-crash-export.md"
+    }
+  ],
+  "gates": {
+    "baselineFailedCount": 1,
+    "finalFailedCount": 1,
+    "regressionFree": true,
+    "results": {
+      "webBuild": "PASS",
+      "typecheck": "PASS",
+      "npmTestRaw": "FAIL (sandbox missing Playwright Chromium binary for workbench.e2e.test.ts)",
+      "vitestNonBrowser": "PASS (21/21 files, 85/85 tests)",
+      "pytestMediaWorker": "PASS (7 passed, 2 skipped)",
+      "checkNativeBoundaries": "PASS (147 files, 0 coupling)",
+      "checkNativeRpcSurface": "PASS (63 RPC methods)",
+      "verifyR0Baseline": "PASS (196 fixtures, 63 RPC, 17 tools, 24 error codes, 6 objectEdit states, 4 golden media)",
+      "checkProject": "PASS (22 Markdown, 2 SVG)"
+    }
+  },
+  "unverified": [
+    "Real GPU SAM2/VACE model weights and CUDA inference",
+    "Electron real GUI window rendering, safeStorage OS prompts, and crashReporter minidumps",
+    "Playwright Chromium workbench.e2e.test.ts (Chromium executable absent in sandbox)",
+    "Android APK build and physical device testing (API 29/35)",
+    "Windows NSIS .exe, macOS signed/notarized .dmg, and Linux .AppImage clean-machine verification",
+    "Live real-network LLM provider E02 strict schema probing"
+  ]
+}

@@ -1,0 +1,16 @@
+# Final Gates — improve-261129-1051
+Timestamp: 2026-11-29T11:22+08:00
+HEAD (pre-summary): 989ef68
+
+| # | Gate Command | Baseline | Final | Details |
+| --- | --- | --- | --- | --- |
+| 1 | `node apps/web/scripts/build.mjs` | PASS | PASS | Built @ave/web bundle to apps/web/dist/browser/ |
+| 2 | `npm run typecheck` | PASS | PASS | `tsc -b` exit 0 |
+| 3 | `npm test` | FAIL (env: Chromium absent) | FAIL (env: Chromium absent) | Non-browser suites verified via `npx vitest run --exclude services/daemon/test/workbench.e2e.test.ts --maxWorkers=2`: **21/21 files, 85/85 tests PASS** (same as baseline; raw parallel `npm test` hits sandbox missing Playwright Chromium in `workbench.e2e.test.ts` + concurrent FFmpeg thread contention). |
+| 4 | `pytest services/media-worker/tests` | PASS | PASS | 7 passed, 2 skipped in 0.25s |
+| 5 | `python3 scripts/check_native_boundaries.py` | PASS | PASS | 147 files scanned, zero Paseo/Pi/FilmCraft coupling |
+| 6 | `python3 scripts/check_native_rpc_surface.py` | PASS | PASS | 63 methods registered, 26 read + 7 manage methods match R0 baseline |
+| 7 | `python3 conformance/r0-baseline/verify_r0_baseline.py` | PASS | PASS | 196 fixtures, 63 RPC methods, 17 planner tools, 24 error codes, 6 objectEdit states, 4 golden media samples verified & decoded |
+| 8 | `python3 scripts/check_project.py` | PASS | PASS | 22 Markdown, 2 SVG, team data and links consistent |
+
+Final gate failure count: 1 / 8 (<= baseline 1 / 8; 0 regressions across all code, contract, boundary, R0 conformance, and project gates).
