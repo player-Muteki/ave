@@ -70,6 +70,8 @@ interface BenchResult {
     insertionWorked: boolean;
     streamScroll: ScrollProbe;
     stickyFollow: { found: boolean; visible: boolean };
+    extentBeforeWalk: number;
+    streamExtentAfterWalk: number;
     railScroll: ScrollProbe;
     railCardsAfterLoad: number;
     railClicks: number;
@@ -407,6 +409,20 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     else churnIndices.push(updates.length - 1);
   }
 
+  const stickyFollow = (() => {
+    const panel = container.querySelector<HTMLElement>(".ave-agent-stream");
+    if (!panel) return { found: false, visible: false };
+    const cards = panel.querySelectorAll<HTMLElement>(".ave-stream-card");
+    const last = cards[cards.length - 1];
+    if (!last) return { found: false, visible: false };
+    const cardRect = last.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    return {
+      found: true,
+      visible: cardRect.bottom > panelRect.top && cardRect.bottom <= panelRect.bottom + 12,
+    };
+  })();
+
   // Scroll sanity: content-visibility skips layout for offscreen cards, so the
   // scrolled-in rendering and the scroll extent are exactly what the DOM guards
   // cannot see. Scroll each panel to its end and check the last card is really
@@ -440,6 +456,30 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     };
   };
   const streamScroll = await scrollProbe(".ave-agent-stream", ".ave-stream-card");
+
+  // Does the estimated scroll extent converge? Walk the whole conversation the way
+  // a reader would (top to bottom, a viewport at a time) and re-measure. With
+  // content-visibility the extreme case is: the extent never reaches the real one,
+  // which would leave the scrollbar permanently short.
+  const extentBeforeWalk = await (async () => {
+    const panel = container.querySelector<HTMLElement>(".ave-agent-stream")!;
+    panel.scrollTop = 0;
+    await nextFrames(2);
+    return Math.round(panel.scrollHeight);
+  })();
+  for (let i = 0; i < 40; i += 1) {
+    const panel = container.querySelector<HTMLElement>(".ave-agent-stream");
+    if (!panel) break;
+    const step = Math.max(120, panel.clientHeight * 0.8);
+    if (panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 4) break;
+    panel.scrollTop = panel.scrollTop + step;
+    await nextFrames(1);
+  }
+  const streamExtentAfterWalk = await (async () => {
+    const panel = container.querySelector<HTMLElement>(".ave-agent-stream")!;
+    await nextFrames(2);
+    return Math.round(panel.scrollHeight);
+  })();
   const railScroll = await scrollProbe(".ave-bin-body", ".ave-asset-card");
 
   // Rail reachability: whichever page size the asset bin uses, repeated 载入更多
@@ -531,19 +571,6 @@ async function run(options: BenchOptions): Promise<BenchResult> {
 
   assertGroupingOracle(fx);
 
-  const stickyFollow = (() => {
-    const panel = container.querySelector<HTMLElement>(".ave-agent-stream");
-    if (!panel) return { found: false, visible: false };
-    const cards = panel.querySelectorAll<HTMLElement>(".ave-stream-card");
-    const last = cards[cards.length - 1];
-    if (!last) return { found: false, visible: false };
-    const cardRect = last.getBoundingClientRect();
-    const panelRect = panel.getBoundingClientRect();
-    return {
-      found: true,
-      visible: cardRect.bottom > panelRect.top && cardRect.bottom <= panelRect.bottom + 12,
-    };
-  })();
 
 
   // Completeness and tab-switch cost: measure each tab on its own fresh root so the
@@ -599,6 +626,8 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     railCardsAfterLoad,
     railClicks,
     stickyFollow,
+    extentBeforeWalk,
+    streamExtentAfterWalk,
     oldestMessageReachable,
     messageClicks,
     hasActionableJobs: ["analyzing", "rendering_preview", "awaiting_review", "failed"].some((state) =>

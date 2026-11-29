@@ -80,6 +80,8 @@ interface BenchResult {
     probeDebug: string[];
     streamScroll: ScrollProbe;
     stickyFollow: { found: boolean; visible: boolean };
+    extentBeforeWalk: number;
+    streamExtentAfterWalk: number;
     railScroll: ScrollProbe;
     railCardsAfterLoad: number;
     railClicks: number;
@@ -307,6 +309,8 @@ async function main(): Promise<void> {
   line("guard_rail_last_card_height", guard.railScroll.lastCardHeight);
   line("guard_rail_extent_px", guard.railScroll.extent);
   line("guard_stream_extent_px", guard.streamScroll.extent);
+  line("guard_stream_extent_after_walk", guard.streamExtentAfterWalk);
+  line("guard_stream_extent_before_walk", guard.extentBeforeWalk);
   line("guard_stream_last_card_height", guard.streamScroll.lastCardHeight);
   line("guard_rail_overflows", guard.railScroll.overflows ? 1 : 0);
   line("guard_stream_overflows", guard.streamScroll.overflows ? 1 : 0);
