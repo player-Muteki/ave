@@ -173,11 +173,11 @@ const EMPTY_JOBS: JobSnapshot[] = [];
 
 // How many job cards the conversation stream shows before deferring the rest to
 // the dedicated jobs tab.
-const PREVIEW_JOBS = 200;
+const PREVIEW_JOBS = 50;
 
 // Same for the approval queue: the stream surfaces the pending decisions plus a
 // bounded slice; the approvals tab still lists every request.
-const PREVIEW_APPROVALS = 50;
+const PREVIEW_APPROVALS = 20;
 
 
 const RowsChunk = React.memo(function RowsChunk({ rows }: { rows: React.ReactNode }) {

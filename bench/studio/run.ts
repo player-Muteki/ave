@@ -40,6 +40,7 @@ const fixture = {
   cuts: num("BENCH_CUTS", 64),
   waveformBuckets: num("BENCH_WAVEFORM_BUCKETS", 1200),
   markers: num("BENCH_MARKERS", 20),
+  messages: num("BENCH_MESSAGES", 300),
 };
 const steps = num("BENCH_STEPS", 40);
 const warmup = num("BENCH_WARMUP", 5);

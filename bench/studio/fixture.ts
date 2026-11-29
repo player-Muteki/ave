@@ -31,6 +31,7 @@ export interface StudioFixtureOptions {
   cuts: number;
   waveformBuckets: number;
   markers: number;
+  messages: number;
 }
 
 export const DEFAULT_FIXTURE_OPTIONS: StudioFixtureOptions = {
@@ -43,6 +44,7 @@ export const DEFAULT_FIXTURE_OPTIONS: StudioFixtureOptions = {
   cuts: 64,
   waveformBuckets: 1200,
   markers: 20,
+  messages: 300,
 };
 
 export interface StudioFixture {
@@ -322,7 +324,7 @@ export function buildStudioFixture(
     snapshot,
     metadata,
     events: Array.from({ length: opts.events }, (_, i) => makeEvent(i)),
-    messages: Array.from({ length: 300 }, (_, i) => ({
+    messages: Array.from({ length: opts.messages }, (_, i) => ({
       id: id("msg", i),
       role: (["user", "assistant", "system"] as const)[i % 3]!,
       text: `第 ${i} 轮对话：请把素材 ${i % opts.assets} 的片段裁剪到 2 秒并生成预览。`,
