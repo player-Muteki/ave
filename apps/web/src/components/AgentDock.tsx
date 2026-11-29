@@ -169,7 +169,9 @@ const MessageRow = React.memo(function MessageRow({ message: m }: { message: Loc
 // Boundaries the group list so a re-render that leaves the stream untouched
 // (a seek, a snapshot poll) bails out at one element instead of walking every
 // tool/plan row again.
-const StreamChunk = React.memo(function StreamChunk({ rows }: { rows: React.ReactNode }) {
+const EMPTY_JOBS: JobSnapshot[] = [];
+
+const RowsChunk = React.memo(function RowsChunk({ rows }: { rows: React.ReactNode }) {
   return <>{rows}</>;
 });
 
@@ -201,12 +203,12 @@ function chunkedRows<T>(
     const key = `${index}:${chunk.map(stateKey).join("")}`;
     const cached = store.get(key);
     if (cached && sameItems(cached.items, chunk)) {
-      elements.push(<StreamChunk key={index} rows={cached.rows} />);
+      elements.push(<RowsChunk key={index} rows={cached.rows} />);
       continue;
     }
     const rows = build(chunk);
     store.set(key, { items: chunk, rows });
-    elements.push(<StreamChunk key={index} rows={rows} />);
+    elements.push(<RowsChunk key={index} rows={rows} />);
   }
   if (store.size > (items.length / size + 1) * 4 + 32) {
     const live = new Set<string>();
@@ -379,16 +381,25 @@ export function AgentDock({
   // Row *elements* are memoised too: when a list's input identity is unchanged
   // (a streamed event between snapshot polls, a keystroke in the composer) React
   // gets the very same element objects back and skips reconciling those rows.
-  const approvalRows = useMemo(
-    () =>
-      queue.map((a) => (
+  const approvalChunks = useRef(new Map<string, { items: readonly ApprovalRequest[]; rows: React.ReactElement[] }>());
+  const approvalRows = chunkedRows(
+    approvalChunks,
+    queue,
+    64,
+    () => "",
+    (chunk) =>
+      chunk.map((a) => (
         <ApprovalCard key={a.approvalId} approval={a} onDecide={rows.onDecide} onRevoke={rows.onRevoke} />
       )),
-    [queue, rows],
   );
-  const jobRows = useMemo(
-    () =>
-      (snapshot?.jobs ?? []).map((j) => (
+  const jobChunks = useRef(new Map<string, { items: readonly JobSnapshot[]; rows: React.ReactElement[] }>());
+  const jobRows = chunkedRows(
+    jobChunks,
+    snapshot?.jobs ?? EMPTY_JOBS,
+    64,
+    () => "",
+    (chunk) =>
+      chunk.map((j) => (
         <JobCard
           key={j.jobId}
           job={j}
@@ -399,11 +410,14 @@ export function AgentDock({
           onInspectQa={rows.onInspectQa}
         />
       )),
-    [snapshot?.jobs, rows],
   );
-  const messageRows = useMemo(
-    () => messages.map((m) => <MessageRow key={m.id} message={m} />),
-    [messages],
+  const messageChunks = useRef(new Map<string, { items: readonly LocalAgentMessage[]; rows: React.ReactElement[] }>());
+  const messageRows = chunkedRows(
+    messageChunks,
+    messages,
+    64,
+    () => "",
+    (chunk) => chunk.map((m) => <MessageRow key={m.id} message={m} />),
   );
 
   const activeRun = runState === "running" || runState === "awaiting_input";
