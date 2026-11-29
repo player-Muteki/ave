@@ -65,7 +65,7 @@ import {
   type StartPlanningRunInput,
   type SteerPlanningRunInput,
 } from "@ave/contracts";
-import { MODEL_REGISTRY, authorizeVideoMethod, type AveCaller } from "@ave/domain";
+import { MODEL_REGISTRY, authorizeVideoMethod, sha256Json, type AveCaller } from "@ave/domain";
 import type { AveStore } from "@ave/sqlite";
 import type { DeterministicBackendRegistry } from "./backends/deterministic-backend.js";
 import type { AveJobSupervisor } from "./job-supervisor.js";
@@ -260,7 +260,21 @@ export class AveRpcRegistry {
     this.register("video.v1.decide_approval", async (input, principal) => {
       const parsed = this.parse(ApprovalDecisionSchema, input);
       if (parsed.decision === "approve") await store.objectEdits.verifyPendingMask(parsed.approvalId, principal);
-      const res = store.plans.decideApproval(parsed, principal);
+      const res = store.coordinator.runInTransaction(() => {
+        const result = store.plans.decideApproval(parsed, principal);
+        if (parsed.decision === "reject") {
+          store.objectEdits.reworkRejectedTracking(result.approval, principal);
+          return result;
+        }
+        store.objectEdits.scheduleGenerationAfterApproval(result.approval, principal);
+        if (!parsed.startJob || !result.grant) return result;
+        const { job } = store.jobs.createJob({
+          projectId: result.approval.projectId, approvalId: parsed.approvalId, expectedRevision: parsed.expectedRevision,
+          grantId: result.grant.grantId, requestId: sha256Json([parsed.requestId, parsed.approvalId, "start-job"]), principal,
+        });
+        return { ...result, job };
+      });
+      jobs.wake();
       onProjectEvent(res.approval.projectId);
       return res;
     });
@@ -620,7 +634,7 @@ export class AveRpcRegistry {
     });
 
     const dispatchObjectWorker = (workflow: ReturnType<typeof store.objectEdits.openObjectEdit>) => {
-      if (workflow.workerJobId) jobs.enqueue(workflow.projectId, workflow.workerJobId);
+      jobs.wake();
       onProjectEvent(workflow.projectId);
       return { workflow };
     };

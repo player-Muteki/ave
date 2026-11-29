@@ -446,6 +446,13 @@
               "sampleFps": {
                 "$ref": "urn:video-editor:v1:Rational"
               },
+              "patchRange": {
+                "$ref": "urn:video-editor:v1:TimeRange"
+              },
+              "objectWorkflowId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+              },
               "seedPolicy": {
                 "type": "string",
                 "enum": [
@@ -791,6 +798,10 @@
         "comment": {
           "type": "string",
           "maxLength": 4096
+        },
+        "startJob": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -1651,6 +1662,9 @@
         },
         "grant": {
           "$ref": "urn:video-editor:v1:ApprovalGrant"
+        },
+        "job": {
+          "$ref": "urn:video-editor:v1:JobSnapshot"
         }
       },
       "required": [
@@ -2140,6 +2154,13 @@
               },
               "sampleFps": {
                 "$ref": "urn:video-editor:v1:Rational"
+              },
+              "patchRange": {
+                "$ref": "urn:video-editor:v1:TimeRange"
+              },
+              "objectWorkflowId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
               },
               "seedPolicy": {
                 "type": "string",
@@ -3832,6 +3853,13 @@
               "sampleFps": {
                 "$ref": "urn:video-editor:v1:Rational"
               },
+              "patchRange": {
+                "$ref": "urn:video-editor:v1:TimeRange"
+              },
+              "objectWorkflowId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+              },
               "seedPolicy": {
                 "type": "string",
                 "enum": [
@@ -4930,7 +4958,8 @@
               "type": "string",
               "enum": [
                 "detect",
-                "mask"
+                "mask",
+                "prepare_generation"
               ]
             }
           },
@@ -5835,6 +5864,22 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
         },
+        "automatic": {
+          "type": "boolean",
+          "const": true
+        },
+        "trackingJobId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "planId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "exportJobId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
         "sourceFrames": {
           "type": "object",
           "properties": {
@@ -6296,6 +6341,10 @@
           "type": "integer",
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
+        },
+        "objectWorkflowId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
         }
       },
       "required": [
@@ -7480,6 +7529,28 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64000
+        },
+        "objectEditScope": {
+          "type": "object",
+          "properties": {
+            "assetId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            },
+            "expectedRevision": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            "sourceRange": {
+              "$ref": "urn:video-editor:v1:TimeRange"
+            }
+          },
+          "required": [
+            "assetId",
+            "expectedRevision",
+            "sourceRange"
+          ],
+          "additionalProperties": false
         },
         "model": {
           "type": "object",

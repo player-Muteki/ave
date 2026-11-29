@@ -24,6 +24,8 @@ import type { AveStore } from "@ave/sqlite";
 import type { PlannerControllerHook } from "./rpc-registry.js";
 import type { DaemonQueries } from "./store-queries.js";
 import { AveToolBroker } from "./tool-broker.js";
+import { sha256Json } from "@ave/domain";
+import { isPeopleRemovalIntent } from "./people-removal-intent.js";
 
 export interface PlannerDefaults {
   baseUrl?: string;
@@ -39,6 +41,7 @@ export interface AvePlannerControllerOptions {
   onProjectEvent: (projectId: string) => void;
   providerDefaults?: PlannerDefaults;
   workerEntryPath?: string;
+  onJobsReady?: () => void;
 }
 
 interface RunHandle {
@@ -73,6 +76,7 @@ export class AvePlannerController implements PlannerControllerHook {
   private readonly store: AveStore;
   private readonly queries: DaemonQueries;
   private readonly onProjectEvent: (projectId: string) => void;
+  private readonly onJobsReady: () => void;
   private readonly providerDefaults: PlannerDefaults;
   private readonly workerEntryPath: string;
 
@@ -81,6 +85,7 @@ export class AvePlannerController implements PlannerControllerHook {
     this.queries = options.queries;
     this.onProjectEvent = options.onProjectEvent;
     this.providerDefaults = options.providerDefaults ?? {};
+    this.onJobsReady = options.onJobsReady ?? (() => {});
     this.workerEntryPath = resolvePlannerWorkerEntry(options.workerEntryPath);
   }
 
@@ -113,6 +118,36 @@ export class AvePlannerController implements PlannerControllerHook {
     desktopAccess?: () => Promise<string>,
   ): Promise<PlanningRunStatus> {
     this.store.devices.authorizeProject(input.projectId, principal, "operator");
+    if (isPeopleRemovalIntent(input.prompt)) {
+      const scope = input.objectEditScope;
+      if (!scope) editorFailure("INVALID_ARGUMENT", "请先选择要分析的视频素材和时间范围");
+      const projectId = input.projectId;
+      const result = this.store.coordinator.mutate({
+        projectId,
+        requestId: input.requestId,
+        payload: { method: "start_planning_run", scope, prompt: input.prompt, principalId: principal.principalId },
+        execute: (): PlanningRunStatus => {
+          const scopedRequestId = sha256Json([projectId, input.requestId, "people-removal"]);
+          const workflow = this.store.objectEdits.openObjectEdit({
+            ...scope, projectId, requestId: scopedRequestId, actor: principal, automatic: true,
+          });
+          const runId = scopedRequestId;
+          const detail = "已启动人物分析。请选择画面中要移除和保留的人物。";
+          this.store.jobs.recordExternalEvent(projectId, "run.settled", {
+            runId, detail, objectWorkflowId: workflow.workflowId,
+          }, principal);
+          return { projectId, runId, state: "settled", objectWorkflowId: workflow.workflowId };
+        },
+      });
+      this.onJobsReady();
+      this.onProjectEvent(projectId);
+      return result;
+    }
+
+    // Requests carrying workbench context require its configured planning model.
+    if (input.objectEditScope && !input.model) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "请先配置可用的规划模型");
+    }
     const chatgpt = input.model?.provider === "chatgpt";
     const checkCloud = () => {
       if (!desktopAccess || !input.model || !this.store.projects.cloudModelsAllowed(input.projectId) ||
@@ -144,6 +179,7 @@ export class AvePlannerController implements PlannerControllerHook {
       input.prompt,
       principal,
       input.model,
+      input.objectEditScope,
     );
     if (!created) {
       return {
@@ -183,7 +219,9 @@ export class AvePlannerController implements PlannerControllerHook {
         runId,
         principal,
       }),
-      prompt: input.prompt,
+      prompt: input.objectEditScope
+        ? `当前选中素材 ID：${input.objectEditScope.assetId}\n当前选中时间区间（有理数秒）：${JSON.stringify(input.objectEditScope.sourceRange)}\n\n${input.prompt}`
+        : input.prompt,
       providerScope,
       state: "running",
     };

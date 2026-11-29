@@ -160,6 +160,8 @@ const GenerationRequestSchema = z
     samplingMapHash: sha256,
     frameCount: uint,
     sampleFps: RationalSchema,
+    patchRange: TimeRangeSchema.optional(),
+    objectWorkflowId: id.optional(),
     seedPolicy: z.enum(["fixed", "random"]),
     seed: uint,
     maxCostMicros: uint,
@@ -262,6 +264,7 @@ export const ApprovalDecisionSchema = z
     expectedRevision: uint,
     decision: z.enum(["approve", "reject"]),
     comment: z.string().max(4096).optional(),
+    startJob: z.literal(true).optional(),
   })
   .strict();
 export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
@@ -346,7 +349,7 @@ export const JobSnapshotSchema = z
     analysisAssetId: id.optional(),
     analysisRate: AnalysisRateSchema.optional(),
     trackingAnchorId: id.optional(),
-    objectTask: z.object({ workflowId: id, stage: z.enum(["detect", "mask"]) }).strict().optional(),
+    objectTask: z.object({ workflowId: id, stage: z.enum(["detect", "mask", "prepare_generation"]) }).strict().optional(),
     model: ModelRefSchema.optional(),
   })
   .strict();
@@ -517,6 +520,7 @@ export const DecideApprovalResultSchema = z
   .object({
     approval: ApprovalRequestSchema,
     grant: ApprovalGrantSchema.optional(),
+    job: JobSnapshotSchema.optional(),
   })
   .strict();
 export const CreateJobRequestSchema = z
@@ -994,6 +998,7 @@ export const StartPlanningRunInputSchema = z
     requestId,
     projectId: id,
     prompt: z.string().min(1).max(64_000),
+    objectEditScope: z.object({ assetId: id, expectedRevision: uint, sourceRange: TimeRangeSchema }).strict().optional(),
     model: z
       .object({ provider: z.string().min(1), id: z.string().min(1) })
       .strict()
@@ -1014,6 +1019,7 @@ export const PlanningRunStatusSchema = z
     sessionId: id.optional(),
     state: z.enum(["running", "awaiting_input", "settled", "interrupted", "failed"]),
     workerPid: z.number().int().optional(),
+    objectWorkflowId: id.optional(),
   })
   .strict();
 export type PlanningRunStatus = z.infer<typeof PlanningRunStatusSchema>;
@@ -1535,6 +1541,10 @@ export const ObjectEditWorkflowSchema = z
     maskApprovalId: id.optional(),
     anchorFrame: z.number().int().nonnegative().optional(),
     workerJobId: id.optional(),
+    automatic: z.literal(true).optional(),
+    trackingJobId: id.optional(),
+    planId: id.optional(),
+    exportJobId: id.optional(),
     sourceFrames: z.object({
       streamUid: id, firstFrame: z.number().int().nonnegative(), frameCount: z.number().int().positive(),
     }).strict().optional(),

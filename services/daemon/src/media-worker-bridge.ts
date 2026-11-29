@@ -424,6 +424,18 @@ export class AveMediaWorkerBridge implements MediaWorkerHook {
     if (task.stage === "detect") {
       const result = await detectObjectCandidates(this.cas, asset, workflow, this.ffmpeg, this.workerDir, signal, this.testAdapter?.detectPeople);
       this.store.objectEdits.finishWorker(job, WORKER_PRINCIPAL, result);
+    } else if (task.stage === "prepare_generation") {
+      const tracking = this.store.jobs.getJob(job.projectId, workflow.trackingJobId!, WORKER_PRINCIPAL);
+      const snapshot = this.store.projects.getProjectSnapshot(job.projectId, WORKER_PRINCIPAL);
+      const manifest = tracking.artifacts.find(artifact => artifact.kind === "mask");
+      const approval = snapshot.approvals.find(approval => approval.subjectId === manifest?.artifactId &&
+        approval.subjectHash === manifest?.blob.sha256 && approval.status === "approved");
+      if (!manifest || !approval) editorFailure("PERMISSION_DENIED", "Approve the tracked masks first");
+      await this.proposeVacePreview({
+        projectId: job.projectId, expectedRevision: job.revision, requestId: sha256Json([job.jobId, "generate-plan"]),
+        maskApprovalId: approval.approvalId, manifestHash: manifest.blob.sha256,
+        prompt: "Remove the selected person, reconstruct the background and preserve other people.", negativePrompt: "", seed: 42,
+      }, WORKER_PRINCIPAL, job, signal);
     } else {
       const { video, width, height, sourceFrames } = await objectSourceFrames(this.cas, asset, workflow);
       const targets = removalTargets(workflow.candidates, workflow.decisions);
@@ -775,14 +787,27 @@ export class AveMediaWorkerBridge implements MediaWorkerHook {
       ];
       checkAbort();
       this.store.objectEdits.approvedTrackingAnchor(request, WORKER_PRINCIPAL);
-      const updated = this.store.jobs.updateJob(job.projectId, job.jobId, (j) => ({
-        ...j,
-        state: "completed",
-        phaseDetail: "掩码传播完成，待审片",
-        progress: { completedUnits: String(frames.length), totalUnits: String(frames.length) },
-        artifacts,
-        error: undefined,
-      }));
+      const updated = this.store.coordinator.runInTransaction(() => {
+        const result = this.store.jobs.updateJob(job.projectId, job.jobId, current => {
+          if (current.state !== "analyzing") editorFailure("CANCELLED", "Mask tracking is no longer running");
+          return {
+            ...current,
+            state: "completed",
+            phaseDetail: "掩码传播完成，待审片",
+            progress: { completedUnits: String(frames.length), totalUnits: String(frames.length) },
+            artifacts,
+            error: undefined,
+          };
+        });
+        if (this.store.objectEdits.automaticWorkflowForTracking(job.projectId, job.jobId)) {
+          this.store.objectEdits.requestTrackedMaskReview({
+            projectId: job.projectId, jobId: job.jobId, expectedRevision: job.revision,
+            requestId: sha256Json([job.jobId, "review-tracked-masks"]),
+            manifestHash: report.sha256, reviewHash: reviewVideo.sha256,
+          }, WORKER_PRINCIPAL);
+        }
+        return result;
+      });
       this.onProjectEvent(job.projectId);
       return updated;
     } catch (error) {
@@ -890,21 +915,40 @@ export class AveMediaWorkerBridge implements MediaWorkerHook {
       rate: rational(d, step * n),
     };
 
-    return { input, asset, doc, clock };
+    const firstSourcePts = rows[0]?.pts ?? rows[0]?.best_effort_timestamp;
+    const lastSource = rows.at(-1);
+    const lastDuration = lastSource?.duration ?? lastSource?.pkt_duration;
+    const fullSourceStreamsSupported = asset.streams.filter(s => s.kind === "video").length === 1 &&
+      asset.streams.filter(s => s.kind === "audio").length <= 1 &&
+      asset.streams.every(s => s.kind === "video" || s.kind === "audio");
+    const fullSourceIsAligned = fullSourceStreamsSupported && firstSourcePts !== undefined &&
+      rationalEquals(rational(BigInt(firstSourcePts) * n, d), origin) &&
+      lastDuration !== undefined && BigInt(lastDuration) === step &&
+      this.store.projects.hasConstantRate(asset.presentationIndex.sha256, stream.streamUid) &&
+      (!asset.streams.some(s => s.kind === "audio") || (BigInt(rows.length) * step * n * 48000n) % d === 0n);
+    const wholeRange = fullSourceIsAligned ? { start: { num: "0", den: "1" },
+      duration: rational(BigInt(rows.length) * step * n, d) } : undefined;
+    return { input, asset, doc, clock, wholeRange, sourceFrameCount: rows.length };
   }
 
   async generateShot(plan: AcceptedEditPlan, directory: string, signal: AbortSignal): Promise<GeneratedShot> {
     const g = plan.generationRequests[0]!;
     const config = configuredVaceEnv();
     if (!this.testAdapter?.generateShot && !config) editorFailure("CAPABILITY_UNAVAILABLE", "Local VACE execution is unavailable");
-    const { input, asset, doc, clock } = await this.generationInputs({
+    const { input, asset, doc, clock, wholeRange, sourceFrameCount } = await this.generationInputs({
       projectId: plan.projectId, expectedRevision: plan.baseTimelineRevision, maskApprovalId: g.maskApprovalId!,
       manifestHash: g.referenceManifestHash,
     }, WORKER_PRINCIPAL);
     const trim = plan.trimOperations[0]!;
+    const patch = g.patchRange ?? trim.sourceRange;
+    if (g.patchRange && (!wholeRange ||
+        !rationalEquals(trim.sourceRange.start, wholeRange.start) ||
+        !rationalEquals(trim.sourceRange.duration, wholeRange.duration))) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "Full-source repair requires frame-aligned constant-rate video with at most one audio track and no extra streams");
+    }
     if (g.modelId !== VACE_MODEL || g.maskRevisionId !== input.manifest.artifactId || g.shotId !== doc.jobId ||
         trim.source.assetId !== asset.assetId || trim.source.assetContentHash !== doc.sourceSha256 || trim.source.streamUid !== doc.streamUid ||
-        !rationalEquals(trim.sourceRange.start, clock.start) || !rationalEquals(trim.sourceRange.duration, clock.duration) ||
+        !rationalEquals(patch.start, clock.start) || !rationalEquals(patch.duration, clock.duration) ||
         !rationalEquals(clock.rate, g.sampleFps) || g.samplingMapHash !== sha256Json(["source-ordinal", g.referenceManifestHash, input.tracking.firstFrame, 9])) {
       editorFailure("REVISION_CONFLICT", "Generation request differs from the approved mask sequence or timeline");
     }
@@ -939,21 +983,32 @@ export class AveMediaWorkerBridge implements MediaWorkerHook {
       editorFailure("QA_FAILED", "VACE returned an incomplete composite or pixel report");
     }
     const output = path.join(directory, "composite.rgb");
-    return { path: output, width: doc.width, height: doc.height, rate: clock.rate, trace: {
+    return { path: output, width: doc.width, height: doc.height, rate: clock.rate,
+      ...(g.patchRange ? { patch: { firstFrame: input.tracking.firstFrame, sourceFrameCount } } : {}), trace: {
       modelRevision: g.modelId, seed, promptHash: sha256Json([g.prompt, g.negativePrompt]),
       maskHash: g.referenceManifestHash, sourceRgbHash, compositeHash: await sha256File(output), sourcePts, changedPixels,
     } };
   }
 
-  async proposeVacePreview(request: ProposeVacePreview, principal: EditorPrincipal): Promise<unknown> {
-    const { input, doc, clock } = await this.generationInputs(request, principal);
+  async proposeVacePreview(request: ProposeVacePreview, principal: EditorPrincipal, job?: JobSnapshot, signal?: AbortSignal) {
+    const { input, doc, clock, wholeRange } = await this.generationInputs(request, principal);
+    const automatic = this.store.objectEdits.automaticWorkflowForTracking(request.projectId, input.manifest.jobId);
+    if (automatic && job?.objectTask?.workflowId !== automatic.workflowId) {
+      editorFailure("WORKFLOW_STATE", "This repair proposal is prepared by the object workflow");
+    }
+    if (job && !wholeRange) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "Full-source repair requires frame-aligned constant-rate video with at most one audio track and no extra streams");
+    }
+    const range = job ? wholeRange! : { start: clock.start, duration: clock.duration };
     const project = this.store.projects.getProjectSnapshot(request.projectId, principal);
     const draft = EditPlanDraftV1Schema.parse({
       schemaVersion: "video.edit-plan/v1",
       projectId: request.projectId,
       baseTimelineRevision: request.expectedRevision,
       baseAssetManifestHash: project.baseAssetManifestHash,
-      intent: `VACE 对象编辑 · ${request.prompt}`,
+      intent: job
+        ? `整片保留 · 修复源帧 ${input.tracking.firstFrame}–${input.tracking.firstFrame + 8}（九帧）· ${request.prompt}`
+        : `VACE 对象编辑 · ${request.prompt}`,
       preferredDeterministicBackendId: "ffmpeg",
       maxCostMicros: "0",
       trimOperations: [
@@ -968,8 +1023,8 @@ export class AveMediaWorkerBridge implements MediaWorkerHook {
             streamUid: doc.streamUid,
             probeRevision: "1",
           },
-          sourceRange: { start: clock.start, duration: clock.duration },
-          recordRange: { start: { num: "0", den: "1" }, duration: clock.duration },
+          sourceRange: range,
+          recordRange: { start: { num: "0", den: "1" }, duration: range.duration },
         },
       ],
       transformOperations: [],
@@ -998,6 +1053,7 @@ export class AveMediaWorkerBridge implements MediaWorkerHook {
           ]),
           frameCount: "9",
           sampleFps: clock.rate,
+          ...(job ? { patchRange: { start: clock.start, duration: clock.duration }, objectWorkflowId: job.objectTask!.workflowId } : {}),
           seedPolicy: "fixed",
           seed: String(request.seed),
           maxCostMicros: "0",
@@ -1005,12 +1061,13 @@ export class AveMediaWorkerBridge implements MediaWorkerHook {
       ],
     });
 
-    const result = this.store.plans.createPlan({
-      requestId: request.requestId,
-      runId: request.requestId,
-      toolCallId: request.requestId,
-      draft,
-      principal,
+    if (signal?.aborted) editorFailure("CANCELLED", "Generation proposal was stopped");
+    const result = this.store.coordinator.runInTransaction(() => {
+      const proposal = this.store.plans.createPlan({
+        requestId: request.requestId, runId: request.requestId, toolCallId: request.requestId, draft, principal,
+      });
+      if (job) this.store.objectEdits.finishGenerationProposal(job, proposal.plan.planId, principal);
+      return proposal;
     });
     this.onProjectEvent(request.projectId);
     return result;

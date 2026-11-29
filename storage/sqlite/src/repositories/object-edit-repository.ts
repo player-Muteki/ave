@@ -78,7 +78,7 @@ export class ObjectEditRepository {
       .run(JSON.stringify(workflow), workflow.projectId, workflow.workflowId);
   }
 
-  private scheduleWorker(workflow: ObjectEditWorkflow, stage: "detect" | "mask", actor: EditorPrincipal): ObjectEditWorkflow {
+  private scheduleWorker(workflow: ObjectEditWorkflow, stage: NonNullable<JobSnapshot["objectTask"]>["stage"], actor: EditorPrincipal): ObjectEditWorkflow {
     const { job } = this.jobs.createAnalysisJob({
       requestId: sha256Json([workflow.workflowId, workflow.workflowRevision, stage]),
       projectId: workflow.projectId, assetId: workflow.assetId, principal: actor,
@@ -95,7 +95,8 @@ export class ObjectEditRepository {
     const retry = job.state === "analyzing" && workflow.state === "failed";
     if (!failed && !retry) return;
     this.saveObjectEdit({ ...workflow,
-      state: failed ? "failed" : task.stage === "detect" ? "analyzing" : "awaiting_mask_review",
+      state: failed ? "failed" : task.stage === "detect" ? "analyzing"
+        : task.stage === "mask" ? "awaiting_mask_review" : "awaiting_generation_review",
       error: failed ? job.error ?? { code: "CANCELLED", retryable: true, sanitizedDetail: "Object analysis cancelled" } : undefined,
       workflowRevision: String(BigInt(workflow.workflowRevision) + 1n),
     });
@@ -134,13 +135,14 @@ export class ObjectEditRepository {
     expectedRevision: string;
     sourceRange: TimeRange;
     actor: EditorPrincipal;
+    automatic?: true;
   }): ObjectEditWorkflow {
     this.grants.authorizeProject(input.projectId, input.actor, "operator");
     const sourceRange = parseSourceRange(input.sourceRange);
     return this.tx.mutate({
       projectId: input.projectId,
       requestId: input.requestId,
-      payload: { assetId: input.assetId, expectedRevision: input.expectedRevision, sourceRange },
+      payload: { assetId: input.assetId, expectedRevision: input.expectedRevision, sourceRange, ...(input.automatic ? { automatic: true } : {}) },
       execute: () => {
         const project = this.grants.requireProjectRow(input.projectId);
         if (project.revision !== input.expectedRevision) {
@@ -160,6 +162,7 @@ export class ObjectEditRepository {
           candidateManifestHash: candidateManifestHash([]),
           candidates: [],
           decisions: [],
+          automatic: input.automatic,
           state: "analyzing",
           workflowRevision: "0",
           createdAt: this.tx.now(),
@@ -256,6 +259,9 @@ export class ObjectEditRepository {
         }
         const decisions = parseDecisions(input.decisions, workflow.candidates);
         const targets = removalTargets(workflow.candidates, decisions);
+        if (workflow.automatic && targets.length > 1) {
+          editorFailure("CAPABILITY_UNAVAILABLE", "当前去人流程每次只处理一个人物");
+        }
         const targetState = targets.length > 0 ? "awaiting_mask_review" : "completed";
         assertObjectEditTransition(workflow.state, targetState);
         const next: ObjectEditWorkflow = {
@@ -358,11 +364,78 @@ export class ObjectEditRepository {
           decision: input.approved ? "approve" : "reject" }, input.actor);
         const next: ObjectEditWorkflow = { ...workflow, state: input.approved ? "awaiting_generation_review" : "awaiting_mask_review",
           workflowRevision: String(BigInt(workflow.workflowRevision) + 1n) };
-        const result = input.approved ? next : this.scheduleWorker({ ...next, maskRevisionId: undefined, maskApprovalId: undefined }, "mask", input.actor);
+        let result = next;
+        if (!input.approved) {
+          result = this.scheduleWorker({ ...next, maskRevisionId: undefined, maskApprovalId: undefined }, "mask", input.actor);
+        } else if (workflow.automatic) {
+          if (span.frameCount < 9) editorFailure("CAPABILITY_UNAVAILABLE", "所选范围需要至少九个连续源帧");
+          const firstFrame = Math.max(span.firstFrame, Math.min(workflow.anchorFrame - 4, span.firstFrame + span.frameCount - 9));
+          const { job } = this.jobs.createTrackingJob({
+            projectId: workflow.projectId, expectedRevision: workflow.baseTimelineRevision,
+            requestId: sha256Json([workflow.workflowId, next.workflowRevision, "track"]),
+            anchorApprovalId: approval.approvalId, anchorHash: approval.subjectHash,
+            firstFrame, frameCount: 9,
+          }, input.actor);
+          result = { ...next, trackingJobId: job.jobId };
+        }
         this.saveObjectEdit(result);
         return result;
       },
     });
+  }
+
+  automaticWorkflowForTracking(projectId: string, jobId: string): ObjectEditWorkflow | undefined {
+    const row = this.tx.db.prepare(
+      "SELECT document FROM object_edits WHERE project_id = ? AND json_extract(document, '$.trackingJobId') = ?",
+    ).get(projectId, jobId) as { document: string } | undefined;
+    return row ? ObjectEditWorkflowSchema.parse(JSON.parse(row.document)) : undefined;
+  }
+
+  private workflowForSequenceApproval(approval: ApprovalRequest): ObjectEditWorkflow | undefined {
+    if (approval.purpose !== "input") return undefined;
+    const row = this.tx.db.prepare("SELECT job_id FROM tracked_mask_reviews WHERE approval_id = ?")
+      .get(approval.approvalId) as { job_id: string } | undefined;
+    return row ? this.automaticWorkflowForTracking(approval.projectId, row.job_id) : undefined;
+  }
+
+  reworkRejectedTracking(approval: ApprovalRequest, principal: EditorPrincipal): void {
+    const workflow = this.workflowForSequenceApproval(approval);
+    if (!workflow || workflow.state !== "awaiting_generation_review" || workflow.planId) return;
+    const next: ObjectEditWorkflow = { ...workflow, state: "awaiting_mask_review",
+      trackingJobId: undefined, maskRevisionId: undefined, maskApprovalId: undefined,
+      workflowRevision: String(BigInt(workflow.workflowRevision) + 1n) };
+    this.saveObjectEdit(this.scheduleWorker(next, "mask", principal));
+  }
+
+  scheduleGenerationAfterApproval(approval: ApprovalRequest, principal: EditorPrincipal): void {
+    const workflow = this.workflowForSequenceApproval(approval);
+    if (!workflow || workflow.state !== "awaiting_generation_review" || workflow.planId) return;
+    const current = workflow.workerJobId && this.jobs.getJob(workflow.projectId, workflow.workerJobId, principal);
+    if (current && current.objectTask?.stage === "prepare_generation") return;
+    const next = { ...workflow, workflowRevision: String(BigInt(workflow.workflowRevision) + 1n) };
+    this.saveObjectEdit(this.scheduleWorker(next, "prepare_generation", principal));
+  }
+
+  finishGenerationProposal(job: JobSnapshot, planId: string, principal: EditorPrincipal): void {
+    this.tx.runInTransaction(() => {
+      const workflow = this.objectEditGenerationGuard(job.projectId, job.objectTask!.workflowId);
+      const current = this.jobs.getJob(job.projectId, job.jobId, principal);
+      if (current.state !== "analyzing" || workflow.workerJobId !== job.jobId) {
+        editorFailure("CANCELLED", "The generation proposal is no longer current");
+      }
+      this.saveObjectEdit({ ...workflow, planId, workflowRevision: String(BigInt(workflow.workflowRevision) + 1n) });
+      this.jobs.updateJob(job.projectId, job.jobId, latest => ({ ...latest, state: "completed",
+        phaseDetail: "Generation plan awaits user approval", progress: { completedUnits: "1", totalUnits: "1" } }));
+    });
+  }
+
+  finishObjectDelivery(projectId: string, workflowId: string, planId: string, exportJobId: string): void {
+    const workflow = this.objectEditRow(projectId, workflowId);
+    if (workflow.state !== "awaiting_generation_review" || workflow.planId !== planId) {
+      editorFailure("REVISION_CONFLICT", "This delivery does not match the current object workflow");
+    }
+    this.saveObjectEdit({ ...workflow, state: "completed", exportJobId,
+      workflowRevision: String(BigInt(workflow.workflowRevision) + 1n) });
   }
 
   recordObjectQa(input: {
@@ -387,8 +460,8 @@ export class ObjectEditRepository {
         if (workflow.workflowRevision !== input.expectedWorkflowRevision) {
           editorFailure("REVISION_CONFLICT", "The object edit moved on; reload before recording QA");
         }
-        if (workflow.state !== "awaiting_generation_review") {
-          editorFailure("WORKFLOW_STATE", "This object edit is not waiting for removal QA");
+        if (workflow.automatic || workflow.state !== "awaiting_generation_review") {
+          editorFailure("WORKFLOW_STATE", "This object edit does not accept externally supplied removal QA");
         }
         const qa = parseObjectQa(input.qa);
         const verdict = evaluateObjectQa(qa);

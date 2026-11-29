@@ -48,6 +48,8 @@ interface AgentDockProps {
   onDecideApproval: (approval: ApprovalRequest, decision: "approve" | "reject") => void;
   onRevokeApproval: (approval: ApprovalRequest) => void;
   onCancelJob: (job: JobSnapshot) => void;
+  onRetryJob: (job: JobSnapshot) => void;
+  onSaveJobArtifact: (job: JobSnapshot) => void;
   onDownloadJobArtifact: (job: JobSnapshot) => void;
   onInspectQa: (job: JobSnapshot) => void;
   messages: LocalAgentMessage[];
@@ -104,6 +106,8 @@ export function AgentDock({
   onDecideApproval,
   onRevokeApproval,
   onCancelJob,
+  onRetryJob,
+  onSaveJobArtifact,
   onDownloadJobArtifact,
   onInspectQa,
   messages,
@@ -344,6 +348,16 @@ export function AgentDock({
           {canLoad && (
             <button type="button" className="ghost sm" onClick={() => onInspectQa(j)}>
               QA 摘要
+            </button>
+          )}
+          {j.kind === "export" && j.state === "completed" && j.artifacts.some(a => a.kind === "export") && (
+            <button type="button" className="secondary sm" onClick={() => onSaveJobArtifact(j)}>
+              保存导出文件
+            </button>
+          )}
+          {j.state === "failed" && j.error?.retryable && (
+            <button type="button" className="secondary sm" onClick={() => onRetryJob(j)}>
+              重试任务
             </button>
           )}
           {canCancel && (
@@ -598,6 +612,9 @@ export function AgentDock({
                   client={client}
                   projectId={snapshot?.projectId}
                   assetId={selectedAsset?.assetId}
+                  projectRevision={snapshot?.revision}
+                  startSec={startSec}
+                  durSec={durSec}
                 />
               )}
 
