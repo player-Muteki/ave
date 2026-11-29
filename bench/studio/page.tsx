@@ -16,6 +16,9 @@ import { buildStudioFixture, type StudioFixture, type StudioFixtureOptions } fro
 
 const noop = (): void => {};
 
+/** Fresh mounts sampled for the mount statistics (min = least-noise estimate). */
+const MOUNT_SAMPLES = 5;
+
 type RailProps = React.ComponentProps<typeof ProjectRail>;
 type AgentProps = React.ComponentProps<typeof AgentDock>;
 type TimelineProps = React.ComponentProps<typeof TimelineDeck>;
@@ -35,6 +38,8 @@ type UpdateKind = "append" | "seek" | "churn";
 
 interface BenchResult {
   mountMs: number;
+  mountMedianMs: number;
+  liveMountMs: number;
   updates: number[];
   kinds: UpdateKind[];
   seekIndices: number[];
@@ -56,6 +61,8 @@ interface BenchResult {
     waveformBars: number;
     expandedRows: number;
     fullJobCards: number;
+    jobsTabMs: number;
+    approvalsTabMs: number;
     fullApprovalCards: number;
     refreshedCutMarkers: number;
     refreshedWaveformBars: number;
@@ -267,17 +274,33 @@ function run(options: BenchOptions): BenchResult {
   const root: Root = createRoot(container);
 
   let playheadSec = 0;
+  const initialProps = () =>
+    React.createElement(Studio, {
+      rail: baseRail,
+      timeline: timelineProps(fx, playheadSec),
+      agent: agentProps(fx, queue, fx.snapshot, [], fx.messages.slice(0, 60)),
+    });
+
+  // Mount cost is a single measurement of a JIT-cold path, so take the median of
+  // a few fresh mounts; the live session then runs on its own root.
+  const mountTimes: number[] = [];
+  for (let i = 0; i < MOUNT_SAMPLES; i += 1) {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const sampleRoot = createRoot(host);
+    const start = performance.now();
+    flushSync(() => sampleRoot.render(initialProps()));
+    mountTimes.push(performance.now() - start);
+    flushSync(() => sampleRoot.unmount());
+    host.remove();
+  }
+  mountTimes.sort((a, b) => a - b);
+  const mountMs = mountTimes[0]!;
+  const mountMedianMs = mountTimes[Math.floor(mountTimes.length / 2)]!;
+
   const mountStart = performance.now();
-  flushSync(() => {
-    root.render(
-      React.createElement(Studio, {
-        rail: baseRail,
-        timeline: timelineProps(fx, playheadSec),
-        agent: agentProps(fx, queue, fx.snapshot, [], fx.messages.slice(0, 60)),
-      }),
-    );
-  });
-  const mountMs = performance.now() - mountStart;
+  flushSync(() => root.render(initialProps()));
+  const liveMountMs = performance.now() - mountStart;
 
   const updates: number[] = [];
   const kinds: UpdateKind[] = [];
@@ -400,6 +423,7 @@ function run(options: BenchOptions): BenchResult {
   const fullHost = document.createElement("div");
   document.body.appendChild(fullHost);
   const fullRoot = createRoot(fullHost);
+  const jobsTabStart = performance.now();
   flushSync(() =>
     fullRoot.render(
       React.createElement(Studio, {
@@ -410,6 +434,8 @@ function run(options: BenchOptions): BenchResult {
     ),
   );
   const fullJobCards = fullHost.querySelectorAll(".ave-stream-card.job").length;
+  const jobsTabMs = performance.now() - jobsTabStart;
+  const approvalsTabStart = performance.now();
   flushSync(() =>
     fullRoot.render(
       React.createElement(Studio, {
@@ -419,6 +445,7 @@ function run(options: BenchOptions): BenchResult {
       }),
     ),
   );
+  const approvalsTabMs = performance.now() - approvalsTabStart;
   const fullApprovalCards = fullHost.querySelectorAll(".ave-stream-card.approval").length;
   flushSync(() => fullRoot.unmount());
   fullHost.remove();
@@ -445,6 +472,8 @@ function run(options: BenchOptions): BenchResult {
     waveformBars: preRefreshWaveformBars,
     expandedRows,
     fullJobCards,
+    jobsTabMs,
+    approvalsTabMs,
     fullApprovalCards,
     refreshedCutMarkers: afterRefresh.cutMarkers,
     refreshedWaveformBars: afterRefresh.waveformBars,
@@ -453,7 +482,7 @@ function run(options: BenchOptions): BenchResult {
     latestMessage,
   };
   root.unmount();
-  return { mountMs, updates, kinds, seekIndices, appendIndices, churnIndices, guard };
+  return { mountMs, mountMedianMs, liveMountMs, updates, kinds, seekIndices, appendIndices, churnIndices, guard };
 }
 
 function Studio({ rail, timeline, agent }: { rail: RailProps; timeline: TimelineProps; agent: AgentProps }) {

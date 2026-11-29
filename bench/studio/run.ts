@@ -49,6 +49,8 @@ const messageAppendEvery = num("BENCH_MESSAGE_EVERY", 4);
 
 interface BenchResult {
   mountMs: number;
+  mountMedianMs: number;
+  liveMountMs: number;
   updates: number[];
   seekIndices: number[];
   appendIndices: number[];
@@ -69,6 +71,8 @@ interface BenchResult {
     waveformBars: number;
     expandedRows: number;
     fullJobCards: number;
+    jobsTabMs: number;
+    approvalsTabMs: number;
     fullApprovalCards: number;
     refreshedCutMarkers: number;
     refreshedWaveformBars: number;
@@ -224,11 +228,15 @@ async function main(): Promise<void> {
   line("update_p95_ms", percentile(measured, 95));
   line("update_max_ms", Math.max(...measured));
   line("mount_ms", bench.mountMs);
+  line("mount_median_ms", bench.mountMedianMs);
+  line("mount_live_ms", bench.liveMountMs);
   line("fixture_assets", fixture.assets);
   line("fixture_jobs", fixture.jobs);
   line("fixture_events", fixture.events);
   line("fixture_approvals", fixture.approvals);
   line("guard_stream_job_cards", guard.jobCards);
+  line("jobs_tab_ms", guard.jobsTabMs);
+  line("approvals_tab_ms", guard.approvalsTabMs);
   line("guard_full_job_cards", guard.fullJobCards);
   line("guard_full_approval_cards", guard.fullApprovalCards);
   line("guard_message_rows", guard.messageRows);
