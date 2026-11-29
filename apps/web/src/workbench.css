@@ -563,6 +563,10 @@ textarea:focus {
   align-items: flex-start;
   gap: 3px;
   padding: 7px;
+  /* A project can hold hundreds of assets; let the browser skip layout and paint
+     for the cards scrolled out of view instead of laying them all out. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 46px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
