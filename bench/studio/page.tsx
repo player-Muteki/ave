@@ -293,6 +293,13 @@ async function run(options: BenchOptions): Promise<BenchResult> {
   const container = document.getElementById("root")!;
   const root: Root = createRoot(container);
 
+  const tabTree = (tab: "jobs" | "approvals") =>
+    React.createElement(Studio, {
+      rail: baseRail,
+      timeline: timelineProps(fx, playheadSec),
+      agent: agentProps(fx, queue, fx.snapshot, runEvents, messages, tab),
+    });
+
   let playheadSec = 0;
   const initialProps = () =>
     React.createElement(Studio, {
@@ -539,49 +546,37 @@ async function run(options: BenchOptions): Promise<BenchResult> {
   })();
 
 
-  // Completeness: whatever the stream tab summarises, the dedicated jobs tab
-  // must render every job, and the stream header must show the true total.
-  const fullHost = document.createElement("div");
-  document.body.appendChild(fullHost);
-  const fullRoot = createRoot(fullHost);
-  const jobsTabStart = performance.now();
-  flushSync(() =>
-    fullRoot.render(
-      React.createElement(Studio, {
-        rail: baseRail,
-        timeline: timelineProps(fx, playheadSec),
-        agent: agentProps(fx, queue, snapshot, runEvents, messages, "jobs"),
-      }),
-    ),
-  );
-  const fullJobCardsInitial = fullHost.querySelectorAll(".ave-stream-card.job").length;
-  const jobsTabMs = performance.now() - jobsTabStart;
-  // Reachability inside the jobs tab: whichever page size it uses, repeated
-  // 载入更多 clicks must end with every job rendered.
-  let jobsTabClicks = 0;
-  while (jobsTabClicks < 30) {
-    const more = Array.from(fullHost.querySelectorAll("button")).find((b) =>
-      (b.textContent ?? "").includes("载入更多"),
-    );
-    if (!more) break;
-    flushSync(() => more.click());
-    jobsTabClicks += 1;
-  }
-  const fullJobCards = fullHost.querySelectorAll(".ave-stream-card.job").length;
-  const approvalsTabStart = performance.now();
-  flushSync(() =>
-    fullRoot.render(
-      React.createElement(Studio, {
-        rail: baseRail,
-        timeline: timelineProps(fx, playheadSec),
-        agent: agentProps(fx, queue, snapshot, runEvents, messages, "approvals"),
-      }),
-    ),
-  );
-  const approvalsTabMs = performance.now() - approvalsTabStart;
-  const fullApprovalCards = fullHost.querySelectorAll(".ave-stream-card.approval").length;
-  flushSync(() => fullRoot.unmount());
-  fullHost.remove();
+  // Completeness and tab-switch cost: measure each tab on its own fresh root so the
+  // number is "switch to this tab from the stream", not "unmount whatever the other
+  // tab had mounted". Repeated 载入更多 clicks must end with every entry rendered.
+  const measureTab = (tab: "jobs" | "approvals") => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const tabRoot = createRoot(host);
+    const start = performance.now();
+    flushSync(() => tabRoot.render(tabTree(tab)));
+    const ms = performance.now() - start;
+    const initial = host.querySelectorAll(
+      tab === "jobs" ? ".ave-stream-card.job" : ".ave-stream-card.approval",
+    ).length;
+    let clicks = 0;
+    while (clicks < 30) {
+      const more = Array.from(host.querySelectorAll("button")).find((b) =>
+        (b.textContent ?? "").includes("载入更多"),
+      );
+      if (!more) break;
+      flushSync(() => more.click());
+      clicks += 1;
+    }
+    const total = host.querySelectorAll(
+      tab === "jobs" ? ".ave-stream-card.job" : ".ave-stream-card.approval",
+    ).length;
+    flushSync(() => tabRoot.unmount());
+    host.remove();
+    return { ms, initial, total, clicks };
+  };
+  const jobsTab = measureTab("jobs");
+  const approvalsTab = measureTab("approvals");
 
   const latestMessage = messages[messages.length - 1]!.text;
   const rendered = runEvents;
@@ -612,12 +607,13 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     cutMarkers: preRefreshCutMarkers,
     waveformBars: preRefreshWaveformBars,
     expandedRows,
-    fullJobCards,
-    fullJobCardsInitial,
-    jobsTabClicks,
-    jobsTabMs,
-    approvalsTabMs,
-    fullApprovalCards,
+    fullJobCards: jobsTab.total,
+    fullJobCardsInitial: jobsTab.initial,
+    jobsTabClicks: jobsTab.clicks,
+    jobsTabMs: jobsTab.ms,
+    approvalsTabMs: approvalsTab.ms,
+    fullApprovalCards: approvalsTab.total,
+
     refreshedCutMarkers: afterRefresh.cutMarkers,
     refreshedWaveformBars: afterRefresh.waveformBars,
     refreshedCutTarget: refreshedCutCount,
