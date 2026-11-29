@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import type { AssetMetadata, ProjectSnapshot, SourceAsset } from "@ave/contracts";
 import {
   deriveProjectHealth,
@@ -44,6 +44,46 @@ const HEALTH_LABEL: Record<ProjectHealthBucket, string> = {
   done: "空闲就绪",
 };
 
+// Memoised so that an unrelated studio update (a streamed event, a snapshot poll
+// whose asset list is unchanged) reconciles only the cards that really changed.
+// `onSelect` must stay identity-stable; the parent routes it through a ref.
+const AssetCard = React.memo(function AssetCard({
+  asset,
+  metadata,
+  selected,
+  onSelect,
+}: {
+  asset: SourceAsset;
+  metadata: AssetMetadata | undefined;
+  selected: boolean;
+  onSelect: (assetId: string) => void;
+}) {
+  const info = describeAssetMeta(asset, metadata);
+  const tags: string[] = [];
+  if (info.width && info.height) tags.push(`${info.width}×${info.height}`);
+  if (info.fps) tags.push(`${info.fps}fps`);
+  if (info.durationSec !== null) tags.push(`${info.durationSec.toFixed(2)}s`);
+  if (info.videoCodec) tags.push(info.videoCodec);
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      className={`ave-asset-card ${selected ? "selected" : ""}`}
+      onClick={() => onSelect(asset.assetId)}
+    >
+      <span className="ave-asset-card-name">
+        {asset.displayName} ({asset.original.bytes} B)
+      </span>
+      <div className="ave-asset-card-meta">
+        <span>{formatBytes(asset.original.bytes)}</span>
+        {tags.map((t) => (
+          <span key={t}>· {t}</span>
+        ))}
+      </div>
+    </button>
+  );
+});
+
 export function ProjectRail({
   width,
   focused,
@@ -80,15 +120,11 @@ export function ProjectRail({
     return assets.filter((a) => a.displayName.toLowerCase().includes(q));
   }, [snapshot?.assets, binQuery]);
 
-  const renderAssetMeta = (asset: SourceAsset) => {
-    const info = describeAssetMeta(asset, assetMetadataMap[asset.assetId]);
-    const tags: string[] = [];
-    if (info.width && info.height) tags.push(`${info.width}×${info.height}`);
-    if (info.fps) tags.push(`${info.fps}fps`);
-    if (info.durationSec !== null) tags.push(`${info.durationSec.toFixed(2)}s`);
-    if (info.videoCodec) tags.push(info.videoCodec);
-    return tags;
-  };
+  // Keep the card callback identity-stable so memoised cards keep bailing out
+  // even though callers pass inline handlers on every studio render.
+  const onSelectAssetRef = useRef(onSelectAsset);
+  onSelectAssetRef.current = onSelectAsset;
+  const selectAsset = useCallback((assetId: string) => onSelectAssetRef.current(assetId), []);
 
   return (
     <aside
@@ -236,29 +272,15 @@ export function ProjectRail({
                     : undefined
                 }
               >
-                {filteredAssets.map((asset) => {
-                  const selected = asset.assetId === selectedAssetId;
-                  const tags = renderAssetMeta(asset);
-                  return (
-                    <button
-                      key={asset.assetId}
-                      type="button"
-                      aria-pressed={selected}
-                      className={`ave-asset-card ${selected ? "selected" : ""}`}
-                      onClick={() => onSelectAsset(asset.assetId)}
-                    >
-                      <span className="ave-asset-card-name">
-                        {asset.displayName} ({asset.original.bytes} B)
-                      </span>
-                      <div className="ave-asset-card-meta">
-                        <span>{formatBytes(asset.original.bytes)}</span>
-                        {tags.map((t) => (
-                          <span key={t}>· {t}</span>
-                        ))}
-                      </div>
-                    </button>
-                  );
-                })}
+                {filteredAssets.map((asset) => (
+                  <AssetCard
+                    key={asset.assetId}
+                    asset={asset}
+                    metadata={assetMetadataMap[asset.assetId]}
+                    selected={asset.assetId === selectedAssetId}
+                    onSelect={selectAsset}
+                  />
+                ))}
               </div>
 
               <div style={{ display: "flex", gap: 6, marginTop: 2 }}>
