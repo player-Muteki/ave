@@ -36,6 +36,9 @@ interface ProjectRailProps {
   analyzingMedia: boolean;
 }
 
+// Asset cards mounted per page in the bin; 载入更多 appends another page.
+const RAIL_PAGE = 200;
+
 const HEALTH_LABEL: Record<ProjectHealthBucket, string> = {
   needs_input: "待审批确认",
   failed: "存在失败任务",
@@ -110,8 +113,13 @@ export function ProjectRail({
   const [dragging, setDragging] = useState(false);
   const [binQuery, setBinQuery] = useState("");
   const [binView, setBinView] = useState<"list" | "grid">("list");
+  // A project can hold hundreds of assets; mounting every card on first paint is
+  // the rail's whole cost. Page the bin and let the reader (or the search box)
+  // bring the rest in.
+  const [assetPage, setAssetPage] = useState(RAIL_PAGE);
 
   const activeHealth = useMemo(() => deriveProjectHealth(snapshot), [snapshot]);
+
 
   const filteredAssets = useMemo(() => {
     const assets = snapshot?.assets ?? [];
@@ -119,6 +127,8 @@ export function ProjectRail({
     if (!q) return assets;
     return assets.filter((a) => a.displayName.toLowerCase().includes(q));
   }, [snapshot?.assets, binQuery]);
+  const visibleAssets = filteredAssets.length > assetPage ? filteredAssets.slice(0, assetPage) : filteredAssets;
+  const hiddenAssets = filteredAssets.length - visibleAssets.length;
 
   // Keep the card callback identity-stable so memoised cards keep bailing out
   // even though callers pass inline handlers on every studio render.
@@ -272,7 +282,7 @@ export function ProjectRail({
                     : undefined
                 }
               >
-                {filteredAssets.map((asset) => (
+                {visibleAssets.map((asset) => (
                   <AssetCard
                     key={asset.assetId}
                     asset={asset}
@@ -282,6 +292,21 @@ export function ProjectRail({
                   />
                 ))}
               </div>
+
+              {hiddenAssets > 0 && (
+                <div className="ave-conn-line" style={{ marginTop: 2, gap: 6 }}>
+                  <span className="ave-status-msg">
+                    已显示 {visibleAssets.length} / {filteredAssets.length} 个素材
+                  </span>
+                  <button
+                    type="button"
+                    className="ghost sm"
+                    onClick={() => setAssetPage((count) => count + RAIL_PAGE)}
+                  >
+                    载入更多
+                  </button>
+                </div>
+              )}
 
               <div style={{ display: "flex", gap: 6, marginTop: 2 }}>
                 <button
