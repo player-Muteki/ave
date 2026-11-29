@@ -48,6 +48,7 @@ interface BenchResult {
     hasNewestSettled: boolean;
     cutMarkers: number;
     waveformBars: number;
+    expandedRows: number;
     refreshedCutMarkers: number;
     refreshedWaveformBars: number;
     latestMessage: string;
@@ -257,6 +258,15 @@ function run(options: BenchOptions): BenchResult {
     else churnIndices.push(updates.length - 1);
   }
 
+  // Expansion check: memoised stream chunks must still react to open/collapse.
+  const groupHead = container.querySelector<HTMLButtonElement>(".ave-tool-group-head");
+  let expandedRows = 0;
+  if (groupHead) {
+    flushSync(() => groupHead.click());
+    expandedRows = container.querySelectorAll(".ave-tool-group-body > div").length;
+    flushSync(() => groupHead.click());
+  }
+
   // Counts captured before the staleness render below.
   const preRefreshCutMarkers = container.querySelectorAll(".ave-cut-marker").length;
   const preRefreshWaveformBars = container.querySelectorAll(".ave-waveform-svg *").length;
@@ -292,6 +302,7 @@ function run(options: BenchOptions): BenchResult {
     hasNewestSettled: settled.length > 0 && text.includes(`#${settled[settled.length - 1]!.seq}`),
     cutMarkers: preRefreshCutMarkers,
     waveformBars: preRefreshWaveformBars,
+    expandedRows,
     refreshedCutMarkers: afterRefresh.cutMarkers,
     refreshedWaveformBars: afterRefresh.waveformBars,
     latestMessage,

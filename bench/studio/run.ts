@@ -61,6 +61,7 @@ interface BenchResult {
     hasNewestSettled: boolean;
     cutMarkers: number;
     waveformBars: number;
+    expandedRows: number;
     refreshedCutMarkers: number;
     refreshedWaveformBars: number;
     latestMessage: string;
@@ -140,6 +141,9 @@ async function main(): Promise<void> {
   if (guard.waveformBars < fixture.waveformBuckets) {
     throw new Error(`waveform rendered ${guard.waveformBars} bars, expected >= ${fixture.waveformBuckets}`);
   }
+  if (guard.expandedRows === 0) {
+    throw new Error("expanding a tool group rendered no event rows (stale stream chunk)");
+  }
   if (guard.refreshedCutMarkers !== 32 || guard.refreshedWaveformBars !== 600) {
     throw new Error(
       `stale analysis payload: refreshed rulers rendered ${guard.refreshedCutMarkers} cuts / ` +
@@ -181,6 +185,7 @@ async function main(): Promise<void> {
   line("guard_message_rows", guard.messageRows);
   line("guard_cut_markers", guard.cutMarkers);
   line("guard_waveform_bars", guard.waveformBars);
+  line("guard_expanded_rows", guard.expandedRows);
   line("guard_refreshed_cuts", guard.refreshedCutMarkers);
   line("guard_refreshed_bars", guard.refreshedWaveformBars);
   console.log(

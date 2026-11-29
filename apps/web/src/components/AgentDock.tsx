@@ -15,6 +15,7 @@ import {
   findActiveMention,
   groupRunEvents,
   stepPromptHistory,
+  type GroupedRunEvents,
 } from "../workbench-state.js";
 
 export type AgentDockTab = "stream" | "approvals" | "jobs" | "models";
@@ -168,9 +169,55 @@ const MessageRow = React.memo(function MessageRow({ message: m }: { message: Loc
 // Boundaries the group list so a re-render that leaves the stream untouched
 // (a seek, a snapshot poll) bails out at one element instead of walking every
 // tool/plan row again.
-const StreamBoundary = React.memo(function StreamBoundary({ rows }: { rows: React.ReactNode }) {
+const StreamChunk = React.memo(function StreamChunk({ rows }: { rows: React.ReactNode }) {
   return <>{rows}</>;
 });
+
+function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+// Renders a long, append-only list as fixed-size memoised chunks: an append only
+// re-renders the trailing chunk, so unchanged rows of the stream are handed back
+// to React as a handful of stable boundary elements.
+function chunkedRows<T>(
+  cache: React.RefObject<Map<string, { items: readonly T[]; rows: React.ReactElement[] }>>,
+  items: readonly T[],
+  size: number,
+  stateKey: (item: T) => string,
+  build: (chunk: readonly T[]) => React.ReactElement[],
+): React.ReactElement[] {
+  const store = cache.current;
+  const elements: React.ReactElement[] = [];
+  for (let start = 0; start < items.length; start += size) {
+    const index = start / size;
+    const chunk = items.slice(start, start + size);
+    // The chunk identity covers both the item objects and the row-level state
+    // (a group being expanded/collapsed) so the cache can never serve a stale
+    // subtree.
+    const key = `${index}:${chunk.map(stateKey).join("")}`;
+    const cached = store.get(key);
+    if (cached && sameItems(cached.items, chunk)) {
+      elements.push(<StreamChunk key={index} rows={cached.rows} />);
+      continue;
+    }
+    const rows = build(chunk);
+    store.set(key, { items: chunk, rows });
+    elements.push(<StreamChunk key={index} rows={rows} />);
+  }
+  if (store.size > (items.length / size + 1) * 4 + 32) {
+    const live = new Set<string>();
+    for (let start = 0; start < items.length; start += size) {
+      const chunk = items.slice(start, start + size);
+      live.add(`${start / size}:${chunk.map(stateKey).join("")}`);
+    }
+    for (const key of store.keys()) if (!live.has(key)) store.delete(key);
+  }
+  return elements;
+}
 
 const SettledRow = React.memo(function SettledRow({ label, seq }: { label: string; seq: string }) {
   return (
@@ -407,39 +454,43 @@ export function AgentDock({
   );
   const groupedEvents = useMemo(() => groupRunEvents(runEvents), [runEvents]);
 
-  const streamRows = useMemo(
-    () =>
-      groupedEvents.map((grp) => {
-        if (grp.terminal) {
-          return <SettledRow key={grp.id} label={grp.label} seq={grp.events[0]!.seq} />;
-        }
-        const open = Boolean(expandedGroups[grp.id]);
-        return (
-          <div key={grp.id} className="ave-tool-group">
-            <button
-              type="button"
-              className="ave-tool-group-head"
-              aria-expanded={open}
-              onClick={() => setExpandedGroups((prev) => ({ ...prev, [grp.id]: !prev[grp.id] }))}
-            >
-              <span>
-                {open ? "▾" : "▸"} {grp.label}
-              </span>
-              <span>#{grp.events[0]!.seq}..#{grp.events.at(-1)!.seq}</span>
-            </button>
-            {open && (
-              <div className="ave-tool-group-body">
-                {grp.events.map((ev) => (
-                  <div key={ev.eventId}>
-                    ▸ {ev.type} (#{ev.seq})
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        );
-      }),
-    [groupedEvents, expandedGroups],
+  const streamChunks = useRef(new Map<string, { items: readonly GroupedRunEvents[]; rows: React.ReactElement[] }>());
+  const streamRows = chunkedRows(
+    streamChunks,
+    groupedEvents,
+    64,
+    (grp) => (expandedGroups[grp.id] ? "1" : "0"),
+    (chunk) =>
+    chunk.map((grp) => {
+      if (grp.terminal) {
+        return <SettledRow key={grp.id} label={grp.label} seq={grp.events[0]!.seq} />;
+      }
+      const open = Boolean(expandedGroups[grp.id]);
+      return (
+        <div key={grp.id} className="ave-tool-group">
+          <button
+            type="button"
+            className="ave-tool-group-head"
+            aria-expanded={open}
+            onClick={() => setExpandedGroups((prev) => ({ ...prev, [grp.id]: !prev[grp.id] }))}
+          >
+            <span>
+              {open ? "▾" : "▸"} {grp.label}
+            </span>
+            <span>#{grp.events[0]!.seq}..#{grp.events.at(-1)!.seq}</span>
+          </button>
+          {open && (
+            <div className="ave-tool-group-body">
+              {grp.events.map((ev) => (
+                <div key={ev.eventId}>
+                  ▸ {ev.type} (#{ev.seq})
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }),
   );
 
   const activePolicy = useMemo(
@@ -584,7 +635,7 @@ export function AgentDock({
                     </span>
                   </div>
 
-                  <StreamBoundary rows={streamRows} />
+                  {streamRows}
 
                   {/* Fixed-height TurnFooter preventing layout jump */}
                   <div className="ave-turn-footer">

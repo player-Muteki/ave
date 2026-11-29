@@ -169,9 +169,21 @@ export interface GroupedRunEvents {
   terminal: boolean;
 }
 
-export function groupRunEvents(events: EditorEvent[]): GroupedRunEvents[] {
-  const groups: GroupedRunEvents[] = [];
+function appendEventGroups(
+  previous: readonly GroupedRunEvents[],
+  tail: readonly EditorEvent[],
+): GroupedRunEvents[] {
+  const groups: GroupedRunEvents[] = previous.slice();
   let bucket: EditorEvent[] = [];
+  if (groups.length > 0) {
+    const last = groups[groups.length - 1]!;
+    if (!last.terminal) {
+      groups.pop();
+      // Copy so the previously returned group (which React may still hold) is
+      // never mutated in place.
+      bucket = last.events.slice();
+    }
+  }
 
   const flush = () => {
     if (bucket.length === 0) return;
@@ -184,23 +196,58 @@ export function groupRunEvents(events: EditorEvent[]): GroupedRunEvents[] {
     bucket = [];
   };
 
-  for (const ev of events) {
+  for (const ev of tail) {
     const isTerminal =
       ev.type === "run.settled" || ev.type === "run.failed" || ev.type === "run.interrupted";
     if (isTerminal) {
       flush();
-      groups.push({
-        id: `term-${ev.eventId}`,
-        label: ev.type,
-        events: [ev],
-        terminal: true,
-      });
+      groups.push({ id: `term-${ev.eventId}`, label: ev.type, events: [ev], terminal: true });
     } else {
       bucket.push(ev);
     }
   }
   flush();
   return groups;
+}
+
+// The agent stream only ever grows: each new event is appended to the array the
+// daemon streamed before. Remembering the last grouping lets an append re-use
+// every unchanged group object instead of rebuilding the whole projection, so
+// memoised rows/chunks above can keep bailing out.
+let lastGrouping: {
+  input: readonly EditorEvent[];
+  count: number;
+  groups: GroupedRunEvents[];
+} | null = null;
+
+export function groupRunEvents(events: EditorEvent[]): GroupedRunEvents[] {
+  const cached = lastGrouping;
+  // `count` is stored separately so a caller that appends to the same array in
+  // place is detected instead of being served the stale projection.
+  if (
+    cached !== null &&
+    events.length > cached.count &&
+    (events === cached.input || isPrefixOf(cached.input, events, cached.count))
+  ) {
+    const groups = appendEventGroups(cached.groups, events.slice(cached.count));
+    lastGrouping = { input: events, count: events.length, groups };
+    return groups;
+  }
+  if (cached !== null && events === cached.input && events.length === cached.count) {
+    return cached.groups;
+  }
+  const groups = appendEventGroups([], events);
+  lastGrouping = { input: events, count: events.length, groups };
+  return groups;
+}
+
+function isPrefixOf(
+  prefix: readonly EditorEvent[],
+  value: readonly EditorEvent[],
+  count: number,
+): boolean {
+  for (let i = 0; i < count; i += 1) if (prefix[i] !== value[i]) return false;
+  return true;
 }
 
 export interface ActiveMention {
