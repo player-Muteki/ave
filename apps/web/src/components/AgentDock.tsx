@@ -165,6 +165,13 @@ const MessageRow = React.memo(function MessageRow({ message: m }: { message: Loc
   );
 });
 
+// Boundaries the group list so a re-render that leaves the stream untouched
+// (a seek, a snapshot poll) bails out at one element instead of walking every
+// tool/plan row again.
+const StreamBoundary = React.memo(function StreamBoundary({ rows }: { rows: React.ReactNode }) {
+  return <>{rows}</>;
+});
+
 const SettledRow = React.memo(function SettledRow({ label, seq }: { label: string; seq: string }) {
   return (
     <div className="ave-status-msg">
@@ -400,6 +407,41 @@ export function AgentDock({
   );
   const groupedEvents = useMemo(() => groupRunEvents(runEvents), [runEvents]);
 
+  const streamRows = useMemo(
+    () =>
+      groupedEvents.map((grp) => {
+        if (grp.terminal) {
+          return <SettledRow key={grp.id} label={grp.label} seq={grp.events[0]!.seq} />;
+        }
+        const open = Boolean(expandedGroups[grp.id]);
+        return (
+          <div key={grp.id} className="ave-tool-group">
+            <button
+              type="button"
+              className="ave-tool-group-head"
+              aria-expanded={open}
+              onClick={() => setExpandedGroups((prev) => ({ ...prev, [grp.id]: !prev[grp.id] }))}
+            >
+              <span>
+                {open ? "▾" : "▸"} {grp.label}
+              </span>
+              <span>#{grp.events[0]!.seq}..#{grp.events.at(-1)!.seq}</span>
+            </button>
+            {open && (
+              <div className="ave-tool-group-body">
+                {grp.events.map((ev) => (
+                  <div key={ev.eventId}>
+                    ▸ {ev.type} (#{ev.seq})
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      }),
+    [groupedEvents, expandedGroups],
+  );
+
   const activePolicy = useMemo(
     () =>
       policies?.policies.find(
@@ -542,40 +584,7 @@ export function AgentDock({
                     </span>
                   </div>
 
-                  {groupedEvents.map((grp) => {
-                    if (grp.terminal) {
-                      return (
-                        <SettledRow key={grp.id} label={grp.label} seq={grp.events[0]!.seq} />
-                      );
-                    }
-                    const open = Boolean(expandedGroups[grp.id]);
-                    return (
-                      <div key={grp.id} className="ave-tool-group">
-                        <button
-                          type="button"
-                          className="ave-tool-group-head"
-                          aria-expanded={open}
-                          onClick={() =>
-                            setExpandedGroups((prev) => ({ ...prev, [grp.id]: !prev[grp.id] }))
-                          }
-                        >
-                          <span>
-                            {open ? "▾" : "▸"} {grp.label}
-                          </span>
-                          <span>#{grp.events[0]!.seq}..#{grp.events.at(-1)!.seq}</span>
-                        </button>
-                        {open && (
-                          <div className="ave-tool-group-body">
-                            {grp.events.map((ev) => (
-                              <div key={ev.eventId}>
-                                ▸ {ev.type} (#{ev.seq})
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                  <StreamBoundary rows={streamRows} />
 
                   {/* Fixed-height TurnFooter preventing layout jump */}
                   <div className="ave-turn-footer">
