@@ -71,6 +71,8 @@ interface BenchResult {
     streamScroll: ScrollProbe;
     stickyFollow: { found: boolean; visible: boolean };
     railScroll: ScrollProbe;
+    railCardsAfterLoad: number;
+    railClicks: number;
     oldestMessageReachable: boolean;
     messageClicks: number;
     cutMarkers: number;
@@ -433,6 +435,19 @@ async function run(options: BenchOptions): Promise<BenchResult> {
   const streamScroll = await scrollProbe(".ave-agent-stream", ".ave-stream-card");
   const railScroll = await scrollProbe(".ave-bin-body", ".ave-asset-card");
 
+  // Rail reachability: whichever page size the asset bin uses, repeated 载入更多
+  // clicks must end with every asset card rendered.
+  let railClicks = 0;
+  while (railClicks < 30) {
+    const more = Array.from(container.querySelectorAll("button")).find((b) =>
+      (b.textContent ?? "").includes("载入更多"),
+    );
+    if (!more) break;
+    flushSync(() => more.click());
+    railClicks += 1;
+  }
+  const railCardsAfterLoad = container.querySelectorAll(".ave-asset-card").length;
+
   // Autocomplete facts: with a bare "@" the suggestion list is at its longest.
   setComposer("@");
   const suggestionItems = container.querySelectorAll(".ave-slash-item").length;
@@ -586,6 +601,8 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     insertionWorked,
     streamScroll,
     railScroll,
+    railCardsAfterLoad,
+    railClicks,
     stickyFollow,
     oldestMessageReachable,
     messageClicks,

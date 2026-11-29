@@ -81,6 +81,8 @@ interface BenchResult {
     streamScroll: ScrollProbe;
     stickyFollow: { found: boolean; visible: boolean };
     railScroll: ScrollProbe;
+    railCardsAfterLoad: number;
+    railClicks: number;
     oldestMessageReachable: boolean;
     messageClicks: number;
     cutMarkers: number;
@@ -230,6 +232,12 @@ async function main(): Promise<void> {
   if (!guard.hasJobTotalText) {
     throw new Error("the stream header no longer reports the true job total");
   }
+  if (guard.railCardsAfterLoad !== fixture.assets) {
+    throw new Error(
+      `the asset bin rendered ${guard.railCardsAfterLoad} cards after ${guard.railClicks} ` +
+        `载入更多 clicks, expected every one of ${fixture.assets}`,
+    );
+  }
   if (guard.cutMarkers !== fixture.cuts) {
     throw new Error(`ruler rendered ${guard.cutMarkers} cut markers, expected ${fixture.cuts}`);
   }
@@ -294,6 +302,8 @@ async function main(): Promise<void> {
   line("approvals_tab_ms", guard.approvalsTabMs);
   line("guard_full_job_cards", guard.fullJobCards);
   line("guard_full_approval_cards", guard.fullApprovalCards);
+  line("guard_rail_cards_after_load", guard.railCardsAfterLoad);
+  line("guard_rail_load_clicks", guard.railClicks);
   line("guard_rail_last_card_height", guard.railScroll.lastCardHeight);
   line("guard_rail_extent_px", guard.railScroll.extent);
   line("guard_stream_extent_px", guard.streamScroll.extent);
