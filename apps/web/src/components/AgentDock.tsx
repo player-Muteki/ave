@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AveClient } from "@ave/client-sdk";
 import type {
   ApprovalRequest,
@@ -171,6 +171,11 @@ const MessageRow = React.memo(function MessageRow({ message: m }: { message: Loc
 // tool/plan row again.
 const EMPTY_JOBS: JobSnapshot[] = [];
 
+// How many job cards the conversation stream shows before deferring the rest to
+// the dedicated jobs tab.
+const PREVIEW_JOBS = 200;
+
+
 const RowsChunk = React.memo(function RowsChunk({ rows }: { rows: React.ReactNode }) {
   return <>{rows}</>;
 });
@@ -286,6 +291,15 @@ const ACTIVE_JOB_STATES = new Set([
   "pausing",
   "paused",
 ]);
+// Jobs a human still has to act on (running, awaiting a decision, or failed) are
+// what the stream preview should surface first; the snapshot carries no creation
+// timestamp, so the store's stable order is kept inside each group.
+const STREAM_PRIORITY_JOB_STATES = new Set([
+  ...ACTIVE_JOB_STATES,
+  "awaiting_review",
+  "awaiting_delivery_approval",
+  "failed",
+]);
 
 export function AgentDock({
   width,
@@ -392,13 +406,8 @@ export function AgentDock({
         <ApprovalCard key={a.approvalId} approval={a} onDecide={rows.onDecide} onRevoke={rows.onRevoke} />
       )),
   );
-  const jobChunks = useRef(new Map<string, { items: readonly JobSnapshot[]; rows: React.ReactElement[] }>());
-  const jobRows = chunkedRows(
-    jobChunks,
-    snapshot?.jobs ?? EMPTY_JOBS,
-    64,
-    () => "",
-    (chunk) =>
+  const buildJobRows = useCallback(
+    (chunk: readonly JobSnapshot[]) =>
       chunk.map((j) => (
         <JobCard
           key={j.jobId}
@@ -410,7 +419,29 @@ export function AgentDock({
           onInspectQa={rows.onInspectQa}
         />
       )),
+    [rows],
   );
+  const jobList = snapshot?.jobs ?? EMPTY_JOBS;
+  // The conversation stream summarises delivery work instead of mirroring the
+  // whole history: it keeps the actionable jobs plus a bounded slice of the rest,
+  // while the header shows the true total and the jobs tab lists every job.
+  const previewJobList = useMemo(() => {
+    if (jobList.length <= PREVIEW_JOBS) return jobList;
+    const picked: JobSnapshot[] = [];
+    for (const j of jobList) {
+      if (picked.length >= PREVIEW_JOBS) break;
+      if (STREAM_PRIORITY_JOB_STATES.has(j.state)) picked.push(j);
+    }
+    for (const j of jobList) {
+      if (picked.length >= PREVIEW_JOBS) break;
+      if (!STREAM_PRIORITY_JOB_STATES.has(j.state)) picked.push(j);
+    }
+    return picked;
+  }, [jobList]);
+  const jobChunks = useRef(new Map<string, { items: readonly JobSnapshot[]; rows: React.ReactElement[] }>());
+  const jobRows = chunkedRows(jobChunks, jobList, 64, () => "", buildJobRows);
+  const previewJobChunks = useRef(new Map<string, { items: readonly JobSnapshot[]; rows: React.ReactElement[] }>());
+  const previewJobRows = chunkedRows(previewJobChunks, previewJobList, 64, () => "", buildJobRows);
   const messageChunks = useRef(new Map<string, { items: readonly LocalAgentMessage[]; rows: React.ReactElement[] }>());
   const messageRows = chunkedRows(
     messageChunks,
@@ -724,9 +755,20 @@ export function AgentDock({
               {(snapshot?.jobs.length ?? 0) > 0 && (
                 <>
                   <div className="ave-stream-head" style={{ paddingTop: 2 }}>
-                    <span>任务与交付 ({snapshot?.jobs.length ?? 0})</span>
+                    <span>任务与交付 ({jobList.length})</span>
                   </div>
-                  {jobRows}
+                  {previewJobRows}
+                  {jobList.length > PREVIEW_JOBS && (
+                    <div className="ave-stream-head" style={{ paddingTop: 2 }}>
+                      <span className="ave-status-msg">
+                        此处预览 {previewJobList.length} 条（优先未完成），其余{" "}
+                        {jobList.length - previewJobList.length} 条在「任务」标签
+                      </span>
+                      <button type="button" className="ghost sm" onClick={() => onTabChange("jobs")}>
+                        查看全部 ({jobList.length})
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
             </>

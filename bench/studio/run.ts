@@ -60,6 +60,7 @@ interface BenchResult {
     hasOldestSettled: boolean;
     hasNewestSettled: boolean;
     hasJobTotalText: boolean;
+    hasActionableJobs: boolean;
     cutMarkers: number;
     waveformBars: number;
     expandedRows: number;
@@ -142,6 +143,9 @@ async function main(): Promise<void> {
     throw new Error(
       `the jobs tab rendered ${guard.fullJobCards} cards, expected every one of ${fixture.jobs}`,
     );
+  }
+  if (!guard.hasActionableJobs) {
+    throw new Error("the stream job preview surfaced no actionable job state");
   }
   if (!guard.hasJobTotalText) {
     throw new Error("the stream header no longer reports the true job total");

@@ -48,6 +48,7 @@ interface BenchResult {
     hasOldestSettled: boolean;
     hasNewestSettled: boolean;
     hasJobTotalText: boolean;
+    hasActionableJobs: boolean;
     cutMarkers: number;
     waveformBars: number;
     expandedRows: number;
@@ -389,6 +390,9 @@ function run(options: BenchOptions): BenchResult {
     hasOldestSettled: settled.length > 0 && text.includes(`#${settled[0]!.seq}`),
     hasNewestSettled: settled.length > 0 && text.includes(`#${settled[settled.length - 1]!.seq}`),
     hasJobTotalText: text.includes(`任务与交付 (${fx.snapshot.jobs.length})`),
+    hasActionableJobs: ["analyzing", "rendering_preview", "awaiting_review", "failed"].some((state) =>
+      (container.querySelector(".ave-agent-stream")?.textContent ?? "").includes(state),
+    ),
     cutMarkers: preRefreshCutMarkers,
     waveformBars: preRefreshWaveformBars,
     expandedRows,
