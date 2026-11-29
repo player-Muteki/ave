@@ -213,6 +213,9 @@ function run(options: BenchOptions): BenchResult {
   let messages = fx.messages.slice(0, Math.max(1, fx.messages.length - 10));
   const baseEventCount = Math.max(1, fx.events.length - options.steps);
   let eventCount = baseEventCount;
+  // The stream array keeps its identity unless an event actually arrives — the
+  // studio only replaces it when the daemon pushes a new event.
+  let runEvents = fx.events.slice(0, eventCount);
   let appendStep = 0;
 
   for (let step = 1; step <= options.steps; step += 1) {
@@ -224,6 +227,7 @@ function run(options: BenchOptions): BenchResult {
     } else {
       appendStep += 1;
       eventCount = Math.min(fx.events.length, eventCount + 1);
+      runEvents = fx.events.slice(0, eventCount);
       if (appendStep % options.messageAppendEvery === 0) {
         messages = fx.messages.slice(0, messages.length + 1);
       }
@@ -238,7 +242,7 @@ function run(options: BenchOptions): BenchResult {
       }
     }
     const nextTimeline = timelineProps(fx, playheadSec);
-    const nextAgent = agentProps(fx, queue, snapshot, fx.events.slice(0, eventCount), messages);
+    const nextAgent = agentProps(fx, queue, snapshot, runEvents, messages);
     const start = performance.now();
     flushSync(() =>
       root.render(
@@ -266,7 +270,7 @@ function run(options: BenchOptions): BenchResult {
       React.createElement(Studio, {
         rail: baseRail,
         timeline: timelineProps(fx, playheadSec, { cuts: refreshedCuts, waveform: refreshedWave }),
-        agent: agentProps(fx, queue, snapshot, fx.events.slice(0, eventCount), messages),
+        agent: agentProps(fx, queue, snapshot, runEvents, messages),
       }),
     ),
   );
@@ -276,7 +280,7 @@ function run(options: BenchOptions): BenchResult {
   };
 
   const latestMessage = messages[messages.length - 1]!.text;
-  const rendered = fx.events.slice(0, eventCount);
+  const rendered = runEvents;
   const settled = rendered.filter((e) => e.type === "run.settled");
   const text = container.textContent ?? "";
   const guard: BenchResult["guard"] = {
