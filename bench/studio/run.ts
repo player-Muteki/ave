@@ -63,6 +63,8 @@ interface BenchResult {
     hasJobTotalText: boolean;
     hasActionableJobs: boolean;
     approvalCards: number;
+    oldestMessageReachable: boolean;
+    messageClicks: number;
     cutMarkers: number;
     waveformBars: number;
     expandedRows: number;
@@ -169,6 +171,9 @@ async function main(): Promise<void> {
         `bound of the ${fixture.approvals}-request queue`,
     );
   }
+  if (!guard.oldestMessageReachable) {
+    throw new Error("the oldest mounted message is not reachable through 载入更早");
+  }
   if (!guard.hasJobTotalText) {
     throw new Error("the stream header no longer reports the true job total");
   }
@@ -227,6 +232,7 @@ async function main(): Promise<void> {
   line("guard_full_job_cards", guard.fullJobCards);
   line("guard_full_approval_cards", guard.fullApprovalCards);
   line("guard_message_rows", guard.messageRows);
+  line("guard_message_load_clicks", guard.messageClicks);
   line("guard_cut_markers", guard.cutMarkers);
   line("guard_waveform_bars", guard.waveformBars);
   line("guard_expanded_rows", guard.expandedRows);

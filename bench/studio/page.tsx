@@ -50,6 +50,8 @@ interface BenchResult {
     hasJobTotalText: boolean;
     hasActionableJobs: boolean;
     approvalCards: number;
+    oldestMessageReachable: boolean;
+    messageClicks: number;
     cutMarkers: number;
     waveformBars: number;
     expandedRows: number;
@@ -331,6 +333,25 @@ function run(options: BenchOptions): BenchResult {
     else churnIndices.push(updates.length - 1);
   }
 
+  const defaultMessageRows = container.querySelectorAll(
+    ".ave-stream-card.assistant, .ave-stream-card.user, .ave-stream-card.system",
+  ).length;
+
+  // Reachability: the oldest message of the mounted conversation must be one
+  // click away ("载入更早"), not dropped.
+  const oldestMessageText = messages[0]!.text;
+  let messageClicks = 0;
+  while (messageClicks < 20) {
+    const button = Array.from(container.querySelectorAll("button")).find((b) =>
+      (b.textContent ?? "").includes("载入更早"),
+    );
+    if (!button) break;
+    flushSync(() => button.click());
+    messageClicks += 1;
+    if ((container.textContent ?? "").includes(oldestMessageText)) break;
+  }
+  const oldestMessageReachable = (container.textContent ?? "").includes(oldestMessageText);
+
   // Expansion check: memoised stream chunks must still react to open/collapse.
   const groupHead = container.querySelector<HTMLButtonElement>(".ave-tool-group-head");
   let expandedRows = 0;
@@ -409,12 +430,14 @@ function run(options: BenchOptions): BenchResult {
   const guard: BenchResult["guard"] = {
     assetCards: container.querySelectorAll(".ave-asset-card").length,
     jobCards: container.querySelectorAll(".ave-stream-card.job").length,
-    messageRows: container.querySelectorAll(".ave-stream-card.assistant, .ave-stream-card.user, .ave-stream-card.system").length,
+    messageRows: defaultMessageRows,
     hasLatestMessage: text.includes(latestMessage),
     hasOldestSettled: settled.length > 0 && text.includes(`#${settled[0]!.seq}`),
     hasNewestSettled: settled.length > 0 && text.includes(`#${settled[settled.length - 1]!.seq}`),
     hasJobTotalText: text.includes(`任务与交付 (${fx.snapshot.jobs.length})`),
     approvalCards: container.querySelectorAll(".ave-stream-card.approval").length,
+    oldestMessageReachable,
+    messageClicks,
     hasActionableJobs: ["analyzing", "rendering_preview", "awaiting_review", "failed"].some((state) =>
       (container.querySelector(".ave-agent-stream")?.textContent ?? "").includes(state),
     ),

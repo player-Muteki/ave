@@ -179,6 +179,9 @@ const PREVIEW_JOBS = 50;
 // bounded slice; the approvals tab still lists every request.
 const PREVIEW_APPROVALS = 20;
 
+// Messages mounted by default, and how many more each "载入更早" click adds.
+const MESSAGE_WINDOW = 100;
+
 
 const RowsChunk = React.memo(function RowsChunk({ rows }: { rows: React.ReactNode }) {
   return <>{rows}</>;
@@ -471,10 +474,15 @@ export function AgentDock({
   const jobRows = chunkedRows(jobChunks, jobList, 64, () => "", buildJobRows);
   const previewJobChunks = useRef(new Map<string, { items: readonly JobSnapshot[]; rows: React.ReactElement[] }>());
   const previewJobRows = chunkedRows(previewJobChunks, previewJobList, 64, () => "", buildJobRows);
+  // The conversation itself is the last unbounded list in the panel: mount the
+  // newest messages and let the reader load earlier ones on demand.
+  const [messageWindow, setMessageWindow] = useState(MESSAGE_WINDOW);
+  const visibleMessages = messages.length > messageWindow ? messages.slice(-messageWindow) : messages;
+  const hiddenMessages = messages.length - visibleMessages.length;
   const messageChunks = useRef(new Map<string, { items: readonly LocalAgentMessage[]; rows: React.ReactElement[] }>());
   const messageRows = chunkedRows(
     messageChunks,
-    messages,
+    visibleMessages,
     64,
     () => "",
     (chunk) => chunk.map((m) => <MessageRow key={m.id} message={m} />),
@@ -695,6 +703,19 @@ export function AgentDock({
                     <code>/waveform</code>、<code>/object</code>、<code>@素材</code>
                     引用。所有修改均需人类审批确认后再由原生 FFmpeg / 媒体内核执行。
                   </p>
+                </div>
+              )}
+
+              {hiddenMessages > 0 && (
+                <div className="ave-stream-head" style={{ paddingTop: 2 }}>
+                  <span className="ave-status-msg">已折叠更早的 {hiddenMessages} 条消息</span>
+                  <button
+                    type="button"
+                    className="ghost sm"
+                    onClick={() => setMessageWindow((count) => count + MESSAGE_WINDOW)}
+                  >
+                    载入更早
+                  </button>
                 </div>
               )}
 
