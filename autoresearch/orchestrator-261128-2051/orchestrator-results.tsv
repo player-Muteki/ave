@@ -1,0 +1,5 @@
+cycle	hop	units_remaining	tests_passed	status	notes
+0	round0-baseline	6	4	baseline	Existing web-workbench (2) + workbench.e2e (2) passing on legacy 2x2 UI; 6 new studio milestones remaining
+1	build-studio-and-unit-tests	2	4	keep	Studio shell, sidebar, dual monitors, timeline, agent dock, command palette compiled; 4/4 unit tests + boundaries PASS
+2	browser-e2e-and-fixes	1	7	keep	Fixed boot race, auto analyze_asset for waveform/cuts, Escape handler; 3/3 Chromium E2E + 4/4 unit tests PASS
+3	visual-polish-and-verify	0	86	converged	Polished 1440x900 visual layout; 21/21 non-browser suites (83/83) + 3/3 Chromium E2E + pytest (7 passed, 2 skipped) + all gates PASS
