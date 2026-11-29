@@ -47,9 +47,11 @@ interface BenchResult {
     hasLatestMessage: boolean;
     hasOldestSettled: boolean;
     hasNewestSettled: boolean;
+    hasJobTotalText: boolean;
     cutMarkers: number;
     waveformBars: number;
     expandedRows: number;
+    fullJobCards: number;
     refreshedCutMarkers: number;
     refreshedWaveformBars: number;
     latestMessage: string;
@@ -87,12 +89,13 @@ function agentProps(
   snapshot: AgentProps["snapshot"],
   runEvents: AgentProps["runEvents"],
   messages: LocalAgentMessage[],
+  tab: AgentProps["tab"] = "stream",
 ): AgentProps {
   return {
     width: 380,
     focused: false,
     onFocus: noop,
-    tab: "stream",
+    tab,
     onTabChange: noop,
     client: null,
     snapshot,
@@ -356,6 +359,24 @@ function run(options: BenchOptions): BenchResult {
 
   assertGroupingOracle(fx);
 
+  // Completeness: whatever the stream tab summarises, the dedicated jobs tab
+  // must render every job, and the stream header must show the true total.
+  const fullHost = document.createElement("div");
+  document.body.appendChild(fullHost);
+  const fullRoot = createRoot(fullHost);
+  flushSync(() =>
+    fullRoot.render(
+      React.createElement(Studio, {
+        rail: baseRail,
+        timeline: timelineProps(fx, playheadSec),
+        agent: agentProps(fx, queue, snapshot, runEvents, messages, "jobs"),
+      }),
+    ),
+  );
+  const fullJobCards = fullHost.querySelectorAll(".ave-stream-card.job").length;
+  flushSync(() => fullRoot.unmount());
+  fullHost.remove();
+
   const latestMessage = messages[messages.length - 1]!.text;
   const rendered = runEvents;
   const settled = rendered.filter((e) => e.type === "run.settled");
@@ -367,9 +388,11 @@ function run(options: BenchOptions): BenchResult {
     hasLatestMessage: text.includes(latestMessage),
     hasOldestSettled: settled.length > 0 && text.includes(`#${settled[0]!.seq}`),
     hasNewestSettled: settled.length > 0 && text.includes(`#${settled[settled.length - 1]!.seq}`),
+    hasJobTotalText: text.includes(`任务与交付 (${fx.snapshot.jobs.length})`),
     cutMarkers: preRefreshCutMarkers,
     waveformBars: preRefreshWaveformBars,
     expandedRows,
+    fullJobCards,
     refreshedCutMarkers: afterRefresh.cutMarkers,
     refreshedWaveformBars: afterRefresh.waveformBars,
     latestMessage,

@@ -59,9 +59,11 @@ interface BenchResult {
     hasLatestMessage: boolean;
     hasOldestSettled: boolean;
     hasNewestSettled: boolean;
+    hasJobTotalText: boolean;
     cutMarkers: number;
     waveformBars: number;
     expandedRows: number;
+    fullJobCards: number;
     refreshedCutMarkers: number;
     refreshedWaveformBars: number;
     latestMessage: string;
@@ -132,8 +134,17 @@ async function main(): Promise<void> {
   if (guard.assetCards !== fixture.assets) {
     throw new Error(`rail rendered ${guard.assetCards} cards, expected ${fixture.assets}`);
   }
-  if (guard.jobCards !== fixture.jobs) {
-    throw new Error(`job list rendered ${guard.jobCards} cards, expected ${fixture.jobs}`);
+  if (guard.jobCards > fixture.jobs) {
+    throw new Error(`stream rendered ${guard.jobCards} job cards, more than the ${fixture.jobs} jobs`);
+  }
+  if (guard.jobCards < 1) throw new Error("stream rendered no job cards at all");
+  if (guard.fullJobCards !== fixture.jobs) {
+    throw new Error(
+      `the jobs tab rendered ${guard.fullJobCards} cards, expected every one of ${fixture.jobs}`,
+    );
+  }
+  if (!guard.hasJobTotalText) {
+    throw new Error("the stream header no longer reports the true job total");
   }
   if (guard.cutMarkers !== fixture.cuts) {
     throw new Error(`ruler rendered ${guard.cutMarkers} cut markers, expected ${fixture.cuts}`);
@@ -182,6 +193,8 @@ async function main(): Promise<void> {
   line("fixture_jobs", fixture.jobs);
   line("fixture_events", fixture.events);
   line("fixture_approvals", fixture.approvals);
+  line("guard_stream_job_cards", guard.jobCards);
+  line("guard_full_job_cards", guard.fullJobCards);
   line("guard_message_rows", guard.messageRows);
   line("guard_cut_markers", guard.cutMarkers);
   line("guard_waveform_bars", guard.waveformBars);
