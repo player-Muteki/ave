@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 out="$(node --import tsx bench/studio/run.ts)"
 printf '%s\n' "$out"
 
-if ! printf '%s\n' "$out" | grep -q '^METRIC update_ms='; then
-  echo "autoresearch: missing METRIC update_ms line" >&2
+if ! printf '%s\n' "$out" | grep -q '^METRIC seek_ms='; then
+  echo "autoresearch: missing METRIC seek_ms line" >&2
   exit 1
 fi
