@@ -15,6 +15,7 @@ import {
   type ModelRef,
   type ModelStage,
   type PlanningRunStatus,
+  type StartPlanningRunInput,
   type TrackMaskRequest,
 } from "@ave/contracts";
 import { clampAnalysisRate, sha256Json } from "@ave/domain";
@@ -327,6 +328,14 @@ export class JobOutboxRepository {
     return { candidate, qa };
   }
 
+  reviewedPreviewQa(job: JobSnapshot): ArtifactRef {
+    const approval = this.plans.approval(job.approvalId!);
+    if (job.kind !== "final" || approval.purpose !== "final") {
+      editorFailure("PERMISSION_DENIED", "Final repair requires an approved preview");
+    }
+    return this.reviewedCandidate(approval).qa;
+  }
+
   deliveryInputs(job: JobSnapshot) {
     if (job.kind !== "export" || !job.approvalId) {
       editorFailure("PERMISSION_DENIED", "Delivery requires an export grant");
@@ -399,11 +408,13 @@ export class JobOutboxRepository {
 
   finishDelivery(job: JobSnapshot, output: ArtifactRef, manifest: ArtifactRef): JobSnapshot {
     return this.tx.runInTransaction(() => {
-      this.planForJob(job);
+      const plan = this.planForJob(job);
       const { candidate } = this.deliveryInputs(job);
       if (output.blob.sha256 !== candidate.blob.sha256) {
         editorFailure("ARTIFACT_HASH_MISMATCH", "Final bytes differ from approval");
       }
+      const workflowId = plan.generationRequests[0]?.objectWorkflowId;
+      if (workflowId) this.requireObjectEdits().finishObjectDelivery(job.projectId, workflowId, plan.planId, job.jobId);
       return this.updateJob(
         job.projectId,
         job.jobId,
@@ -768,6 +779,7 @@ export class JobOutboxRepository {
     prompt: string,
     principal: EditorPrincipal,
     model?: { provider: string; id: string },
+    objectEditScope?: StartPlanningRunInput["objectEditScope"],
   ) {
     this.grants.authorizeProject(projectId, principal, "operator");
     if (model && !this.plans.modelAllowed(projectId, "planning", model, principal)) {
@@ -785,6 +797,7 @@ export class JobOutboxRepository {
         prompt,
         principalId: principal.principalId,
         ...(model ? { model } : {}),
+        ...(objectEditScope ? { objectEditScope } : {}),
       },
       execute: () => {
         const runId = randomUUID();
@@ -842,7 +855,7 @@ export class JobOutboxRepository {
     const statuses = new Map<string, PlanningRunStatus>();
     for (const document of documents) {
       const event = EditorEventSchema.parse(JSON.parse(document));
-      const payload = event.payload as { runId?: string; sessionId?: string } | undefined;
+      const payload = event.payload as { runId?: string; sessionId?: string; objectWorkflowId?: string } | undefined;
       if (!payload?.runId) continue;
       const sessionId = statuses.get(payload.runId)?.sessionId ?? payload.sessionId;
       statuses.set(
@@ -851,6 +864,7 @@ export class JobOutboxRepository {
           projectId,
           runId: payload.runId,
           sessionId,
+          objectWorkflowId: payload.objectWorkflowId,
           state: event.type === "run.started" ? "running" : event.type.slice(4),
         }),
       );
@@ -940,6 +954,24 @@ export class JobOutboxRepository {
     });
   }
 
+  queuedJobs(): JobSnapshot[] {
+    return this.tx.rows(
+      "SELECT document FROM jobs WHERE active = 1 ORDER BY rowid",
+    ).map(document => JobSnapshotSchema.parse(JSON.parse(document)))
+      .filter(job => job.state === JOB_START_STATE[job.kind] &&
+        (job.phaseDetail === "queued" || job.phaseDetail === "retry queued"));
+  }
+
+  claimJob(job: JobSnapshot): boolean {
+    return this.tx.runInTransaction(() => {
+      const current = this.getJob(job.projectId, job.jobId, { principalId: "worker", role: "owner", projectIds: null });
+      if (current.state !== JOB_START_STATE[current.kind] ||
+          (current.phaseDetail !== "queued" && current.phaseDetail !== "retry queued")) return false;
+      this.updateJob(job.projectId, job.jobId, latest => ({ ...latest, phaseDetail: "running" }));
+      return true;
+    });
+  }
+
   recoverJobs(): JobSnapshot[] {
     const recoveredList: JobSnapshot[] = [];
     const rows = this.tx.rows("SELECT document FROM jobs WHERE active = 1");
@@ -955,6 +987,17 @@ export class JobOutboxRepository {
           "cancel_requested",
         ].includes(job.state)
       ) {
+        continue;
+      }
+      if (job.state === JOB_START_STATE[job.kind] &&
+          (job.phaseDetail === "queued" || job.phaseDetail === "retry queued")) continue;
+      if (job.state === "cancel_requested" || job.state === "pausing") {
+        const settled = this.updateJob(job.projectId, job.jobId, current => ({
+          ...current,
+          state: job.state === "cancel_requested" ? "cancelled" : "paused",
+          phaseDetail: "Stopped by daemon restart",
+        }));
+        recoveredList.push(settled);
         continue;
       }
       const recovered: JobSnapshot = {

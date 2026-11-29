@@ -89,6 +89,7 @@ export class AveDaemon {
       onProjectEvent,
       providerDefaults: options.planner,
       workerEntryPath: options.plannerWorkerEntryPath,
+      onJobsReady: () => this.jobs.wake(),
     });
     this.mediaWorker = new AveMediaWorkerBridge({
       store: this.store,

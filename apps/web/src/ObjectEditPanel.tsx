@@ -77,7 +77,11 @@ export function ObjectEditPanel({ client, snapshot, workflow: wf, refresh, statu
   const asset = snapshot.assets.find(a => a.assetId === wf.assetId);
   const anchor = snapshot.approvals.find(a => a.approvalId === wf.maskApprovalId);
   const tracks = snapshot.jobs.filter(j => wf.maskApprovalId && j.trackingAnchorId === wf.maskApprovalId);
-  const track = tracks.at(-1);
+  const track = (wf.trackingJobId && tracks.find(job => job.jobId === wf.trackingJobId)) || tracks.at(-1);
+  const failedWorker = snapshot.jobs.find(job => job.jobId === wf.workerJobId && job.state === "failed");
+  const retry = (job: JobSnapshot) => act(() => client.call("video.v1.control_job", {
+    projectId, jobId: job.jobId, requestId: crypto.randomUUID(), action: "retry",
+  }));
   const manifest = track?.artifacts.find(a => a.kind === "mask");
   const proxy = track?.artifacts.find(a => a.kind === "proxy");
   const sequence = snapshot.approvals.findLast(a => manifest && a.subjectId === manifest.artifactId && a.subjectHash === manifest.blob.sha256);
@@ -109,13 +113,26 @@ export function ObjectEditPanel({ client, snapshot, workflow: wf, refresh, statu
       <button onClick={() => void act(() => client.call("video.v1.open_object_edit", { projectId, assetId: wf.assetId,
         requestId: crypto.randomUUID(), expectedRevision, sourceRange: wf.sourceRange }))}>重新检测此片段</button>}
     {wf.error && <p role="alert">{wf.error.code} · {wf.error.sanitizedDetail}</p>}
+    {failedWorker?.error?.retryable && <button onClick={() => void retry(failedWorker)}>重试当前步骤</button>}
     {wf.state === "completed" && !wf.candidates.length && <p>所选片段中未检测到人物。</p>}
+    {wf.decisions.length > 0 && <ul aria-label="已保存的人物选择">
+      {wf.candidates.map((candidate, i) => {
+        const decision = wf.decisions.find(choice => choice.objectId === candidate.objectId)?.decision;
+        return decision && <li key={candidate.objectId}>人物 {i + 1} · 源帧 {candidate.evidenceFrames[0]} · {
+          decision === "remove" ? "移除" : decision === "keep" ? "保留" : "跳过"
+        }</li>;
+      })}
+    </ul>}
     {wf.state === "awaiting_target_selection" && asset && <>
       {wf.candidates.map((c, i) => <div key={c.objectId} style={{ marginBottom: 10 }}>
         <ReviewMedia client={client} projectId={projectId} id={asset.assetId} kind="frame" sourceHash={wf.assetContentHash}
           indexHash={asset.presentationIndex.sha256} streamUid={span?.streamUid ?? asset.streams.find(s => s.kind === "video")?.streamUid}
           frame={Number(c.evidenceFrames[0])} box={c.box} />
-        <label>人物 {i+1} · 源帧 {c.evidenceFrames[0]} <select aria-label={"人物 " + (i+1)} value={choices[c.objectId] ?? "skip"}
+        <p>人物 {i + 1} · {c.role === "protagonist" ? "疑似主角" : c.role === "background" ? "疑似背景人物" : "角色待确认"}
+          {" · "}检测置信度 {Math.round(c.confidence * 100)}%</p>
+        <small>移除难度参考 · 占画面 {Math.round(c.risk.areaRatio * 100)}% · 遮挡 {Math.round(c.risk.occlusion * 100)}%
+          {" · "}运动 {Math.round(c.risk.motion * 100)}%{c.risk.overlapProtected ? " · 与疑似主角重叠" : ""}</small>
+        <label>源帧 {c.evidenceFrames[0]} <select aria-label={"人物 " + (i+1)} value={choices[c.objectId] ?? "skip"}
           onChange={e => setChoices({ ...choices, [c.objectId]: e.target.value as ObjectDecision["decision"] })}>
           <option value="skip">跳过</option><option value="keep">保留</option><option value="remove">移除</option>
         </select></label>
@@ -129,7 +146,9 @@ export function ObjectEditPanel({ client, snapshot, workflow: wf, refresh, statu
       <button disabled={viewed !== wf.maskRevisionId} onClick={() => void review(false)}>驳回并重新生成掩码</button>
     </> : wf.workerJobId && <p>正在生成候选掩码…</p>)}
     {wf.state === "awaiting_generation_review" && <>
-      {(!track || track.state === "failed" || track.state === "cancelled") && (span && span.frameCount >= 9
+      {wf.automatic && track?.state === "failed" && track.error?.retryable &&
+        <button onClick={() => void retry(track)}>重试跟踪</button>}
+      {!wf.automatic && (!track || track.state === "failed" || track.state === "cancelled") && (span && span.frameCount >= 9
         ? <button onClick={() => void trackMask()}>追踪九帧掩码</button> : <p>所选范围不足九帧，请重新选择片段。</p>)}
       {track && !proxy && <p>{track.error?.sanitizedDetail ?? track.phaseDetail}</p>}
       {proxy && manifest && <>
@@ -143,7 +162,9 @@ export function ObjectEditPanel({ client, snapshot, workflow: wf, refresh, statu
           <button key={decision} disabled={viewed !== proxy.artifactId} onClick={() => void act(() => client.decideApproval({
             requestId: crypto.randomUUID(), expectedRevision, approvalId: sequence.approvalId, decision }))}>
             {decision === "approve" ? "批准整段掩码" : "拒绝整段掩码"}</button>)}
-        {sequence?.status === "approved" && <>
+        {wf.automatic && sequence?.status === "approved" &&
+          <p>{wf.planId ? "整片修复方案已提交，请在右侧查看审批和任务。" : "正在准备整片修复方案…"}</p>}
+        {!wf.automatic && sequence?.status === "approved" && <>
           <label>生成提示 <input value={prompt} onChange={e => setPrompt(e.target.value)} /></label>
           <label>随机种子 <input type="number" min={0} max={4294967295} value={seed} onChange={e => setSeed(e.target.valueAsNumber)} /></label>
           <button disabled={!prompt.trim() || !Number.isInteger(seed) || seed < 0 || seed > 4294967295}
@@ -154,6 +175,7 @@ export function ObjectEditPanel({ client, snapshot, workflow: wf, refresh, statu
         </>}
       </>}
     </>}
+    {wf.exportJobId && <p>整片已交付，可在任务列表打开成片。</p>}
     {wf.qa && <p>残留率 {wf.qa.residualRatio} · 完整率 {wf.qa.completeRatio} · 闪烁率 {wf.qa.flickerRatio}</p>}
   </fieldset>;
 }

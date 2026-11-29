@@ -35,7 +35,11 @@ export class AveJobSupervisor {
   }
 
   start(): void {
-    this.schedule();
+    this.wake();
+  }
+
+  wake(): void {
+    for (const job of this.store.jobs.queuedJobs()) this.enqueue(job.projectId, job.jobId);
   }
 
   enqueue(projectId: string, jobId: string): void {
@@ -123,6 +127,7 @@ export class AveJobSupervisor {
         return;
       }
 
+      if (!this.store.jobs.claimJob(job)) return;
       await this.runJob(job, controller.signal);
 
       const settled = this.store.jobs.getJob(projectId, jobId, OWNER_WORKER);
@@ -206,19 +211,22 @@ export class AveJobSupervisor {
         rate: job.analysisRate ?? "25/1",
         signal,
       });
-      this.store.jobs.updateJob(job.projectId, job.jobId, (current) => ({
-        ...current,
-        state: "completed",
-        phaseDetail: "analysis complete",
-        progress: { completedUnits: String(res.units), totalUnits: String(res.units) },
-        artifacts: [
-          ...current.artifacts,
-          res.analysisQa,
-          res.sceneCuts,
-          ...(res.waveform ? [res.waveform] : []),
-        ],
-        error: undefined,
-      }));
+      this.store.jobs.updateJob(job.projectId, job.jobId, current => {
+        if (current.state !== "analyzing") editorFailure("CANCELLED", "Analysis is no longer running");
+        return {
+          ...current,
+          state: "completed",
+          phaseDetail: "analysis complete",
+          progress: { completedUnits: String(res.units), totalUnits: String(res.units) },
+          artifacts: [
+            ...current.artifacts,
+            res.analysisQa,
+            res.sceneCuts,
+            ...(res.waveform ? [res.waveform] : []),
+          ],
+          error: undefined,
+        };
+      });
       this.onProjectEvent(job.projectId);
       return;
     }
@@ -254,6 +262,8 @@ export class AveJobSupervisor {
       assets,
       constantRate,
       generateShot: this.mediaWorker?.generateShot.bind(this.mediaWorker),
+      reviewedQa: job.kind === "final" && plan.generationRequests[0]?.patchRange
+        ? this.store.jobs.reviewedPreviewQa(job) : undefined,
       cas: this.cas,
       signal,
     });

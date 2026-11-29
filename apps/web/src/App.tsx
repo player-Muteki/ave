@@ -668,21 +668,13 @@ export function App() {
     const client = clientRef.current;
     if (!client || !snapshot) return;
     try {
-      const res = await client.decideApproval({
+      await client.decideApproval({
         requestId: nextReqId("dec"),
         approvalId: approval.approvalId,
         expectedRevision: snapshot.revision,
         decision,
+        ...(decision === "approve" && approval.purpose !== "input" ? { startJob: true } : {}),
       });
-      if (decision === "approve" && res.grant) {
-        await client.createJob({
-          requestId: nextReqId("job"),
-          projectId: snapshot.projectId,
-          approvalId: approval.approvalId,
-          grantId: res.grant.grantId,
-          expectedRevision: snapshot.revision,
-        });
-      }
       await refreshProject(snapshot.projectId);
       const msg = decision === "approve" ? `已批准 ${approval.purpose} 并创建任务` : "已拒绝审批";
       setStatus(msg);
@@ -708,7 +700,7 @@ export function App() {
     }
   };
 
-  const handleCancelJob = async (job: JobSnapshot) => {
+  const handleJobControl = async (job: JobSnapshot, action: "cancel" | "retry") => {
     const client = clientRef.current;
     if (!client || !snapshot) return;
     try {
@@ -716,10 +708,10 @@ export function App() {
         requestId: nextReqId("ctl"),
         projectId: snapshot.projectId,
         jobId: job.jobId,
-        action: "cancel",
+        action,
       });
       await refreshProject(snapshot.projectId);
-      setStatus(`已请求取消任务 ${job.jobId.slice(0, 8)}`);
+      setStatus(`已请求${action === "cancel" ? "取消" : "重试"}任务 ${job.jobId.slice(0, 8)}`);
     } catch (err) {
       setStatus(formatError(err));
     }
@@ -752,13 +744,13 @@ export function App() {
     }
   };
 
-  const handleDownloadJobArtifact = async (job: JobSnapshot) => {
+  const handleDownloadJobArtifact = async (job: JobSnapshot, save = false) => {
     const client = clientRef.current;
     if (!client || !snapshot) return;
     const artifact =
       job.artifacts.find((a) => a.kind === "export") ??
       job.artifacts.find((a) => a.kind === "candidate");
-    if (!artifact) return;
+    if (!artifact || (save && (job.kind !== "export" || artifact.kind !== "export"))) return;
     try {
       const { bytes } = await downloadArtifactBytes(client, {
         projectId: snapshot.projectId,
@@ -767,6 +759,17 @@ export function App() {
       });
       const blob = new Blob([bytes.slice().buffer], { type: artifact.blob.mediaType });
       const url = URL.createObjectURL(blob);
+      if (save) {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `AVE-${job.jobId.slice(0, 8)}.mp4`;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30_000);
+        setStatus("已校验成片并发起保存");
+        return;
+      }
       setPreviewUrl(url);
       setPreviewLabel(`${artifact.artifactId} · ${bytes.byteLength} B`);
       setRightTab("program");
@@ -862,7 +865,7 @@ export function App() {
           p.stages.includes("planning") &&
           (p.location === "local" || policies.allowCloudModels),
       );
-      if (!enabledPolicy) {
+      if (!enabledPolicy && !selectedAsset) {
         pushMessage(
           "system",
           "尚未配置可用的 Planning 模型策略。请切到右侧「模型」标签配置本地/云模型策略（或桌面版登录 ChatGPT 套餐），也可以直接使用 /trim、/cuts、/waveform、/object 命令操作。",
@@ -871,15 +874,24 @@ export function App() {
         return;
       }
       try {
-        const promptWithAsset = selectedAsset
-          ? `当前选中素材 ID：${selectedAsset.assetId}（${selectedAsset.displayName}，当前入出点 ${startSec}s 起 ${durSec}s）\n${parsed.text}`
-          : parsed.text;
         const runStatus = await client.call<PlanningRunStatus>("video.v1.start_planning_run", {
           requestId: nextReqId("planrun"),
           projectId: snapshot.projectId,
-          model: { provider: enabledPolicy.provider, id: enabledPolicy.modelId },
-          prompt: promptWithAsset,
+          ...(enabledPolicy ? { model: { provider: enabledPolicy.provider, id: enabledPolicy.modelId } } : {}),
+          ...(selectedAsset ? { objectEditScope: {
+            assetId: selectedAsset.assetId,
+            expectedRevision: snapshot.revision,
+            sourceRange: readTrimRange(startSec, durSec),
+          } } : {}),
+          prompt: parsed.text,
         });
+        if (runStatus.objectWorkflowId) {
+          await refreshProject(snapshot.projectId);
+          setRightTab("object");
+          pushMessage("assistant", "正在分析人物。请在对象编辑面板确认要移除和保留的人。");
+          return;
+        }
+        if (!enabledPolicy) return;
         setActiveRunId(runStatus.runId);
         setActiveRunState(runStatus.state);
         setRunStartedAt(Date.now());
@@ -890,11 +902,12 @@ export function App() {
           `已启动规划运行 ${runStatus.runId.slice(0, 8)}（模型 ${enabledPolicy.provider}/${enabledPolicy.modelId}）。`,
         );
       } catch (err) {
+        if (!enabledPolicy) setAgentTab("models");
         pushMessage("system", `规划启动失败：${formatError(err)}`);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [snapshot, selectedAsset, startSec, durSec, policies, queue],
+    [snapshot, selectedAsset, startSec, durSec, policies, queue, refreshProject],
   );
 
   // Flush first queued follow-up automatically once active run finishes
@@ -1357,7 +1370,9 @@ export function App() {
               queue={queue}
               onDecideApproval={(a, dec) => void handleDecideApproval(a, dec)}
               onRevokeApproval={(a) => void handleRevokeApproval(a)}
-              onCancelJob={(j) => void handleCancelJob(j)}
+              onCancelJob={(j) => void handleJobControl(j, "cancel")}
+              onRetryJob={(j) => void handleJobControl(j, "retry")}
+              onSaveJobArtifact={(j) => void handleDownloadJobArtifact(j, true)}
               onDownloadJobArtifact={(j) => void handleDownloadJobArtifact(j)}
               onInspectQa={(j) => {
                 setRightTab("qa");

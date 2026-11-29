@@ -248,6 +248,11 @@ describe("@ave/sqlite 5-repository coordinator", () => {
       }),
     ).toThrow(/revoked/i);
 
+    const queued = store.jobs.createAnalysisJob({
+      projectId: p.projectId, requestId: "queued-analysis", assetId: asset.assetId, principal: OWNER,
+    }).job;
+    expect(store.jobs.claimJob(job)).toBe(true);
+    expect(store.jobs.claimJob(job)).toBe(false);
     store.close();
 
     // Simulate daemon restart by reopening AveStore on same root
@@ -256,6 +261,9 @@ describe("@ave/sqlite 5-repository coordinator", () => {
       const recoveredJob = reopened.jobs.getJob(p.projectId, job.jobId, OWNER);
       expect(recoveredJob.state).toBe("failed");
       expect(recoveredJob.error?.code).toBe("NEEDS_RECONCILIATION");
+
+      expect(reopened.jobs.queuedJobs().map(job => job.jobId)).toEqual([queued.jobId]);
+      expect(reopened.jobs.claimJob(queued)).toBe(true);
 
       const interrupted = reopened.jobs.reconcileInterruptedPlanningRuns(OWNER);
       expect(interrupted).toContain(receipt.runId);

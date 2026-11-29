@@ -6,6 +6,7 @@ import type {
   StartPlanningRunInput,
 } from "@ave/contracts";
 import type { z } from "zod";
+import { readTrimRange } from "./workbench-state.js";
 
 interface AccountStatus {
   account: string | null;
@@ -30,11 +31,17 @@ export function ChatGptPanel({
   client,
   projectId,
   assetId,
+  projectRevision,
+  startSec,
+  durSec,
 }: {
   bridge: ChatGptBridge;
   client: AveClient | null;
   projectId?: string;
   assetId?: string;
+  projectRevision?: string;
+  startSec: string;
+  durSec: string;
 }) {
   const [account, setAccount] = useState<AccountStatus>();
   const [models, setModels] = useState<Array<{ id: string; name: string }>>([]);
@@ -311,6 +318,9 @@ export function ChatGptPanel({
                   assetId,
                   model,
                   prompt,
+                  projectRevision,
+                  startSec,
+                  durSec,
                 ]);
                 if (pendingRequest.current?.fingerprint !== fingerprint)
                   pendingRequest.current = { fingerprint, id: requestId() };
@@ -318,7 +328,10 @@ export function ChatGptPanel({
                   requestId: pendingRequest.current.id,
                   projectId,
                   model: { provider: "chatgpt", id: model },
-                  prompt: "当前选中素材 ID：" + assetId + "\n" + prompt.trim(),
+                  prompt: prompt.trim(),
+                  ...(assetId && projectRevision ? { objectEditScope: {
+                    assetId, expectedRevision: projectRevision, sourceRange: readTrimRange(startSec, durSec),
+                  } } : {}),
                 });
                 sessionStorage.setItem(runKey, result.runId);
                 pendingRequest.current = undefined;

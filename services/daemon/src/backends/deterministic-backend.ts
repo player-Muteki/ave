@@ -19,6 +19,7 @@ export interface GeneratedShot {
   width: number;
   height: number;
   rate: Rational;
+  patch?: { firstFrame: number; sourceFrameCount: number };
   trace: {
     modelRevision: string; seed: number; promptHash: string; maskHash: string;
     sourceRgbHash: string; compositeHash: string; sourcePts: string[]; changedPixels: number[];
@@ -64,6 +65,7 @@ export interface DeterministicBackend {
     job: JobSnapshot;
     plan: AcceptedEditPlan;
     generateShot?: GenerateShot;
+    reviewedQa?: ArtifactRef;
     constantRate?: Rational;
     assets: Map<string, SourceAsset>;
     cas: ContentAddressedStore;

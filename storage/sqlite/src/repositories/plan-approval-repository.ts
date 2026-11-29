@@ -19,6 +19,7 @@ import {
   sha256Json,
   summarizeDraftTimeline,
   rationalAdd,
+  rationalCompare,
   validateEditPlanSemantics,
 } from "@ave/domain";
 import type { TransactionCoordinator } from "../coordinator.js";
@@ -202,8 +203,18 @@ export class PlanApprovalRepository {
       const anchor = input.anchor.anchor;
       const rate = BigInt(g.sampleFps.num);
       const period = BigInt(g.sampleFps.den);
-      const duration = op.sourceRange.duration;
-      const start = rationalAdd(op.sourceRange.start, anchor.inputStartTime ?? { num: "0", den: "1" });
+      if (g.patchRange || g.objectWorkflowId) {
+        const workflow = this.requireObjectEdits().automaticWorkflowForTracking(draft.projectId, input.manifest.jobId);
+        if (!g.patchRange || !g.objectWorkflowId || workflow?.workflowId !== g.objectWorkflowId ||
+            workflow.state !== "awaiting_generation_review" || op.sourceRange.start.num !== "0" ||
+            rationalCompare(g.patchRange.start, op.sourceRange.start) < 0 ||
+            rationalCompare(rationalAdd(g.patchRange.start, g.patchRange.duration), op.sourceRange.duration) > 0) {
+          editorFailure("PLAN_SEMANTIC_INVALID", "The repair must match the approved object workflow and source range");
+        }
+      }
+      const patch = g.patchRange ?? op.sourceRange;
+      const duration = patch.duration;
+      const start = rationalAdd(patch.start, anchor.inputStartTime ?? { num: "0", den: "1" });
       const offset = BigInt(anchor.frame - input.tracking.firstFrame);
       const atAnchor = BigInt(start.num) * rate + offset * period * BigInt(start.den);
       if (

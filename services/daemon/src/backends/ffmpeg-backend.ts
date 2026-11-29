@@ -6,6 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { sha256File, type ContentAddressedStore } from "@ave/cas";
 import {
+  BlobRefSchema,
   EditorError,
   SourceAssetSchema,
   StreamDescriptorSchema,
@@ -18,7 +19,7 @@ import {
   type SourceAsset,
   type StreamDescriptor,
 } from "@ave/contracts";
-import { assertRenderablePreview } from "@ave/domain";
+import { assertRenderablePreview, sha256Json } from "@ave/domain";
 import { ffmpegOutputTimingArgs } from "../media-flags.js";
 import type {
   AnalysisArtifactsResult,
@@ -192,6 +193,7 @@ export class FfmpegBackend implements DeterministicBackend {
     job: JobSnapshot;
     plan: AcceptedEditPlan;
     generateShot?: GenerateShot;
+    reviewedQa?: ArtifactRef;
     constantRate?: Rational;
     assets: Map<string, SourceAsset>;
     cas: ContentAddressedStore;
@@ -213,13 +215,42 @@ export class FfmpegBackend implements DeterministicBackend {
     let outputBlob: BlobRef;
     let recipeSha256: string;
     let shot: GeneratedShot | undefined;
+    let repair: { blob: BlobRef; width: number; height: number; patch: NonNullable<GeneratedShot["patch"]> } | undefined;
     const rate = plan.generationRequests[0]?.sampleFps ?? input.constantRate;
     try {
       const output = path.join(directory, "candidate.mp4");
-      if (plan.generationRequests.length) {
+      const generation = plan.generationRequests[0];
+      if (generation) {
         assertRenderablePreview(plan);
-        if (!input.generateShot) editorFailure("CAPABILITY_UNAVAILABLE", "This backend requires a VACE worker");
-        shot = await input.generateShot(plan, directory, signal);
+        if (generation.patchRange && job.kind === "final") {
+          if (!input.reviewedQa) editorFailure("QA_FAILED", "The reviewed repair is missing");
+          const report = JSON.parse((await cas.readBytes(input.reviewedQa.blob)).toString("utf8")) as {
+            planHash: string; repair?: NonNullable<typeof repair>; generation?: GeneratedShot["trace"];
+          };
+          const trace = report.generation;
+          if (report.planHash !== plan.planHash || !report.repair?.patch || !trace ||
+              trace.modelRevision !== generation.modelId || trace.seed !== Number(generation.seed) ||
+              trace.maskHash !== generation.referenceManifestHash ||
+              trace.promptHash !== sha256Json([generation.prompt, generation.negativePrompt])) {
+            editorFailure("QA_FAILED", "The stored repair differs from the approved plan");
+          }
+          const blob = BlobRefSchema.parse(report.repair.blob);
+          if (blob.sha256 !== trace.compositeHash || !await cas.verifyBlob(blob)) {
+            editorFailure("ARTIFACT_HASH_MISMATCH", "The reviewed repair bytes have changed");
+          }
+          repair = { ...report.repair, blob };
+          shot = { path: cas.pathFor(blob), width: repair.width, height: repair.height,
+            patch: repair.patch, rate: generation.sampleFps, trace };
+        } else {
+          if (!input.generateShot) editorFailure("CAPABILITY_UNAVAILABLE", "This backend requires a VACE worker");
+          shot = await input.generateShot(plan, directory, signal);
+          if (shot.patch) {
+            const blob = await cas.importFile(shot.path, "application/octet-stream");
+            if (blob.sha256 !== shot.trace.compositeHash) editorFailure("ARTIFACT_HASH_MISMATCH", "Repair bytes have changed");
+            repair = { blob, width: shot.width, height: shot.height, patch: shot.patch };
+            shot.path = cas.pathFor(blob);
+          }
+        }
       }
       recipeSha256 = await this.renderToFile(assets, firstAsset, plan, job.kind, output, cas, signal, rate, shot);
       if (shot) {
@@ -231,7 +262,7 @@ export class FfmpegBackend implements DeterministicBackend {
         const frames = JSON.parse((await this.run(this.tools.ffprobe, ["-v", "error", "-select_streams", "v:0",
           "-show_frames", "-show_streams", "-show_entries", "frame=best_effort_timestamp:stream=time_base", "-of", "json", output])).stdout);
         const [n, d] = String(frames.streams[0]?.time_base).split("/").map(BigInt);
-        if (frames.frames.length !== 9 || frames.frames.some((f: { best_effort_timestamp: number }, i: number) =>
+        if (frames.frames.length !== (shot.patch?.sourceFrameCount ?? 9) || frames.frames.some((f: { best_effort_timestamp: number }, i: number) =>
           BigInt(f.best_effort_timestamp) * n! * BigInt(shot!.rate.num) !== BigInt(i) * d! * BigInt(shot!.rate.den))) {
           editorFailure("QA_FAILED", `Encoded candidate clock ${frames.streams[0]?.time_base} / PTS ${frames.frames.slice(0, 12).map((f: {best_effort_timestamp: number}) => f.best_effort_timestamp)} differs from the approved ${shot.rate.num}/${shot.rate.den} fps timeline`);
         }
@@ -289,6 +320,7 @@ export class FfmpegBackend implements DeterministicBackend {
       ffmpegBuildHash: createHash("sha256").update(build.stdout).digest("hex"),
       renderRecipeHash: recipeSha256,
       ...(shot ? { generation: shot.trace } : {}),
+      ...(repair ? { repair } : {}),
       planHash: plan.planHash,
       reportId: job.jobId,
       subjectHash: outputBlob.sha256,
@@ -354,6 +386,7 @@ export class FfmpegBackend implements DeterministicBackend {
       reportId?: string;
       ffmpegBuildHash?: string;
       renderRecipeHash?: string | null;
+      generation?: GeneratedShot["trace"];
       gates?: Array<{ gate: string; status: string }>;
       probe?: { streams?: unknown[] };
     };
@@ -380,8 +413,8 @@ export class FfmpegBackend implements DeterministicBackend {
       planHash: plan.planHash,
       ffmpegBuildHash: report.ffmpegBuildHash,
       renderRecipeHash: report.renderRecipeHash ?? null,
-      modelRuns: [],
-      maskLineageRoots: [],
+      modelRuns: report.generation ? [report.generation] : [],
+      maskLineageRoots: report.generation ? [report.generation.maskHash] : [],
       encoding: report.probe?.streams ?? [],
       qaReport: report,
       approvalId: job.approvalId,
@@ -825,6 +858,40 @@ export class FfmpegBackend implements DeterministicBackend {
     }
   }
 
+  private repairFilter(
+    shot: GeneratedShot,
+    filters: string[],
+    input: number,
+    stream: number,
+    generatedInput: number,
+  ): string {
+    const { firstFrame, sourceFrameCount } = shot.patch!;
+    const endFrame = firstFrame + shot.trace.sourcePts.length;
+    if (!Number.isSafeInteger(firstFrame) || firstFrame < 0 ||
+        !Number.isSafeInteger(sourceFrameCount) || endFrame > sourceFrameCount) {
+      editorFailure("QA_FAILED", "The approved repair falls outside the source");
+    }
+    const before = firstFrame > 0;
+    const after = endFrame < sourceFrameCount;
+    if (before && after) filters.push(`[${input}:${stream}]split[repair_before_source][repair_after_source]`);
+    const pieces: string[] = [];
+    if (before) {
+      const source = after ? "[repair_before_source]" : `[${input}:${stream}]`;
+      filters.push(`${source}trim=end_frame=${firstFrame},setpts=PTS-STARTPTS,format=yuv420p[repair_before]`);
+      pieces.push("[repair_before]");
+    }
+    filters.push(`[${generatedInput}:v:0]setpts=PTS-STARTPTS,format=yuv420p[repair_patch]`);
+    pieces.push("[repair_patch]");
+    if (after) {
+      const source = before ? "[repair_after_source]" : `[${input}:${stream}]`;
+      filters.push(`${source}trim=start_frame=${endFrame},setpts=PTS-STARTPTS,format=yuv420p[repair_after]`);
+      pieces.push("[repair_after]");
+    }
+    const timeBase = `${shot.rate.den}/${shot.rate.num}`;
+    const joined = pieces.length > 1 ? `concat=n=${pieces.length}:v=1:a=0,` : "";
+    return `${pieces.join("")}${joined}settb=${timeBase},setpts=N`;
+  }
+
   private async renderToFile(
     assets: Map<string, SourceAsset>,
     firstAsset: SourceAsset,
@@ -906,7 +973,8 @@ export class FfmpegBackend implements DeterministicBackend {
       );
       if (!video) editorFailure("CAPABILITY_UNAVAILABLE", `Segment ${i} has no video stream`);
       const range = `start=${rationalSecondsPrecise(op.sourceRange.start)}:duration=${rationalSecondsPrecise(op.sourceRange.duration)}`;
-      let vchain = shot ? "[" + generatedIndex + ":v:0]setpts=PTS-STARTPTS"
+      let vchain = shot?.patch ? this.repairFilter(shot, filters, i, video.streamIndex, generatedIndex)
+        : shot ? "[" + generatedIndex + ":v:0]setpts=PTS-STARTPTS"
         : `[${i}:${video.streamIndex}]trim=${range},setpts=PTS-STARTPTS`;
       vchain += transformFilterChain(video, transformOps.get(op.clipId));
       const vDurSec = Number(rationalSecondsPrecise(op.recordRange.duration));

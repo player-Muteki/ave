@@ -32,6 +32,7 @@ import {
 } from "@ave/domain";
 import { recordedWorker, makePeopleClip, type WorkerMode } from "./recorded-object-worker.js";
 import { AveDaemon, AvePyWorker, type MediaWorkerTestAdapter } from "../src/index.js";
+import { isPeopleRemovalIntent } from "../src/people-removal-intent.js";
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -548,3 +549,155 @@ it("runs scheduled detection, mask review and approved nine-frame preview and fi
     expect(state.workflow.state).toBe("completed");
   } finally { client.close(); }
 }, 90_000);
+
+it("routes explicit people removal without mistaking ordinary edits or negation for removal", () => {
+  for (const prompt of ["把画面中背景部分的路人去掉", "去掉主角身后的路人", "Remove the people in the background"]) {
+    expect(isPeopleRemovalIntent(prompt), prompt).toBe(true);
+  }
+  for (const prompt of ["只保留前两秒并静音", "不要把路人去掉", "Do not remove bystanders", "保留路人，把背景音乐去掉"]) {
+    expect(isPeopleRemovalIntent(prompt), prompt).toBe(false);
+  }
+});
+
+it("opens people removal from natural language, resumes selection, and exports the whole source from one approved repair", async () => {
+  const home = await makeTempDir("ave-auto-edit-home-");
+  const dir = await makeTempDir("ave-auto-edit-media-");
+  let generations = 0;
+  const adapter = recordedWorker();
+  const options = {
+    aveHome: home,
+    mediaWorkerTestAdapter: {
+      ...adapter,
+      async generateShot(...args: Parameters<NonNullable<MediaWorkerTestAdapter["generateShot"]>>) {
+        generations++;
+        await adapter.generateShot!(...args);
+      },
+    },
+  };
+  const start = async () => {
+    const daemon = await AveDaemon.create(options);
+    daemons.push(daemon);
+    const address = await daemon.start();
+    const client = new AveClient({ url: address.wsUrl, auth: { kind: "localOwner", token: address.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never, reconnect: false });
+    await client.connect();
+    return { daemon, client };
+  };
+  let { daemon, client } = await start();
+  try {
+    const { projectId } = await client.createProject({ requestId: "auto-project", title: "Automatic object edit" });
+    const asset = await uploadGoldenCfr(client, projectId, await makePeopleClip(dir), "auto-source");
+    const { revision: expectedRevision } = await client.getProject(projectId);
+    const sourceRange = { start: { num: "8", den: "25" }, duration: { num: "9", den: "25" } };
+    const startRequest = { projectId, requestId: "people-removal", prompt: "把画面中背景部分的路人去掉",
+      objectEditScope: { assetId: asset.assetId, expectedRevision, sourceRange } };
+    const planRun = () => client.call<{ runId: string; objectWorkflowId: string; state: string }>(
+      "video.v1.start_planning_run", startRequest,
+    );
+    const run = await planRun();
+    expect(run.state).toBe("settled");
+    const workflowId = run.objectWorkflowId;
+    const get = async () => (await client.call<{ workflow: ObjectEditWorkflow }>("video.v1.get_object_edit", {
+      projectId, workflowId,
+    })).workflow;
+    await settledJob(client, projectId, (await get()).workerJobId!);
+    const queued = daemon.store.jobs.createAnalysisJob({
+      projectId, assetId: asset.assetId, requestId: "analysis-before-restart", principal: daemon.ownerPrincipal(),
+    }).job;
+    client.close();
+    await daemon.stop();
+    daemons.pop();
+    ({ daemon, client } = await start());
+    expect((await waitForJobTerminal(client, projectId, queued.jobId)).state).toBe("completed");
+    expect(await planRun()).toEqual(run);
+    let workflow = await get();
+    expect(workflow.state).toBe("awaiting_target_selection");
+    expect(workflow.candidates).toHaveLength(2);
+    workflow = (await client.call<{ workflow: ObjectEditWorkflow }>("video.v1.decide_object_target", {
+      projectId, workflowId, requestId: "object-targets", expectedWorkflowRevision: workflow.workflowRevision,
+      decisions: workflow.candidates.map((candidate, i) => ({ objectId: candidate.objectId, decision: i ? "keep" : "remove" })),
+    })).workflow;
+    await settledJob(client, projectId, workflow.workerJobId!);
+    workflow = await get();
+    async function approveAnchor(current: ObjectEditWorkflow, requestId: string) {
+      const maskReview = { projectId, workflowId, requestId, expectedWorkflowRevision: current.workflowRevision,
+        maskRevisionId: current.maskRevisionId!, approved: true };
+      const review = () => client.call<{ workflow: ObjectEditWorkflow }>("video.v1.review_object_mask", maskReview);
+      const { workflow } = await review();
+      expect((await review()).workflow.trackingJobId).toBe(workflow.trackingJobId);
+      const tracked = await waitForJobTerminal(client, projectId, workflow.trackingJobId!);
+      const manifest = tracked.artifacts.find(artifact => artifact.kind === "mask")!;
+      const sequence = (await client.getProject(projectId)).approvals.find(approval => approval.subjectId === manifest.artifactId)!;
+      return { manifest, sequence };
+    }
+    const first = await approveAnchor(workflow, "first-anchor-review");
+    await client.decideApproval({ requestId: "reject-track", decision: "reject", approvalId: first.sequence.approvalId, expectedRevision });
+    workflow = await get();
+    expect(workflow.state).toBe("awaiting_mask_review");
+    await waitForJobTerminal(client, projectId, workflow.workerJobId!);
+    const { manifest, sequence } = await approveAnchor(await get(), "second-anchor-review");
+    expect(sequence.status).toBe("pending");
+    expect(generations).toBe(0);
+    const approve = (approval: ApprovalRequest) => client.decideApproval({
+      requestId: "approve-" + approval.approvalId, decision: "approve", approvalId: approval.approvalId, expectedRevision,
+    });
+    await approve(sequence);
+    await waitForJobTerminal(client, projectId, (await get()).workerJobId!);
+    const planId = (await get()).planId;
+    expect(planId).toBeTruthy();
+    expect(generations).toBe(0);
+    async function render(purpose: "preview" | "final" | "export") {
+      const snap = await client.getProject(projectId);
+      const plan = snap.plans.find(plan => plan.planId === planId)!;
+      const approval = snap.approvals.find(a => a.purpose === purpose && a.planHash === plan.planHash && a.status === "pending")!;
+      const decision = { requestId: "run-" + purpose, decision: "approve" as const, startJob: true as const,
+        approvalId: approval.approvalId, expectedRevision };
+      const { job } = await client.decideApproval(decision);
+      expect(job).toBeDefined();
+      expect((await client.decideApproval(decision)).job?.jobId).toBe(job!.jobId);
+      return settledJob(client, projectId, job!.jobId);
+    }
+    const preview = await render("preview");
+    expect(preview.state, JSON.stringify(preview.error)).toBe("awaiting_review");
+    const final = await render("final");
+    expect(final.state, JSON.stringify(final.error)).toBe("awaiting_delivery_approval");
+    expect(generations).toBe(1);
+    const delivery = await render("export");
+    expect(delivery.state, JSON.stringify(delivery.error)).toBe("completed");
+    expect(await get()).toMatchObject({ state: "completed", exportJobId: delivery.jobId });
+    const output = delivery.artifacts.find(a => a.kind === "export")!;
+    const verified = await client.verifyExport("verify-automatic-delivery", projectId, delivery.jobId);
+    expect(verified).toMatchObject({ verified: true, outputSha256: output.blob.sha256 });
+    const manifestRef = delivery.artifacts.find(a => a.kind === "manifest")!;
+    const exportManifest = await daemon.cas.readJson<{ modelRuns: unknown[]; maskLineageRoots: string[] }>(manifestRef.blob);
+    expect(exportManifest.modelRuns).toHaveLength(1);
+    expect(exportManifest.maskLineageRoots).toEqual([manifest.blob.sha256]);
+    const file = daemon.cas.pathFor(output.blob);
+    const { stdout } = await execFileAsync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", file]);
+    const streams = JSON.parse(stdout).streams;
+    expect(streams[0].nb_frames).toBe("25");
+    expect(streams.map((stream: { duration: string }) => stream.duration)).toEqual(["1.000000", "1.000000"]);
+    const { stdout: rgb } = await execFileAsync("ffmpeg", [
+      "-v", "error", "-i", file, "-map", "0:v:0", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+    ], { encoding: "buffer", maxBuffer: 4 << 20 });
+    const pixel = (frame: number, x: number) => [...rgb.subarray(3 * ((frame * 128 + 40) * 160 + x), 3 * ((frame * 128 + 40) * 160 + x) + 3)];
+    for (const frame of [0, 7, 17, 24]) expect(pixel(frame, 30)[0]!).toBeGreaterThan(190);
+    for (let frame = 8; frame < 17; frame++) {
+      const left = pixel(frame, 30);
+      expect(Math.max(...left) - Math.min(...left)).toBeLessThan(12);
+      expect(pixel(frame, 110)[2]!).toBeGreaterThan(190);
+    }
+    const { stdout: audio } = await execFileAsync("ffmpeg", [
+      "-v", "error", "-i", file, "-map", "0:a:0", "-f", "s16le", "-",
+    ], { encoding: "buffer" });
+    let crossings = 0;
+    for (let i = 2; i < 48000; i += 2) {
+      if (audio.readInt16LE(i - 2) <= 0 && audio.readInt16LE(i) > 0) crossings++;
+    }
+    expect(crossings).toBeGreaterThanOrEqual(218);
+    expect(crossings).toBeLessThanOrEqual(222);
+    expect(await daemon.cas.verifyBlob(asset.original)).toBe(true);
+  } finally {
+    client.close();
+  }
+}, 120_000);

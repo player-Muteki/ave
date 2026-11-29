@@ -104,7 +104,10 @@ export function toObjectCandidates(
       areaRatio: clamp(track.areaRatio),
       occlusion: clamp(track.occlusion),
       motion: clamp(track.motion),
-      overlapProtected: false,
+      overlapProtected: roles[index] !== "protagonist" && tracks.some((other, i) =>
+        roles[i] === "protagonist" && other.evidenceFrames.some(frame => track.evidenceFrames.includes(frame)) &&
+        track.box.x < other.box.x + other.box.width && other.box.x < track.box.x + track.box.width &&
+        track.box.y < other.box.y + other.box.height && other.box.y < track.box.y + track.box.height),
     },
   }));
 }
