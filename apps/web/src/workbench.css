@@ -1305,6 +1305,15 @@ textarea:focus {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: 9px;
+  /* The stream keeps long histories (messages, job previews, approvals): skip
+     layout/paint for the cards outside the viewport so the sticky-bottom scroll
+     does not lay out the whole panel on every appended event. `flex-shrink: 0` is
+     required — a skipped card reports no min-content size and this is a flex
+     column, so without it the cards would be crushed instead of scrolled. The
+     panel's scroll extent becomes an estimate that converges as cards render. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 128px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;

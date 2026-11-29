@@ -136,7 +136,6 @@ async function main(): Promise<void> {
   const pageErrors: string[] = [];
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    page.on("console", () => {});
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(pathToFileURL(path.join(here, "index.html")).href);
     await page.addScriptTag({ path: bundlePath });
