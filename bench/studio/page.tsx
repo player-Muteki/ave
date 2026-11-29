@@ -71,9 +71,12 @@ interface BenchResult {
     streamScroll: ScrollProbe;
     stickyFollow: { found: boolean; visible: boolean };
     extentBeforeWalk: number;
+    streamCvTop: { withCv: string[]; withoutCv: string[]; same: boolean };
+    streamCvBottom: { withCv: string[]; withoutCv: string[]; same: boolean };
     streamExtentAfterWalk: number;
     railScroll: ScrollProbe;
     railCardsAfterLoad: number;
+    railCv: { withCv: string[]; withoutCv: string[]; same: boolean };
     railClicks: number;
     oldestMessageReachable: boolean;
     messageClicks: number;
@@ -480,7 +483,72 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     await nextFrames(2);
     return Math.round(panel.scrollHeight);
   })();
+  // Scrolled-in fidelity, automated: content-visibility must not change either the
+  // box or the child layout of the cards the reader is looking at, at the top
+  // (messages) and the bottom (job/approval previews) of the conversation. Each
+  // end is measured with the rule in force, then with an override that turns it
+  // off, and the two readings must match.
+  // A conversation card can wrap the whole tool/plan list (a 46k px box), so the
+  // probe selects by kind and takes the *last* cards of each kind: those are the
+  // ones at the bottom of the panel, right where the reader is looking.
+  const lastVisibleBoxes = async (cardSel: string, atTop: boolean): Promise<string[]> => {
+    const panel = container.querySelector<HTMLElement>(".ave-agent-stream");
+    if (!panel) return [];
+    panel.scrollTop = atTop ? 0 : panel.scrollHeight;
+    // content-visibility decides relevance on the layout after the scroll.
+    await nextFrames(3);
+    const panelRect = panel.getBoundingClientRect();
+    const cards = Array.from(panel.querySelectorAll<HTMLElement>(cardSel)).filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.height > 0 && r.height < 2000 && r.bottom > panelRect.top && r.top < panelRect.bottom;
+    });
+    return cards.slice(atTop ? 0 : -3).map((el) => {
+      const child = el.firstElementChild as HTMLElement | null;
+      return `${Math.round(el.getBoundingClientRect().height)}/${child ? Math.round(child.getBoundingClientRect().height) : -1}`;
+    });
+  };
+  const cvOff = document.createElement("style");
+  cvOff.textContent =
+    ".ave-stream-card, .ave-asset-card { content-visibility: visible !important; contain-intrinsic-size: none !important; }";
+
+  const cvFidelity = async (cardSel: string, atTop: boolean) => {
+    const withCv = await lastVisibleBoxes(cardSel, atTop);
+    document.head.appendChild(cvOff);
+    await nextFrames(2);
+    const withoutCv = await lastVisibleBoxes(cardSel, atTop);
+    cvOff.remove();
+    await nextFrames(2);
+    return { withCv, withoutCv, same: JSON.stringify(withCv) === JSON.stringify(withoutCv) };
+  };
+  const streamCvTop = await cvFidelity(".ave-stream-card.assistant, .ave-stream-card.user, .ave-stream-card.system", true);
+  const streamCvBottom = await cvFidelity(".ave-stream-card.job, .ave-stream-card.approval", false);
+
   const railScroll = await scrollProbe(".ave-bin-body", ".ave-asset-card");
+  const railCv = await (async () => {
+    const panel = container.querySelector<HTMLElement>(".ave-bin-body");
+    if (!panel) return { withCv: [] as string[], withoutCv: [] as string[], same: false };
+    panel.scrollTop = panel.scrollHeight;
+    await nextFrames(3);
+    const withCv = Array.from(panel.querySelectorAll<HTMLElement>(".ave-asset-card"))
+      .filter((el) => el.getBoundingClientRect().height > 0)
+      .slice(-5)
+      .map((el) => {
+        const child = el.firstElementChild as HTMLElement | null;
+        return `${Math.round(el.getBoundingClientRect().height)}/${child ? Math.round(child.getBoundingClientRect().height) : -1}`;
+      });
+    document.head.appendChild(cvOff);
+    await nextFrames(2);
+    const withoutCv = Array.from(panel.querySelectorAll<HTMLElement>(".ave-asset-card"))
+      .filter((el) => el.getBoundingClientRect().height > 0)
+      .slice(-5)
+      .map((el) => {
+        const child = el.firstElementChild as HTMLElement | null;
+        return `${Math.round(el.getBoundingClientRect().height)}/${child ? Math.round(child.getBoundingClientRect().height) : -1}`;
+      });
+    cvOff.remove();
+    await nextFrames(2);
+    return { withCv, withoutCv, same: JSON.stringify(withCv) === JSON.stringify(withoutCv) };
+  })();
 
   // Rail reachability: whichever page size the asset bin uses, repeated 载入更多
   // clicks must end with every asset card rendered.
@@ -625,9 +693,12 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     railScroll,
     railCardsAfterLoad,
     railClicks,
+    railCv,
     stickyFollow,
     extentBeforeWalk,
     streamExtentAfterWalk,
+    streamCvTop,
+    streamCvBottom,
     oldestMessageReachable,
     messageClicks,
     hasActionableJobs: ["analyzing", "rendering_preview", "awaiting_review", "failed"].some((state) =>

@@ -81,9 +81,12 @@ interface BenchResult {
     streamScroll: ScrollProbe;
     stickyFollow: { found: boolean; visible: boolean };
     extentBeforeWalk: number;
+    streamCvTop: { withCv: string[]; withoutCv: string[]; same: boolean };
+    streamCvBottom: { withCv: string[]; withoutCv: string[]; same: boolean };
     streamExtentAfterWalk: number;
     railScroll: ScrollProbe;
     railCardsAfterLoad: number;
+    railCv: { withCv: string[]; withoutCv: string[]; same: boolean };
     railClicks: number;
     oldestMessageReachable: boolean;
     messageClicks: number;
@@ -240,6 +243,26 @@ async function main(): Promise<void> {
         `载入更多 clicks, expected every one of ${fixture.assets}`,
     );
   }
+  if (guard.streamCvTop.withCv.length === 0 || guard.streamCvBottom.withCv.length === 0) {
+    throw new Error("the content-visibility fidelity probe saw no visible stream cards");
+  }
+  for (const [where, probe] of [
+    ["top", guard.streamCvTop],
+    ["bottom", guard.streamCvBottom],
+  ] as const) {
+    if (!probe.same) {
+      throw new Error(
+        `content-visibility changed the visible stream cards at the ${where}: ` +
+          `${JSON.stringify(probe.withCv)} vs ${JSON.stringify(probe.withoutCv)}`,
+      );
+    }
+  }
+  if (!guard.railCv.same) {
+    throw new Error(
+      `content-visibility changed the visible asset-card boxes: ` +
+        `${JSON.stringify(guard.railCv.withCv)} vs ${JSON.stringify(guard.railCv.withoutCv)}`,
+    );
+  }
   if (guard.cutMarkers !== fixture.cuts) {
     throw new Error(`ruler rendered ${guard.cutMarkers} cut markers, expected ${fixture.cuts}`);
   }
@@ -306,6 +329,15 @@ async function main(): Promise<void> {
   line("guard_full_approval_cards", guard.fullApprovalCards);
   line("guard_rail_cards_after_load", guard.railCardsAfterLoad);
   line("guard_rail_load_clicks", guard.railClicks);
+  line("guard_stream_cv_top_same", guard.streamCvTop.same ? 1 : 0);
+  line("guard_stream_cv_top_cards", guard.streamCvTop.withCv.length);
+  line("guard_stream_cv_bottom_same", guard.streamCvBottom.same ? 1 : 0);
+  line("guard_stream_cv_bottom_cards", guard.streamCvBottom.withCv.length);
+  line("guard_rail_cv_same_boxes", guard.railCv.same ? 1 : 0);
+  line("guard_rail_cv_boxes", guard.railCv.withCv.length);
+  console.log(`# rail cv with=${JSON.stringify(guard.railCv.withCv)} without=${JSON.stringify(guard.railCv.withoutCv)}`);
+  console.log(`# stream cv top with=${JSON.stringify(guard.streamCvTop.withCv)} without=${JSON.stringify(guard.streamCvTop.withoutCv)}`);
+  console.log(`# stream cv bottom with=${JSON.stringify(guard.streamCvBottom.withCv)} without=${JSON.stringify(guard.streamCvBottom.withoutCv)}`);
   line("guard_rail_last_card_height", guard.railScroll.lastCardHeight);
   line("guard_rail_extent_px", guard.railScroll.extent);
   line("guard_stream_extent_px", guard.streamScroll.extent);
