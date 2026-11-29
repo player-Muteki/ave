@@ -47,6 +47,15 @@ const warmup = num("BENCH_WARMUP", 5);
 const snapshotChurnEvery = num("BENCH_SNAPSHOT_CHURN_EVERY", 8);
 const messageAppendEvery = num("BENCH_MESSAGE_EVERY", 4);
 
+interface ScrollProbe {
+  found: boolean;
+  overflows: boolean;
+  lastCardHeight: number;
+  lastCardVisible: boolean;
+  lastCardClass: string;
+  extent: number;
+}
+
 interface BenchResult {
   mountMs: number;
   mountMedianMs: number;
@@ -65,6 +74,10 @@ interface BenchResult {
     hasJobTotalText: boolean;
     hasActionableJobs: boolean;
     approvalCards: number;
+    probeDebug: string[];
+    streamScroll: ScrollProbe;
+    stickyFollow: { found: boolean; visible: boolean };
+    railScroll: ScrollProbe;
     oldestMessageReachable: boolean;
     messageClicks: number;
     cutMarkers: number;
@@ -123,6 +136,7 @@ async function main(): Promise<void> {
   const pageErrors: string[] = [];
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.on("console", () => {});
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(pathToFileURL(path.join(here, "index.html")).href);
     await page.addScriptTag({ path: bundlePath });
@@ -174,6 +188,22 @@ async function main(): Promise<void> {
       `stream rendered ${guard.approvalCards} approval cards, expected a non-empty ` +
         `bound of the ${fixture.approvals}-request queue`,
     );
+  }
+  // content-visibility sanity in a real browser: a card scrolled into view must
+  // be laid out (visible box) in both panels.
+  // 40px floor: a skipped/stale card reports only its padding (20px), which is how
+  // the first content-visibility attempt silently crushed the stream cards.
+  if (!guard.railScroll.found || guard.railScroll.lastCardHeight < 40 || !guard.railScroll.lastCardVisible) {
+    throw new Error(`rail scroll sanity failed: ${JSON.stringify(guard.railScroll)}`);
+  }
+  // Sticky-follow: after the last append the newest stream card must be in view
+  // without anyone scrolling (this is what a content-visibility scroll-extent
+  // under-estimate breaks).
+  if (!guard.stickyFollow.found || !guard.stickyFollow.visible) {
+    throw new Error(`sticky-bottom follow failed: ${JSON.stringify(guard.stickyFollow)}`);
+  }
+  if (guard.streamScroll.found && guard.streamScroll.lastCardHeight < 40) {
+    throw new Error(`stream scroll sanity failed: ${JSON.stringify(guard.streamScroll)}`);
   }
   if (!guard.oldestMessageReachable) {
     throw new Error("the oldest mounted message is not reachable through 载入更早");
@@ -239,6 +269,12 @@ async function main(): Promise<void> {
   line("approvals_tab_ms", guard.approvalsTabMs);
   line("guard_full_job_cards", guard.fullJobCards);
   line("guard_full_approval_cards", guard.fullApprovalCards);
+  line("guard_rail_last_card_height", guard.railScroll.lastCardHeight);
+  line("guard_rail_extent_px", guard.railScroll.extent);
+  line("guard_stream_extent_px", guard.streamScroll.extent);
+  line("guard_stream_last_card_height", guard.streamScroll.lastCardHeight);
+  line("guard_rail_overflows", guard.railScroll.overflows ? 1 : 0);
+  line("guard_stream_overflows", guard.streamScroll.overflows ? 1 : 0);
   line("guard_message_rows", guard.messageRows);
   line("guard_message_load_clicks", guard.messageClicks);
   line("guard_cut_markers", guard.cutMarkers);

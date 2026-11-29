@@ -16,6 +16,15 @@ import { buildStudioFixture, type StudioFixture, type StudioFixtureOptions } fro
 
 const noop = (): void => {};
 
+interface ScrollProbe {
+  found: boolean;
+  overflows: boolean;
+  lastCardHeight: number;
+  lastCardVisible: boolean;
+  lastCardClass: string;
+  extent: number;
+}
+
 /** Fresh mounts sampled for the mount statistics (min = least-noise estimate). */
 const MOUNT_SAMPLES = 5;
 
@@ -55,6 +64,9 @@ interface BenchResult {
     hasJobTotalText: boolean;
     hasActionableJobs: boolean;
     approvalCards: number;
+    streamScroll: ScrollProbe;
+    stickyFollow: { found: boolean; visible: boolean };
+    railScroll: ScrollProbe;
     oldestMessageReachable: boolean;
     messageClicks: number;
     cutMarkers: number;
@@ -266,7 +278,7 @@ function approvalQueue(fx: StudioFixture): AgentProps["queue"] {
   );
 }
 
-function run(options: BenchOptions): BenchResult {
+async function run(options: BenchOptions): Promise<BenchResult> {
   const fx = buildStudioFixture(options.fixture);
   const queue = approvalQueue(fx);
   const baseRail = railProps(fx);
@@ -355,6 +367,55 @@ function run(options: BenchOptions): BenchResult {
     else if (kind === "append") appendIndices.push(updates.length - 1);
     else churnIndices.push(updates.length - 1);
   }
+
+  // Scroll sanity: content-visibility skips layout for offscreen cards, so the
+  // scrolled-in rendering and the scroll extent are exactly what the DOM guards
+  // cannot see. Scroll each panel to its end and check the last card is really
+  // laid out (non-degenerate box) and inside the panel's rect.
+  const nextFrames = (count: number) =>
+    new Promise<void>((resolve) => {
+      const tick = (left: number) => (left <= 0 ? resolve() : requestAnimationFrame(() => tick(left - 1)));
+      tick(count);
+    });
+  const scrollProbe = async (panelSel: string, cardSel: string): Promise<ScrollProbe> => {
+    const panel = container.querySelector<HTMLElement>(panelSel);
+    if (!panel) return { found: false, overflows: false, lastCardHeight: 0, lastCardVisible: false, lastCardClass: "", extent: 0 };
+    const overflows = panel.scrollHeight > panel.clientHeight + 8;
+    panel.scrollTop = panel.scrollHeight;
+    // content-visibility renders a card once the browser considers it relevant;
+    // give it a couple of frames before reading the box.
+    await nextFrames(3);
+    const cards = panel.querySelectorAll<HTMLElement>(cardSel);
+    const last = cards[cards.length - 1];
+    if (!last) return { found: false, overflows, lastCardHeight: 0, lastCardVisible: false, lastCardClass: "", extent: Math.round(panel.scrollHeight) };
+    const cardRect = last.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    const extent = Math.round(panel.scrollHeight);
+    return {
+      found: true,
+      overflows,
+      lastCardHeight: Math.round(cardRect.height),
+      lastCardVisible: cardRect.bottom > panelRect.top && cardRect.top < panelRect.bottom,
+      lastCardClass: last.className,
+      extent,
+    };
+  };
+  const stickyFollow = (() => {
+    const panel = container.querySelector<HTMLElement>(".ave-agent-stream");
+    if (!panel) return { found: false, visible: false };
+    const cards = panel.querySelectorAll<HTMLElement>(".ave-stream-card");
+    const last = cards[cards.length - 1];
+    if (!last) return { found: false, visible: false };
+    const cardRect = last.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    return {
+      found: true,
+      visible: cardRect.bottom > panelRect.top && cardRect.bottom <= panelRect.bottom + 12,
+    };
+  })();
+
+  const streamScroll = await scrollProbe(".ave-agent-stream", ".ave-stream-card");
+  const railScroll = await scrollProbe(".ave-bin-body", ".ave-asset-card");
 
   const defaultMessageRows = container.querySelectorAll(
     ".ave-stream-card.assistant, .ave-stream-card.user, .ave-stream-card.system",
@@ -463,6 +524,9 @@ function run(options: BenchOptions): BenchResult {
     hasNewestSettled: settled.length > 0 && text.includes(`#${settled[settled.length - 1]!.seq}`),
     hasJobTotalText: text.includes(`任务与交付 (${fx.snapshot.jobs.length})`),
     approvalCards: container.querySelectorAll(".ave-stream-card.approval").length,
+    streamScroll,
+    railScroll,
+    stickyFollow,
     oldestMessageReachable,
     messageClicks,
     hasActionableJobs: ["analyzing", "rendering_preview", "awaiting_review", "failed"].some((state) =>
@@ -486,12 +550,22 @@ function run(options: BenchOptions): BenchResult {
 }
 
 function Studio({ rail, timeline, agent }: { rail: RailProps; timeline: TimelineProps; agent: AgentProps }) {
+  // Mirrors the app shell (.ave-studio > .ave-body > rail | .ave-center | dock)
+  // so the panels are viewport-bounded and scroll internally like the real studio.
   return React.createElement(
     "div",
     { className: "ave-studio" },
-    React.createElement(ProjectRail, rail),
-    React.createElement(TimelineDeck, timeline),
-    React.createElement(AgentDock, agent),
+    React.createElement(
+      "div",
+      { className: "ave-body" },
+      React.createElement(ProjectRail, rail),
+      React.createElement(
+        "div",
+        { className: "ave-center" },
+        React.createElement(TimelineDeck, timeline),
+      ),
+      React.createElement(AgentDock, agent),
+    ),
   );
 }
 
