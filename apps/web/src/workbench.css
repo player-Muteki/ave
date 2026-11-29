@@ -1305,6 +1305,12 @@ textarea:focus {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: 9px;
+  /* The stream keeps long histories (messages, job previews, approvals). Skipping
+     layout/paint for the cards outside the viewport also keeps the sticky-bottom
+     scroll from laying out the whole panel on every appended event; every card
+     stays in the DOM. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 128px;
   display: flex;
   flex-direction: column;
   gap: 6px;
