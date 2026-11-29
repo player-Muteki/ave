@@ -322,6 +322,36 @@ export function AgentDock({
     [],
   );
 
+  // Row *elements* are memoised too: when a list's input identity is unchanged
+  // (a streamed event between snapshot polls, a keystroke in the composer) React
+  // gets the very same element objects back and skips reconciling those rows.
+  const approvalRows = useMemo(
+    () =>
+      queue.map((a) => (
+        <ApprovalCard key={a.approvalId} approval={a} onDecide={rows.onDecide} onRevoke={rows.onRevoke} />
+      )),
+    [queue, rows],
+  );
+  const jobRows = useMemo(
+    () =>
+      (snapshot?.jobs ?? []).map((j) => (
+        <JobCard
+          key={j.jobId}
+          job={j}
+          onCancel={rows.onCancel}
+          onRetry={rows.onRetry}
+          onSave={rows.onSave}
+          onDownload={rows.onDownload}
+          onInspectQa={rows.onInspectQa}
+        />
+      )),
+    [snapshot?.jobs, rows],
+  );
+  const messageRows = useMemo(
+    () => messages.map((m) => <MessageRow key={m.id} message={m} />),
+    [messages],
+  );
+
   const activeRun = runState === "running" || runState === "awaiting_input";
 
   // Live elapsed timer for fixed-height TurnFooter
@@ -501,9 +531,7 @@ export function AgentDock({
                 </div>
               )}
 
-              {messages.map((m) => (
-                <MessageRow key={m.id} message={m} />
-              ))}
+              {messageRows}
 
               {runId && (
                 <div className="ave-stream-card">
@@ -615,9 +643,7 @@ export function AgentDock({
                   <div className="ave-stream-head" style={{ paddingTop: 2 }}>
                     <span>审批队列 ({queue.length})</span>
                   </div>
-                  {queue.map((a) => (
-                    <ApprovalCard key={a.approvalId} approval={a} onDecide={rows.onDecide} onRevoke={rows.onRevoke} />
-                  ))}
+                  {approvalRows}
                 </>
               )}
 
@@ -626,17 +652,7 @@ export function AgentDock({
                   <div className="ave-stream-head" style={{ paddingTop: 2 }}>
                     <span>任务与交付 ({snapshot?.jobs.length ?? 0})</span>
                   </div>
-                  {(snapshot?.jobs ?? []).map((j) => (
-                    <JobCard
-                      key={j.jobId}
-                      job={j}
-                      onCancel={rows.onCancel}
-                      onRetry={rows.onRetry}
-                      onSave={rows.onSave}
-                      onDownload={rows.onDownload}
-                      onInspectQa={rows.onInspectQa}
-                    />
-                  ))}
+                  {jobRows}
                 </>
               )}
             </>
@@ -651,9 +667,7 @@ export function AgentDock({
                   </p>
                 </div>
               ) : (
-                queue.map((a) => (
-                  <ApprovalCard key={a.approvalId} approval={a} onDecide={rows.onDecide} onRevoke={rows.onRevoke} />
-                ))
+                approvalRows
               )}
             </>
           )}
@@ -665,17 +679,7 @@ export function AgentDock({
                   <p className="ave-status-msg">尚无渲染或分析任务。</p>
                 </div>
               ) : (
-                (snapshot?.jobs ?? []).map((j) => (
-                  <JobCard
-                    key={j.jobId}
-                    job={j}
-                    onCancel={rows.onCancel}
-                    onRetry={rows.onRetry}
-                    onSave={rows.onSave}
-                    onDownload={rows.onDownload}
-                    onInspectQa={rows.onInspectQa}
-                  />
-                ))
+                jobRows
               )}
             </>
           )}
