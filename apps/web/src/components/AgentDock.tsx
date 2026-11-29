@@ -185,6 +185,9 @@ const MESSAGE_WINDOW = 100;
 // Autocomplete suggestions rendered at once; the rest are reachable by typing more.
 const AUTOCOMPLETE_LIMIT = 12;
 
+// Job cards mounted per page in the jobs tab; 载入更多 appends another page.
+const JOB_PAGE = 100;
+
 
 const RowsChunk = React.memo(function RowsChunk({ rows }: { rows: React.ReactNode }) {
   return <>{rows}</>;
@@ -473,8 +476,14 @@ export function AgentDock({
     }
     return picked;
   }, [jobList]);
+  // The jobs tab is the full history, but mounting 1500 cards at once blocks the
+  // click that opens it: show a page and load the rest on demand. Chunk boundaries
+  // are anchored at the list start, so earlier pages stay cached.
+  const [jobPage, setJobPage] = useState(JOB_PAGE);
+  const visibleJobs = jobList.length > jobPage ? jobList.slice(0, jobPage) : jobList;
+  const hiddenJobs = jobList.length - visibleJobs.length;
   const jobChunks = useRef(new Map<string, { items: readonly JobSnapshot[]; rows: React.ReactElement[] }>());
-  const jobRows = chunkedRows(jobChunks, jobList, 64, () => "", buildJobRows);
+  const jobRows = chunkedRows(jobChunks, visibleJobs, 64, () => "", buildJobRows);
   const previewJobChunks = useRef(new Map<string, { items: readonly JobSnapshot[]; rows: React.ReactElement[] }>());
   const previewJobRows = chunkedRows(previewJobChunks, previewJobList, 64, () => "", buildJobRows);
   // The conversation itself is the last unbounded list in the panel: mount the
@@ -865,6 +874,20 @@ export function AgentDock({
                 </div>
               ) : (
                 jobRows
+              )}
+              {tab === "jobs" && hiddenJobs > 0 && (
+                <div className="ave-stream-head" style={{ paddingTop: 2 }}>
+                  <span className="ave-status-msg">
+                    已显示 {visibleJobs.length} / {jobList.length} 个任务
+                  </span>
+                  <button
+                    type="button"
+                    className="ghost sm"
+                    onClick={() => setJobPage((count) => count + JOB_PAGE)}
+                  >
+                    载入更多
+                  </button>
+                </div>
               )}
             </>
           )}
