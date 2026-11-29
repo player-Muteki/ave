@@ -77,6 +77,8 @@ interface BenchResult {
     waveformBars: number;
     expandedRows: number;
     fullJobCards: number;
+    fullJobCardsInitial: number;
+    jobsTabClicks: number;
     jobsTabMs: number;
     approvalsTabMs: number;
     fullApprovalCards: number;
@@ -537,8 +539,20 @@ async function run(options: BenchOptions): Promise<BenchResult> {
       }),
     ),
   );
-  const fullJobCards = fullHost.querySelectorAll(".ave-stream-card.job").length;
+  const fullJobCardsInitial = fullHost.querySelectorAll(".ave-stream-card.job").length;
   const jobsTabMs = performance.now() - jobsTabStart;
+  // Reachability inside the jobs tab: whichever page size it uses, repeated
+  // 载入更多 clicks must end with every job rendered.
+  let jobsTabClicks = 0;
+  while (jobsTabClicks < 30) {
+    const more = Array.from(fullHost.querySelectorAll("button")).find((b) =>
+      (b.textContent ?? "").includes("载入更多"),
+    );
+    if (!more) break;
+    flushSync(() => more.click());
+    jobsTabClicks += 1;
+  }
+  const fullJobCards = fullHost.querySelectorAll(".ave-stream-card.job").length;
   const approvalsTabStart = performance.now();
   flushSync(() =>
     fullRoot.render(
@@ -582,6 +596,8 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     waveformBars: preRefreshWaveformBars,
     expandedRows,
     fullJobCards,
+    fullJobCardsInitial,
+    jobsTabClicks,
     jobsTabMs,
     approvalsTabMs,
     fullApprovalCards,

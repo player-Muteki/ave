@@ -87,6 +87,8 @@ interface BenchResult {
     waveformBars: number;
     expandedRows: number;
     fullJobCards: number;
+    fullJobCardsInitial: number;
+    jobsTabClicks: number;
     jobsTabMs: number;
     approvalsTabMs: number;
     fullApprovalCards: number;
@@ -166,6 +168,9 @@ async function main(): Promise<void> {
     throw new Error(`stream rendered ${guard.jobCards} job cards, more than the ${fixture.jobs} jobs`);
   }
   if (guard.jobCards < 1) throw new Error("stream rendered no job cards at all");
+  if (guard.fullJobCardsInitial < 1 || guard.fullJobCardsInitial > fixture.jobs) {
+    throw new Error(`jobs tab first page rendered ${guard.fullJobCardsInitial} of ${fixture.jobs} jobs`);
+  }
   if (guard.fullJobCards !== fixture.jobs) {
     throw new Error(
       `the jobs tab rendered ${guard.fullJobCards} cards, expected every one of ${fixture.jobs}`,
@@ -284,6 +289,8 @@ async function main(): Promise<void> {
   line("fixture_approvals", fixture.approvals);
   line("guard_stream_job_cards", guard.jobCards);
   line("jobs_tab_ms", guard.jobsTabMs);
+  line("guard_jobs_tab_first_page", guard.fullJobCardsInitial);
+  line("guard_jobs_tab_load_clicks", guard.jobsTabClicks);
   line("approvals_tab_ms", guard.approvalsTabMs);
   line("guard_full_job_cards", guard.fullJobCards);
   line("guard_full_approval_cards", guard.fullApprovalCards);
