@@ -10,26 +10,35 @@ import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { AgentDock, type LocalAgentMessage } from "../../apps/web/src/components/AgentDock.js";
 import { ProjectRail } from "../../apps/web/src/components/ProjectRail.js";
+import { TimelineDeck } from "../../apps/web/src/components/TimelineDeck.js";
 import { buildStudioFixture, type StudioFixture, type StudioFixtureOptions } from "./fixture.js";
 
 const noop = (): void => {};
 
 type RailProps = React.ComponentProps<typeof ProjectRail>;
 type AgentProps = React.ComponentProps<typeof AgentDock>;
+type TimelineProps = React.ComponentProps<typeof TimelineDeck>;
 
 interface BenchOptions {
   fixture: Partial<StudioFixtureOptions>;
   steps: number;
   warmup: number;
-  /** Every N steps the daemon pushes a new snapshot whose job array is rebuilt. */
+  /** Every N append steps the daemon pushes a new snapshot whose job array is rebuilt. */
   snapshotChurnEvery: number;
-  /** Every N steps one more assistant message arrives. */
+  /** Every N append steps one more assistant message arrives. */
   messageAppendEvery: number;
 }
+
+/** Update kinds are cycled so each surface has its own measured median. */
+type UpdateKind = "append" | "seek" | "churn";
 
 interface BenchResult {
   mountMs: number;
   updates: number[];
+  kinds: UpdateKind[];
+  seekIndices: number[];
+  appendIndices: number[];
+  churnIndices: number[];
   guard: {
     assetCards: number;
     jobCards: number;
@@ -37,6 +46,8 @@ interface BenchResult {
     hasLatestMessage: boolean;
     hasOldestSettled: boolean;
     hasNewestSettled: boolean;
+    cutMarkers: number;
+    waveformBars: number;
     latestMessage: string;
   };
 }
@@ -113,6 +124,44 @@ function agentProps(
   };
 }
 
+function timelineProps(fx: StudioFixture, playheadSec: number): TimelineProps {
+  return {
+    height: 240,
+    focused: true,
+    onFocus: noop,
+    selectedAsset: fx.snapshot.assets[0],
+    selectedMetadata: fx.metadata[fx.selectedAssetId] ?? null,
+    mediaDurationSec: fx.mediaDurationSec,
+    playheadSec,
+    onSeek: noop,
+    startSec: "0",
+    durSec: "2",
+    onTrimRangeChange: noop,
+    sceneCuts: fx.sceneCuts,
+    waveform: fx.waveform,
+    objectEdits: fx.objectEdits,
+    renderBarState: "green",
+    zoom: 1,
+    onZoomChange: noop,
+    snapEnabled: true,
+    onToggleSnap: noop,
+    markers: fx.markers,
+    onAddMarker: noop,
+    v1Visible: true,
+    v1Locked: false,
+    a1Muted: false,
+    a1Solo: false,
+    onToggleV1Visible: noop,
+    onToggleV1Locked: noop,
+    onToggleA1Muted: noop,
+    onToggleA1Solo: noop,
+    onSelectObjectTrack: noop,
+    onAnalyzeWaveform: noop,
+    onAnalyzeCuts: noop,
+    analyzingMedia: false,
+  };
+}
+
 // Mirrors the approval-queue filter in App.tsx (objectEdits cross-check).
 function approvalQueue(fx: StudioFixture): AgentProps["queue"] {
   return fx.snapshot.approvals.filter(
@@ -135,11 +184,13 @@ function run(options: BenchOptions): BenchResult {
   const container = document.getElementById("root")!;
   const root: Root = createRoot(container);
 
+  let playheadSec = 0;
   const mountStart = performance.now();
   flushSync(() => {
     root.render(
       React.createElement(Studio, {
         rail: baseRail,
+        timeline: timelineProps(fx, playheadSec),
         agent: agentProps(fx, queue, fx.snapshot, [], fx.messages.slice(0, 60)),
       }),
     );
@@ -147,26 +198,53 @@ function run(options: BenchOptions): BenchResult {
   const mountMs = performance.now() - mountStart;
 
   const updates: number[] = [];
+  const kinds: UpdateKind[] = [];
+  const seekIndices: number[] = [];
+  const appendIndices: number[] = [];
+  const churnIndices: number[] = [];
   const churnedJob = fx.snapshot.jobs[7]!;
   let snapshot: AgentProps["snapshot"] = fx.snapshot;
   let messages = fx.messages.slice(0, Math.max(1, fx.messages.length - 10));
-  let eventCount = Math.max(1, fx.events.length - options.steps);
+  const baseEventCount = Math.max(1, fx.events.length - options.steps);
+  let eventCount = baseEventCount;
+  let appendStep = 0;
+
   for (let step = 1; step <= options.steps; step += 1) {
-    eventCount = Math.min(fx.events.length, eventCount + 1);
-    if (step % options.messageAppendEvery === 0) messages = fx.messages.slice(0, messages.length + 1);
-    if (step % options.snapshotChurnEvery === 0) {
-      snapshot = {
-        ...fx.snapshot,
-        revision: String(step),
-        jobs: fx.snapshot.jobs.map((j) =>
-          j.jobId === churnedJob.jobId ? { ...j, revision: String(step) } : j,
-        ),
-      };
+    const kind: UpdateKind = step % 3 === 0 ? "churn" : step % 3 === 1 ? "append" : "seek";
+    // Props are rebuilt the way the studio does: a new playhead number, a grown
+    // event array, or a re-published snapshot (same job objects, one changed).
+    if (kind === "seek") {
+      playheadSec = Number(((playheadSec + 37.5) % fx.mediaDurationSec).toFixed(3));
+    } else {
+      appendStep += 1;
+      eventCount = Math.min(fx.events.length, eventCount + 1);
+      if (appendStep % options.messageAppendEvery === 0) {
+        messages = fx.messages.slice(0, messages.length + 1);
+      }
+      if (kind === "churn" && appendStep % options.snapshotChurnEvery < 3) {
+        snapshot = {
+          ...fx.snapshot,
+          revision: String(step),
+          jobs: fx.snapshot.jobs.map((j) =>
+            j.jobId === churnedJob.jobId ? { ...j, revision: String(step) } : j,
+          ),
+        };
+      }
     }
+    const nextTimeline = timelineProps(fx, playheadSec);
     const nextAgent = agentProps(fx, queue, snapshot, fx.events.slice(0, eventCount), messages);
     const start = performance.now();
-    flushSync(() => root.render(React.createElement(Studio, { rail: baseRail, agent: nextAgent })));
-    updates.push(performance.now() - start);
+    flushSync(() =>
+      root.render(
+        React.createElement(Studio, { rail: baseRail, timeline: nextTimeline, agent: nextAgent }),
+      ),
+    );
+    const elapsed = performance.now() - start;
+    updates.push(elapsed);
+    kinds.push(kind);
+    if (kind === "seek") seekIndices.push(updates.length - 1);
+    else if (kind === "append") appendIndices.push(updates.length - 1);
+    else churnIndices.push(updates.length - 1);
   }
 
   const latestMessage = messages[messages.length - 1]!.text;
@@ -180,17 +258,20 @@ function run(options: BenchOptions): BenchResult {
     hasLatestMessage: text.includes(latestMessage),
     hasOldestSettled: settled.length > 0 && text.includes(`#${settled[0]!.seq}`),
     hasNewestSettled: settled.length > 0 && text.includes(`#${settled[settled.length - 1]!.seq}`),
+    cutMarkers: container.querySelectorAll(".ave-cut-marker").length,
+    waveformBars: container.querySelectorAll(".ave-waveform-svg *").length,
     latestMessage,
   };
   root.unmount();
-  return { mountMs, updates, guard };
+  return { mountMs, updates, kinds, seekIndices, appendIndices, churnIndices, guard };
 }
 
-function Studio({ rail, agent }: { rail: RailProps; agent: AgentProps }) {
+function Studio({ rail, timeline, agent }: { rail: RailProps; timeline: TimelineProps; agent: AgentProps }) {
   return React.createElement(
     "div",
     { className: "ave-studio" },
     React.createElement(ProjectRail, rail),
+    React.createElement(TimelineDeck, timeline),
     React.createElement(AgentDock, agent),
   );
 }

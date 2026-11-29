@@ -37,6 +37,9 @@ const fixture = {
   approvals: num("BENCH_APPROVALS", 400),
   objectEdits: num("BENCH_OBJECT_EDITS", 8),
   scrubSamples: num("BENCH_SCRUB_SAMPLES", 600),
+  cuts: num("BENCH_CUTS", 64),
+  waveformBuckets: num("BENCH_WAVEFORM_BUCKETS", 1200),
+  markers: num("BENCH_MARKERS", 20),
 };
 const steps = num("BENCH_STEPS", 40);
 const warmup = num("BENCH_WARMUP", 5);
@@ -46,6 +49,9 @@ const messageAppendEvery = num("BENCH_MESSAGE_EVERY", 4);
 interface BenchResult {
   mountMs: number;
   updates: number[];
+  seekIndices: number[];
+  appendIndices: number[];
+  churnIndices: number[];
   guard: {
     assetCards: number;
     jobCards: number;
@@ -53,6 +59,8 @@ interface BenchResult {
     hasLatestMessage: boolean;
     hasOldestSettled: boolean;
     hasNewestSettled: boolean;
+    cutMarkers: number;
+    waveformBars: number;
     latestMessage: string;
   };
 }
@@ -124,6 +132,12 @@ async function main(): Promise<void> {
   if (guard.jobCards !== fixture.jobs) {
     throw new Error(`job list rendered ${guard.jobCards} cards, expected ${fixture.jobs}`);
   }
+  if (guard.cutMarkers !== fixture.cuts) {
+    throw new Error(`ruler rendered ${guard.cutMarkers} cut markers, expected ${fixture.cuts}`);
+  }
+  if (guard.waveformBars < fixture.waveformBuckets) {
+    throw new Error(`waveform rendered ${guard.waveformBars} bars, expected >= ${fixture.waveformBuckets}`);
+  }
   if (!guard.hasLatestMessage || !guard.hasOldestSettled || !guard.hasNewestSettled) {
     throw new Error(
       `agent stream guard failed: latestMessage=${guard.hasLatestMessage} ` +
@@ -137,6 +151,16 @@ async function main(): Promise<void> {
   const line = (name: string, value: number): void => {
     console.log(`METRIC ${name}=${Number(value.toFixed(3))}`);
   };
+  const pick = (indices: number[]): number[] =>
+    indices.map((i) => bench.updates[i]!).filter((ms) => ms !== undefined);
+  const seek = pick(bench.seekIndices.filter((i) => i >= warmup));
+  const append = pick(bench.appendIndices.filter((i) => i >= warmup));
+  const churn = pick(bench.churnIndices.filter((i) => i >= warmup));
+  if (seek.length === 0) throw new Error("no measured seek steps");
+  line("seek_ms", median(seek));
+  line("seek_p95_ms", percentile(seek, 95));
+  line("append_ms", append.length > 0 ? median(append) : 0);
+  line("churn_ms", churn.length > 0 ? median(churn) : 0);
   line("update_ms", median(measured));
   line("update_min_ms", Math.min(...measured));
   line("update_p95_ms", percentile(measured, 95));
@@ -147,6 +171,8 @@ async function main(): Promise<void> {
   line("fixture_events", fixture.events);
   line("fixture_approvals", fixture.approvals);
   line("guard_message_rows", guard.messageRows);
+  line("guard_cut_markers", guard.cutMarkers);
+  line("guard_waveform_bars", guard.waveformBars);
   console.log(
     `# workload assets=${fixture.assets} jobs=${fixture.jobs} events=${fixture.events} ` +
       `approvals=${fixture.approvals} steps=${steps} warmup=${warmup}`,

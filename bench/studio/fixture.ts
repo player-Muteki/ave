@@ -9,12 +9,16 @@
 import {
   ObjectEditWorkflowSchema,
   ProjectSnapshotSchema,
+  SceneCutsSchema,
+  WaveformSummarySchema,
   type AssetMetadata,
   type EditorEvent,
   type ObjectEditWorkflow,
   type ProjectSnapshot,
+  type SceneCuts,
   type SourceAsset,
   type StreamDescriptor,
+  type WaveformSummary,
 } from "../../packages/contracts/src/v1.js";
 
 export interface StudioFixtureOptions {
@@ -24,6 +28,9 @@ export interface StudioFixtureOptions {
   approvals: number;
   objectEdits: number;
   scrubSamples: number;
+  cuts: number;
+  waveformBuckets: number;
+  markers: number;
 }
 
 export const DEFAULT_FIXTURE_OPTIONS: StudioFixtureOptions = {
@@ -33,10 +40,18 @@ export const DEFAULT_FIXTURE_OPTIONS: StudioFixtureOptions = {
   approvals: 400,
   objectEdits: 8,
   scrubSamples: 600,
+  cuts: 64,
+  waveformBuckets: 1200,
+  markers: 20,
 };
 
 export interface StudioFixture {
   options: StudioFixtureOptions;
+  mediaDurationSec: number;
+  selectedAssetId: string;
+  sceneCuts: SceneCuts;
+  waveform: WaveformSummary;
+  markers: { id: string; sec: number; label: string }[];
   snapshot: ProjectSnapshot;
   metadata: Record<string, AssetMetadata>;
   events: EditorEvent[];
@@ -249,8 +264,61 @@ export function buildStudioFixture(
     Number(((i / opts.scrubSamples) * opts.assets * 0.5 + (rand() - 0.5) * 0.4).toFixed(3)),
   );
 
+  const selectedAssetId = assets[0]!.assetId;
+  const durationSec = 120;
+  const sceneCuts = SceneCutsSchema.parse({
+    assetId: selectedAssetId,
+    contentHash: digest("cuts"),
+    jobId: id("job", 0),
+    state: "completed",
+    revision: "1",
+    scenecutsArtifactId: id("cutartifact", 0),
+    scenecutsSha256: digest("cuts-blob"),
+    threshold: "0.35",
+    minGapSeconds: "1.0",
+    rate: { num: "30000", den: "1001" },
+    frameCount: 3600,
+    truncated: false,
+    cutCount: opts.cuts,
+    cuts: Array.from({ length: opts.cuts }, (_, i) => ({
+      frameIndex: i * Math.floor(3600 / Math.max(1, opts.cuts)),
+      ptsTime: ((i * durationSec) / Math.max(1, opts.cuts)).toFixed(3),
+      score: "0.900",
+      aligned: { num: String(i), den: "1" },
+    })),
+    note: "benchmark scene cuts",
+  });
+  const waveform = WaveformSummarySchema.parse({
+    assetId: selectedAssetId,
+    contentHash: digest("wave"),
+    jobId: id("job", 1),
+    state: "completed",
+    revision: "1",
+    waveformArtifactId: id("waveartifact", 0),
+    waveformSha256: digest("wave-blob"),
+    streamUid: id("a", 0),
+    sampleRate: 48000,
+    bucketMs: 100,
+    durationAnalyzedMs: String(durationSec * 1000),
+    truncated: false,
+    bucketCount: opts.waveformBuckets,
+    buckets: Array.from({ length: opts.waveformBuckets }, (_, i) =>
+      (0.15 + 0.85 * Math.abs(Math.sin(i / 17))).toFixed(3),
+    ),
+    note: "benchmark waveform",
+  });
+
   return {
     options: opts,
+    mediaDurationSec: durationSec,
+    selectedAssetId,
+    sceneCuts,
+    waveform,
+    markers: Array.from({ length: opts.markers }, (_, i) => ({
+      id: id("marker", i),
+      sec: Number(((i * durationSec) / Math.max(1, opts.markers)).toFixed(3)),
+      label: `标记 ${i}`,
+    })),
     snapshot,
     metadata,
     events: Array.from({ length: opts.events }, (_, i) => makeEvent(i)),
@@ -273,4 +341,8 @@ export function assertFixtureShape(fx: StudioFixture): void {
   if (snapshot.jobs.length !== fx.options.jobs) throw new Error("fixture job count mismatch");
   if (snapshot.approvals.length !== fx.options.approvals) throw new Error("fixture approval count mismatch");
   if (fx.events.length !== fx.options.events) throw new Error("fixture event count mismatch");
+  if (fx.sceneCuts.cuts.length !== fx.options.cuts) throw new Error("fixture cut count mismatch");
+  if (fx.waveform.buckets.length !== fx.options.waveformBuckets) {
+    throw new Error("fixture waveform bucket count mismatch");
+  }
 }
