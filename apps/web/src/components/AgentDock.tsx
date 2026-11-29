@@ -32,6 +32,147 @@ export interface QueuedFollowUp {
   text: string;
 }
 
+// Row components are memoised so an unrelated studio update (one streamed event,
+// a snapshot poll, a composer keystroke) does not reconcile every approval, job
+// or message row again. Their callbacks come from the dock's stable handler
+// bundle, and the rows keep React's default shallow prop comparison.
+const ApprovalCard = React.memo(function ApprovalCard({
+  approval: a,
+  onDecide,
+  onRevoke,
+}: {
+  approval: ApprovalRequest;
+  onDecide: (approval: ApprovalRequest, decision: "approve" | "reject") => void;
+  onRevoke: (approval: ApprovalRequest) => void;
+}) {
+  return (
+    <div className={`ave-stream-card approval ${a.status === "approved" ? "approved" : ""}`}>
+      <div className="ave-stream-head">
+        <span>审批门禁 · {a.approvalId.slice(0, 8)}</span>
+        <span
+          className={`ave-badge ${
+            a.status === "approved" ? "ok" : a.status === "pending" ? "warn" : "danger"
+          }`}
+        >
+          {a.status}
+        </span>
+      </div>
+      <div>
+        <strong>{a.purpose}</strong> · {a.status} · {a.diffSummary.summary}
+      </div>
+      <div className="ave-card-actions">
+        {a.status === "pending" && (
+          <>
+            <button type="button" onClick={() => onDecide(a, "approve")}>
+              批准并执行
+            </button>
+            <button type="button" className="secondary" onClick={() => onDecide(a, "reject")}>
+              拒绝
+            </button>
+          </>
+        )}
+        {a.status === "approved" && (
+          <button type="button" className="ghost sm" onClick={() => onRevoke(a)}>
+            撤销审批
+          </button>
+        )}
+      </div>
+    </div>
+  );
+});
+
+const JobCard = React.memo(function JobCard({
+  job: j,
+  onCancel,
+  onRetry,
+  onSave,
+  onDownload,
+  onInspectQa,
+}: {
+  job: JobSnapshot;
+  onCancel: (job: JobSnapshot) => void;
+  onRetry: (job: JobSnapshot) => void;
+  onSave: (job: JobSnapshot) => void;
+  onDownload: (job: JobSnapshot) => void;
+  onInspectQa: (job: JobSnapshot) => void;
+}) {
+  const hasPlayableArtifact = j.artifacts.some((a) => a.kind === "export" || a.kind === "candidate");
+  const canLoad =
+    hasPlayableArtifact &&
+    (j.state === "awaiting_review" ||
+      j.state === "awaiting_delivery_approval" ||
+      j.state === "completed");
+  const canCancel = ACTIVE_JOB_STATES.has(j.state);
+  return (
+    <div className="ave-stream-card job">
+      <div className="ave-stream-head">
+        <span>Daemon 任务 · {j.jobId.slice(0, 8)}</span>
+        <span
+          className={`ave-badge ${
+            j.state === "completed" || j.state === "awaiting_review"
+              ? "ok"
+              : j.state === "failed" || j.state === "cancelled"
+                ? "danger"
+                : "accent"
+          }`}
+        >
+          rev {j.revision}
+        </span>
+      </div>
+      <div>
+        <strong>{j.kind}</strong> · {j.state} ({j.phaseDetail ?? ""})
+      </div>
+      <div className="ave-card-actions">
+        {canLoad && (
+          <button type="button" className="secondary sm" onClick={() => onDownload(j)}>
+            校验并加载成片
+          </button>
+        )}
+        {canLoad && (
+          <button type="button" className="ghost sm" onClick={() => onInspectQa(j)}>
+            QA 摘要
+          </button>
+        )}
+        {j.kind === "export" && j.state === "completed" && j.artifacts.some((a) => a.kind === "export") && (
+          <button type="button" className="secondary sm" onClick={() => onSave(j)}>
+            保存导出文件
+          </button>
+        )}
+        {j.state === "failed" && j.error?.retryable && (
+          <button type="button" className="secondary sm" onClick={() => onRetry(j)}>
+            重试任务
+          </button>
+        )}
+        {canCancel && (
+          <button type="button" className="danger sm" onClick={() => onCancel(j)}>
+            取消任务
+          </button>
+        )}
+      </div>
+    </div>
+  );
+});
+
+const MessageRow = React.memo(function MessageRow({ message: m }: { message: LocalAgentMessage }) {
+  return (
+    <div className={`ave-stream-card ${m.role}`}>
+      <div className="ave-stream-head">
+        <span>{m.role === "user" ? "你" : m.role === "assistant" ? "AVE Planner" : "工作台"}</span>
+        <span>{m.timestamp}</span>
+      </div>
+      <div style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>{m.text}</div>
+    </div>
+  );
+});
+
+const SettledRow = React.memo(function SettledRow({ label, seq }: { label: string; seq: string }) {
+  return (
+    <div className="ave-status-msg">
+      ● {label} (#{seq})
+    </div>
+  );
+});
+
 interface AgentDockProps {
   width: number;
   focused: boolean;
@@ -149,6 +290,38 @@ export function AgentDock({
   const [locationInput, setLocationInput] = useState<"local" | "cloud">("local");
   const [savingPolicy, setSavingPolicy] = useState(false);
 
+  // Stable handler bundle: memoised rows keep their identity across studio
+  // re-renders even though the parent passes fresh inline callbacks each time.
+  const rowHandlerRef = useRef({
+    onDecideApproval,
+    onRevokeApproval,
+    onCancelJob,
+    onRetryJob,
+    onSaveJobArtifact,
+    onDownloadJobArtifact,
+    onInspectQa,
+  });
+  rowHandlerRef.current.onDecideApproval = onDecideApproval;
+  rowHandlerRef.current.onRevokeApproval = onRevokeApproval;
+  rowHandlerRef.current.onCancelJob = onCancelJob;
+  rowHandlerRef.current.onRetryJob = onRetryJob;
+  rowHandlerRef.current.onSaveJobArtifact = onSaveJobArtifact;
+  rowHandlerRef.current.onDownloadJobArtifact = onDownloadJobArtifact;
+  rowHandlerRef.current.onInspectQa = onInspectQa;
+  const rows = useMemo(
+    () => ({
+      onDecide: (a: ApprovalRequest, decision: "approve" | "reject") =>
+        rowHandlerRef.current.onDecideApproval(a, decision),
+      onRevoke: (a: ApprovalRequest) => rowHandlerRef.current.onRevokeApproval(a),
+      onCancel: (j: JobSnapshot) => rowHandlerRef.current.onCancelJob(j),
+      onRetry: (j: JobSnapshot) => rowHandlerRef.current.onRetryJob(j),
+      onSave: (j: JobSnapshot) => rowHandlerRef.current.onSaveJobArtifact(j),
+      onDownload: (j: JobSnapshot) => rowHandlerRef.current.onDownloadJobArtifact(j),
+      onInspectQa: (j: JobSnapshot) => rowHandlerRef.current.onInspectQa(j),
+    }),
+    [],
+  );
+
   const activeRun = runState === "running" || runState === "awaiting_input";
 
   // Live elapsed timer for fixed-height TurnFooter
@@ -260,116 +433,6 @@ export function AgentDock({
     else onSendComposer(trimmed);
   };
 
-  const renderApprovalCard = (a: ApprovalRequest) => (
-    <div
-      key={a.approvalId}
-      className={`ave-stream-card approval ${a.status === "approved" ? "approved" : ""}`}
-    >
-      <div className="ave-stream-head">
-        <span>审批门禁 · {a.approvalId.slice(0, 8)}</span>
-        <span
-          className={`ave-badge ${
-            a.status === "approved"
-              ? "ok"
-              : a.status === "pending"
-                ? "warn"
-                : "danger"
-          }`}
-        >
-          {a.status}
-        </span>
-      </div>
-      <div>
-        <strong>{a.purpose}</strong> · {a.status} · {a.diffSummary.summary}
-      </div>
-      <div className="ave-card-actions">
-        {a.status === "pending" && (
-          <>
-            <button type="button" onClick={() => onDecideApproval(a, "approve")}>
-              批准并执行
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => onDecideApproval(a, "reject")}
-            >
-              拒绝
-            </button>
-          </>
-        )}
-        {a.status === "approved" && (
-          <button type="button" className="ghost sm" onClick={() => onRevokeApproval(a)}>
-            撤销审批
-          </button>
-        )}
-      </div>
-    </div>
-  );
-
-  const renderJobCard = (j: JobSnapshot) => {
-    const hasPlayableArtifact = j.artifacts.some(
-      (a) => a.kind === "export" || a.kind === "candidate",
-    );
-    const canLoad =
-      hasPlayableArtifact &&
-      (j.state === "awaiting_review" ||
-        j.state === "awaiting_delivery_approval" ||
-        j.state === "completed");
-    const canCancel = ACTIVE_JOB_STATES.has(j.state);
-    return (
-      <div key={j.jobId} className="ave-stream-card job">
-        <div className="ave-stream-head">
-          <span>Daemon 任务 · {j.jobId.slice(0, 8)}</span>
-          <span
-            className={`ave-badge ${
-              j.state === "completed" || j.state === "awaiting_review"
-                ? "ok"
-                : j.state === "failed" || j.state === "cancelled"
-                  ? "danger"
-                  : "accent"
-            }`}
-          >
-            rev {j.revision}
-          </span>
-        </div>
-        <div>
-          <strong>{j.kind}</strong> · {j.state} ({j.phaseDetail ?? ""})
-        </div>
-        <div className="ave-card-actions">
-          {canLoad && (
-            <button
-              type="button"
-              className="secondary sm"
-              onClick={() => onDownloadJobArtifact(j)}
-            >
-              校验并加载成片
-            </button>
-          )}
-          {canLoad && (
-            <button type="button" className="ghost sm" onClick={() => onInspectQa(j)}>
-              QA 摘要
-            </button>
-          )}
-          {j.kind === "export" && j.state === "completed" && j.artifacts.some(a => a.kind === "export") && (
-            <button type="button" className="secondary sm" onClick={() => onSaveJobArtifact(j)}>
-              保存导出文件
-            </button>
-          )}
-          {j.state === "failed" && j.error?.retryable && (
-            <button type="button" className="secondary sm" onClick={() => onRetryJob(j)}>
-              重试任务
-            </button>
-          )}
-          {canCancel && (
-            <button type="button" className="danger sm" onClick={() => onCancelJob(j)}>
-              取消任务
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  };
-
   const hasContent = composerText.trim().length > 0;
 
   return (
@@ -439,15 +502,7 @@ export function AgentDock({
               )}
 
               {messages.map((m) => (
-                <div key={m.id} className={`ave-stream-card ${m.role}`}>
-                  <div className="ave-stream-head">
-                    <span>
-                      {m.role === "user" ? "你" : m.role === "assistant" ? "AVE Planner" : "工作台"}
-                    </span>
-                    <span>{m.timestamp}</span>
-                  </div>
-                  <div style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>{m.text}</div>
-                </div>
+                <MessageRow key={m.id} message={m} />
               ))}
 
               {runId && (
@@ -462,9 +517,7 @@ export function AgentDock({
                   {groupedEvents.map((grp) => {
                     if (grp.terminal) {
                       return (
-                        <div key={grp.id} className="ave-status-msg">
-                          ● {grp.label} (#{grp.events[0]!.seq})
-                        </div>
+                        <SettledRow key={grp.id} label={grp.label} seq={grp.events[0]!.seq} />
                       );
                     }
                     const open = Boolean(expandedGroups[grp.id]);
@@ -562,7 +615,9 @@ export function AgentDock({
                   <div className="ave-stream-head" style={{ paddingTop: 2 }}>
                     <span>审批队列 ({queue.length})</span>
                   </div>
-                  {queue.map(renderApprovalCard)}
+                  {queue.map((a) => (
+                    <ApprovalCard key={a.approvalId} approval={a} onDecide={rows.onDecide} onRevoke={rows.onRevoke} />
+                  ))}
                 </>
               )}
 
@@ -571,7 +626,17 @@ export function AgentDock({
                   <div className="ave-stream-head" style={{ paddingTop: 2 }}>
                     <span>任务与交付 ({snapshot?.jobs.length ?? 0})</span>
                   </div>
-                  {(snapshot?.jobs ?? []).map(renderJobCard)}
+                  {(snapshot?.jobs ?? []).map((j) => (
+                    <JobCard
+                      key={j.jobId}
+                      job={j}
+                      onCancel={rows.onCancel}
+                      onRetry={rows.onRetry}
+                      onSave={rows.onSave}
+                      onDownload={rows.onDownload}
+                      onInspectQa={rows.onInspectQa}
+                    />
+                  ))}
                 </>
               )}
             </>
@@ -586,7 +651,9 @@ export function AgentDock({
                   </p>
                 </div>
               ) : (
-                queue.map(renderApprovalCard)
+                queue.map((a) => (
+                  <ApprovalCard key={a.approvalId} approval={a} onDecide={rows.onDecide} onRevoke={rows.onRevoke} />
+                ))
               )}
             </>
           )}
@@ -598,7 +665,17 @@ export function AgentDock({
                   <p className="ave-status-msg">尚无渲染或分析任务。</p>
                 </div>
               ) : (
-                (snapshot?.jobs ?? []).map(renderJobCard)
+                (snapshot?.jobs ?? []).map((j) => (
+                  <JobCard
+                    key={j.jobId}
+                    job={j}
+                    onCancel={rows.onCancel}
+                    onRetry={rows.onRetry}
+                    onSave={rows.onSave}
+                    onDownload={rows.onDownload}
+                    onInspectQa={rows.onInspectQa}
+                  />
+                ))
               )}
             </>
           )}
