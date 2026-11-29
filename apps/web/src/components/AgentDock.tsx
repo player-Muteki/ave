@@ -175,6 +175,10 @@ const EMPTY_JOBS: JobSnapshot[] = [];
 // the dedicated jobs tab.
 const PREVIEW_JOBS = 200;
 
+// Same for the approval queue: the stream surfaces the pending decisions plus a
+// bounded slice; the approvals tab still lists every request.
+const PREVIEW_APPROVALS = 50;
+
 
 const RowsChunk = React.memo(function RowsChunk({ rows }: { rows: React.ReactNode }) {
   return <>{rows}</>;
@@ -395,16 +399,41 @@ export function AgentDock({
   // Row *elements* are memoised too: when a list's input identity is unchanged
   // (a streamed event between snapshot polls, a keystroke in the composer) React
   // gets the very same element objects back and skips reconciling those rows.
-  const approvalChunks = useRef(new Map<string, { items: readonly ApprovalRequest[]; rows: React.ReactElement[] }>());
-  const approvalRows = chunkedRows(
-    approvalChunks,
-    queue,
-    64,
-    () => "",
-    (chunk) =>
+  const buildApprovalRows = useCallback(
+    (chunk: readonly ApprovalRequest[]) =>
       chunk.map((a) => (
         <ApprovalCard key={a.approvalId} approval={a} onDecide={rows.onDecide} onRevoke={rows.onRevoke} />
       )),
+    [rows],
+  );
+  // Same idea as the job preview: the stream surfaces what a human can act on
+  // (pending decisions) plus a bounded slice, the approvals tab lists them all.
+  const approvalRows = chunkedRows(
+    useRef(new Map<string, { items: readonly ApprovalRequest[]; rows: React.ReactElement[] }>()),
+    queue,
+    64,
+    () => "",
+    buildApprovalRows,
+  );
+  const previewApprovalList = useMemo(() => {
+    if (queue.length <= PREVIEW_APPROVALS) return queue;
+    const picked: ApprovalRequest[] = [];
+    for (const a of queue) {
+      if (picked.length >= PREVIEW_APPROVALS) break;
+      if (a.status === "pending") picked.push(a);
+    }
+    for (const a of queue) {
+      if (picked.length >= PREVIEW_APPROVALS) break;
+      if (a.status !== "pending") picked.push(a);
+    }
+    return picked;
+  }, [queue]);
+  const previewApprovalRows = chunkedRows(
+    useRef(new Map<string, { items: readonly ApprovalRequest[]; rows: React.ReactElement[] }>()),
+    previewApprovalList,
+    64,
+    () => "",
+    buildApprovalRows,
   );
   const buildJobRows = useCallback(
     (chunk: readonly JobSnapshot[]) =>
@@ -748,7 +777,18 @@ export function AgentDock({
                   <div className="ave-stream-head" style={{ paddingTop: 2 }}>
                     <span>审批队列 ({queue.length})</span>
                   </div>
-                  {approvalRows}
+                  {previewApprovalRows}
+                  {queue.length > previewApprovalList.length && (
+                    <div className="ave-stream-head" style={{ paddingTop: 2 }}>
+                      <span className="ave-status-msg">
+                        此处预览 {previewApprovalList.length} 条（优先待审），其余{" "}
+                        {queue.length - previewApprovalList.length} 条在「审批」标签
+                      </span>
+                      <button type="button" className="ghost sm" onClick={() => onTabChange("approvals")}>
+                        查看全部 ({queue.length})
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
 

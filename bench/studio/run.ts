@@ -61,10 +61,12 @@ interface BenchResult {
     hasNewestSettled: boolean;
     hasJobTotalText: boolean;
     hasActionableJobs: boolean;
+    approvalCards: number;
     cutMarkers: number;
     waveformBars: number;
     expandedRows: number;
     fullJobCards: number;
+    fullApprovalCards: number;
     refreshedCutMarkers: number;
     refreshedWaveformBars: number;
     refreshedCutTarget: number;
@@ -149,6 +151,23 @@ async function main(): Promise<void> {
   if (!guard.hasActionableJobs) {
     throw new Error("the stream job preview surfaced no actionable job state");
   }
+  // The App-level filter drops approvals already consumed by an object-edit
+  // workflow, so the tab must show every request except those.
+  if (
+    guard.fullApprovalCards < fixture.approvals - fixture.objectEdits ||
+    guard.fullApprovalCards > fixture.approvals
+  ) {
+    throw new Error(
+      `the approvals tab rendered ${guard.fullApprovalCards} cards, expected ` +
+        `${fixture.approvals - fixture.objectEdits}..${fixture.approvals}`,
+    );
+  }
+  if (guard.approvalCards < 1 || guard.approvalCards >= fixture.approvals) {
+    throw new Error(
+      `stream rendered ${guard.approvalCards} approval cards, expected a non-empty ` +
+        `bound of the ${fixture.approvals}-request queue`,
+    );
+  }
   if (!guard.hasJobTotalText) {
     throw new Error("the stream header no longer reports the true job total");
   }
@@ -205,6 +224,7 @@ async function main(): Promise<void> {
   line("fixture_approvals", fixture.approvals);
   line("guard_stream_job_cards", guard.jobCards);
   line("guard_full_job_cards", guard.fullJobCards);
+  line("guard_full_approval_cards", guard.fullApprovalCards);
   line("guard_message_rows", guard.messageRows);
   line("guard_cut_markers", guard.cutMarkers);
   line("guard_waveform_bars", guard.waveformBars);

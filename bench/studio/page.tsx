@@ -49,10 +49,12 @@ interface BenchResult {
     hasNewestSettled: boolean;
     hasJobTotalText: boolean;
     hasActionableJobs: boolean;
+    approvalCards: number;
     cutMarkers: number;
     waveformBars: number;
     expandedRows: number;
     fullJobCards: number;
+    fullApprovalCards: number;
     refreshedCutMarkers: number;
     refreshedWaveformBars: number;
     refreshedCutTarget: number;
@@ -387,6 +389,16 @@ function run(options: BenchOptions): BenchResult {
     ),
   );
   const fullJobCards = fullHost.querySelectorAll(".ave-stream-card.job").length;
+  flushSync(() =>
+    fullRoot.render(
+      React.createElement(Studio, {
+        rail: baseRail,
+        timeline: timelineProps(fx, playheadSec),
+        agent: agentProps(fx, queue, snapshot, runEvents, messages, "approvals"),
+      }),
+    ),
+  );
+  const fullApprovalCards = fullHost.querySelectorAll(".ave-stream-card.approval").length;
   flushSync(() => fullRoot.unmount());
   fullHost.remove();
 
@@ -402,6 +414,7 @@ function run(options: BenchOptions): BenchResult {
     hasOldestSettled: settled.length > 0 && text.includes(`#${settled[0]!.seq}`),
     hasNewestSettled: settled.length > 0 && text.includes(`#${settled[settled.length - 1]!.seq}`),
     hasJobTotalText: text.includes(`任务与交付 (${fx.snapshot.jobs.length})`),
+    approvalCards: container.querySelectorAll(".ave-stream-card.approval").length,
     hasActionableJobs: ["analyzing", "rendering_preview", "awaiting_review", "failed"].some((state) =>
       (container.querySelector(".ave-agent-stream")?.textContent ?? "").includes(state),
     ),
@@ -409,6 +422,7 @@ function run(options: BenchOptions): BenchResult {
     waveformBars: preRefreshWaveformBars,
     expandedRows,
     fullJobCards,
+    fullApprovalCards,
     refreshedCutMarkers: afterRefresh.cutMarkers,
     refreshedWaveformBars: afterRefresh.waveformBars,
     refreshedCutTarget: refreshedCutCount,
