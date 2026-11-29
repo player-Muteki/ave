@@ -1,0 +1,32 @@
+# 改进候选池（Backlog — 22 项）
+
+> 评分标准：ICE = Impact (1–5) × Confidence (1–5) × Ease (1–5)，满分 125，保留门槛 ICE ≥ 27。
+> 查重基线：`ROADMAP.md`、`docs/adr/0012-native-ave-architecture.md`、`demo/01..13*.md`、`autoresearch/orchestrator-261128-*`。
+
+| 排名 | ID | 候选主题 | 对应痛点 | 核心代码证据 (`path:line`) | I | C | E | ICE | 查重状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | CAN-01 | **真实能力探测与 GPU/SAM2/VACE「未验证/不可用」诚实状态 UI** | C2 | `apps/web/src/components/TopBar.tsx:42-46`; `services/daemon/src/rpc-registry.ts:170-209`; `services/daemon/src/media-worker-bridge.ts:106-156` | 5 | 5 | 5 | **125** | 无重复（修复现有 TopBar 误报 GPU Ready） |
+| 2 | CAN-02 | **审批前成本上限、外发目的地与 EditPlan 结构化 Diff 审查卡** | C3 | `packages/contracts/src/v1.ts:223-255`; `apps/web/src/components/AgentDock.tsx:259-303`; `apps/web/src/App.tsx:182-192` | 5 | 5 | 4 | **100** | 无重复（契约字段已存在但 UI 未渲染） |
+| 3 | CAN-03 | **ExportManifest 查看器与一键全片交付校验（`get_export_summary` + `verify_export`）** | C6 | `services/daemon/src/rpc-registry.ts:409-424`; `services/daemon/src/store-queries.ts:68-109`; `apps/web/src/components/MonitorDeck.tsx:622-704` | 5 | 5 | 4 | **100** | 无重复（RPC 已就绪，Delivery UI 零接入） |
+| 4 | CAN-04 | **崩溃恢复可见性、中断任务对账横幅与暂停/恢复/重试控制闭环** | C8 | `storage/sqlite/src/repositories/job-outbox-repository.ts:943-995`; `services/daemon/src/job-supervisor.ts:48-65`; `apps/web/src/components/AgentDock.tsx:305-357` | 5 | 5 | 4 | **100** | 无重复（后端支持 `retry/pause/resume` 与 `recoverJobs`，UI 缺失） |
+| 5 | CAN-05 | **E06 媒体体检与 VFR / 非零 PTS / 多流 / 色彩保真预检报告 UI** | C5 | `services/daemon/src/backends/ffmpeg-backend.ts:136-189`; `services/daemon/src/job-supervisor.ts:249-250`; `apps/web/src/components/ProjectRail.tsx:83-91` | 5 | 5 | 4 | **100** | 无重复（仅 `demo/09` 列实验需求，无产品规格与 UI） |
+| 6 | CAN-06 | **真实 Planner Provider 引导配置、加密凭据与 E02 Strict Schema 探针（R3 闭环）** | C1 | `services/daemon/src/planner-controller.ts:87-108`; `services/planner-worker/src/provider.ts:92-160`; `apps/web/src/components/AgentDock.tsx:604-695` | 5 | 5 | 3 | **75** | 无重复（`demo/13` 仅覆盖 ChatGPT OAuth，未覆盖通用 OpenAI 兼容/本地模型） |
+| 7 | CAN-07 | **Android 远程配对安全改造（免 `ownerToken` 一次性二维码配对 + 桌面设备管理/撤销 UI）** | C7 | `apps/mobile/src/supervisor-model.ts:74-106`; `apps/mobile/src/App.tsx:88-142`; `services/daemon/src/rpc-registry.ts:606-620`; `packages/domain/src/authorization.ts:38-46` | 5 | 5 | 3 | **75** | 无重复（现有 `redeem_invitation` 误要求 `ownerToken`） |
+| 8 | CAN-08 | **对象编辑交互式正/负点选掩码精修与 50/50 对比监视器同步播放** | C4 | `apps/web/src/ObjectEditPanel.tsx:126-130`; `services/daemon/src/media-worker-bridge.ts:278-418`; `apps/web/src/components/MonitorDeck.tsx:484-523` | 5 | 4 | 4 | **80** | 无重复（后端 `inspect_frame`/`create_mask_revision` 已存在，UI 未接线） |
+| 9 | CAN-09 | **默认拒绝模型注册表（12 项许可/SHA-256 门禁）与许可合规审阅面板** | C9 | `packages/domain/src/model-gateway.ts:8-90`; `services/daemon/src/rpc-registry.ts:199-207`; `demo/09-risks-research.md:61` | 4 | 5 | 4 | **80** | 无重复（现有 `MODEL_REGISTRY` 仅 8 字段且未校验权重 SHA-256） |
+| 10 | CAN-10 | **首次启动引导与内置 R0 黄金样本一键体验项目** | C10 | `apps/web/src/components/ProjectRail.tsx:120-124`; `apps/web/src/App.tsx:279-287`; `conformance/r0-baseline/generate_golden_media.py:1-50` | 4 | 5 | 4 | **80** | 无重复（首次进入为空状态） |
+| 11 | CAN-11 | **三桌面（Win/macOS/Linux）与 Android APK 自动化打包、签名校验与 Smoke 验收流水线** | C10 | `.github/workflows/native-installers.yml:1-87`; `ROADMAP.md:18-22`; `demo/08-delivery.md:75-98` | 5 | 5 | 3 | **75** | 无重复（现有 workflow 仅验证 macOS `check-mac.mjs`） |
+| 12 | CAN-12 | **Revision-Pinned CAS 垃圾回收、磁盘配额与渲染准入保护** | C10 | `storage/cas/src/cas.ts:21-242`; `services/daemon/src/upload-manager.ts:1-60`; `demo/01-product.md:72,76` | 4 | 5 | 3 | **60** | 无重复（CAS 尚无 GC 与空间准入） |
+| 13 | CAN-13 | **E12 自动 QA 人工标定工作流与「软报告 vs 硬门禁」分离治理** | C9 | `packages/domain/src/object-qa.ts:34-58`; `packages/contracts/src/v1.ts:1507-1521`; `apps/web/src/ObjectEditPanel.tsx:157` | 4 | 5 | 3 | **60** | 无重复（当前 `evaluateObjectQa` 硬编码阈值） |
+| 14 | CAN-14 | **工作台无障碍（A11y）合规加固：键盘时间线修剪、非颜色状态编码与焦点管理** | C10 | `apps/web/src/components/ProjectRail.tsx:137,291`; `apps/web/src/components/TimelineDeck.tsx:152-206`; `apps/web/src/components/CommandPalette.tsx:55-73` | 4 | 5 | 3 | **60** | 无重复（`demo/01-product.md:77` 明确要求但未完整实现） |
+| 15 | CAN-15 | **结构化本地诊断日志（JSONL 轮转）、Electron 崩溃捕获与脱敏诊断包导出** | C10 | `apps/desktop/src/main.ts:47-124`; `apps/desktop/src/daemon-launcher.ts:62-66`; `demo/08-delivery.md:112-120` | 4 | 5 | 3 | **60** | 无重复（Electron 尚无 `crashReporter` 与脱敏导出） |
+| 16 | CAN-16 | **跨设备 × 模型固定基准性能评测套件（冷/热 p50/p95、RAM/VRAM/磁盘）** | C10 | `services/daemon/src/backends/ffmpeg-backend.ts:191-246`; `services/daemon/src/media-worker-bridge.ts:596-794`; `demo/01-product.md:75`; `demo/08-delivery.md:122` | 4 | 4 | 3 | **48** | 无重复（尚无统一 benchmark runner 与回归对比报告） |
+| 17 | CAN-17 | **非破坏 Revision 历史时间线与安全回退/分支预览（F-08）** | C8 | `storage/sqlite/src/repositories/project-asset-repository.ts`; `apps/web/src/components/TopBar.tsx:84-88`; `demo/01-product.md:45` | 4 | 4 | 3 | **48** | 无重复（当前仅显示 `rev N`，无法查看/回退历史版本） |
+| 18 | CAN-18 | **Android 远程监督端体验补全：代理视频预览、RBAC 角色态 UI、断线补拉与过期审批拦截** | C7 | `apps/mobile/src/App.tsx:43-142`; `apps/mobile/src/supervisor-model.ts:126-177`; `demo/01-product.md:25-26,47` | 4 | 4 | 3 | **48** | 无重复（与 CAN-07 互补：CAN-07 聚焦配对安全，CAN-18 聚焦日常监督与预览） |
+| 19 | CAN-19 | **SQLite 持久化 Job Lease Fencing 与崩溃后延迟完成拦截（E03/E05）** | C8 | `services/daemon/src/job-supervisor.ts:18-46,90-174`; `storage/sqlite/src/repositories/job-outbox-repository.ts:139-175`; `demo/01-product.md:73` | 4 | 4 | 3 | **48** | 无重复（当前仅进程内 `Map` 追踪 active job，无 lease token） |
+| 20 | CAN-20 | **Planner 局部编辑预算与外部上下文隐私脱敏审计回执** | C3 | `services/planner-worker/src/provider.ts:41-64`; `services/daemon/src/planner-controller.ts:158-167`; `apps/web/src/ChatGptPanel.tsx:346-348` | 4 | 4 | 3 | **48** | 无重复（目前仅静态提示发送 8 轮，无实际审计记录） |
+| 21 | CAN-21 | **多片段串联（Concat）与基础字幕/音频增益可视化时间线编辑器（F-04 UI 补齐）** | C5 | `apps/web/src/components/TimelineDeck.tsx:100-110`; `apps/web/src/workbench-state.ts`; `demo/01-product.md:41` | 4 | 3 | 2 | **24** | 低于 ICE 27 门槛（暂不入选本轮 15 篇） |
+| 22 | CAN-22 | **可选零知识 E2EE Relay 服务原型规格（`services/relay`）** | C7 | `services/relay/README.md:1-10`; `docs/adr/0012-native-ave-architecture.md:34` | 3 | 3 | 2 | **18** | ADR 012 明确延后至 v1 之后，低于门槛 |
+
+> 本轮 15 次迭代将按 ICE 从高到低依次处理前 15 项（以及必要时的第 16 项），顺序为：
+> CAN-01 (125) → CAN-02 (100) → CAN-03 (100) → CAN-04 (100) → CAN-05 (100) → CAN-08 (80) → CAN-09 (80) → CAN-10 (80) → CAN-06 (75) → CAN-07 (75) → CAN-11 (75) → CAN-12 (60) → CAN-13 (60) → CAN-14 (60) → CAN-15 (60)。

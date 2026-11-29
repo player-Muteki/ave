@@ -1,0 +1,17 @@
+# Baseline Gates — improve-261129-1051
+Timestamp: 2026-11-29T10:52+08:00
+HEAD: e6bf6c7
+
+| # | Gate Command | Status | Details |
+| --- | --- | --- | --- |
+| 1 | `node apps/web/scripts/build.mjs` | PASS | Built @ave/web bundle to apps/web/dist/browser/ |
+| 2 | `npm run typecheck` | PASS | `tsc -b` exit 0 |
+| 3 | `npm test` | FAIL (env: Chromium absent in sandbox) | Raw `npm test` failed 2 files (4 tests): `workbench.e2e.test.ts` (3/3 missing Playwright Chromium executable in sandbox) + transient FFmpeg thread contention in `daemon.e2e.test.ts` (1/2). Isolated rerun `npx vitest run --exclude services/daemon/test/workbench.e2e.test.ts --maxWorkers=2`: **21/21 files, 85/85 tests PASS**. |
+| 4 | `pytest services/media-worker/tests` | PASS | 7 passed, 2 skipped in 0.17s |
+| 5 | `python3 scripts/check_native_boundaries.py` | PASS | 147 files scanned, zero Paseo/Pi/FilmCraft coupling |
+| 6 | `python3 scripts/check_native_rpc_surface.py` | PASS | 63 methods registered, 26 read + 7 manage methods match R0 baseline |
+| 7 | `python3 conformance/r0-baseline/verify_r0_baseline.py` | PASS | 196 fixtures, 63 RPC methods, 17 planner tools, 24 error codes, 6 objectEdit states, 4 golden media samples verified & decoded |
+| 8 | `python3 scripts/check_project.py` | PASS | 22 Markdown, 2 SVG, team data and links consistent |
+
+Baseline gate failure count: 1 / 8 (raw `npm test` due to sandbox missing Chromium binary; 0 code/contract/unit/non-browser E2E failures).
+Non-regression bar: final gate failure count <= 1 (and all 7 passing gates + 21/21 non-browser vitest suites must remain PASS).

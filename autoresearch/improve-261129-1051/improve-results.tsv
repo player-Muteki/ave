@@ -1,0 +1,2 @@
+iter	candidate	icp_challenge	ice_score	evidence_refs	status	prd_path	gates	commit	notes
+1	CAN-01	C2	125	TopBar.tsx:42-46;rpc-registry.ts:199-207;media-worker-bridge.ts:106-156;v1.ts:415-425	keep	autoresearch/improve-261129-1051/prds/PRD-01-honest-gpu-capability-probe.md	pass(check_project+boundaries)	PRD-01	Eliminates false GPU Ready badge and adds real Python/CUDA/weights capability probe
