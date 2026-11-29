@@ -188,6 +188,9 @@ const AUTOCOMPLETE_LIMIT = 12;
 // Job cards mounted per page in the jobs tab; 载入更多 appends another page.
 const JOB_PAGE = 100;
 
+// Approval cards mounted per page in the approvals tab.
+const APPROVAL_PAGE = 100;
+
 
 const RowsChunk = React.memo(function RowsChunk({ rows }: { rows: React.ReactNode }) {
   return <>{rows}</>;
@@ -417,9 +420,16 @@ export function AgentDock({
   );
   // Same idea as the job preview: the stream surfaces what a human can act on
   // (pending decisions) plus a bounded slice, the approvals tab lists them all.
+  // The approvals tab lists the whole queue; mount a page at a time so the tab
+  // switch does not create every card in one blocking commit. Pending requests
+  // come first, and chunk boundaries anchored at the list start keep earlier
+  // pages cached as more are loaded.
+  const [approvalPage, setApprovalPage] = useState(APPROVAL_PAGE);
+  const visibleApprovals = queue.length > approvalPage ? queue.slice(0, approvalPage) : queue;
+  const hiddenApprovals = queue.length - visibleApprovals.length;
   const approvalRows = chunkedRows(
     useRef(new Map<string, { items: readonly ApprovalRequest[]; rows: React.ReactElement[] }>()),
-    queue,
+    visibleApprovals,
     64,
     () => "",
     buildApprovalRows,
@@ -861,7 +871,23 @@ export function AgentDock({
                   </p>
                 </div>
               ) : (
-                approvalRows
+                <>
+                  {approvalRows}
+                  {hiddenApprovals > 0 && (
+                    <div className="ave-stream-head" style={{ paddingTop: 2 }}>
+                      <span className="ave-status-msg">
+                        已显示 {visibleApprovals.length} / {queue.length} 条审批
+                      </span>
+                      <button
+                        type="button"
+                        className="ghost sm"
+                        onClick={() => setApprovalPage((count) => count + APPROVAL_PAGE)}
+                      >
+                        载入更多
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}
