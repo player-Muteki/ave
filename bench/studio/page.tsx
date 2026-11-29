@@ -48,6 +48,8 @@ interface BenchResult {
     hasNewestSettled: boolean;
     cutMarkers: number;
     waveformBars: number;
+    refreshedCutMarkers: number;
+    refreshedWaveformBars: number;
     latestMessage: string;
   };
 }
@@ -124,7 +126,11 @@ function agentProps(
   };
 }
 
-function timelineProps(fx: StudioFixture, playheadSec: number): TimelineProps {
+function timelineProps(
+  fx: StudioFixture,
+  playheadSec: number,
+  analysis?: { cuts: TimelineProps["sceneCuts"]; waveform: TimelineProps["waveform"] },
+): TimelineProps {
   return {
     height: 240,
     focused: true,
@@ -137,8 +143,8 @@ function timelineProps(fx: StudioFixture, playheadSec: number): TimelineProps {
     startSec: "0",
     durSec: "2",
     onTrimRangeChange: noop,
-    sceneCuts: fx.sceneCuts,
-    waveform: fx.waveform,
+    sceneCuts: analysis?.cuts ?? fx.sceneCuts,
+    waveform: analysis?.waveform ?? fx.waveform,
     objectEdits: fx.objectEdits,
     renderBarState: "green",
     zoom: 1,
@@ -247,6 +253,28 @@ function run(options: BenchOptions): BenchResult {
     else churnIndices.push(updates.length - 1);
   }
 
+  // Counts captured before the staleness render below.
+  const preRefreshCutMarkers = container.querySelectorAll(".ave-cut-marker").length;
+  const preRefreshWaveformBars = container.querySelectorAll(".ave-waveform-svg *").length;
+
+  // Staleness check: the memoised layers must still pick up changed analysis
+  // payloads (fewer cuts / buckets) instead of serving a stale subtree.
+  const refreshedCuts = { ...fx.sceneCuts, cutCount: 32, cuts: fx.sceneCuts.cuts.slice(0, 32) };
+  const refreshedWave = { ...fx.waveform, bucketCount: 600, buckets: fx.waveform.buckets.slice(0, 600) };
+  flushSync(() =>
+    root.render(
+      React.createElement(Studio, {
+        rail: baseRail,
+        timeline: timelineProps(fx, playheadSec, { cuts: refreshedCuts, waveform: refreshedWave }),
+        agent: agentProps(fx, queue, snapshot, fx.events.slice(0, eventCount), messages),
+      }),
+    ),
+  );
+  const afterRefresh = {
+    cutMarkers: container.querySelectorAll(".ave-cut-marker").length,
+    waveformBars: container.querySelectorAll(".ave-waveform-svg *").length,
+  };
+
   const latestMessage = messages[messages.length - 1]!.text;
   const rendered = fx.events.slice(0, eventCount);
   const settled = rendered.filter((e) => e.type === "run.settled");
@@ -258,8 +286,10 @@ function run(options: BenchOptions): BenchResult {
     hasLatestMessage: text.includes(latestMessage),
     hasOldestSettled: settled.length > 0 && text.includes(`#${settled[0]!.seq}`),
     hasNewestSettled: settled.length > 0 && text.includes(`#${settled[settled.length - 1]!.seq}`),
-    cutMarkers: container.querySelectorAll(".ave-cut-marker").length,
-    waveformBars: container.querySelectorAll(".ave-waveform-svg *").length,
+    cutMarkers: preRefreshCutMarkers,
+    waveformBars: preRefreshWaveformBars,
+    refreshedCutMarkers: afterRefresh.cutMarkers,
+    refreshedWaveformBars: afterRefresh.waveformBars,
     latestMessage,
   };
   root.unmount();

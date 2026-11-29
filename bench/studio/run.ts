@@ -61,6 +61,8 @@ interface BenchResult {
     hasNewestSettled: boolean;
     cutMarkers: number;
     waveformBars: number;
+    refreshedCutMarkers: number;
+    refreshedWaveformBars: number;
     latestMessage: string;
   };
 }
@@ -138,6 +140,12 @@ async function main(): Promise<void> {
   if (guard.waveformBars < fixture.waveformBuckets) {
     throw new Error(`waveform rendered ${guard.waveformBars} bars, expected >= ${fixture.waveformBuckets}`);
   }
+  if (guard.refreshedCutMarkers !== 32 || guard.refreshedWaveformBars !== 600) {
+    throw new Error(
+      `stale analysis payload: refreshed rulers rendered ${guard.refreshedCutMarkers} cuts / ` +
+        `${guard.refreshedWaveformBars} bars, expected 32 / 600`,
+    );
+  }
   if (!guard.hasLatestMessage || !guard.hasOldestSettled || !guard.hasNewestSettled) {
     throw new Error(
       `agent stream guard failed: latestMessage=${guard.hasLatestMessage} ` +
@@ -173,6 +181,8 @@ async function main(): Promise<void> {
   line("guard_message_rows", guard.messageRows);
   line("guard_cut_markers", guard.cutMarkers);
   line("guard_waveform_bars", guard.waveformBars);
+  line("guard_refreshed_cuts", guard.refreshedCutMarkers);
+  line("guard_refreshed_bars", guard.refreshedWaveformBars);
   console.log(
     `# workload assets=${fixture.assets} jobs=${fixture.jobs} events=${fixture.events} ` +
       `approvals=${fixture.approvals} steps=${steps} warmup=${warmup}`,

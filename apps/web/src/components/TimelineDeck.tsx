@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import type {
   AssetMetadata,
   ObjectEditWorkflow,
@@ -59,6 +59,140 @@ interface TimelineDeckProps {
   analyzingMedia: boolean;
 }
 
+const EMPTY_CUTS: SceneCuts["cuts"] = [];
+
+// The ruler marks (ticks, scene cuts, user markers) and the waveform bars only
+// depend on the media/analysis data, never on the playhead. Keeping them in
+// memoised layers means a seek re-renders the playhead, not ~1200 SVG rects.
+const RulerMarks = React.memo(function RulerMarks({
+  ticks,
+  cuts,
+  markers,
+  totalSec,
+  onSeek,
+}: {
+  ticks: { sec: number; left: string }[];
+  cuts: SceneCuts["cuts"];
+  markers: TimelineMarker[];
+  totalSec: number;
+  onSeek: (sec: number) => void;
+}) {
+  const pct = (sec: number) => `${Math.max(0, Math.min(100, (sec / totalSec) * 100))}%`;
+  return (
+    <>
+      {ticks.map((t, idx) => (
+        <div key={idx} className="ave-ruler-tick" style={{ left: t.left }}>
+          {secondsToCleanString(t.sec, 1)}s
+        </div>
+      ))}
+      {cuts.map((c) => {
+        const sec = Number(c.ptsTime);
+        return (
+          <div
+            key={`${c.frameIndex}-${c.ptsTime}`}
+            className="ave-cut-marker"
+            style={{ left: pct(sec) }}
+            title={`场景切点 @ ${c.ptsTime}s (帧 ${c.frameIndex})`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSeek(sec);
+            }}
+          />
+        );
+      })}
+      {markers.map((m) => (
+        <div
+          key={m.id}
+          className="ave-user-marker"
+          style={{ left: pct(m.sec) }}
+          title={`${m.label} @ ${secondsToCleanString(m.sec, 2)}s`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onSeek(m.sec);
+          }}
+        />
+      ))}
+    </>
+  );
+});
+
+const WaveformLayer = React.memo(function WaveformLayer({
+  bars,
+  selected,
+  audioCodec,
+  analyzingMedia,
+  onAnalyzeWaveform,
+}: {
+  bars: number[];
+  selected: boolean;
+  audioCodec: string | null;
+  analyzingMedia: boolean;
+  onAnalyzeWaveform: () => void;
+}) {
+  if (!selected) {
+    return (
+      <span className="ave-status-msg" style={{ paddingLeft: 12 }}>
+        A1 音频轨
+      </span>
+    );
+  }
+  if (bars.length === 0) {
+    return (
+      <div
+        style={{
+          width: "100%",
+          height: 30,
+          margin: "0 4px",
+          borderRadius: 3,
+          background: "rgba(45, 157, 120, 0.08)",
+          border: "1px dashed rgba(45, 157, 120, 0.28)",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "0 9px",
+        }}
+      >
+        <span className="ave-status-msg">
+          {audioCodec ? `音轨 (${audioCodec}) · 尚未提取真实波形` : "当前素材无音轨或未分析"}
+        </span>
+        <button
+          type="button"
+          className="secondary sm"
+          disabled={analyzingMedia}
+          onClick={onAnalyzeWaveform}
+        >
+          提取波形
+        </button>
+      </div>
+    );
+  }
+  return (
+    <svg
+      className="ave-waveform-svg"
+      viewBox={`0 0 ${bars.length * 4} 34`}
+      preserveAspectRatio="none"
+      aria-label="音频波形图"
+    >
+      {bars.map((amp, i) => {
+        const h = Math.max(3, amp * 28);
+        const y = (34 - h) / 2;
+        return (
+          <rect
+            key={i}
+            x={i * 4 + 0.5}
+            y={y}
+            width={2.5}
+            height={h}
+            rx={1}
+            fill="#2d9d78"
+            fillOpacity={0.85}
+          />
+        );
+      })}
+    </svg>
+  );
+});
+
 export function TimelineDeck({
   height,
   focused,
@@ -96,6 +230,15 @@ export function TimelineDeck({
 }: TimelineDeckProps) {
   const trackAreaRef = useRef<HTMLDivElement>(null);
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
+
+  // Identity-stable wrappers so the memoised layers below keep bailing out even
+  // though callers pass fresh inline handlers on every studio render.
+  const onSeekRef = useRef(onSeek);
+  onSeekRef.current = onSeek;
+  const onAnalyzeWaveformRef = useRef(onAnalyzeWaveform);
+  onAnalyzeWaveformRef.current = onAnalyzeWaveform;
+  const seekStable = useCallback((sec: number) => onSeekRef.current(sec), []);
+  const analyzeWaveformStable = useCallback(() => onAnalyzeWaveformRef.current(), []);
 
   const info = selectedAsset ? describeAssetMeta(selectedAsset, selectedMetadata) : null;
   const parsedStart = Math.max(0, Number.parseFloat(startSec) || 0);
@@ -420,38 +563,13 @@ export function TimelineDeck({
                 onSeek(sec);
               }}
             >
-              {ticks.map((t, idx) => (
-                <div key={idx} className="ave-ruler-tick" style={{ left: t.left }}>
-                  {secondsToCleanString(t.sec, 1)}s
-                </div>
-              ))}
-              {sceneCuts?.cuts.map((c) => {
-                const sec = Number(c.ptsTime);
-                return (
-                  <div
-                    key={`${c.frameIndex}-${c.ptsTime}`}
-                    className="ave-cut-marker"
-                    style={{ left: pct(sec) }}
-                    title={`场景切点 @ ${c.ptsTime}s (帧 ${c.frameIndex})`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSeek(sec);
-                    }}
-                  />
-                );
-              })}
-              {markers.map((m) => (
-                <div
-                  key={m.id}
-                  className="ave-user-marker"
-                  style={{ left: pct(m.sec) }}
-                  title={`${m.label} @ ${secondsToCleanString(m.sec, 2)}s`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSeek(m.sec);
-                  }}
-                />
-              ))}
+              <RulerMarks
+                ticks={ticks}
+                cuts={sceneCuts?.cuts ?? EMPTY_CUTS}
+                markers={markers}
+                totalSec={totalSec}
+                onSeek={seekStable}
+              />
             </div>
 
             {/* V1 Video Track */}
@@ -501,66 +619,13 @@ export function TimelineDeck({
 
             {/* A1 Audio Waveform Track */}
             <div className={`ave-track-lane ${a1Muted ? "dimmed" : ""}`}>
-              {selectedAsset ? (
-                waveformBars.length > 0 ? (
-                  <svg
-                    className="ave-waveform-svg"
-                    viewBox={`0 0 ${waveformBars.length * 4} 34`}
-                    preserveAspectRatio="none"
-                    aria-label="音频波形图"
-                  >
-                    {waveformBars.map((amp, i) => {
-                      const h = Math.max(3, amp * 28);
-                      const y = (34 - h) / 2;
-                      return (
-                        <rect
-                          key={i}
-                          x={i * 4 + 0.5}
-                          y={y}
-                          width={2.5}
-                          height={h}
-                          rx={1}
-                          fill="#2d9d78"
-                          fillOpacity={0.85}
-                        />
-                      );
-                    })}
-                  </svg>
-                ) : (
-                  <div
-                    style={{
-                      width: "100%",
-                      height: 30,
-                      margin: "0 4px",
-                      borderRadius: 3,
-                      background: "rgba(45, 157, 120, 0.08)",
-                      border: "1px dashed rgba(45, 157, 120, 0.28)",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      padding: "0 9px",
-                    }}
-                  >
-                    <span className="ave-status-msg">
-                      {info?.audioCodec
-                        ? `音轨 (${info.audioCodec}) · 尚未提取真实波形`
-                        : "当前素材无音轨或未分析"}
-                    </span>
-                    <button
-                      type="button"
-                      className="secondary sm"
-                      disabled={analyzingMedia}
-                      onClick={onAnalyzeWaveform}
-                    >
-                      提取波形
-                    </button>
-                  </div>
-                )
-              ) : (
-                <span className="ave-status-msg" style={{ paddingLeft: 12 }}>
-                  A1 音频轨
-                </span>
-              )}
+              <WaveformLayer
+                bars={waveformBars}
+                selected={Boolean(selectedAsset)}
+                audioCodec={info?.audioCodec ?? null}
+                analyzingMedia={analyzingMedia}
+                onAnalyzeWaveform={analyzeWaveformStable}
+              />
             </div>
 
             {/* FX / Object Edit Track */}
