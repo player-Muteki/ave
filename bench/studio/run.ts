@@ -1,0 +1,156 @@
+/**
+ * Driver for the AVE studio incremental-render benchmark.
+ *
+ * Bundles `page.tsx` with esbuild, executes it in headless Chromium (the real
+ * surface: DOM + React commit), and replays the studio update pattern:
+ * streamed agent events append every step, messages append periodically, and the
+ * daemon pushes a rebuilt snapshot every `snapshotChurnEvery` steps.
+ *
+ * Emits `METRIC <name>=<value>` lines; exits non-zero when the DOM guards fail
+ * (every fixture asset card, job card and the oldest/newest run markers must be
+ * present, i.e. the measured render is complete).
+ */
+import { existsSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { build } from "esbuild";
+import { chromium } from "playwright-core";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(here, "..", "..");
+const distDir = path.join(here, "dist");
+const bundlePath = path.join(distDir, "studio-bench.js");
+
+const num = (name: string, fallback: number): number => {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) throw new Error(`${name} must be a positive number`);
+  return Math.floor(value);
+};
+
+const fixture = {
+  assets: num("BENCH_ASSETS", 600),
+  events: num("BENCH_EVENTS", 4000),
+  jobs: num("BENCH_JOBS", 1500),
+  approvals: num("BENCH_APPROVALS", 400),
+  objectEdits: num("BENCH_OBJECT_EDITS", 8),
+  scrubSamples: num("BENCH_SCRUB_SAMPLES", 600),
+};
+const steps = num("BENCH_STEPS", 40);
+const warmup = num("BENCH_WARMUP", 5);
+const snapshotChurnEvery = num("BENCH_SNAPSHOT_CHURN_EVERY", 8);
+const messageAppendEvery = num("BENCH_MESSAGE_EVERY", 4);
+
+interface BenchResult {
+  mountMs: number;
+  updates: number[];
+  guard: {
+    assetCards: number;
+    jobCards: number;
+    messageRows: number;
+    hasLatestMessage: boolean;
+    hasOldestSettled: boolean;
+    hasNewestSettled: boolean;
+    latestMessage: string;
+  };
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!;
+}
+
+function percentile(values: number[], p: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.round((p / 100) * (sorted.length - 1))));
+  return sorted[idx]!;
+}
+
+async function main(): Promise<void> {
+  await mkdir(distDir, { recursive: true });
+  const result = await build({
+    entryPoints: [path.join(here, "page.tsx")],
+    outfile: bundlePath,
+    bundle: true,
+    format: "iife",
+    platform: "browser",
+    target: ["es2022"],
+    conditions: ["ave-source", "import", "default"],
+    jsx: "automatic",
+    sourcemap: false,
+    logLevel: "silent",
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  if (result.errors.length > 0) throw new Error(result.errors.map((e) => e.text).join("; "));
+
+  const executablePath = process.env.AVE_TEST_CHROMIUM ?? [
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    chromium.executablePath(),
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ].find((p) => p && existsSync(p));
+  const browser = await chromium.launch({ executablePath });
+  let bench: BenchResult;
+  const pageErrors: string[] = [];
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    await page.goto(pathToFileURL(path.join(here, "index.html")).href);
+    await page.addScriptTag({ path: bundlePath });
+    bench = (await page.evaluate(
+      ([opts, stepCount, warmupCount, churnEvery, messageEvery]) =>
+        window.__studioBench.run({
+          fixture: opts as never,
+          steps: stepCount,
+          warmup: warmupCount,
+          snapshotChurnEvery: churnEvery,
+          messageAppendEvery: messageEvery,
+        }),
+      [fixture, steps, warmup, snapshotChurnEvery, messageAppendEvery] as const,
+    )) as BenchResult;
+  } finally {
+    await browser.close();
+  }
+
+  if (pageErrors.length > 0) throw new Error(`page errors: ${pageErrors.join(" | ")}`);
+  const { guard } = bench;
+  if (guard.assetCards !== fixture.assets) {
+    throw new Error(`rail rendered ${guard.assetCards} cards, expected ${fixture.assets}`);
+  }
+  if (guard.jobCards !== fixture.jobs) {
+    throw new Error(`job list rendered ${guard.jobCards} cards, expected ${fixture.jobs}`);
+  }
+  if (!guard.hasLatestMessage || !guard.hasOldestSettled || !guard.hasNewestSettled) {
+    throw new Error(
+      `agent stream guard failed: latestMessage=${guard.hasLatestMessage} ` +
+        `oldestSettled=${guard.hasOldestSettled} newestSettled=${guard.hasNewestSettled}`,
+    );
+  }
+
+  const measured = bench.updates.slice(warmup);
+  if (measured.length === 0) throw new Error("no measured update steps");
+
+  const line = (name: string, value: number): void => {
+    console.log(`METRIC ${name}=${Number(value.toFixed(3))}`);
+  };
+  line("update_ms", median(measured));
+  line("update_min_ms", Math.min(...measured));
+  line("update_p95_ms", percentile(measured, 95));
+  line("update_max_ms", Math.max(...measured));
+  line("mount_ms", bench.mountMs);
+  line("fixture_assets", fixture.assets);
+  line("fixture_jobs", fixture.jobs);
+  line("fixture_events", fixture.events);
+  line("fixture_approvals", fixture.approvals);
+  line("guard_message_rows", guard.messageRows);
+  console.log(
+    `# workload assets=${fixture.assets} jobs=${fixture.jobs} events=${fixture.events} ` +
+      `approvals=${fixture.approvals} steps=${steps} warmup=${warmup}`,
+  );
+}
+
+await main();
