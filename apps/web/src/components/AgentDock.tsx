@@ -182,6 +182,15 @@ const PREVIEW_APPROVALS = 20;
 // Messages mounted by default, and how many more each "载入更早" click adds.
 const MESSAGE_WINDOW = 100;
 
+// Autocomplete suggestions rendered at once; the rest are reachable by typing more.
+const AUTOCOMPLETE_LIMIT = 12;
+
+// Job cards mounted per page in the jobs tab; 载入更多 appends another page.
+const JOB_PAGE = 100;
+
+// Approval cards mounted per page in the approvals tab.
+const APPROVAL_PAGE = 100;
+
 
 const RowsChunk = React.memo(function RowsChunk({ rows }: { rows: React.ReactNode }) {
   return <>{rows}</>;
@@ -411,9 +420,16 @@ export function AgentDock({
   );
   // Same idea as the job preview: the stream surfaces what a human can act on
   // (pending decisions) plus a bounded slice, the approvals tab lists them all.
+  // The approvals tab lists the whole queue; mount a page at a time so the tab
+  // switch does not create every card in one blocking commit. Pending requests
+  // come first, and chunk boundaries anchored at the list start keep earlier
+  // pages cached as more are loaded.
+  const [approvalPage, setApprovalPage] = useState(APPROVAL_PAGE);
+  const visibleApprovals = queue.length > approvalPage ? queue.slice(0, approvalPage) : queue;
+  const hiddenApprovals = queue.length - visibleApprovals.length;
   const approvalRows = chunkedRows(
     useRef(new Map<string, { items: readonly ApprovalRequest[]; rows: React.ReactElement[] }>()),
-    queue,
+    visibleApprovals,
     64,
     () => "",
     buildApprovalRows,
@@ -470,8 +486,14 @@ export function AgentDock({
     }
     return picked;
   }, [jobList]);
+  // The jobs tab is the full history, but mounting 1500 cards at once blocks the
+  // click that opens it: show a page and load the rest on demand. Chunk boundaries
+  // are anchored at the list start, so earlier pages stay cached.
+  const [jobPage, setJobPage] = useState(JOB_PAGE);
+  const visibleJobs = jobList.length > jobPage ? jobList.slice(0, jobPage) : jobList;
+  const hiddenJobs = jobList.length - visibleJobs.length;
   const jobChunks = useRef(new Map<string, { items: readonly JobSnapshot[]; rows: React.ReactElement[] }>());
-  const jobRows = chunkedRows(jobChunks, jobList, 64, () => "", buildJobRows);
+  const jobRows = chunkedRows(jobChunks, visibleJobs, 64, () => "", buildJobRows);
   const previewJobChunks = useRef(new Map<string, { items: readonly JobSnapshot[]; rows: React.ReactElement[] }>());
   const previewJobRows = chunkedRows(previewJobChunks, previewJobList, 64, () => "", buildJobRows);
   // The conversation itself is the last unbounded list in the panel: mount the
@@ -592,7 +614,10 @@ export function AgentDock({
     [composerText, cursorPos],
   );
 
-  const acItems = useMemo(() => {
+  // A bare "@" matches every asset: keep the menu bounded (a 600-row suggestion
+  // list is unusable and costs a full menu of DOM per keystroke) and tell the
+  // reader how many more matches a narrower query would reveal.
+  const acMatches = useMemo(() => {
     if (!activeMention) return [];
     const q = activeMention.query.toLowerCase();
     if (activeMention.kind === "/") {
@@ -609,6 +634,8 @@ export function AgentDock({
         desc: `${a.original.bytes} B`,
       }));
   }, [activeMention, snapshot?.assets]);
+  const acItems = useMemo(() => acMatches.slice(0, AUTOCOMPLETE_LIMIT), [acMatches]);
+  const acHidden = acMatches.length - acItems.length;
 
   useEffect(() => {
     setAcIdx(0);
@@ -844,7 +871,23 @@ export function AgentDock({
                   </p>
                 </div>
               ) : (
-                approvalRows
+                <>
+                  {approvalRows}
+                  {hiddenApprovals > 0 && (
+                    <div className="ave-stream-head" style={{ paddingTop: 2 }}>
+                      <span className="ave-status-msg">
+                        已显示 {visibleApprovals.length} / {queue.length} 条审批
+                      </span>
+                      <button
+                        type="button"
+                        className="ghost sm"
+                        onClick={() => setApprovalPage((count) => count + APPROVAL_PAGE)}
+                      >
+                        载入更多
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}
@@ -857,6 +900,20 @@ export function AgentDock({
                 </div>
               ) : (
                 jobRows
+              )}
+              {tab === "jobs" && hiddenJobs > 0 && (
+                <div className="ave-stream-head" style={{ paddingTop: 2 }}>
+                  <span className="ave-status-msg">
+                    已显示 {visibleJobs.length} / {jobList.length} 个任务
+                  </span>
+                  <button
+                    type="button"
+                    className="ghost sm"
+                    onClick={() => setJobPage((count) => count + JOB_PAGE)}
+                  >
+                    载入更多
+                  </button>
+                </div>
               )}
             </>
           )}
@@ -1033,6 +1090,11 @@ export function AgentDock({
 
         {acItems.length > 0 && (
           <div className="ave-slash-menu" role="listbox" aria-label="自动补全建议">
+            {acHidden > 0 && (
+              <div className="ave-status-msg" style={{ padding: "2px 6px" }}>
+                还有 {acHidden} 项匹配，继续输入以缩小范围
+              </div>
+            )}
             {acItems.map((item, idx) => (
               <button
                 key={item.id}

@@ -43,7 +43,7 @@ interface BenchOptions {
 }
 
 /** Update kinds are cycled so each surface has its own measured median. */
-type UpdateKind = "append" | "seek" | "churn";
+type UpdateKind = "append" | "seek" | "churn" | "type";
 
 interface BenchResult {
   mountMs: number;
@@ -54,6 +54,7 @@ interface BenchResult {
   seekIndices: number[];
   appendIndices: number[];
   churnIndices: number[];
+  typeIndices: number[];
   guard: {
     assetCards: number;
     jobCards: number;
@@ -64,15 +65,27 @@ interface BenchResult {
     hasJobTotalText: boolean;
     hasActionableJobs: boolean;
     approvalCards: number;
+    suggestionItems: number;
+    suggestionHidden: number;
+    insertionWorked: boolean;
     streamScroll: ScrollProbe;
     stickyFollow: { found: boolean; visible: boolean };
+    extentBeforeWalk: number;
+    streamCvTop: { withCv: string[]; withoutCv: string[]; same: boolean };
+    streamCvBottom: { withCv: string[]; withoutCv: string[]; same: boolean };
+    streamExtentAfterWalk: number;
     railScroll: ScrollProbe;
+    railCardsAfterLoad: number;
+    railCv: { withCv: string[]; withoutCv: string[]; same: boolean };
+    railClicks: number;
     oldestMessageReachable: boolean;
     messageClicks: number;
     cutMarkers: number;
     waveformBars: number;
     expandedRows: number;
     fullJobCards: number;
+    fullJobCardsInitial: number;
+    jobsTabClicks: number;
     jobsTabMs: number;
     approvalsTabMs: number;
     fullApprovalCards: number;
@@ -285,6 +298,13 @@ async function run(options: BenchOptions): Promise<BenchResult> {
   const container = document.getElementById("root")!;
   const root: Root = createRoot(container);
 
+  const tabTree = (tab: "jobs" | "approvals") =>
+    React.createElement(Studio, {
+      rail: baseRail,
+      timeline: timelineProps(fx, playheadSec),
+      agent: agentProps(fx, queue, fx.snapshot, runEvents, messages, tab),
+    });
+
   let playheadSec = 0;
   const initialProps = () =>
     React.createElement(Studio, {
@@ -319,7 +339,18 @@ async function run(options: BenchOptions): Promise<BenchResult> {
   const seekIndices: number[] = [];
   const appendIndices: number[] = [];
   const churnIndices: number[] = [];
+  const typeIndices: number[] = [];
   const churnedJob = fx.snapshot.jobs[7]!;
+  // Typing drives the real composer: the mention autocomplete filters the whole
+  // asset list on every keystroke.
+  const setComposer = (value: string): void => {
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent 剪辑指令"]');
+    if (!textarea) throw new Error("composer textarea not found");
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    setter?.call(textarea, value);
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  let typingIndex = 0;
   let snapshot: AgentProps["snapshot"] = fx.snapshot;
   let messages = fx.messages.slice(0, Math.max(1, fx.messages.length - 10));
   const baseEventCount = Math.max(1, fx.events.length - options.steps);
@@ -330,7 +361,8 @@ async function run(options: BenchOptions): Promise<BenchResult> {
   let appendStep = 0;
 
   for (let step = 1; step <= options.steps; step += 1) {
-    const kind: UpdateKind = step % 3 === 0 ? "churn" : step % 3 === 1 ? "append" : "seek";
+    const kind: UpdateKind =
+      step % 4 === 0 ? "churn" : step % 4 === 1 ? "append" : step % 4 === 2 ? "seek" : "type";
     // Props are rebuilt the way the studio does: a new playhead number, a grown
     // event array, or a re-published snapshot (same job objects, one changed).
     if (kind === "seek") {
@@ -352,6 +384,18 @@ async function run(options: BenchOptions): Promise<BenchResult> {
         };
       }
     }
+    if (kind === "type") {
+      // "@" matches every asset (the worst case), then the query narrows.
+      const typed = typingIndex % 3 === 0 ? "@" : typingIndex % 3 === 1 ? "@素材-00" : "@素材-000";
+      typingIndex += 1;
+      const start = performance.now();
+      setComposer(typed);
+      const elapsed = performance.now() - start;
+      updates.push(elapsed);
+      kinds.push(kind);
+      typeIndices.push(updates.length - 1);
+      continue;
+    }
     const nextTimeline = timelineProps(fx, playheadSec);
     const nextAgent = agentProps(fx, queue, snapshot, runEvents, messages);
     const start = performance.now();
@@ -367,6 +411,20 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     else if (kind === "append") appendIndices.push(updates.length - 1);
     else churnIndices.push(updates.length - 1);
   }
+
+  const stickyFollow = (() => {
+    const panel = container.querySelector<HTMLElement>(".ave-agent-stream");
+    if (!panel) return { found: false, visible: false };
+    const cards = panel.querySelectorAll<HTMLElement>(".ave-stream-card");
+    const last = cards[cards.length - 1];
+    if (!last) return { found: false, visible: false };
+    const cardRect = last.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    return {
+      found: true,
+      visible: cardRect.bottom > panelRect.top && cardRect.bottom <= panelRect.bottom + 12,
+    };
+  })();
 
   // Scroll sanity: content-visibility skips layout for offscreen cards, so the
   // scrolled-in rendering and the scroll extent are exactly what the DOM guards
@@ -400,22 +458,124 @@ async function run(options: BenchOptions): Promise<BenchResult> {
       extent,
     };
   };
-  const stickyFollow = (() => {
+  const streamScroll = await scrollProbe(".ave-agent-stream", ".ave-stream-card");
+
+  // Does the estimated scroll extent converge? Walk the whole conversation the way
+  // a reader would (top to bottom, a viewport at a time) and re-measure. With
+  // content-visibility the extreme case is: the extent never reaches the real one,
+  // which would leave the scrollbar permanently short.
+  const extentBeforeWalk = await (async () => {
+    const panel = container.querySelector<HTMLElement>(".ave-agent-stream")!;
+    panel.scrollTop = 0;
+    await nextFrames(2);
+    return Math.round(panel.scrollHeight);
+  })();
+  for (let i = 0; i < 40; i += 1) {
     const panel = container.querySelector<HTMLElement>(".ave-agent-stream");
-    if (!panel) return { found: false, visible: false };
-    const cards = panel.querySelectorAll<HTMLElement>(".ave-stream-card");
-    const last = cards[cards.length - 1];
-    if (!last) return { found: false, visible: false };
-    const cardRect = last.getBoundingClientRect();
+    if (!panel) break;
+    const step = Math.max(120, panel.clientHeight * 0.8);
+    if (panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 4) break;
+    panel.scrollTop = panel.scrollTop + step;
+    await nextFrames(1);
+  }
+  const streamExtentAfterWalk = await (async () => {
+    const panel = container.querySelector<HTMLElement>(".ave-agent-stream")!;
+    await nextFrames(2);
+    return Math.round(panel.scrollHeight);
+  })();
+  // Scrolled-in fidelity, automated: content-visibility must not change either the
+  // box or the child layout of the cards the reader is looking at, at the top
+  // (messages) and the bottom (job/approval previews) of the conversation. Each
+  // end is measured with the rule in force, then with an override that turns it
+  // off, and the two readings must match.
+  // A conversation card can wrap the whole tool/plan list (a 46k px box), so the
+  // probe selects by kind and takes the *last* cards of each kind: those are the
+  // ones at the bottom of the panel, right where the reader is looking.
+  const lastVisibleBoxes = async (cardSel: string, atTop: boolean): Promise<string[]> => {
+    const panel = container.querySelector<HTMLElement>(".ave-agent-stream");
+    if (!panel) return [];
+    panel.scrollTop = atTop ? 0 : panel.scrollHeight;
+    // content-visibility decides relevance on the layout after the scroll.
+    await nextFrames(3);
     const panelRect = panel.getBoundingClientRect();
-    return {
-      found: true,
-      visible: cardRect.bottom > panelRect.top && cardRect.bottom <= panelRect.bottom + 12,
-    };
+    const cards = Array.from(panel.querySelectorAll<HTMLElement>(cardSel)).filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.height > 0 && r.height < 2000 && r.bottom > panelRect.top && r.top < panelRect.bottom;
+    });
+    return cards.slice(atTop ? 0 : -3).map((el) => {
+      const child = el.firstElementChild as HTMLElement | null;
+      return `${Math.round(el.getBoundingClientRect().height)}/${child ? Math.round(child.getBoundingClientRect().height) : -1}`;
+    });
+  };
+  const cvOff = document.createElement("style");
+  cvOff.textContent =
+    ".ave-stream-card, .ave-asset-card { content-visibility: visible !important; contain-intrinsic-size: none !important; }";
+
+  const cvFidelity = async (cardSel: string, atTop: boolean) => {
+    const withCv = await lastVisibleBoxes(cardSel, atTop);
+    document.head.appendChild(cvOff);
+    await nextFrames(2);
+    const withoutCv = await lastVisibleBoxes(cardSel, atTop);
+    cvOff.remove();
+    await nextFrames(2);
+    return { withCv, withoutCv, same: JSON.stringify(withCv) === JSON.stringify(withoutCv) };
+  };
+  const streamCvTop = await cvFidelity(".ave-stream-card.assistant, .ave-stream-card.user, .ave-stream-card.system", true);
+  const streamCvBottom = await cvFidelity(".ave-stream-card.job, .ave-stream-card.approval", false);
+
+  const railScroll = await scrollProbe(".ave-bin-body", ".ave-asset-card");
+  const railCv = await (async () => {
+    const panel = container.querySelector<HTMLElement>(".ave-bin-body");
+    if (!panel) return { withCv: [] as string[], withoutCv: [] as string[], same: false };
+    panel.scrollTop = panel.scrollHeight;
+    await nextFrames(3);
+    const withCv = Array.from(panel.querySelectorAll<HTMLElement>(".ave-asset-card"))
+      .filter((el) => el.getBoundingClientRect().height > 0)
+      .slice(-5)
+      .map((el) => {
+        const child = el.firstElementChild as HTMLElement | null;
+        return `${Math.round(el.getBoundingClientRect().height)}/${child ? Math.round(child.getBoundingClientRect().height) : -1}`;
+      });
+    document.head.appendChild(cvOff);
+    await nextFrames(2);
+    const withoutCv = Array.from(panel.querySelectorAll<HTMLElement>(".ave-asset-card"))
+      .filter((el) => el.getBoundingClientRect().height > 0)
+      .slice(-5)
+      .map((el) => {
+        const child = el.firstElementChild as HTMLElement | null;
+        return `${Math.round(el.getBoundingClientRect().height)}/${child ? Math.round(child.getBoundingClientRect().height) : -1}`;
+      });
+    cvOff.remove();
+    await nextFrames(2);
+    return { withCv, withoutCv, same: JSON.stringify(withCv) === JSON.stringify(withoutCv) };
   })();
 
-  const streamScroll = await scrollProbe(".ave-agent-stream", ".ave-stream-card");
-  const railScroll = await scrollProbe(".ave-bin-body", ".ave-asset-card");
+  // Rail reachability: whichever page size the asset bin uses, repeated 载入更多
+  // clicks must end with every asset card rendered.
+  let railClicks = 0;
+  while (railClicks < 30) {
+    const more = Array.from(container.querySelectorAll("button")).find((b) =>
+      (b.textContent ?? "").includes("载入更多"),
+    );
+    if (!more) break;
+    flushSync(() => more.click());
+    railClicks += 1;
+  }
+  const railCardsAfterLoad = container.querySelectorAll(".ave-asset-card").length;
+
+  // Autocomplete facts: with a bare "@" the suggestion list is at its longest.
+  setComposer("@");
+  const suggestionItems = container.querySelectorAll(".ave-slash-item").length;
+  const suggestionFirst = container.querySelector<HTMLButtonElement>(".ave-slash-item");
+  if (suggestionFirst) flushSync(() => suggestionFirst.click());
+  const composerAfterInsert =
+    container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent 剪辑指令"]')?.value ?? "";
+  const insertionWorked = composerAfterInsert.includes("@素材-");
+  setComposer("@");
+  const composerText = container.querySelector(".ave-agent-dock")?.textContent ?? "";
+  const hiddenMatch = /还有\s*(\d+)\s*项匹配/.exec(composerText);
+  const suggestionHidden = hiddenMatch ? Number(hiddenMatch[1]) : 0;
+  setComposer("");
 
   const defaultMessageRows = container.querySelectorAll(
     ".ave-stream-card.assistant, .ave-stream-card.user, .ave-stream-card.system",
@@ -479,37 +639,39 @@ async function run(options: BenchOptions): Promise<BenchResult> {
 
   assertGroupingOracle(fx);
 
-  // Completeness: whatever the stream tab summarises, the dedicated jobs tab
-  // must render every job, and the stream header must show the true total.
-  const fullHost = document.createElement("div");
-  document.body.appendChild(fullHost);
-  const fullRoot = createRoot(fullHost);
-  const jobsTabStart = performance.now();
-  flushSync(() =>
-    fullRoot.render(
-      React.createElement(Studio, {
-        rail: baseRail,
-        timeline: timelineProps(fx, playheadSec),
-        agent: agentProps(fx, queue, snapshot, runEvents, messages, "jobs"),
-      }),
-    ),
-  );
-  const fullJobCards = fullHost.querySelectorAll(".ave-stream-card.job").length;
-  const jobsTabMs = performance.now() - jobsTabStart;
-  const approvalsTabStart = performance.now();
-  flushSync(() =>
-    fullRoot.render(
-      React.createElement(Studio, {
-        rail: baseRail,
-        timeline: timelineProps(fx, playheadSec),
-        agent: agentProps(fx, queue, snapshot, runEvents, messages, "approvals"),
-      }),
-    ),
-  );
-  const approvalsTabMs = performance.now() - approvalsTabStart;
-  const fullApprovalCards = fullHost.querySelectorAll(".ave-stream-card.approval").length;
-  flushSync(() => fullRoot.unmount());
-  fullHost.remove();
+
+
+  // Completeness and tab-switch cost: measure each tab on its own fresh root so the
+  // number is "switch to this tab from the stream", not "unmount whatever the other
+  // tab had mounted". Repeated 载入更多 clicks must end with every entry rendered.
+  const measureTab = (tab: "jobs" | "approvals") => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const tabRoot = createRoot(host);
+    const start = performance.now();
+    flushSync(() => tabRoot.render(tabTree(tab)));
+    const ms = performance.now() - start;
+    const initial = host.querySelectorAll(
+      tab === "jobs" ? ".ave-stream-card.job" : ".ave-stream-card.approval",
+    ).length;
+    let clicks = 0;
+    while (clicks < 30) {
+      const more = Array.from(host.querySelectorAll("button")).find((b) =>
+        (b.textContent ?? "").includes("载入更多"),
+      );
+      if (!more) break;
+      flushSync(() => more.click());
+      clicks += 1;
+    }
+    const total = host.querySelectorAll(
+      tab === "jobs" ? ".ave-stream-card.job" : ".ave-stream-card.approval",
+    ).length;
+    flushSync(() => tabRoot.unmount());
+    host.remove();
+    return { ms, initial, total, clicks };
+  };
+  const jobsTab = measureTab("jobs");
+  const approvalsTab = measureTab("approvals");
 
   const latestMessage = messages[messages.length - 1]!.text;
   const rendered = runEvents;
@@ -524,9 +686,19 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     hasNewestSettled: settled.length > 0 && text.includes(`#${settled[settled.length - 1]!.seq}`),
     hasJobTotalText: text.includes(`任务与交付 (${fx.snapshot.jobs.length})`),
     approvalCards: container.querySelectorAll(".ave-stream-card.approval").length,
+    suggestionItems,
+    suggestionHidden,
+    insertionWorked,
     streamScroll,
     railScroll,
+    railCardsAfterLoad,
+    railClicks,
+    railCv,
     stickyFollow,
+    extentBeforeWalk,
+    streamExtentAfterWalk,
+    streamCvTop,
+    streamCvBottom,
     oldestMessageReachable,
     messageClicks,
     hasActionableJobs: ["analyzing", "rendering_preview", "awaiting_review", "failed"].some((state) =>
@@ -535,10 +707,13 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     cutMarkers: preRefreshCutMarkers,
     waveformBars: preRefreshWaveformBars,
     expandedRows,
-    fullJobCards,
-    jobsTabMs,
-    approvalsTabMs,
-    fullApprovalCards,
+    fullJobCards: jobsTab.total,
+    fullJobCardsInitial: jobsTab.initial,
+    jobsTabClicks: jobsTab.clicks,
+    jobsTabMs: jobsTab.ms,
+    approvalsTabMs: approvalsTab.ms,
+    fullApprovalCards: approvalsTab.total,
+
     refreshedCutMarkers: afterRefresh.cutMarkers,
     refreshedWaveformBars: afterRefresh.waveformBars,
     refreshedCutTarget: refreshedCutCount,
@@ -546,7 +721,18 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     latestMessage,
   };
   root.unmount();
-  return { mountMs, mountMedianMs, liveMountMs, updates, kinds, seekIndices, appendIndices, churnIndices, guard };
+  return {
+    mountMs,
+    mountMedianMs,
+    liveMountMs,
+    updates,
+    kinds,
+    seekIndices,
+    appendIndices,
+    churnIndices,
+    typeIndices,
+    guard,
+  };
 }
 
 function Studio({ rail, timeline, agent }: { rail: RailProps; timeline: TimelineProps; agent: AgentProps }) {

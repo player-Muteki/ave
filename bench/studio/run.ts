@@ -74,16 +74,28 @@ interface BenchResult {
     hasJobTotalText: boolean;
     hasActionableJobs: boolean;
     approvalCards: number;
+    suggestionItems: number;
+    suggestionHidden: number;
+    insertionWorked: boolean;
     probeDebug: string[];
     streamScroll: ScrollProbe;
     stickyFollow: { found: boolean; visible: boolean };
+    extentBeforeWalk: number;
+    streamCvTop: { withCv: string[]; withoutCv: string[]; same: boolean };
+    streamCvBottom: { withCv: string[]; withoutCv: string[]; same: boolean };
+    streamExtentAfterWalk: number;
     railScroll: ScrollProbe;
+    railCardsAfterLoad: number;
+    railCv: { withCv: string[]; withoutCv: string[]; same: boolean };
+    railClicks: number;
     oldestMessageReachable: boolean;
     messageClicks: number;
     cutMarkers: number;
     waveformBars: number;
     expandedRows: number;
     fullJobCards: number;
+    fullJobCardsInitial: number;
+    jobsTabClicks: number;
     jobsTabMs: number;
     approvalsTabMs: number;
     fullApprovalCards: number;
@@ -163,9 +175,24 @@ async function main(): Promise<void> {
     throw new Error(`stream rendered ${guard.jobCards} job cards, more than the ${fixture.jobs} jobs`);
   }
   if (guard.jobCards < 1) throw new Error("stream rendered no job cards at all");
+  if (guard.fullJobCardsInitial < 1 || guard.fullJobCardsInitial > fixture.jobs) {
+    throw new Error(`jobs tab first page rendered ${guard.fullJobCardsInitial} of ${fixture.jobs} jobs`);
+  }
   if (guard.fullJobCards !== fixture.jobs) {
     throw new Error(
       `the jobs tab rendered ${guard.fullJobCards} cards, expected every one of ${fixture.jobs}`,
+    );
+  }
+  if (!guard.insertionWorked) {
+    throw new Error("clicking an autocomplete suggestion did not insert it into the composer");
+  }
+  if (guard.suggestionItems < 1) {
+    throw new Error("typing @ produced no autocomplete suggestions");
+  }
+  if (guard.suggestionItems + guard.suggestionHidden !== fixture.assets) {
+    throw new Error(
+      `autocomplete showed ${guard.suggestionItems} + ${guard.suggestionHidden} hidden, ` +
+        `expected the full ${fixture.assets} matches`,
     );
   }
   if (!guard.hasActionableJobs) {
@@ -210,6 +237,32 @@ async function main(): Promise<void> {
   if (!guard.hasJobTotalText) {
     throw new Error("the stream header no longer reports the true job total");
   }
+  if (guard.railCardsAfterLoad !== fixture.assets) {
+    throw new Error(
+      `the asset bin rendered ${guard.railCardsAfterLoad} cards after ${guard.railClicks} ` +
+        `载入更多 clicks, expected every one of ${fixture.assets}`,
+    );
+  }
+  if (guard.streamCvTop.withCv.length === 0 || guard.streamCvBottom.withCv.length === 0) {
+    throw new Error("the content-visibility fidelity probe saw no visible stream cards");
+  }
+  for (const [where, probe] of [
+    ["top", guard.streamCvTop],
+    ["bottom", guard.streamCvBottom],
+  ] as const) {
+    if (!probe.same) {
+      throw new Error(
+        `content-visibility changed the visible stream cards at the ${where}: ` +
+          `${JSON.stringify(probe.withCv)} vs ${JSON.stringify(probe.withoutCv)}`,
+      );
+    }
+  }
+  if (!guard.railCv.same) {
+    throw new Error(
+      `content-visibility changed the visible asset-card boxes: ` +
+        `${JSON.stringify(guard.railCv.withCv)} vs ${JSON.stringify(guard.railCv.withoutCv)}`,
+    );
+  }
   if (guard.cutMarkers !== fixture.cuts) {
     throw new Error(`ruler rendered ${guard.cutMarkers} cut markers, expected ${fixture.cuts}`);
   }
@@ -244,6 +297,10 @@ async function main(): Promise<void> {
   };
   const pick = (indices: number[]): number[] =>
     indices.map((i) => bench.updates[i]!).filter((ms) => ms !== undefined);
+  const typed = pick(bench.typeIndices.filter((i) => i >= warmup));
+  if (typed.length === 0) throw new Error("no measured typing steps");
+  line("type_ms", median(typed));
+  line("type_p95_ms", percentile(typed, 95));
   const seek = pick(bench.seekIndices.filter((i) => i >= warmup));
   const append = pick(bench.appendIndices.filter((i) => i >= warmup));
   const churn = pick(bench.churnIndices.filter((i) => i >= warmup));
@@ -265,15 +322,32 @@ async function main(): Promise<void> {
   line("fixture_approvals", fixture.approvals);
   line("guard_stream_job_cards", guard.jobCards);
   line("jobs_tab_ms", guard.jobsTabMs);
+  line("guard_jobs_tab_first_page", guard.fullJobCardsInitial);
+  line("guard_jobs_tab_load_clicks", guard.jobsTabClicks);
   line("approvals_tab_ms", guard.approvalsTabMs);
   line("guard_full_job_cards", guard.fullJobCards);
   line("guard_full_approval_cards", guard.fullApprovalCards);
+  line("guard_rail_cards_after_load", guard.railCardsAfterLoad);
+  line("guard_rail_load_clicks", guard.railClicks);
+  line("guard_stream_cv_top_same", guard.streamCvTop.same ? 1 : 0);
+  line("guard_stream_cv_top_cards", guard.streamCvTop.withCv.length);
+  line("guard_stream_cv_bottom_same", guard.streamCvBottom.same ? 1 : 0);
+  line("guard_stream_cv_bottom_cards", guard.streamCvBottom.withCv.length);
+  line("guard_rail_cv_same_boxes", guard.railCv.same ? 1 : 0);
+  line("guard_rail_cv_boxes", guard.railCv.withCv.length);
+  console.log(`# rail cv with=${JSON.stringify(guard.railCv.withCv)} without=${JSON.stringify(guard.railCv.withoutCv)}`);
+  console.log(`# stream cv top with=${JSON.stringify(guard.streamCvTop.withCv)} without=${JSON.stringify(guard.streamCvTop.withoutCv)}`);
+  console.log(`# stream cv bottom with=${JSON.stringify(guard.streamCvBottom.withCv)} without=${JSON.stringify(guard.streamCvBottom.withoutCv)}`);
   line("guard_rail_last_card_height", guard.railScroll.lastCardHeight);
   line("guard_rail_extent_px", guard.railScroll.extent);
   line("guard_stream_extent_px", guard.streamScroll.extent);
+  line("guard_stream_extent_after_walk", guard.streamExtentAfterWalk);
+  line("guard_stream_extent_before_walk", guard.extentBeforeWalk);
   line("guard_stream_last_card_height", guard.streamScroll.lastCardHeight);
   line("guard_rail_overflows", guard.railScroll.overflows ? 1 : 0);
   line("guard_stream_overflows", guard.streamScroll.overflows ? 1 : 0);
+  line("guard_suggestion_items", guard.suggestionItems);
+  line("guard_suggestion_hidden", guard.suggestionHidden);
   line("guard_message_rows", guard.messageRows);
   line("guard_message_load_clicks", guard.messageClicks);
   line("guard_cut_markers", guard.cutMarkers);
