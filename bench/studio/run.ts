@@ -74,6 +74,9 @@ interface BenchResult {
     hasJobTotalText: boolean;
     hasActionableJobs: boolean;
     approvalCards: number;
+    suggestionItems: number;
+    suggestionHidden: number;
+    insertionWorked: boolean;
     probeDebug: string[];
     streamScroll: ScrollProbe;
     stickyFollow: { found: boolean; visible: boolean };
@@ -168,6 +171,18 @@ async function main(): Promise<void> {
       `the jobs tab rendered ${guard.fullJobCards} cards, expected every one of ${fixture.jobs}`,
     );
   }
+  if (!guard.insertionWorked) {
+    throw new Error("clicking an autocomplete suggestion did not insert it into the composer");
+  }
+  if (guard.suggestionItems < 1) {
+    throw new Error("typing @ produced no autocomplete suggestions");
+  }
+  if (guard.suggestionItems + guard.suggestionHidden !== fixture.assets) {
+    throw new Error(
+      `autocomplete showed ${guard.suggestionItems} + ${guard.suggestionHidden} hidden, ` +
+        `expected the full ${fixture.assets} matches`,
+    );
+  }
   if (!guard.hasActionableJobs) {
     throw new Error("the stream job preview surfaced no actionable job state");
   }
@@ -244,6 +259,10 @@ async function main(): Promise<void> {
   };
   const pick = (indices: number[]): number[] =>
     indices.map((i) => bench.updates[i]!).filter((ms) => ms !== undefined);
+  const typed = pick(bench.typeIndices.filter((i) => i >= warmup));
+  if (typed.length === 0) throw new Error("no measured typing steps");
+  line("type_ms", median(typed));
+  line("type_p95_ms", percentile(typed, 95));
   const seek = pick(bench.seekIndices.filter((i) => i >= warmup));
   const append = pick(bench.appendIndices.filter((i) => i >= warmup));
   const churn = pick(bench.churnIndices.filter((i) => i >= warmup));
@@ -274,6 +293,8 @@ async function main(): Promise<void> {
   line("guard_stream_last_card_height", guard.streamScroll.lastCardHeight);
   line("guard_rail_overflows", guard.railScroll.overflows ? 1 : 0);
   line("guard_stream_overflows", guard.streamScroll.overflows ? 1 : 0);
+  line("guard_suggestion_items", guard.suggestionItems);
+  line("guard_suggestion_hidden", guard.suggestionHidden);
   line("guard_message_rows", guard.messageRows);
   line("guard_message_load_clicks", guard.messageClicks);
   line("guard_cut_markers", guard.cutMarkers);

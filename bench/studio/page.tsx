@@ -43,7 +43,7 @@ interface BenchOptions {
 }
 
 /** Update kinds are cycled so each surface has its own measured median. */
-type UpdateKind = "append" | "seek" | "churn";
+type UpdateKind = "append" | "seek" | "churn" | "type";
 
 interface BenchResult {
   mountMs: number;
@@ -54,6 +54,7 @@ interface BenchResult {
   seekIndices: number[];
   appendIndices: number[];
   churnIndices: number[];
+  typeIndices: number[];
   guard: {
     assetCards: number;
     jobCards: number;
@@ -64,6 +65,9 @@ interface BenchResult {
     hasJobTotalText: boolean;
     hasActionableJobs: boolean;
     approvalCards: number;
+    suggestionItems: number;
+    suggestionHidden: number;
+    insertionWorked: boolean;
     streamScroll: ScrollProbe;
     stickyFollow: { found: boolean; visible: boolean };
     railScroll: ScrollProbe;
@@ -319,7 +323,18 @@ async function run(options: BenchOptions): Promise<BenchResult> {
   const seekIndices: number[] = [];
   const appendIndices: number[] = [];
   const churnIndices: number[] = [];
+  const typeIndices: number[] = [];
   const churnedJob = fx.snapshot.jobs[7]!;
+  // Typing drives the real composer: the mention autocomplete filters the whole
+  // asset list on every keystroke.
+  const setComposer = (value: string): void => {
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent 剪辑指令"]');
+    if (!textarea) throw new Error("composer textarea not found");
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    setter?.call(textarea, value);
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  let typingIndex = 0;
   let snapshot: AgentProps["snapshot"] = fx.snapshot;
   let messages = fx.messages.slice(0, Math.max(1, fx.messages.length - 10));
   const baseEventCount = Math.max(1, fx.events.length - options.steps);
@@ -330,7 +345,8 @@ async function run(options: BenchOptions): Promise<BenchResult> {
   let appendStep = 0;
 
   for (let step = 1; step <= options.steps; step += 1) {
-    const kind: UpdateKind = step % 3 === 0 ? "churn" : step % 3 === 1 ? "append" : "seek";
+    const kind: UpdateKind =
+      step % 4 === 0 ? "churn" : step % 4 === 1 ? "append" : step % 4 === 2 ? "seek" : "type";
     // Props are rebuilt the way the studio does: a new playhead number, a grown
     // event array, or a re-published snapshot (same job objects, one changed).
     if (kind === "seek") {
@@ -351,6 +367,18 @@ async function run(options: BenchOptions): Promise<BenchResult> {
           ),
         };
       }
+    }
+    if (kind === "type") {
+      // "@" matches every asset (the worst case), then the query narrows.
+      const typed = typingIndex % 3 === 0 ? "@" : typingIndex % 3 === 1 ? "@素材-00" : "@素材-000";
+      typingIndex += 1;
+      const start = performance.now();
+      setComposer(typed);
+      const elapsed = performance.now() - start;
+      updates.push(elapsed);
+      kinds.push(kind);
+      typeIndices.push(updates.length - 1);
+      continue;
     }
     const nextTimeline = timelineProps(fx, playheadSec);
     const nextAgent = agentProps(fx, queue, snapshot, runEvents, messages);
@@ -400,22 +428,22 @@ async function run(options: BenchOptions): Promise<BenchResult> {
       extent,
     };
   };
-  const stickyFollow = (() => {
-    const panel = container.querySelector<HTMLElement>(".ave-agent-stream");
-    if (!panel) return { found: false, visible: false };
-    const cards = panel.querySelectorAll<HTMLElement>(".ave-stream-card");
-    const last = cards[cards.length - 1];
-    if (!last) return { found: false, visible: false };
-    const cardRect = last.getBoundingClientRect();
-    const panelRect = panel.getBoundingClientRect();
-    return {
-      found: true,
-      visible: cardRect.bottom > panelRect.top && cardRect.bottom <= panelRect.bottom + 12,
-    };
-  })();
-
   const streamScroll = await scrollProbe(".ave-agent-stream", ".ave-stream-card");
   const railScroll = await scrollProbe(".ave-bin-body", ".ave-asset-card");
+
+  // Autocomplete facts: with a bare "@" the suggestion list is at its longest.
+  setComposer("@");
+  const suggestionItems = container.querySelectorAll(".ave-slash-item").length;
+  const suggestionFirst = container.querySelector<HTMLButtonElement>(".ave-slash-item");
+  if (suggestionFirst) flushSync(() => suggestionFirst.click());
+  const composerAfterInsert =
+    container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent 剪辑指令"]')?.value ?? "";
+  const insertionWorked = composerAfterInsert.includes("@素材-");
+  setComposer("@");
+  const composerText = container.querySelector(".ave-agent-dock")?.textContent ?? "";
+  const hiddenMatch = /还有\s*(\d+)\s*项匹配/.exec(composerText);
+  const suggestionHidden = hiddenMatch ? Number(hiddenMatch[1]) : 0;
+  setComposer("");
 
   const defaultMessageRows = container.querySelectorAll(
     ".ave-stream-card.assistant, .ave-stream-card.user, .ave-stream-card.system",
@@ -479,6 +507,21 @@ async function run(options: BenchOptions): Promise<BenchResult> {
 
   assertGroupingOracle(fx);
 
+  const stickyFollow = (() => {
+    const panel = container.querySelector<HTMLElement>(".ave-agent-stream");
+    if (!panel) return { found: false, visible: false };
+    const cards = panel.querySelectorAll<HTMLElement>(".ave-stream-card");
+    const last = cards[cards.length - 1];
+    if (!last) return { found: false, visible: false };
+    const cardRect = last.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    return {
+      found: true,
+      visible: cardRect.bottom > panelRect.top && cardRect.bottom <= panelRect.bottom + 12,
+    };
+  })();
+
+
   // Completeness: whatever the stream tab summarises, the dedicated jobs tab
   // must render every job, and the stream header must show the true total.
   const fullHost = document.createElement("div");
@@ -524,6 +567,9 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     hasNewestSettled: settled.length > 0 && text.includes(`#${settled[settled.length - 1]!.seq}`),
     hasJobTotalText: text.includes(`任务与交付 (${fx.snapshot.jobs.length})`),
     approvalCards: container.querySelectorAll(".ave-stream-card.approval").length,
+    suggestionItems,
+    suggestionHidden,
+    insertionWorked,
     streamScroll,
     railScroll,
     stickyFollow,
@@ -546,7 +592,18 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     latestMessage,
   };
   root.unmount();
-  return { mountMs, mountMedianMs, liveMountMs, updates, kinds, seekIndices, appendIndices, churnIndices, guard };
+  return {
+    mountMs,
+    mountMedianMs,
+    liveMountMs,
+    updates,
+    kinds,
+    seekIndices,
+    appendIndices,
+    churnIndices,
+    typeIndices,
+    guard,
+  };
 }
 
 function Studio({ rail, timeline, agent }: { rail: RailProps; timeline: TimelineProps; agent: AgentProps }) {
