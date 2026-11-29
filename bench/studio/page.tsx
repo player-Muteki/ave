@@ -11,6 +11,7 @@ import { flushSync } from "react-dom";
 import { AgentDock, type LocalAgentMessage } from "../../apps/web/src/components/AgentDock.js";
 import { ProjectRail } from "../../apps/web/src/components/ProjectRail.js";
 import { TimelineDeck } from "../../apps/web/src/components/TimelineDeck.js";
+import { groupRunEvents, type GroupedRunEvents } from "../../apps/web/src/workbench-state.js";
 import { buildStudioFixture, type StudioFixture, type StudioFixtureOptions } from "./fixture.js";
 
 const noop = (): void => {};
@@ -169,6 +170,70 @@ function timelineProps(
   };
 }
 
+// Independent reference for the incremental grouping in workbench-state: the
+// projection must be identical to a straight scan of the whole event array.
+function referenceGroups(events: readonly AgentProps["runEvents"][number][]): string {
+  const parts: string[] = [];
+  let bucket: string[] = [];
+  const flush = () => {
+    if (bucket.length === 0) return;
+    parts.push(`grp:${bucket[0]}|${bucket.length}`);
+    bucket = [];
+  };
+  for (const ev of events) {
+    const terminal = ev.type === "run.settled" || ev.type === "run.failed" || ev.type === "run.interrupted";
+    if (terminal) {
+      flush();
+      parts.push(`term:${ev.eventId}|${ev.type}`);
+    } else {
+      bucket.push(ev.eventId);
+    }
+  }
+  flush();
+  return parts.join(",");
+}
+
+function signature(groups: GroupedRunEvents[]): string {
+  return groups
+    .map((g) =>
+      g.terminal ? `term:${g.events[0]!.eventId}|${g.label}` : `grp:${g.events[0]!.eventId}|${g.events.length}`,
+    )
+    .join(",");
+}
+
+// Covers the append fast path, a re-published equal prefix and a fully
+// divergent array (the cache must fall back to a fresh scan).
+function assertGroupingOracle(fx: StudioFixture): void {
+  const all = fx.events;
+  // Lengths grow so each call exercises the append fast path, and the last two
+  // probes have a broken prefix at the same (or longer) length — the cache must
+  // fall back to a full scan there.
+  const tampered = all.slice();
+  tampered[5] = all[all.length - 1]!;
+  const probes: AgentProps["runEvents"][] = [
+    all.slice(0, 100),
+    all.slice(0, 150),
+    all.slice(0, 151),
+    all.slice(0, 400),
+    all.slice(0, 401),
+    tampered.slice(0, 401),
+    all,
+    all.slice(0, all.length - 1),
+    all.slice(0, all.length - 3),
+    all.slice().reverse().slice(0, 50).reverse(),
+  ];
+  for (const [index, list] of probes.entries()) {
+    const actual = signature(groupRunEvents(list));
+    const expected = referenceGroups(list);
+    if (actual !== expected) {
+      throw new Error(
+        `groupRunEvents diverged from the reference scan at probe ${index} (len ${list.length})\n` +
+          `actual:   ${actual.slice(0, 240)}\nexpected: ${expected.slice(0, 240)}`,
+      );
+    }
+  }
+}
+
 // Mirrors the approval-queue filter in App.tsx (objectEdits cross-check).
 function approvalQueue(fx: StudioFixture): AgentProps["queue"] {
   return fx.snapshot.approvals.filter(
@@ -288,6 +353,8 @@ function run(options: BenchOptions): BenchResult {
     cutMarkers: container.querySelectorAll(".ave-cut-marker").length,
     waveformBars: container.querySelectorAll(".ave-waveform-svg *").length,
   };
+
+  assertGroupingOracle(fx);
 
   const latestMessage = messages[messages.length - 1]!.text;
   const rendered = runEvents;
