@@ -55,6 +55,8 @@ interface BenchResult {
     fullJobCards: number;
     refreshedCutMarkers: number;
     refreshedWaveformBars: number;
+    refreshedCutTarget: number;
+    refreshedBarTarget: number;
     latestMessage: string;
   };
 }
@@ -342,8 +344,18 @@ function run(options: BenchOptions): BenchResult {
 
   // Staleness check: the memoised layers must still pick up changed analysis
   // payloads (fewer cuts / buckets) instead of serving a stale subtree.
-  const refreshedCuts = { ...fx.sceneCuts, cutCount: 32, cuts: fx.sceneCuts.cuts.slice(0, 32) };
-  const refreshedWave = { ...fx.waveform, bucketCount: 600, buckets: fx.waveform.buckets.slice(0, 600) };
+  const refreshedCutCount = Math.max(1, Math.floor(fx.options.cuts / 2));
+  const refreshedBarCount = Math.max(1, Math.floor(fx.options.waveformBuckets / 2));
+  const refreshedCuts = {
+    ...fx.sceneCuts,
+    cutCount: refreshedCutCount,
+    cuts: fx.sceneCuts.cuts.slice(0, refreshedCutCount),
+  };
+  const refreshedWave = {
+    ...fx.waveform,
+    bucketCount: refreshedBarCount,
+    buckets: fx.waveform.buckets.slice(0, refreshedBarCount),
+  };
   flushSync(() =>
     root.render(
       React.createElement(Studio, {
@@ -399,6 +411,8 @@ function run(options: BenchOptions): BenchResult {
     fullJobCards,
     refreshedCutMarkers: afterRefresh.cutMarkers,
     refreshedWaveformBars: afterRefresh.waveformBars,
+    refreshedCutTarget: refreshedCutCount,
+    refreshedBarTarget: refreshedBarCount,
     latestMessage,
   };
   root.unmount();

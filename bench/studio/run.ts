@@ -67,6 +67,8 @@ interface BenchResult {
     fullJobCards: number;
     refreshedCutMarkers: number;
     refreshedWaveformBars: number;
+    refreshedCutTarget: number;
+    refreshedBarTarget: number;
     latestMessage: string;
   };
 }
@@ -159,10 +161,14 @@ async function main(): Promise<void> {
   if (guard.expandedRows === 0) {
     throw new Error("expanding a tool group rendered no event rows (stale stream chunk)");
   }
-  if (guard.refreshedCutMarkers !== 32 || guard.refreshedWaveformBars !== 600) {
+  if (
+    guard.refreshedCutMarkers !== guard.refreshedCutTarget ||
+    guard.refreshedWaveformBars !== guard.refreshedBarTarget
+  ) {
     throw new Error(
       `stale analysis payload: refreshed rulers rendered ${guard.refreshedCutMarkers} cuts / ` +
-        `${guard.refreshedWaveformBars} bars, expected 32 / 600`,
+        `${guard.refreshedWaveformBars} bars, expected ${guard.refreshedCutTarget} / ` +
+        `${guard.refreshedBarTarget}`,
     );
   }
   if (!guard.hasLatestMessage || !guard.hasOldestSettled || !guard.hasNewestSettled) {
