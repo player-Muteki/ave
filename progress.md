@@ -33,6 +33,8 @@
 - **音轨证据**：`daemon.e2e` 同一 2.0s + 1.4s 方案渲染三次（原样 / 音轨 −12 dB / 音轨静音），`volumedetect` 实测 `mean_volume` 差 10.5–13.5 dB、静音版 `max_volume` < −60 dB，帧数仍 85 帧 / 3.4s；`web` 单测覆盖「统一增益不产生操作」「静音时 gainMilli 归零」与超限拒绝；`domain` 单测覆盖非主轨、重复轨道与超限拒绝；Chromium 用例验证推子循环与 `S` 禁用。
 - **逐段画幅**：`SequenceClip.framing = { aspect: 原画/9:16/1:1/4:5, rotation: 0/90/180/270 }` 编译为每段一条 `transformOperations`（居中最大偶数裁剪框 + transpose，源比例已匹配时不发 crop，`scale` 用 `0/0` 哨兵）；工作台每段新增「画幅」下拉与旋转按钮，序列摘要显示「N 段改画幅」。
 - **画幅证据**：`daemon.e2e` 把 320x180 素材的第二段裁成 9:16（100x180，x=110）后真实渲染，`signalstats` 逐条带实测首段左三分之一 `YMAX` > 100、次段左右 < 30 / 中间 > 100（黑边只出现在被裁段），成片仍 640x360 / 85 帧 / 3.4s；`web` 单测固定 `centeredAspectCrop` 的三档数值与「源比例已匹配不出 crop」；Chromium 用例操作画幅下拉与旋转按钮并断言摘要 `1 段改画幅`。
+- **交付链路可见化**：新增 `describeDelivery(snapshot)`（纯函数，从审批 + `JobSnapshot.approvalId` 推导 预览/成片/导出 三态）与 AgentDock 的「交付链路」条：渲染中/待审片/待交付审批/已就绪/已拒绝/失败，只有 export 作业 `completed` 才出现「保存导出文件」。关键语义：预览作业永远停在 `awaiting_review`，因此以「下一级审批已批准」判定上一级已就绪。
+- **交付证据**：`workbench.e2e` 新增真实 Chromium 全链路用例（提交 2s 裁剪 → 批准预览 → 待审片 → 批准成片 → 待交付审批 → 批准导出 → 保存导出文件），下载文件经 `ffprobe` 复核为 320x180 / 25fps / 50 帧 / 2.0s，并逐段断言链路条状态；`web` 单测覆盖 idle/待审批/渲染中/待审片/待交付审批/已就绪/已拒绝/失败与 `exportJob` 的出现时机。
 - **门禁**：`npm test`（22 文件 / 95 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`、`check_native_rpc_surface.py`、`verify_r0_baseline.py`、`check_project.py` 全通过。`vitest.config.ts` 将 `maxWorkers` 固定为 2：在默认 fan-out 下本机（14GB，另有桌面进程占用）会让 FFmpeg 的 `pthread_create` 返回 EAGAIN，改动前的同一份代码同样复现，属宿主资源上限而非本轮功能回归。
 
 ## 明确未验证项（诚实边界）

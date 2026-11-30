@@ -304,3 +304,12 @@
 - 偶数约束来自 4:2:0：`crop` 宽高为奇会让编码器拒绝（daemon 早已在领域层拒绝奇数 crop）；居中偏移允许为奇，因为只有采样数必须为偶。源画面已是目标比例时不发 `crop`（避免哈希漂移），只保留旋转。
 - 预览的「画幅可见性」来自现有 `scale=...:force_original_aspect_ratio=decrease,pad=640:360` 链路：裁剪后的竖屏段被等比放进 640x360 并补黑边，因此无需额外渲染逻辑即可肉眼验证；交片尺寸由首段的 `segmentGeometry` 决定。
 - 未采用：任意角度旋转、`position`/`anchor` 偏移、`uniform_scale` 与 `scale_width` 分离、关键帧动画。扩展路径是给 `transformOperations` 增加归一化偏移与浮点旋转（需引入重采样，QA 需放宽几何等值检查）。
+
+## 19. 交付三级审批链与「界面只复述存储事实」的落地（2026-12-01）
+
+源码对象：`filmcraft/crates/engine/src/commands.rs`（`Export` 命令与队列）、`filmcraft/crates/export/src/tests.rs`；AVE 侧对照 `services/daemon/src/rpc-registry.ts`、`storage/sqlite/src/repositories/plan-approval-repository.ts`。
+
+- FilmCraft 的导出是命令 + 队列：`Export` 进入后台队列执行，界面通过进度事件跟随；没有「审批」概念，因为它是本地单用户应用。
+- AVE 的三级审批（preview → final → export）是产品边界而非实现细节：每级由 daemon 生成 `ApprovalRequest`，批准后以 `startJob` 启动对应 `JobSnapshot`，`JobSnapshot.approvalId` 把「审批」与「执行」精确配对。因此界面不需要维护自己的交付状态机——它可以把两者连成一条只读的链路条。
+- 实测发现一个容易写错的语义：预览作业终态是 `awaiting_review`（永不 `completed`），若按「本作业是否完成」判定，界面会永远催人审片。正确判据是「下一级审批已被批准」——那正是 daemon 认为预览关卡已通过的证据。
+- 端到端证据：真实 Chromium 走完三级审批并下载文件，`ffprobe` 复核 320x180 / 25fps / 50 帧 / 2.0s，说明「保存导出文件」拿到的确实是批准过的成片，而不是预览代理。

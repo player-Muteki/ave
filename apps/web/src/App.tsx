@@ -41,6 +41,7 @@ import { nextShuttleSpeed, shouldIgnoreSingleKeyShortcut } from "./keyboard-scop
 import {
   buildSequenceDraft,
   moveSequenceClip,
+  describeDelivery,
   nextSequenceGain,
   nextSequenceRotation,
   buildSingleTrimDraft,
@@ -1647,6 +1648,7 @@ export function App() {
               startSec={startSec}
               durSec={durSec}
               queue={queue}
+              delivery={describeDelivery(snapshot ?? { approvals: [], jobs: [] })}
               onDecideApproval={(a, dec) => void handleDecideApproval(a, dec)}
               onRevokeApproval={(a) => void handleRevokeApproval(a)}
               onCancelJob={(j) => void handleJobControl(j, "cancel")}

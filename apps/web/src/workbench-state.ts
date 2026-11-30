@@ -2,6 +2,7 @@ import type {
   AssetMetadata,
   EditPlanDraftV1,
   EditorEvent,
+  JobSnapshot,
   ProjectSnapshot,
   Rational,
   SourceAsset,
@@ -1044,6 +1045,102 @@ export function buildSequenceDraft(
     externalDestinations: [],
     maxCostMicros: "0",
   };
+}
+
+/** Job states the daemon is still working through (matches the dock's set). */
+const DELIVERY_ACTIVE_STATES = new Set([
+  "queued",
+  "analyzing",
+  "rendering_preview",
+  "rendering_final",
+  "validating",
+  "pausing",
+  "paused",
+]);
+
+export type DeliveryStepState =
+  | "idle"
+  | "awaiting_approval"
+  | "rendering"
+  | "awaiting_review"
+  | "awaiting_delivery"
+  | "ready"
+  | "rejected"
+  | "failed";
+
+export interface DeliveryStep {
+  purpose: "preview" | "final" | "export";
+  label: string;
+  state: DeliveryStepState;
+  detail: string;
+}
+
+export interface DeliveryState {
+  steps: DeliveryStep[];
+  /** The completed export job, once there is one to save. */
+  exportJob?: JobSnapshot;
+}
+
+const DELIVERY_LABEL: Record<DeliveryStep["purpose"], string> = {
+  preview: "预览",
+  final: "成片",
+  export: "导出",
+};
+
+const DELIVERY_DETAIL: Record<DeliveryStepState, string> = {
+  idle: "待提交",
+  awaiting_approval: "待审批",
+  rendering: "渲染中",
+  awaiting_review: "待审片",
+  awaiting_delivery: "待交付审批",
+  ready: "已就绪",
+  rejected: "已拒绝",
+  failed: "失败",
+};
+
+/**
+ * The delivery chain of one project: preview → final → export. It is derived
+ * only from what the daemon already reports (approvals plus the job each one
+ * started), so the strip can never claim a step the store does not hold.
+ */
+export function describeDelivery(snapshot: Pick<ProjectSnapshot, "approvals" | "jobs">): DeliveryState {
+  const steps: DeliveryStep[] = [];
+  let exportJob: JobSnapshot | undefined;
+  const purposes = ["preview", "final", "export"] as const;
+  for (const purpose of purposes) {
+    const approval = [...snapshot.approvals].reverse().find((candidate) => candidate.purpose === purpose);
+    const job = approval
+      ? [...snapshot.jobs].reverse().find((candidate) => candidate.approvalId === approval.approvalId)
+      : undefined;
+    // A gate is passed once the next one is *decided*: the daemon opens the
+    // `final` approval as soon as a preview finishes, so the existence of the
+    // next approval only means "reviewable", not "reviewed". A preview job also
+    // stays at `awaiting_review` forever, which must not read as "still waiting
+    // on the operator" after they went on to approve delivery.
+    const nextPurpose = purposes[purposes.indexOf(purpose) + 1];
+    const nextDecided = nextPurpose
+      ? snapshot.approvals.some(
+          (candidate) => candidate.purpose === nextPurpose && candidate.status === "approved",
+        )
+      : false;
+    let state: DeliveryStepState = "idle";
+    if (approval?.status === "rejected") state = "rejected";
+    else if (job && DELIVERY_ACTIVE_STATES.has(job.state)) state = "rendering";
+    else if (job?.state === "failed") state = "failed";
+    else if (job?.state === "completed") state = "ready";
+    else if (job?.state === "awaiting_review") state = nextDecided ? "ready" : "awaiting_review";
+    else if (job?.state === "awaiting_delivery_approval") {
+      state = nextDecided ? "ready" : "awaiting_delivery";
+    } else if (approval?.status === "pending") state = "awaiting_approval";
+    if (purpose === "export" && job?.state === "completed") exportJob = job;
+    steps.push({
+      purpose,
+      label: DELIVERY_LABEL[purpose],
+      state,
+      detail: DELIVERY_DETAIL[state],
+    });
+  }
+  return { steps, ...(exportJob ? { exportJob } : {}) };
 }
 
 export function formatError(error: unknown): string {

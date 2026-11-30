@@ -15,6 +15,8 @@ import {
   findActiveMention,
   groupRunEvents,
   stepPromptHistory,
+  type DeliveryState,
+  type DeliveryStep,
   type GroupedRunEvents,
 } from "../workbench-state.js";
 
@@ -78,6 +80,51 @@ const ApprovalCard = React.memo(function ApprovalCard({
           </button>
         )}
       </div>
+    </div>
+  );
+});
+
+const DELIVERY_TONE: Record<DeliveryStep["state"], string> = {
+  idle: "",
+  awaiting_approval: "warn",
+  rendering: "accent",
+  awaiting_review: "warn",
+  awaiting_delivery: "warn",
+  ready: "ok",
+  rejected: "danger",
+  failed: "danger",
+};
+
+/**
+ * The delivery chain as one line: the operator sees whether the cut is waiting on
+ * them (审批), on the daemon (渲染), or on nobody (已就绪) without reading the job
+ * cards. States come from `describeDelivery`, never from local optimism.
+ */
+const DeliveryStrip = React.memo(function DeliveryStrip({
+  delivery,
+  onSave,
+}: {
+  delivery: DeliveryState;
+  onSave: (job: JobSnapshot) => void;
+}) {
+  return (
+    <div className="ave-delivery-strip" aria-label="交付链路" data-testid="delivery-strip">
+      {delivery.steps.map((step) => (
+        <span
+          key={step.purpose}
+          className={`ave-delivery-step ${DELIVERY_TONE[step.state]}`}
+          data-state={step.state}
+          data-testid={`delivery-${step.purpose}`}
+          title={`${step.label} · ${step.detail}`}
+        >
+          {step.label} · {step.detail}
+        </span>
+      ))}
+      {delivery.exportJob && (
+        <button type="button" className="secondary sm" onClick={() => onSave(delivery.exportJob!)}>
+          保存导出文件
+        </button>
+      )}
     </div>
   );
 });
@@ -263,6 +310,8 @@ interface AgentDockProps {
   startSec: string;
   durSec: string;
   queue: ApprovalRequest[];
+  /** Derived preview → final → export chain of the open project. */
+  delivery: DeliveryState;
   onDecideApproval: (approval: ApprovalRequest, decision: "approve" | "reject") => void;
   onRevokeApproval: (approval: ApprovalRequest) => void;
   onCancelJob: (job: JobSnapshot) => void;
@@ -330,6 +379,7 @@ export function AgentDock({
   startSec,
   durSec,
   queue,
+  delivery,
   onDecideApproval,
   onRevokeApproval,
   onCancelJob,
@@ -819,6 +869,11 @@ export function AgentDock({
                   </div>
                 </div>
               ))}
+
+              <DeliveryStrip
+                delivery={delivery}
+                onSave={(job) => onSaveJobArtifact(job)}
+              />
 
               {queue.length > 0 && (
                 <>

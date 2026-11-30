@@ -103,6 +103,74 @@ it("previews an imported NTSC clip and submits the default two-second trim for r
   });
 }, 60_000);
 
+it("delivers the cut end to end: preview, final, export, and a saved file", async () => {
+  await withWorkbench(async (page, home) => {
+    const clip = path.join(home, "deliver.mp4");
+    await promisify(execFile)("ffmpeg", [
+      "-v", "error",
+      "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+      "-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", clip,
+    ]);
+    await page.locator('input[type="file"]').setInputFiles(clip);
+    await page.getByText("已导入 deliver.mp4", { exact: true }).waitFor();
+
+    // 1. The default two-second trim becomes a preview job through the same gate
+    //    every other action uses.
+    await page.getByRole("button", { name: "提交裁剪方案" }).click();
+    const step = (purpose: string) => page.getByTestId(`delivery-${purpose}`);
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="delivery-preview"]')?.getAttribute("data-state") === "awaiting_approval",
+    );
+    expect(await step("preview").innerText()).toBe("预览 · 待审批");
+    expect(await step("final").innerText()).toBe("成片 · 待提交");
+    expect(await step("export").innerText()).toBe("导出 · 待提交");
+    await page.getByText(/^preview · pending ·/).locator("..").getByRole("button", { name: "批准并执行" }).click();
+    await page.getByText(/awaiting_review/).first().waitFor({ timeout: 60_000 });
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="delivery-preview"]')?.getAttribute("data-state") === "awaiting_review",
+    );
+
+    // 2. Reviewing the candidate unlocks delivery: approving `final` renders the
+    //    full-resolution cut.
+    await page.getByRole("button", { name: "校验并加载成片" }).first().click();
+    await page.getByText(/^final · pending ·/).locator("..").getByRole("button", { name: "批准并执行" }).click();
+    await page.getByText(/awaiting_delivery_approval/).first().waitFor({ timeout: 90_000 });
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="delivery-final"]')?.getAttribute("data-state") === "awaiting_delivery",
+    );
+
+    // 3. Delivery is its own approval; approving it writes the export artifact.
+    await page.getByText(/^export · pending ·/).locator("..").getByRole("button", { name: "批准并执行" }).click();
+    const save = page.getByTestId("delivery-strip").getByRole("button", { name: "保存导出文件" });
+    await save.waitFor({ timeout: 90_000 });
+    const [download] = await Promise.all([page.waitForEvent("download"), save.click()]);
+    expect(download.suggestedFilename()).toMatch(/^AVE-[0-9a-z]+\.mp4$/);
+    // The strip lands on the same truth the file proves.
+    expect(await step("export").innerText()).toBe("导出 · 已就绪");
+    expect(await step("preview").innerText()).toBe("预览 · 已就绪");
+    expect(await step("final").innerText()).toBe("成片 · 已就绪");
+    const saved = path.join(home, "delivered.mp4");
+    await download.saveAs(saved);
+
+    // 4. What landed on disk is the approved two-second cut at source resolution.
+    const { stdout } = await promisify(execFile)("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=width,height,avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", saved,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ width: number; height: number; avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    expect(probed.streams[0]!.width).toBe(320);
+    expect(probed.streams[0]!.height).toBe(180);
+    expect(probed.streams[0]!.avg_frame_rate).toBe("25/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("50");
+    expect(Number(probed.format.duration)).toBeCloseTo(2, 2);
+  });
+}, 180_000);
+
 it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-command composer", async () => {
   await withWorkbench(async (page, home) => {
     await page.setViewportSize({ width: 1440, height: 900 });

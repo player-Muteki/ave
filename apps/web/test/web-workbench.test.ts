@@ -8,6 +8,7 @@ import {
   alignDurationToGrid,
   buildSequenceDraft,
   centeredAspectCrop,
+  describeDelivery,
   nextSequenceRotation,
   buildSingleTrimDraft,
   clampTrimWindow,
@@ -192,6 +193,86 @@ describe("@ave/web workbench", () => {
     expect(meta.fps).toBeCloseTo(29.97, 2);
     expect(meta.videoCodec).toBe("h264");
     expect(meta.audioCodec).toBe("aac");
+  });
+
+  it("derives the delivery chain from approvals and the jobs they started", () => {
+    const hash64 = "0".repeat(64);
+    const approval = (purpose: "preview" | "final" | "export", status: "pending" | "approved" | "rejected") => ({
+      approvalId: `ap-${purpose}`,
+      projectId: "p",
+      subjectType: "edit_plan" as const,
+      subjectId: "s",
+      subjectRevision: "0",
+      subjectHash: hash64,
+      baseTimelineRevision: "0",
+      purpose,
+      requiredInputs: [],
+      diffSummary: { intent: "", operationCount: 1, summary: "" },
+      generationCostCapMicros: "0",
+      externalDestinations: [],
+      status,
+      expiresAt: "2030-01-01T00:00:00.000Z",
+    });
+    const job = (purpose: "preview" | "final" | "export", state: string, artifacts: unknown[] = []) => ({
+      jobId: `job-${purpose}`,
+      projectId: "p",
+      revision: "0",
+      planHash: hash64,
+      approvalId: `ap-${purpose}`,
+      kind: purpose,
+      state,
+      artifacts,
+    });
+    const steps = (input: { approvals: unknown[]; jobs: unknown[] }) =>
+      describeDelivery(input as never).steps.map((s) => `${s.label}:${s.state}`);
+
+    // Nothing submitted yet.
+    expect(steps({ approvals: [], jobs: [] })).toEqual([
+      "预览:idle",
+      "成片:idle",
+      "导出:idle",
+    ]);
+    // Preview approved, job rendering, then awaiting review (the daemon already
+    // opened the final gate, which is why "final" is pending, not idle).
+    expect(
+      steps({ approvals: [approval("preview", "approved"), approval("final", "pending")], jobs: [job("preview", "rendering_preview")] }),
+    ).toEqual(["预览:rendering", "成片:awaiting_approval", "导出:idle"]);
+    expect(
+      steps({ approvals: [approval("preview", "approved"), approval("final", "pending")], jobs: [job("preview", "awaiting_review")] }),
+    ).toEqual(["预览:awaiting_review", "成片:awaiting_approval", "导出:idle"]);
+    // Once the final gate is approved the preview is settled, even though its job
+    // never leaves `awaiting_review`.
+    expect(
+      steps({
+        approvals: [approval("preview", "approved"), approval("final", "approved")],
+        jobs: [job("preview", "awaiting_review"), job("final", "rendering_final")],
+      }),
+    ).toEqual(["预览:ready", "成片:rendering", "导出:idle"]);
+    // Delivery approval opens only after the final render; then export completes.
+    expect(
+      steps({
+        approvals: [approval("preview", "approved"), approval("final", "approved"), approval("export", "pending")],
+        jobs: [job("preview", "awaiting_review"), job("final", "awaiting_delivery_approval")],
+      }),
+    ).toEqual(["预览:ready", "成片:awaiting_delivery", "导出:awaiting_approval"]);
+    const delivered = describeDelivery({
+      approvals: [approval("preview", "approved"), approval("final", "approved"), approval("export", "approved")],
+      jobs: [
+        job("preview", "awaiting_review"),
+        job("final", "awaiting_delivery_approval"),
+        job("export", "completed", [{ kind: "export" }]),
+      ],
+    } as never);
+    expect(delivered.steps.map((s) => s.state)).toEqual(["ready", "ready", "ready"]);
+    // The strip only offers the save action once the export job really finished.
+    expect(delivered.exportJob?.jobId).toBe("job-export");
+    // A rejection and a failure are not "waiting".
+    expect(
+      steps({ approvals: [approval("preview", "rejected")], jobs: [] }),
+    ).toEqual(["预览:rejected", "成片:idle", "导出:idle"]);
+    expect(
+      steps({ approvals: [approval("preview", "approved")], jobs: [job("preview", "failed")] }),
+    ).toEqual(["预览:failed", "成片:idle", "导出:idle"]);
   });
 
   it("computes J/K/L shuttle speeds, focus-scope guards, snapping, project health, render bar, and event groups", () => {

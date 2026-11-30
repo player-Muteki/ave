@@ -1304,6 +1304,43 @@ textarea:focus {
   cursor: not-allowed;
 }
 
+.ave-delivery-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px 2px;
+}
+
+.ave-delivery-step {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: var(--text-muted);
+}
+
+.ave-delivery-step.warn {
+  border-color: rgba(216, 162, 74, 0.45);
+  color: #f3c983;
+}
+
+.ave-delivery-step.accent {
+  border-color: var(--focus-ring);
+  color: var(--text-secondary);
+}
+
+.ave-delivery-step.ok {
+  border-color: rgba(107, 168, 122, 0.5);
+  color: #9ed4ac;
+}
+
+.ave-delivery-step.danger {
+  border-color: rgba(200, 92, 92, 0.5);
+  color: #e39a9a;
+}
+
 .ave-tracks-canvas {
   position: relative;
   display: flex;
