@@ -425,6 +425,13 @@ export interface SequenceClip {
   caption?: string;
   /** Delivery framing: a centred aspect crop plus a quarter-turn rotation. */
   framing?: SequenceFraming;
+  /**
+   * Fade in/out length in seconds, as typed. One length drives both the picture
+   * (`fade` on the segment) and its sound (`afade`), because a fade to black
+   * with no audio ramp reads as a mistake.
+   */
+  fadeIn?: string;
+  fadeOut?: string;
 }
 
 /**
@@ -616,6 +623,22 @@ export function floorToSequenceFrames(seconds: number, rate: Rational | null): n
   const fps = Number(rate.num) / Number(rate.den);
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isFinite(seconds)) return seconds;
   return Math.floor(seconds * fps) / fps;
+}
+
+/**
+ * Fade lengths the band offers. FilmCraft keeps the picture transition
+ * (`default_transition_duration_frames`) and the audio one
+ * (`default_audio_transition_duration`) apart; the preview profile collapses
+ * them into one length per clip.
+ */
+export const SEQUENCE_FADE_SECONDS = [0, 0.2, 0.5, 1] as const;
+
+/** One click steps a clip's fade through 0 → 0.2 → 0.5 → 1 → 0 seconds. */
+export function nextFadeSeconds(value: string | undefined): string {
+  const current = Number(value ?? "0") || 0;
+  const index = SEQUENCE_FADE_SECONDS.findIndex((seconds) => seconds === current);
+  const next = SEQUENCE_FADE_SECONDS[(index + 1) % SEQUENCE_FADE_SECONDS.length]!;
+  return String(next);
 }
 
 const OVERLAY_CORNERS = Object.keys(OVERLAY_CORNER_LABEL) as OverlayCorner[];
@@ -873,6 +896,43 @@ function framesOnGrid(duration: Rational, rate: Rational): bigint {
 
 function durationOfFrames(frames: bigint, rate: Rational): Rational {
   return reduceRational(frames * BigInt(rate.den), BigInt(rate.num));
+}
+
+function fadeFields(
+  entry: SequenceClipView,
+  rate: Rational | null,
+): { fadeIn?: Rational; fadeOut?: Rational } {
+  const fade = resolveSequenceFade(entry, rate);
+  return {
+    ...(fade.inSec.num === "0" ? {} : { fadeIn: fade.inSec }),
+    ...(fade.outSec.num === "0" ? {} : { fadeOut: fade.outSec }),
+  };
+}
+
+/**
+ * The fade pair a clip actually gets: floored to the sequence grid and then
+ * clamped so the two never overlap (`fade` in FFmpeg would otherwise freeze the
+ * last frame while the audio ramp is still running).
+ */
+export function resolveSequenceFade(
+  entry: SequenceClipView,
+  rate: Rational | null,
+): { inSec: Rational; outSec: Rational } {
+  const zero = { num: "0", den: "1" };
+  const frames = rate ? framesOnGrid(entry.recordRange.duration, rate) : 0n;
+  if (!rate || frames < 1n) return { inSec: zero, outSec: zero };
+  const inFrames = Math.min(
+    Number(frames),
+    Math.max(0, Number(framesOnGrid(parseSeconds(entry.clip.fadeIn || "0"), rate))),
+  );
+  const outFrames = Math.min(
+    Math.max(0, Number(frames) - inFrames),
+    Math.max(0, Number(framesOnGrid(parseSeconds(entry.clip.fadeOut || "0"), rate))),
+  );
+  return {
+    inSec: durationOfFrames(BigInt(inFrames), rate),
+    outSec: durationOfFrames(BigInt(outFrames), rate),
+  };
 }
 
 /**
@@ -1157,8 +1217,10 @@ function sequenceAudioOperations(
 ): EditPlanDraftV1["audioOperations"] {
   const operations: EditPlanDraftV1["audioOperations"] = [];
   view.clips.forEach((entry, index) => {
+    const fade = resolveSequenceFade(entry, view.rate);
+    const faded = fade.inSec.num !== "0" || fade.outSec.num !== "0";
     const changed = entry.muted || (entry.gainMilli !== "0" && entry.gainMilli !== "");
-    if (!changed) return;
+    if (!changed && !faded) return;
     const gainMilli = entry.muted ? "0" : entry.gainMilli;
     if (!/^-?(0|[1-9][0-9]*)$/.test(gainMilli)) {
       throw new Error(`片段增益「${gainMilli}」必须是整数毫分贝。`);
@@ -1168,6 +1230,11 @@ function sequenceAudioOperations(
     }
     const asset = requireSequenceAsset(project, entry.clip);
     const audio = asset.streams.filter((stream) => stream.kind === "audio");
+    if (audio.length === 0 && !changed) {
+      // A silent clip has nothing to fade: the picture fade still lands in the
+      // trim operation, so this is not an error.
+      return;
+    }
     if (audio.length !== 1) {
       throw new Error(
         `片段「${entry.clip.assetName}」需要恰好一条音频流才能应用增益或静音。`,
@@ -1188,6 +1255,7 @@ function sequenceAudioOperations(
       recordRange: entry.recordRange,
       gainMilli,
       mute: entry.muted,
+      ...fadeFields(entry, view.rate),
     });
   });
   return operations;
@@ -1299,6 +1367,7 @@ export function buildSequenceDraft(
         },
         sourceRange: entry.sourceRange,
         recordRange: entry.recordRange,
+        ...fadeFields(entry, view.rate),
         };
       }),
       ...(overlay ? [overlay.trim] : []),

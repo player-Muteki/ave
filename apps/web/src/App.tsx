@@ -46,6 +46,7 @@ import {
   nextSequenceGain,
   parseTransitionSeconds,
   outputFrameFor,
+  nextFadeSeconds,
   nextOverlayCorner,
   nextOverlaySize,
   nextSequenceRotation,
@@ -145,6 +146,7 @@ export function App() {
   // Picture-in-picture lives on the overlay track (v2): one clip, one corner.
   const [sequenceOverlay, setSequenceOverlay] = useState<SequenceOverlay | null>(null);
   const [sequenceRangesOpen, setSequenceRangesOpen] = useState(false);
+  const [sequenceFadesOpen, setSequenceFadesOpen] = useState(false);
   const [sequenceCaptionsOpen, setSequenceCaptionsOpen] = useState(false);
   const [sequenceCaptionMode, setSequenceCaptionMode] = useState<SequenceCaptionMode>("metadata");
   const [sequenceCaptionStyle, setSequenceCaptionStyle] = useState<SequenceCaptionStyle>(
@@ -285,6 +287,7 @@ export function App() {
         setSequenceOutputFrame("source");
         setSequenceOverlay(null);
         setSequenceRangesOpen(false);
+        setSequenceFadesOpen(false);
         setSequenceCaptionsOpen(false);
         setSequenceCaptionMode("metadata");
         setSequenceCaptionStyle(DEFAULT_SEQUENCE_CAPTION_STYLE);
@@ -689,6 +692,22 @@ export function App() {
 
   const removeSequenceOverlay = () => {
     setSequenceOverlay(null);
+    setSequenceError("");
+  };
+
+  const cycleSequenceFade = (id: string, which: "in" | "out") => {
+    setSequence((prev) =>
+      prev.map((clip) =>
+        clip.id === id
+          ? {
+              ...clip,
+              ...(which === "in"
+                ? { fadeIn: nextFadeSeconds(clip.fadeIn) }
+                : { fadeOut: nextFadeSeconds(clip.fadeOut) }),
+            }
+          : clip,
+      ),
+    );
     setSequenceError("");
   };
 
@@ -1668,6 +1687,9 @@ export function App() {
                 onMoveSequenceClip={moveSequenceClipSlot}
                 sequenceRangesOpen={sequenceRangesOpen}
                 onToggleSequenceRanges={() => setSequenceRangesOpen((v) => !v)}
+                sequenceFadesOpen={sequenceFadesOpen}
+                onToggleSequenceFades={() => setSequenceFadesOpen((v) => !v)}
+                onCycleSequenceFade={cycleSequenceFade}
                 sequenceCaptionsOpen={sequenceCaptionsOpen}
                 onToggleSequenceCaptions={() => setSequenceCaptionsOpen((v) => !v)}
                 sequenceCaptionMode={sequenceCaptionMode}

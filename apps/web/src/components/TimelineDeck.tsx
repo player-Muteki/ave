@@ -2,6 +2,7 @@ import React, { useCallback, useMemo, useRef, useState } from "react";
 import type {
   AssetMetadata,
   ObjectEditWorkflow,
+  Rational,
   SceneCuts,
   SourceAsset,
   WaveformSummary,
@@ -21,6 +22,7 @@ import {
   MIN_TRANSITION_SECONDS,
   rangeSeconds,
   rationalToSeconds,
+  resolveSequenceFade,
   secondsToCleanString,
   slideTrimWindow,
   type RenderBarState,
@@ -110,6 +112,10 @@ interface TimelineDeckProps {
   /** Whether the per-clip source-window row is open. */
   sequenceRangesOpen: boolean;
   onToggleSequenceRanges: () => void;
+  /** Whether the per-clip fade row is open. */
+  sequenceFadesOpen: boolean;
+  onToggleSequenceFades: () => void;
+  onCycleSequenceFade: (id: string, which: "in" | "out") => void;
   sequenceCaptionsOpen: boolean;
   onToggleSequenceCaptions: () => void;
   sequenceCaptionMode: SequenceCaptionMode;
@@ -341,6 +347,9 @@ export function TimelineDeck({
   onMoveSequenceClip,
   sequenceRangesOpen,
   onToggleSequenceRanges,
+  sequenceFadesOpen,
+  onToggleSequenceFades,
+  onCycleSequenceFade,
   sequenceCaptionsOpen,
   onToggleSequenceCaptions,
   sequenceCaptionMode,
@@ -364,6 +373,13 @@ export function TimelineDeck({
     return Boolean(framing && (framing.aspect !== "source" || framing.rotation !== "0"));
   }).length;
   const framingSummary = framedCount ? ` · ${framedCount} 段改画幅` : "";
+  // Fades are per clip and floored to the grid, so count the clips that survive
+  // the clamp rather than the keystrokes that produced them.
+  const fadedCount = sequence.filter((entry) => {
+    const fade = resolveSequenceFade(entry, sequenceRate);
+    return fade.inSec.num !== "0" || fade.outSec.num !== "0";
+  }).length;
+  const fadeSummary = fadedCount ? ` · ${fadedCount} 段淡化` : "";
   // The applied length floors to the grid and halves at the shortest neighbour;
   // the summary shows that number, not the raw keystroke.
   const requestedTransition = Math.max(
@@ -667,6 +683,7 @@ export function TimelineDeck({
                 ? ` · 画中画 ${OVERLAY_CORNER_LABEL[sequenceOverlay.corner]} ${sequenceOverlay.sizePercent}% @${Number(overlayStartSec.toFixed(2))}s`
                 : ""}
               {framingSummary}
+              {fadeSummary}
               {captionSummary ? ` · ${captionSummary}` : ""}
             </span>
           </div>
@@ -864,6 +881,15 @@ export function TimelineDeck({
             </button>
             <button
               type="button"
+              className={`secondary sm ${sequenceFadesOpen ? "active" : ""}`}
+              aria-pressed={sequenceFadesOpen}
+              onClick={onToggleSequenceFades}
+              title="逐段淡入/淡出：画面 fade + 声音 afade 用同一长度（提交时向下对齐帧栅格，且淡入淡出不重叠）"
+            >
+              淡化
+            </button>
+            <button
+              type="button"
               className={`secondary sm ${sequenceCaptionsOpen ? "active" : ""}`}
               aria-pressed={sequenceCaptionsOpen}
               onClick={onToggleSequenceCaptions}
@@ -970,6 +996,41 @@ export function TimelineDeck({
                 </button>
               </label>
             ))}
+          </div>
+        </div>
+      )}
+
+      {sequence.length > 0 && sequenceFadesOpen && (
+        <div className="ave-seq-caption-row" aria-label="序列淡化" data-testid="sequence-fades">
+          <span className="ave-seq-caption-mode">淡化</span>
+          <div className="ave-seq-caption-list">
+            {sequence.map((entry, index) => {
+              const fade = resolveSequenceFade(entry, sequenceRate);
+              const label = (value: Rational) => `${secondsToCleanString(rationalToSeconds(value), 2)}s`;
+              return (
+                <label key={entry.clip.id} className="ave-seq-caption-item">
+                  <span className="ave-seq-caption-index">{index + 1}</span>
+                  <button
+                    type="button"
+                    className={`ave-seq-gain ${fade.inSec.num !== "0" ? "on" : ""}`}
+                    aria-label={`第 ${index + 1} 段淡入`}
+                    title="淡入：黑场进入本段（画面 fade in + 声音 afade in），点击循环 0 → 0.2 → 0.5 → 1s"
+                    onClick={() => onCycleSequenceFade(entry.clip.id, "in")}
+                  >
+                    入 {label(fade.inSec)}
+                  </button>
+                  <button
+                    type="button"
+                    className={`ave-seq-gain ${fade.outSec.num !== "0" ? "on" : ""}`}
+                    aria-label={`第 ${index + 1} 段淡出`}
+                    title="淡出：本段收进黑场（画面 fade out + 声音 afade out），点击循环 0 → 0.2 → 0.5 → 1s"
+                    onClick={() => onCycleSequenceFade(entry.clip.id, "out")}
+                  >
+                    出 {label(fade.outSec)}
+                  </button>
+                </label>
+              );
+            })}
           </div>
         </div>
       )}

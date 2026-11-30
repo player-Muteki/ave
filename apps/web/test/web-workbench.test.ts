@@ -16,6 +16,7 @@ import {
   outputFrameFor,
   nextOverlayCorner,
   nextOverlaySize,
+  nextFadeSeconds,
   buildSingleTrimDraft,
   clampTrimWindow,
   deriveProjectHealth,
@@ -817,6 +818,35 @@ describe("@ave/web workbench", () => {
     expect(nextOverlayCorner("br")).toBe("tl");
     expect(nextOverlaySize(50)).toBe(25);
     expect(nextOverlaySize(25)).toBe(33);
+
+    // Fades are authored per clip: the picture and its sound get the same pair,
+    // floored to the grid, and the two never overlap.
+    const fadeClip = (fadeIn?: string, fadeOut?: string) => [
+      { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1"), fadeIn, fadeOut },
+    ];
+    const faded = buildSequenceDraft(project, fadeClip("0.2", "0.5"), "淡化");
+    // 0.2 s is 5 frames; 0.5 s floors to 12 frames (0.48 s).
+    expect(faded.trimOperations[0]!.fadeIn).toEqual({ num: "1", den: "5" });
+    expect(faded.trimOperations[0]!.fadeOut).toEqual({ num: "12", den: "25" });
+    expect(faded.audioOperations).toHaveLength(1);
+    expect(faded.audioOperations[0]).toMatchObject({
+      clipId: "clip-seq-1",
+      gainMilli: "0",
+      mute: false,
+      fadeIn: { num: "1", den: "5" },
+      fadeOut: { num: "12", den: "25" },
+    });
+    // 0.8 s in + 0.5 s out on a 1 s clip: the out only keeps the frames that are
+    // left, because overlapping fades would freeze the picture at the tail.
+    const cramped = buildSequenceDraft(project, fadeClip("0.8", "0.5"), "挤");
+    expect(cramped.trimOperations[0]!.fadeIn).toEqual({ num: "4", den: "5" });
+    expect(cramped.trimOperations[0]!.fadeOut).toEqual({ num: "1", den: "5" });
+    // No fade means no field and no audio operation.
+    expect(buildSequenceDraft(project, fadeClip(), "无").trimOperations[0]!.fadeIn).toBeUndefined();
+    expect(buildSequenceDraft(project, fadeClip(), "无").audioOperations).toHaveLength(0);
+    expect(nextFadeSeconds(undefined)).toBe("0.2");
+    expect(nextFadeSeconds("0.5")).toBe("1");
+    expect(nextFadeSeconds("1")).toBe("0");
 
     // A cut with less than one frame of room is refused, not silently skipped.
     expect(() =>

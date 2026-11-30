@@ -361,6 +361,21 @@ describe("@ave/domain", () => {
       ),
     ).toThrow(/Only tracks v1/);
 
+    // A fade pair is rendered by `fade` on one segment, so the two ramps may not
+    // overlap: in + out must fit the shot on both the picture and the sound.
+    const withFades = (fadeIn: Rational, fadeOut: Rational) => ({
+      ...draftOf([segment("c1", "a25", "1", "0", { num: "1", den: "1" })]),
+      trimOperations: [
+        { ...segment("c1", "a25", "1", "0", { num: "1", den: "1" }), fadeIn, fadeOut },
+      ],
+    });
+    expect(() =>
+      validateEditPlanSemantics(withFades({ num: "1", den: "5" }, { num: "1", den: "5" }), assets, cfr),
+    ).not.toThrow();
+    expect(() =>
+      validateEditPlanSemantics(withFades({ num: "9", den: "10" }, { num: "9", den: "10" }), assets, cfr),
+    ).toThrow(/Video fades must fit the segment duration/);
+
     // The delivery frame is the one size every segment is fitted into; sides must
     // be even because the encoder is 4:2:0, and the bounds match the RPC schema.
     const framed = (width: number, height: number) => ({ ...draftOf(pair("a25")), outputFrame: { width, height } });

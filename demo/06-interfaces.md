@@ -169,13 +169,17 @@ type TrimOperation = OperationBase & {
   source: AssetStreamRef;
   sourceRange: TimeRange;
   recordRange: TimeRange;
+  fadeIn?: Rational; // 画面淡入（fade in），不得与 fadeOut 之和超过本段时长
+  fadeOut?: Rational;
+  overlayX?: string; // 仅 v2 叠加轨：成对出现，整数像素落点
+  overlayY?: string;
 };
 type TransformOperation = TrimOperation & {
   crop: { x: string; y: string; width: string; height: string };
   scale: { width: string; height: string };
   rotationDegrees: string;
 };
-type AudioOperation = TrimOperation & { gainMilli: string; mute: boolean };
+type AudioOperation = TrimOperation & { gainMilli: string; mute: boolean }; // fadeIn/fadeOut 同样可用（afade）
 type TransitionOperation = OperationBase & {
   leftClipId: string;
   rightClipId: string;

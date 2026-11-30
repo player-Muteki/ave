@@ -377,6 +377,17 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
       expect(await page.getByLabel("字幕位置").isDisabled()).toBe(true);
     }
 
+    // Fades are authored per clip: one length drives the picture and its sound,
+    // and the band counts the clips that will really fade.
+    await page.getByRole("button", { name: "淡化", exact: true }).click();
+    await page.getByTestId("sequence-fades").waitFor();
+    const fadeIn = page.getByRole("button", { name: "第 1 段淡入" });
+    expect(await fadeIn.innerText()).toBe("入 0s");
+    await fadeIn.click();
+    expect(await fadeIn.innerText()).toBe("入 0.2s");
+    await page.getByRole("button", { name: "第 2 段淡出" }).click();
+    await summary.filter({ hasText: "2 段淡化" }).waitFor();
+
     // Picture-in-picture rides the overlay track: a chip in the strip, a corner
     // and a size the operator cycles, and both reach the plan as v2 operations.
     await page.getByRole("button", { name: "画中画" }).click();

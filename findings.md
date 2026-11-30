@@ -359,3 +359,15 @@
 - 有意为之的限制：只允许单条叠加片段（协议支持多条但界面只发一条）、叠加时长与起点都夹到主轨总长、v2 不携带音频（`ops.forEach` 里音频只按 v1 生成）、叠加轨内部不能有空洞。扩展路径是让 v2 的 `recordRange` 支持多段与空洞（渲染上再多几次 `tpad`/`trim`），并把界面放宽到多条叠加。
 - 实测：320x180 样片 + 1 秒纯白卡片放在 (160,90)（缩放到 160x90）且从 0.6s 开始，预览 0.2s 时右下象限 `YAVG` < 160（还没出现）、1.0s > 200（正在出现）、1.8s 又 < 160（已经结束），其余三象限始终 < 160；成片仍 640x360 / 50 帧 / 2.0s。
 
+## 24. FilmCraft 单侧转场/`opacity` 到 AVE 逐段淡入淡出的收敛（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/track.rs` 的 `Transition { from: Option<ClipId>, to: Option<ClipId>, align }` 与 `filmcraft/crates/engine/src/commands.rs` 的 `add_transition`（单侧转场时 `align` 被强制为 `StartAtCut`/`EndAtCut`）、`filmcraft/crates/project/src/effect.rs` 的 `opacity` 效果（0–100%，可关键帧）、`filmcraft/crates/project/src/settings.rs` 的 `default_audio_transition_duration`（默认 1 秒）。
+
+- FilmCraft 里「淡入」有两个来源：一是**单侧转场**（`from` 或 `to` 为 `None`，几何上占据片段的一端，`align` 因此退化为 Start/EndAtCut），二是片段的 **`opacity` 效果**（百分比参数，可上关键帧做任意淡变曲线）。前者是剪辑点层面的资产，后者是片段属性。
+- 画面与声音是**两个独立时长**：`ProjectSettings.default_transition_duration_frames`（画面）与 `default_audio_transition_duration`（声音，默认 1s）分开设置，Premiere 也是如此（视频转场与音频转场可以分别拖到不同的剪辑点）。
+- AVE 的现状：契约里 `trimOperations[].fadeIn/fadeOut` 和 `audioOperations[].fadeIn/fadeOut` 一直都在，领域层也校验「两段斜面之和不超过片段时长」，渲染器也编译成 `fade` / `afade`——但工作台从未发出这些字段，于是「从黑开场」在产品里不可达。
+- 收敛方式：**一个长度同时驱动画面与声音**（`fade` + `afade` 同值）。理由是本档的预览模型只有「片段级线性淡变」，没有 `opacity` 关键帧曲线；给人两个旋钮却只能做出同一条直线，比给一个旋钮更糟。两条真实约束照抄 FilmCraft 的语义：斜面之和不得超过片段时长（FFmpeg 的 `fade` 重叠会把尾巴冻在最后一帧），以及按序列栅格向下取整（淡变点落在帧边界上）。
+- 一个刻意的不对称：**没有音频流的片段照样淡画面**，只把音频操作省掉。增益/静音需要「恰好一条音频流」才能确定作用对象，而淡变对无声片段而言本来就没有声音可淡——为此报错只会让用户为了加一个画面淡入去补一条静音轨。
+- 未采用：`opacity` 关键帧曲线、画面与声音分别设长度、把淡变编译成单侧 `Transition`（本档的 `xfade` 需要两段且以剪辑点为锚，表达不了「段落内部的淡变」）。扩展路径是给 `audioOperations` 增加独立时长字段，再由界面暴露两个旋钮。
+- 实测：2.0s 样片 + 淡入 1.0s + 淡出 0.5s，预览首帧 `YAVG` 比中段低 30 以上、1.9s 处低 10 以上、前 0.2s 平均电平比中段低 6 dB 以上，成片仍 50 帧 / 2.0s —— 淡变只改像素与采样，不改时间线。
+

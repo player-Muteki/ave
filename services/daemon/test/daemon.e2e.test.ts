@@ -964,6 +964,181 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("fades one clip's picture and sound in and out on the approved lengths", async () => {
+    const mediaDir = await makeTempDir("ave-fade-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "fade-proj-1", title: "Fades" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "fade-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "fade-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const audio = asset.streams.find((stream) => stream.kind === "audio")!;
+    const range = (start: string, duration: string) => ({
+      start: { num: start, den: "1" },
+      duration: { num: duration, den: "1" },
+    });
+    // 2.0 s shot, faded in for 1.0 s and out for 0.5 s — the same pair on the
+    // picture (trim) and on the sound (audio operation).
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "淡入淡出",
+      trimOperations: [
+        {
+          opId: "trim-fade-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-fade-1",
+          source: {
+            assetId: asset.assetId,
+            assetContentHash: asset.original.sha256,
+            streamUid: video.streamUid,
+            probeRevision: "1",
+          },
+          sourceRange: range("0", "2"),
+          recordRange: range("0", "2"),
+          fadeIn: { num: "1", den: "1" },
+          fadeOut: { num: "1", den: "2" },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [
+        {
+          opId: "audio-fade-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-fade-1",
+          source: {
+            assetId: asset.assetId,
+            assetContentHash: asset.original.sha256,
+            streamUid: audio.streamUid,
+            probeRevision: "1",
+          },
+          sourceRange: range("0", "2"),
+          recordRange: range("0", "2"),
+          gainMilli: "0",
+          mute: false,
+          fadeIn: { num: "1", den: "1" },
+          fadeOut: { num: "1", den: "2" },
+        },
+      ],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    const { approval } = await client.submitPlan({
+      requestId: "fade-plan-1",
+      runId: "fade-run-1",
+      toolCallId: "fade-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "fade-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "fade-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "fade-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    /** Mean luma of the whole preview frame at one timestamp. */
+    const lumaAt = async (seconds: number) => {
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-v", "info", "-nostdin", "-y",
+        "-ss", String(seconds), "-i", outPath,
+        "-vf", "signalstats,metadata=mode=print:file=-",
+        "-frames:v", "1", "-an", "-f", "null", "-",
+      ]);
+      return Number(/lavfi\.signalstats\.YAVG=([0-9.]+)/.exec(stdout)?.[1]);
+    };
+    /** Mean audio level of a window, in dBFS. */
+    const meanDb = async (seconds: number, duration: number) => {
+      const { stderr } = await execFileAsync("ffmpeg", [
+        "-v", "info", "-nostdin", "-y",
+        "-ss", String(seconds), "-t", String(duration), "-i", outPath,
+        "-af", "volumedetect", "-vn", "-f", "null", "-",
+      ]);
+      return Number(/mean_volume:\s*(-?[0-9.]+) dB/.exec(stderr)?.[1]);
+    };
+
+    // Picture: the first frame is almost black, the middle is the full sample.
+    const head = await lumaAt(0.04);
+    const middle = await lumaAt(1.2);
+    expect(head).toBeLessThan(middle - 30);
+    // … and the tail ramps back down: 1.9 s is inside the 0.5 s fade-out.
+    const tail = await lumaAt(1.9);
+    expect(tail).toBeLessThan(middle - 10);
+    // Sound: the first 0.2 s is far quieter than the middle, by the same ramp.
+    const headDb = await meanDb(0, 0.2);
+    const middleDb = await meanDb(1.2, 0.5);
+    expect(middleDb - headDb).toBeGreaterThan(6);
+
+    // A fade is pixels and samples only: the approved timeline is untouched.
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    expect(probed.streams[0]!.nb_read_frames).toBe("50");
+    expect(Number(probed.format.duration)).toBeCloseTo(2, 3);
+    client.close();
+  }, 120_000);
+
   it("composites a v2 overlay at its corner offsets for exactly its own duration", async () => {
     const mediaDir = await makeTempDir("ave-overlay-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
