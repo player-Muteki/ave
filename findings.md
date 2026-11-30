@@ -380,8 +380,8 @@
 - 顺手修掉的两个真实缺陷（都是写下混合用例才暴露的）：
   - **timebase 不匹配**：`concat` 输出被重新基准到 `1/1000000`，而下一段的 `setpts` 保留源时基，`xfade` 直接报 `First input link main timebase (1/1000000) do not match ... (1/12800)` 并让整次渲染失败（exit 234）。修法是每段结尾 `settb=<序列时基>`，转场轨内部的成对 `concat` 也补 `settb`。此前「所有剪辑点都有转场」时第一个 `xfade` 的左输入是裸段（源时基），恰好躲过了这个坑。
   - **混音短两个采样**：硬切 `concat` 后接 `acrossfade`，编码出来的音频时长是 124798 而不是 124800（AAC priming 与滤镜内部分配的舍入）。QA 逐流比对「时长 × 时基 = 方案时长」，因此必须在混合节目末尾 `apad,atrim=duration=<成片时长>`，把长度钉回方案里的数字，而不是接受滤镜图的近似。
-- 后续落地：`transitionIn` 已从布尔升级为 `kind | false`（`undefined` = 跟随序列带的种类）。界面变成「跟随 / 硬切 / 交叉淡化 / 黑场过渡」四选一，构建时按该剪辑点自己的种类生成操作——这正是这条扩展路径的前半段，时长仍由序列带统一设置。
-- 未采用：同一剪辑点叠加多个转场、`align` 三选一、以及**每个剪辑点自己的时长**（FilmCraft 的条目自带 `duration`；AVE 目前只有一个时长，下一步若要分开就得给 `transitionIn` 换成 `{ kind, duration }`）。
+- 后续落地（两段都已完成，见 §29）：`transitionIn` 先是升级为 `kind | false`（`undefined` = 跟随序列带的种类），随后又加了 `transitionLength`（`undefined` = 跟随序列带时长）。界面变成「跟随 / 硬切 / 交叉淡化 / 黑场过渡」四选一，右侧再跟一个只作用于本剪辑点的时长输入。
+- 未采用：同一剪辑点叠加多个转场、`align` 三选一（AVE 的转场按当前实现结束在剪辑点上，等价于 FilmCraft 的 `End at Cut`；`Start at Cut` / `Center at Cut` 会改变成片时长的算法，未做）。
 - 实测：三段各 1s、只在第二处放 0.4s 交叉淡化 → 65 帧 / 2.6s（1+1+1−0.4），全片解码通过；修复前同一方案在 FFmpeg 配置阶段失败。
 
 ## 26. FilmCraft `ExportSettings` 码率模式到 AVE 成片画质档位的收敛（2026-12-01）
@@ -427,3 +427,14 @@
   - **静帧没有音轨**：混音走既有的 `anullsrc` 静音补位，所以静帧既能淡入淡出也能参与交叉淡化；`validateEditPlanSemantics` 不再要求静帧段带音轨，但非静帧段的要求不变。
 - 未采用：项目级「静帧默认时长」设置（AVE 目前是契约里的共享常量，FilmCraft 存在 Project Settings / 用户偏好两处）、EXIF 朝向迁移、图片序列（编号文件按动画读入）、动画 GIF（`gif` 解复用器自带时长，仍当普通视频）。静帧的代理文件是一帧 mp4：时间线预览与缩略图仍按时间轴取帧，这条路径未单独验证。
 - 实测：真实 FFmpeg 双段渲染（1s 视频 + 2s 橙图）成片 640×360 / 25fps / 75 帧 / 3.0s，静帧窗口内 1.5s 与 2.9s 的 `YAVG` 与橙图原图差 ≤ 4、前段 0.5s 差 > 20；静帧起头（2s 图 + 1s 30fps 视频 + 0.4s 交叉淡化）成片 30fps / 78 帧 / 2.6s，0.4s 仍是图、2.4s 已不是；Chromium 里导入 PNG 后 `+序列` 直接得到「1 段 · 总时长 5s · 30/1 fps 栅格」，逐段行没有入点输入框。
+
+## 29. FilmCraft `Transition.duration` 到 AVE 逐剪辑点转场时长的收敛（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/track.rs`（`struct Transition { start, duration, align, reverse, from, to }`：区间与时长都挂在**每个**转场资产上）、`crates/project/src/settings.rs`（`default_transition_duration_frames = 24` 只是新转场的初始值）。
+
+- 读出来的语义：FilmCraft 没有「序列转场时长」这种东西——序列级的数字只是默认值，写进转场后每个剪辑点各存一份；因此「开场 0.8s 慢化、中段 0.1s 快切、结尾 0.4s」是同一序列里完全正常的状态。AVE 之前是所有剪辑点共用一个时长（序列带上的一个输入框），逐点只能关不能改长短。
+- 收敛方式：`SequenceClip.transitionLength?: string`（作者输入的秒数，`undefined` = 跟随序列带）。判断逻辑集中到新的 `planSequenceCuts(clips, rate, kind, bandFrames)`：逐剪辑点解析长度（空/不可读 ⇒ 跟随序列带）→ 向下对齐帧栅格 → 夹到两侧相邻片段各一半以内，返回 `{ index, kind, frames, duration, seconds }`。`sequenceTransitions`（方案）与序列带摘要（界面）都只读这一个函数，所以「摘要说的秒数」与「渲染器用的帧数」不会再分叉。
+- 顺手修掉的一个真实缺陷：摘要以前用「最短片段的一半」估算统一时长（0.6s 输入 → 显示 0.5s），而构建器按每个剪辑点的两侧各一半夹（同一输入 → 12 帧 = 0.48s）。界面报 0.5s、渲染用 0.48s，两个数字都对不上。现在摘要打印的就是写进方案的秒数（0.48s）。
+- 混合时长的摘要写法：各剪辑点秒数一致时沿用「N 个 0.4s 交叉淡化」；不一致时退化成「N 个 0.48s/0.2s 转场」，不假装它们一样长。
+- 未采用：`align`（`Start at Cut` / `Center at Cut` 会改变成片时长与字幕时钟的推导，需要先决定 AVE 的成片时长定义）、`reverse`、同一剪辑点叠加多个转场。
+- 实测：`web` 单测三段各 2s、剪辑点时长 0.8s 与 0.1s（0.1s 向下取整为 2/25s）→ 方案里两条 `transitionOperations` 的 `duration` 分别为 4/5 与 2/25；空字符串与 `abc` 都回落到序列带的 0.4s（10 帧）；被关掉的剪辑点不贡献时长。Chromium 里把第 2 段转场时长改成 0.2s → 摘要 `1 个 0.2s 交叉淡化`，切成黑场过渡后是 `1 个 0.2s 黑场过渡`，清空后回到 `1 个 0.4s 交叉淡化`，切成硬切后该输入框随转场一起消失。

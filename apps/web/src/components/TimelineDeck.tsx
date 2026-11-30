@@ -21,8 +21,10 @@ import {
   formatTimecode,
   MAX_TRANSITION_SECONDS,
   MIN_TRANSITION_SECONDS,
+  planSequenceCuts,
   rangeSeconds,
   rationalToSeconds,
+  transitionLengthFrames,
   resolveSequenceFade,
   secondsToCleanString,
   slideTrimWindow,
@@ -129,6 +131,8 @@ interface TimelineDeckProps {
     id: string,
     choice: "follow" | "hard" | SequenceTransitionKind,
   ) => void;
+  /** The join's own transition length in seconds; empty follows the band. */
+  onSequenceTransitionLengthChange: (id: string, value: string) => void;
   sequenceCaptionsOpen: boolean;
   onToggleSequenceCaptions: () => void;
   sequenceCaptionMode: SequenceCaptionMode;
@@ -369,6 +373,7 @@ export function TimelineDeck({
   onSplitSequence,
   onCycleSequenceFade,
   onSequenceTransitionInChange,
+  onSequenceTransitionLengthChange,
   sequenceCaptionsOpen,
   onToggleSequenceCaptions,
   sequenceCaptionMode,
@@ -414,17 +419,24 @@ export function TimelineDeck({
     : MAX_TRANSITION_SECONDS;
   const transitionApplied = Math.min(requestedTransition, transitionMaxSeconds);
   const transitionLabelSeconds = Number(transitionApplied.toFixed(2));
-  // Only the joins that were left enabled actually get a transition, and each
-  // one uses its own kind when it has one.
-  const cutKinds =
+  // What the band will actually submit, per cut: each join keeps its own kind and
+  // its own length, floored to the grid and clamped to half of both neighbours.
+  // The summary reads this plan rather than the keystroke, so it can no longer
+  // print a length the renderer will not use.
+  const bandTransitionFrames = transitionLengthFrames(
+    sequenceTransitionSeconds,
+    0n,
+    sequenceRate,
+  );
+  const cuts =
     sequenceTransition === "none"
       ? []
-      : sequence
-          .filter((entry, index) => index > 0)
-          .map((entry) => entry.clip.transitionIn ?? sequenceTransition)
-          .filter((kind): kind is SequenceTransitionKind => kind !== false);
-  const transitionCount = cutKinds.length;
+      : planSequenceCuts(sequence, sequenceRate, sequenceTransition, bandTransitionFrames);
+  const cutKinds = cuts.map((cut) => cut.kind);
+  const transitionCount = cuts.length;
   const mixedKinds = new Set(cutKinds).size > 1;
+  const cutSeconds = cuts.map((cut) => Number(cut.seconds.toFixed(2)));
+  const uniformSeconds = new Set(cutSeconds).size === 1 ? cutSeconds[0]! : null;
   const outputFrameLabel = SEQUENCE_OUTPUT_FRAMES.find(
     (frame) => frame.key === sequenceOutputFrame,
   )?.label;
@@ -435,10 +447,7 @@ export function TimelineDeck({
   // whatever the transitions leave, and its start is backed off so it still fits.
   const programSec = Math.max(
     0,
-    sequenceTotalSec -
-      (sequenceTransition !== "none" && sequence.length > 1
-        ? (sequence.length - 1) * transitionLabelSeconds
-        : 0),
+    cutSeconds.reduce((total, seconds) => total - seconds, sequenceTotalSec),
   );
   const overlayDurationSec = sequenceOverlay
     ? Math.min(rationalToSeconds(sequenceOverlay.clip.range.duration), programSec)
@@ -707,9 +716,11 @@ export function TimelineDeck({
               {sequence.length} 段 · 总时长 {secondsToCleanString(sequenceTotalSec, 2)}s
               {sequenceRate ? ` · ${sequenceRate.num}/${sequenceRate.den} fps 栅格` : " · 帧栅格未知"}
               {transitionCount > 0
-                ? mixedKinds
-                  ? ` · ${transitionCount} 个 ${transitionLabelSeconds}s 转场`
-                  : ` · ${transitionCount} 个 ${transitionLabelSeconds}s ${SEQUENCE_TRANSITION_LABEL[cutKinds[0]!]}`
+                ? ` · ${transitionCount} 个 ${
+                    uniformSeconds !== null
+                      ? `${uniformSeconds}s`
+                      : `${cutSeconds.map((seconds) => `${seconds}s`).join("/")}`
+                  } ${mixedKinds ? "转场" : SEQUENCE_TRANSITION_LABEL[cutKinds[0]!]}`
                 : ""}
               {sequenceOutputFrame !== "source" && outputFrameLabel
                 ? ` · 成片 ${outputFrameLabel}`
@@ -1097,7 +1108,7 @@ export function TimelineDeck({
                           ? "hard"
                           : entry.clip.transitionIn
                     }
-                    title="本段与前一段之间的转场：跟随序列带 / 硬切 / 本处单独指定种类（时长仍由序列带统一设置）"
+                    title="本段与前一段之间的转场：跟随序列带 / 硬切 / 本处单独指定种类；时长可在右侧单独写"
                     onChange={(e) =>
                       onSequenceTransitionInChange(
                         entry.clip.id,
@@ -1110,6 +1121,22 @@ export function TimelineDeck({
                     <option value="crossfade">转场 {SEQUENCE_TRANSITION_LABEL.crossfade}</option>
                     <option value="fade">转场 {SEQUENCE_TRANSITION_LABEL.fade}</option>
                   </select>
+                )}
+                {index > 0 && entry.clip.transitionIn !== false && (
+                  // The cut's own length. FilmCraft stores `duration` on each
+                  // `Transition`, so a slow dissolve can sit next to a quick one.
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="0"
+                    aria-label={`第 ${index + 1} 段转场时长`}
+                    key={`trlen-${entry.clip.id}-${entry.clip.transitionLength ?? ""}`}
+                    defaultValue={entry.clip.transitionLength ?? ""}
+                    placeholder={`跟随 ${secondsToCleanString(transitionLabelSeconds, 2)}`}
+                    title="本剪辑点的转场时长（秒）：留空则跟随序列带；提交时向下对齐帧栅格，并夹到两侧片段各一半以内"
+                    style={{ width: 88 }}
+                    onBlur={(e) => onSequenceTransitionLengthChange(entry.clip.id, e.target.value)}
+                  />
                 )}
               </label>
             ))}

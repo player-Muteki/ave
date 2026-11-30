@@ -13,6 +13,7 @@ import {
   updateSequenceRange,
   nextSequenceRotation,
   parseTransitionSeconds,
+  planSequenceCuts,
   outputFrameFor,
   outputQualityFor,
   razorSequence,
@@ -41,6 +42,7 @@ import {
   slideTrimWindow,
   stepPromptHistory,
   stillClipRange,
+  transitionLengthFrames,
 } from "../src/workbench-state.js";
 
 describe("@ave/web workbench", () => {
@@ -1062,6 +1064,70 @@ describe("@ave/web workbench", () => {
       ["tr-seq-1", "crossfade"],
       ["tr-seq-2", "fade"],
     ]);
+    // Each cut also keeps its own length (FilmCraft stores `duration` on every
+    // `Transition`): here the joins are 0.8 s and 0.1 s while the band says 0.4 s,
+    // and the 0.1 s floors to two 25 fps frames.
+    const perCutLengths = buildSequenceDraft(
+      project,
+      [
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+        {
+          id: "s2",
+          assetId: "a-25",
+          assetName: "a.mp4",
+          range: readTrimRange("0", "2"),
+          transitionLength: "0.8",
+        },
+        {
+          id: "s3",
+          assetId: "a-25",
+          assetName: "a.mp4",
+          range: readTrimRange("0", "2"),
+          transitionLength: "0.1",
+        },
+      ],
+      "逐点时长",
+      { transition: { kind: "crossfade", duration: { num: "2", den: "5" } } },
+    );
+    expect(perCutLengths.transitionOperations.map((op) => [op.clipId, op.duration])).toEqual([
+      ["clip-seq-2", { num: "4", den: "5" }],
+      ["clip-seq-3", { num: "2", den: "25" }],
+    ]);
+    // The band prints what this planner returns, so an empty or unreadable field
+    // has to mean "follow the band" here too — and a longer cut is clamped to half
+    // of its neighbours, never to a length that would swallow one.
+    const lengthView = describeSequence(project, [
+      { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+      { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+      { id: "s3", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), transitionLength: "   " },
+      { id: "s4", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), transitionLength: "abc" },
+      { id: "s5", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), transitionLength: "0.8" },
+    ]);
+    const bandFrames = transitionLengthFrames("0.4", 0n, lengthView.rate);
+    expect(bandFrames).toBe(10n);
+    expect(
+      planSequenceCuts(lengthView.clips, lengthView.rate, "crossfade", bandFrames).map((cut) => [
+        cut.index,
+        cut.frames.toString(),
+        cut.seconds,
+      ]),
+    ).toEqual([
+      [1, "10", 0.4],
+      [2, "10", 0.4],
+      [3, "10", 0.4],
+      [4, "20", 0.8],
+    ]);
+    // A cut switched off contributes no length, so the dissolved program (what the
+    // overlay window is bounded by) is the sum of the remaining cuts.
+    const hardSecond = describeSequence(project, [
+      { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+      { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), transitionIn: false },
+      { id: "s3", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), transitionLength: "0.8" },
+    ]);
+    expect(
+      planSequenceCuts(hardSecond.clips, hardSecond.rate, "crossfade", bandFrames).map((cut) => cut.index),
+    ).toEqual([2]);
+
     // The dissolved program is 6.0 − 0.4 = 5.6 s, and cues follow that clock.
     const perCutCues = buildSequenceDraft(
       project,

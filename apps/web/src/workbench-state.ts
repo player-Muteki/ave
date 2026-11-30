@@ -441,6 +441,14 @@ export interface SequenceClip {
    * sequence can dissolve at a join and dip through black at the next.
    */
   transitionIn?: SequenceTransitionKind | false;
+  /**
+   * The transition's own length at this cut, in seconds as typed. FilmCraft
+   * keeps `duration` on each `Transition` asset, so one sequence can dissolve
+   * slowly at one join and quickly at the next; `undefined` follows the band's
+   * length. Floored to the grid and clamped to half of both neighbours, exactly
+   * like the band's own length.
+   */
+  transitionLength?: string;
 }
 
 /**
@@ -1117,6 +1125,67 @@ export function resolveSequenceFade(
   };
 }
 
+/** One cut that carries a transition, as the band and the plan both see it. */
+export interface SequenceCutTransition {
+  /** The incoming clip's index: the cut sits before `clips[index]`. */
+  index: number;
+  kind: SequenceTransitionKind;
+  /** Whole frames the renderer will use, after the half-neighbour clamp. */
+  frames: bigint;
+  duration: Rational;
+  seconds: number;
+}
+
+/**
+ * Read one cut's typed length as whole frames of the grid. An empty or unreadable
+ * field means "follow the band" — the band's own length is already whole frames,
+ * so both paths land on the number the summary prints.
+ */
+export function transitionLengthFrames(
+  value: string | undefined,
+  bandFrames: bigint,
+  rate: Rational | null,
+): bigint {
+  if (!rate) return 0n;
+  if (value === undefined || value.trim() === "") return bandFrames;
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds) || seconds <= 0) return bandFrames;
+  return BigInt(Math.floor((seconds * Number(rate.num)) / Number(rate.den)));
+}
+
+/**
+ * The transitions the band places at the sequence cuts. Each cut keeps its own
+ * kind and its own length (FilmCraft's `Transition` carries `duration` per
+ * asset), floored to the grid and clamped to half of both neighbours so a
+ * transition can never swallow a segment. This is the single place that decision
+ * is made, so the summary, the overlay window and the submitted plan cannot
+ * disagree.
+ */
+export function planSequenceCuts(
+  clips: readonly SequenceClipView[],
+  rate: Rational | null,
+  kind: SequenceTransitionKind,
+  bandFrames: bigint,
+): SequenceCutTransition[] {
+  if (!rate) return [];
+  const cuts: SequenceCutTransition[] = [];
+  for (let index = 1; index < clips.length; index += 1) {
+    const left = clips[index - 1]!;
+    const right = clips[index]!;
+    // The join's own kind wins: `false` keeps it a hard cut, a kind overrides the
+    // band's choice for this cut only.
+    const cutKind = right.clip.transitionIn === undefined ? kind : right.clip.transitionIn;
+    if (cutKind === false) continue;
+    const requested = transitionLengthFrames(right.clip.transitionLength, bandFrames, rate);
+    const limit = framesOnGrid(left.recordRange.duration, rate) / 2n;
+    const rightLimit = framesOnGrid(right.recordRange.duration, rate) / 2n;
+    const frames = [requested, limit, rightLimit].reduce((a, b) => (a < b ? a : b));
+    const duration = durationOfFrames(frames, rate);
+    cuts.push({ index, kind: cutKind, frames, duration, seconds: Number(rationalToSeconds(duration)) });
+  }
+  return cuts;
+}
+
 /**
  * The transitions the preview profile can author at the sequence cuts: the
  * transition ends on the cut (xfade offset = left length − duration), so the
@@ -1153,25 +1222,17 @@ function sequenceTransitions(
   if (audioChannels.size > 1) {
     throw new Error(`${label}要求所有片段声道数一致，请统一素材后再试。`);
   }
-  const fadeFrames = framesOnGrid(crossfade, rate);
   const transitions: EditPlanDraftV1["transitionOperations"] = [];
-  for (let index = 1; index < view.clips.length; index += 1) {
+  for (const cut of planSequenceCuts(view.clips, rate, kind, framesOnGrid(crossfade, rate))) {
+    const { index, kind: cutKind, frames } = cut;
     const left = view.clips[index - 1]!;
     const right = view.clips[index]!;
-    // The join's own kind wins: `false` keeps it a hard cut, a kind overrides the
-    // band's choice for this cut only.
-    const cutKind = right.clip.transitionIn === undefined ? kind : right.clip.transitionIn;
-    if (cutKind === false) continue;
-    // Half of each neighbour, so the transition can never exceed a segment.
-    const limit = framesOnGrid(left.recordRange.duration, rate) / 2n;
-    const rightLimit = framesOnGrid(right.recordRange.duration, rate) / 2n;
-    const frames = [fadeFrames, limit, rightLimit].reduce((a, b) => (a < b ? a : b));
     // FilmCraft refuses a transition with less than one frame of room at the cut
     // instead of silently dropping it; a dropped operation would still cost a full
     // render and only be visible as a missing dissolve afterwards.
     if (frames <= 0n) {
       throw new Error(
-        `${label}至少要一整帧，但「${left.clip.assetName}」与「${right.clip.assetName}」之间的剪辑点余量不足一帧。`,
+        `${SEQUENCE_TRANSITION_LABEL[cutKind]}至少要一整帧，但「${left.clip.assetName}」与「${right.clip.assetName}」之间的剪辑点余量不足一帧。`,
       );
     }
     transitions.push({
@@ -1182,7 +1243,7 @@ function sequenceTransitions(
       leftClipId: `clip-seq-${index}`,
       rightClipId: `clip-seq-${index + 1}`,
       kind: cutKind,
-      duration: durationOfFrames(frames, rate),
+      duration: cut.duration,
     });
   }
   return transitions;

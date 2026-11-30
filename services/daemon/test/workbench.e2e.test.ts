@@ -276,11 +276,12 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
     // The length is authored, and the summary reports the length that will be
     // applied (floored to the sequence grid, clamped to half a neighbour).
-    // 0.6 s is longer than half of the 1 s clip, so the band clamps it to 0.5 s
-    // and says so before submission ever happens.
+    // 0.6 s is longer than half of the 1 s clip, so it lands on the 12 frames the
+    // grid can hold there — 0.48 s, the number the plan will carry, not the 0.5 s
+    // the old coarse estimate printed.
     expect(await page.getByLabel("转场时长").getAttribute("max")).toBe("0.5");
     await page.getByLabel("转场时长").fill("0.6");
-    await summary.filter({ hasText: "1 个 0.5s 交叉淡化" }).waitFor();
+    await summary.filter({ hasText: "1 个 0.48s 交叉淡化" }).waitFor();
     await page.getByLabel("转场时长").fill("0.4");
     await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
 
@@ -355,6 +356,27 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await summary.filter({ hasText: "交叉淡化" }).waitFor({ state: "hidden" });
     await page.getByLabel("第 2 段前转场").selectOption("fade");
     await summary.filter({ hasText: "1 个 0.4s 黑场过渡" }).waitFor();
+    await page.getByLabel("第 2 段前转场").selectOption("follow");
+    await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
+
+    // Each cut also carries its own length (FilmCraft's `Transition.duration`):
+    // the override wins over the band, and clearing it follows the band again.
+    const cutLength = page.getByLabel("第 2 段转场时长");
+    expect(await cutLength.inputValue()).toBe("");
+    expect(await cutLength.getAttribute("placeholder")).toBe("跟随 0.4");
+    await cutLength.fill("0.2");
+    await cutLength.blur();
+    await summary.filter({ hasText: "1 个 0.2s 交叉淡化" }).waitFor();
+    await page.getByLabel("第 2 段前转场").selectOption("fade");
+    await summary.filter({ hasText: "1 个 0.2s 黑场过渡" }).waitFor();
+    await page.getByLabel("第 2 段前转场").selectOption("follow");
+    await page.getByLabel("第 2 段转场时长").fill("");
+    await page.getByLabel("第 2 段转场时长").blur();
+    await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
+    // A cut switched to a hard cut drops its override control with the transition.
+    await page.getByLabel("第 2 段前转场").selectOption("hard");
+    await summary.filter({ hasText: "交叉淡化" }).waitFor({ state: "hidden" });
+    expect(await page.getByLabel("第 2 段转场时长").count()).toBe(0);
     await page.getByLabel("第 2 段前转场").selectOption("follow");
     await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
 

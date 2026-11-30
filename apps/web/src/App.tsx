@@ -745,6 +745,20 @@ export function App() {
     setSequenceError("");
   };
 
+  // The cut's own transition length: FilmCraft keeps `duration` on each
+  // `Transition` asset, so one join can dissolve slower than the next. An empty
+  // field means "follow the band", which is why it clears the override.
+  const setSequenceTransitionLength = (id: string, value: string) => {
+    setSequence((prev) =>
+      prev.map((clip) =>
+        clip.id === id
+          ? { ...clip, transitionLength: value.trim() === "" ? undefined : value }
+          : clip,
+      ),
+    );
+    setSequenceError("");
+  };
+
   const splitSequenceAtTime = () => {
     if (!snapshot || sequence.length === 0) return;
     try {
@@ -1760,6 +1774,7 @@ export function App() {
                 onToggleSequenceFades={() => setSequenceFadesOpen((v) => !v)}
                 onCycleSequenceFade={cycleSequenceFade}
                 onSequenceTransitionInChange={setSequenceTransitionIn}
+                onSequenceTransitionLengthChange={setSequenceTransitionLength}
                 sequenceCaptionsOpen={sequenceCaptionsOpen}
                 onToggleSequenceCaptions={() => setSequenceCaptionsOpen((v) => !v)}
                 sequenceCaptionMode={sequenceCaptionMode}
