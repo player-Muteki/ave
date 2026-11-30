@@ -2565,6 +2565,203 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("freezes a segment on the frame the plan holds, while its sound plays on", async () => {
+    const mediaDir = await makeTempDir("ave-hold-");
+    // Red / lime / blue, one second each, with a tone: the held frame is the only
+    // colour the picture may show, and the sound must still be there.
+    const stripes = path.join(mediaDir, "stripes.mp4");
+    await execFileAsync("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "color=c=red:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "color=c=lime:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:d=3",
+      "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+      "-map", "[v]", "-map", "3:a",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", stripes,
+    ]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "hold-proj-1", title: "Frame hold" });
+    const bytes = await readFile(stripes);
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "stripes.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "hold-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "hold-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const source = {
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    // One 2 s slot reading [0, 2) of media — red then lime — so a moving picture
+    // would change colour inside the slot and a held one cannot.
+    const draftFor = (frameHold: { num: string; den: string }): EditPlanDraftV1 => ({
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: `定格在 ${frameHold.num}/${frameHold.den}s`,
+      trimOperations: [
+        {
+          opId: "trim-hold-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-hold-1",
+          source,
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          frameHold,
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    });
+    // 1/5 s is 0.2 s, 6/5 s is 1.2 s: a rational is a pair of integers, so the
+    // hold names a frame exactly rather than as a decimal.
+    const redAt = { num: "1", den: "5" };
+    const limeAt = { num: "6", den: "5" };
+    const base = draftFor(redAt);
+    // The hold is a media time inside the segment's own window, and a frozen
+    // picture cannot also be reversed: both are refused before any render.
+    await expect(
+      client.submitPlan({
+        requestId: "hold-plan-outside",
+        runId: "hold-run-outside",
+        toolCallId: "hold-tc-outside",
+        draft: {
+          ...base,
+          trimOperations: [
+            { ...base.trimOperations[0]!, frameHold: { num: "5", den: "1" } },
+          ],
+        },
+      }),
+    ).rejects.toThrow(/frame hold/i);
+    await expect(
+      client.submitPlan({
+        requestId: "hold-plan-rev",
+        runId: "hold-run-rev",
+        toolCallId: "hold-tc-rev",
+        draft: {
+          ...base,
+          trimOperations: [{ ...base.trimOperations[0]!, reverse: true }],
+        },
+      }),
+    ).rejects.toThrow(/frozen picture/i);
+
+    const previewBytes = async (tag: string, frameHold: { num: string; den: string }) => {
+      const { approval } = await client.submitPlan({
+        requestId: `hold-plan-${tag}`,
+        runId: `hold-run-${tag}`,
+        toolCallId: `hold-tc-${tag}`,
+        draft: draftFor(frameHold),
+      });
+      const decided = await client.decideApproval({
+        requestId: `hold-dec-${tag}`,
+        approvalId: approval.approvalId,
+        expectedRevision: snapshot.revision,
+        decision: "approve",
+      });
+      const job = await client.createJob({
+        requestId: `hold-job-${tag}`,
+        projectId: project.projectId,
+        approvalId: approval.approvalId,
+        grantId: decided.grant!.grantId,
+        expectedRevision: snapshot.revision,
+      });
+      const done = await waitForJobTerminal(client, project.projectId, job.job.jobId, [
+        "awaiting_review",
+      ]);
+      const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+      const downloaded = await downloadArtifactBytes(
+        client,
+        { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+        sha256HexBrowserSafe,
+      );
+      const file = path.join(mediaDir, `hold-${tag}-preview.mp4`);
+      await writeFile(file, downloaded.bytes);
+      return file;
+    };
+
+    /** Average luma of one frame: red ≈ 76, lime ≈ 150, blue ≈ 29. */
+    const luma = async (file: string, seconds: number) => {
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-v", "info", "-nostdin", "-y", "-ss", String(seconds), "-i", file,
+        "-vf", "signalstats,metadata=mode=print:file=-", "-frames:v", "1", "-an", "-f", "null", "-",
+      ]);
+      return Number(/lavfi\.signalstats\.YAVG=([0-9.]+)/.exec(stdout)?.[1]);
+    };
+
+    // Held on the red frame: the whole slot stays red, including its tail, where a
+    // moving picture would already show the lime card.
+    const redHold = await previewBytes("red", redAt);
+    for (const at of [0.2, 1.0, 1.9]) {
+      expect(await luma(redHold, at)).toBeLessThan(110);
+    }
+    // Held on the lime frame: the same slot is lime from its first frame, so the
+    // colour follows `frameHold` and not the clock.
+    const limeHold = await previewBytes("lime", limeAt);
+    const firstLime = await luma(limeHold, 0.1);
+    expect(firstLime).toBeGreaterThan(110);
+    expect(firstLime).toBeLessThan(190);
+
+    // The slot is still 2 s / 50 frames: holding a frame changes the picture, not
+    // the program.
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", redHold,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    expect(probed.streams[0]!.avg_frame_rate).toBe("25/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("50");
+    expect(Number(probed.format.duration)).toBeCloseTo(2, 2);
+    // …and the sound kept playing: the hold is a picture property.
+    const { stderr } = await execFileAsync("ffmpeg", [
+      "-v", "info", "-nostdin", "-i", redHold, "-map", "0:a:0", "-af", "volumedetect",
+      "-f", "null", "-",
+    ]);
+    const meanVolume = Number(/mean_volume: (-?[0-9.]+) dB/.exec(stderr)?.[1]);
+    expect(meanVolume).toBeGreaterThan(-40);
+    client.close();
+  }, 120_000);
+
   it("plays one segment forwards and the next backwards, proven by the colours they reach", async () => {
     const mediaDir = await makeTempDir("ave-reverse-");
     const stripes = path.join(mediaDir, "stripes.mp4");

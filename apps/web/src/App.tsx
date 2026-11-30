@@ -1067,6 +1067,11 @@ export function App() {
   };
 
   const toggleSequenceReverse = (id: string) => {
+    const clip = sequence.find((candidate) => candidate.id === id);
+    if (clip?.hold && !clip.reverse) {
+      setSequenceError("定格的片段不能倒放：先取消定格，再反向。");
+      return;
+    }
     editSequence(
       `改第 ${sequenceIndexOf(id)} 段反向`,
       (prev) =>
@@ -1077,7 +1082,43 @@ export function App() {
     setSequenceError("");
   };
 
+  // FilmCraft's Add Frame Hold: the picture freezes on the clip's first source
+  // frame from there to its end. The sound keeps playing, which is why this is a
+  // picture flag and not a mute: a frozen shot with its own ambience is a cut, not
+  // a still.
+  const toggleSequenceHold = (id: string) => {
+    const clip = sequence.find((candidate) => candidate.id === id);
+    if (!clip) return;
+    if (!clip.hold) {
+      if (clip.reverse) {
+        setSequenceError("倒放的片段不能定格：先取消反向，再定格。");
+        return;
+      }
+      const speed = clip.speed ?? "1";
+      if (speed !== "1") {
+        setSequenceError("变速的片段不能定格：先把速度调回 1×，再定格。");
+        return;
+      }
+      const asset = snapshot?.assets.find((candidate) => candidate.assetId === clip.assetId);
+      if (asset && isStillAsset(asset)) {
+        setSequenceError("静帧本身就是定格的一帧：不需要再定格。");
+        return;
+      }
+    }
+    editSequence(`改第 ${sequenceIndexOf(id)} 段定格`, (prev) =>
+      prev.map((candidate) =>
+        candidate.id === id ? { ...candidate, hold: candidate.hold ? undefined : true } : candidate,
+      ),
+    );
+    setSequenceError("");
+  };
+
   const cycleSequenceSpeed = (id: string) => {
+    const clip = sequence.find((candidate) => candidate.id === id);
+    if (clip?.hold && nextSequenceSpeed(clip.speed) !== "1") {
+      setSequenceError("定格的片段不能变速：先取消定格，再改速度。");
+      return;
+    }
     try {
       editSequence(`改第 ${sequenceIndexOf(id)} 段速度`, (prev) =>
         prev.map((clip) => {
@@ -2076,6 +2117,7 @@ export function App() {
                 onCycleSequenceGain={cycleSequenceGain}
                 onCycleSequenceSpeed={cycleSequenceSpeed}
                 onToggleSequenceReverse={toggleSequenceReverse}
+                onToggleSequenceHold={toggleSequenceHold}
                 onMoveSequenceClip={moveSequenceClipSlot}
                 sequenceRangesOpen={sequenceRangesOpen}
                 onToggleSequenceRanges={() => setSequenceRangesOpen((v) => !v)}

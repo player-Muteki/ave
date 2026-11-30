@@ -316,6 +316,7 @@ it("teaches every plan knob the wire schema carries, so the planner cannot silen
       "transitionOperations",
       "trimOperations[].speed",
       "trimOperations[].reverse",
+      "trimOperations[].frameHold",
       "still=true",
     ]) {
       expect(VIDEO_PLANNER_PROMPT).toContain(knob);

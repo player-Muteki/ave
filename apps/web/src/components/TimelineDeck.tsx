@@ -146,6 +146,8 @@ interface TimelineDeckProps {
   onCycleSequenceSpeed: (id: string) => void;
   /** Flip a clip's playback direction (FilmCraft's `TrackItem.reverse`). */
   onToggleSequenceReverse: (id: string) => void;
+  /** FilmCraft's Add Frame Hold: freeze this clip's picture on its first frame. */
+  onToggleSequenceHold: (id: string) => void;
   onMoveSequenceClip: (id: string, delta: -1 | 1) => void;
   /** Step the band back / forward one named edit (FilmCraft's History). */
   onUndoSequence: () => void;
@@ -419,6 +421,7 @@ export function TimelineDeck({
   onCycleSequenceGain,
   onCycleSequenceSpeed,
   onToggleSequenceReverse,
+  onToggleSequenceHold,
   onMoveSequenceClip,
   onUndoSequence,
   onRedoSequence,
@@ -471,6 +474,8 @@ export function TimelineDeck({
   const speedSummary = speedCount ? ` · ${speedCount} 段变速` : "";
   const reverseCount = sequence.filter((entry) => entry.clip.reverse).length;
   const reverseSummary = reverseCount ? ` · ${reverseCount} 段倒放` : "";
+  const holdCount = sequence.filter((entry) => entry.clip.hold).length;
+  const holdSummary = holdCount ? ` · ${holdCount} 段定格` : "";
   // The applied length floors to the grid and halves at the shortest neighbour;
   // the summary shows that number, not the raw keystroke.
   const requestedTransition = Math.max(
@@ -874,6 +879,7 @@ export function TimelineDeck({
               {fadeSummary}
               {speedSummary}
               {reverseSummary}
+              {holdSummary}
               {captionSummary ? ` · ${captionSummary}` : ""}
             </span>
           </div>
@@ -1377,6 +1383,18 @@ export function TimelineDeck({
                     onClick={() => onToggleSequenceReverse(entry.clip.id)}
                   >
                     ⇄
+                  </button>
+                )}
+                {!entry.still && (
+                  <button
+                    type="button"
+                    className={`ave-seq-rotate ${entry.clip.hold ? "on" : ""}`}
+                    aria-label={`定格序列第 ${index + 1} 段`}
+                    aria-pressed={entry.clip.hold === true}
+                    title="定格（FilmCraft 的 Frame Hold）：这一段画面停在入点那一帧，声音照常走完；倒放/变速的片段要先取消"
+                    onClick={() => onToggleSequenceHold(entry.clip.id)}
+                  >
+                    ❄
                   </button>
                 )}
                 {index > 0 && (

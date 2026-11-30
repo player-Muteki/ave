@@ -134,6 +134,14 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
         "Put reverse on the trim operation, not on its audio operation",
       );
     }
+    // A frame hold is a picture fact as well: the sound keeps reading its own
+    // window, so a hold on the audio operation would be ignored.
+    if (op.frameHold) {
+      editorFailure(
+        "CAPABILITY_UNAVAILABLE",
+        "Put frameHold on the trim operation, not on its audio operation",
+      );
+    }
     if (trim.trackId !== "v1") editorFailure("CAPABILITY_UNAVAILABLE", "Audio operations must target the main track");
     if (
       !rationalEquals(op.recordRange.start, trim.recordRange.start) ||
@@ -261,6 +269,31 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
           "CAPABILITY_UNAVAILABLE",
           "A reversed segment cannot be longer than 30 seconds",
         );
+      }
+      if (op.frameHold) {
+        // FilmCraft snaps the hold to the clip's rate and keeps it inside the
+        // clip's own media window; a hold outside the window would show a frame
+        // the segment never claimed to read.
+        if (
+          op.frameHold.num.startsWith("-") ||
+          BigInt(op.frameHold.num) < 0n ||
+          rationalCompare(op.frameHold, op.sourceRange.start) < 0 ||
+          rationalCompare(
+            op.frameHold,
+            rationalAdd(op.sourceRange.start, op.sourceRange.duration),
+          ) >= 0
+        ) {
+          editorFailure(
+            "CAPABILITY_UNAVAILABLE",
+            "A frame hold must be a media time inside the segment's source range",
+          );
+        }
+        if (op.reverse) {
+          editorFailure("CAPABILITY_UNAVAILABLE", "A frozen picture cannot be reversed");
+        }
+        if (op.speed && !rationalEquals(op.speed, { num: "1", den: "1" })) {
+          editorFailure("CAPABILITY_UNAVAILABLE", "A frozen picture cannot carry a playback speed");
+        }
       }
       // The source a segment consumes is its timeline length times its speed; at
       // 1x that is exactly the old "no retiming" rule.
@@ -515,6 +548,9 @@ export function validateEditPlanSemantics(
     if (videoOf(op).video?.still && op.reverse) {
       editorFailure("PLAN_SEMANTIC_INVALID", "A still picture cannot play backwards");
     }
+    if (videoOf(op).video?.still && op.frameHold) {
+      editorFailure("PLAN_SEMANTIC_INVALID", "A still picture is already one held frame");
+    }
   }
   // An authored rate outranks every clip: it is the grid the operator chose, and
   // the renderer conforms each segment to it with `fps`. Without one the grid
@@ -713,6 +749,14 @@ export function validateEditPlanSemantics(
       }
       assertPositiveRange(operation.sourceRange);
       assertPositiveRange(operation.recordRange);
+      // A transform inherits the trim's range; a hold there would be a second,
+      // silently ignored answer to "which frame does this segment show".
+      if (operation.frameHold) {
+        editorFailure(
+          "CAPABILITY_UNAVAILABLE",
+          "Put frameHold on the trim operation, not on its transform operation",
+        );
+      }
     }
   }
 }

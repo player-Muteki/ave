@@ -454,6 +454,13 @@ export interface SequenceClip {
    */
   reverse?: boolean;
   /**
+   * Freeze this clip's picture, as FilmCraft's `TrackItem.frame_hold` does: every
+   * frame shows the clip's first source frame while the sound plays on. A frozen
+   * picture has no direction and no speed, so `reverse` and a non-1× `speed` are
+   * refused rather than silently dropped.
+   */
+  hold?: boolean;
+  /**
    * The transition's own length at this cut, in seconds as typed. FilmCraft
    * keeps `duration` on each `Transition` asset, so one sequence can dissolve
    * slowly at one join and quickly at the next; `undefined` follows the band's
@@ -1987,6 +1994,17 @@ export function buildSequenceDraft(
 ): EditPlanDraftV1 {
   if (clips.length === 0) throw new Error("序列至少需要一个片段。");
   const view = describeSequence(project, clips, options.rate ?? null);
+  // A hold freezes one frame; a reversed or re-timed segment would leave the plan
+  // saying two different things about which picture it shows, and a still has no
+  // motion to freeze in the first place.
+  view.clips.forEach((entry, index) => {
+    if (!entry.clip.hold) return;
+    if (entry.still) throw new Error(`第 ${index + 1} 段是静帧，本身就是定格的一帧。`);
+    if (entry.clip.reverse) throw new Error(`第 ${index + 1} 段在倒放，不能再定格。`);
+    if (entry.speed.num !== "1" || entry.speed.den !== "1") {
+      throw new Error(`第 ${index + 1} 段在变速，不能再定格。`);
+    }
+  });
   const transition = options.transition ?? null;
   const transitionOperations = transition
     ? sequenceTransitions(project, view, transition.kind, transition.duration)
@@ -2040,6 +2058,9 @@ export function buildSequenceDraft(
         // 1× is the default and stays absent, like every other authored knob.
         ...(entry.speed.num === "1" && entry.speed.den === "1" ? {} : { speed: entry.speed }),
         ...(entry.clip.reverse ? { reverse: true } : {}),
+        // The hold is the clip's first source frame, so it is derived, never typed:
+        // FilmCraft's "hold on: in" is the same choice made from the playhead.
+        ...(entry.clip.hold ? { frameHold: entry.sourceRange.start } : {}),
         ...fadeFields(entry, view.rate),
         };
       }),

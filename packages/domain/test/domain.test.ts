@@ -465,6 +465,72 @@ describe("@ave/domain", () => {
       ),
     ).toThrow(/Put reverse on the trim operation/);
 
+    // A frame hold (FilmCraft's `TrackItem.frame_hold`) names one media frame, so
+    // it has to sit inside the window the segment claims to read, and it cannot be
+    // combined with the two knobs that describe motion.
+    const held = (patch: Record<string, unknown>) => () =>
+      validateEditPlanSemantics(
+        draftOf([
+          {
+            ...segment("c1", "a25", "1", "0", { num: "2", den: "1" }),
+            ...patch,
+          },
+        ]),
+        assets,
+        cfr,
+      );
+    expect(held({ frameHold: { num: "1", den: "2" } })).not.toThrow();
+    expect(held({ frameHold: { num: "2", den: "1" } })).toThrow(/inside the segment's source range/);
+    expect(held({ frameHold: { num: "3", den: "1" } })).toThrow(/inside the segment's source range/);
+    expect(held({ frameHold: { num: "1", den: "2" }, reverse: true })).toThrow(
+      /frozen picture cannot be reversed/,
+    );
+    expect(
+      held({
+        frameHold: { num: "1", den: "2" },
+        speed: { num: "2", den: "1" },
+        sourceRange: { start: { num: "0", den: "1" }, duration: { num: "4", den: "1" } },
+      }),
+    ).toThrow(/frozen picture cannot carry a playback speed/);
+    // A still is already one held frame: asking for a hold says nothing new.
+    expect(
+      () =>
+        validateEditPlanSemantics(
+          draftOf([
+            {
+              ...segment("c1", "stillimg", "1", "0", { num: "2", den: "1" }),
+              frameHold: { num: "0", den: "1" },
+            },
+          ]),
+          assets,
+          cfr,
+        ),
+    ).toThrow(/already one held frame/);
+    // The hold belongs to the trim, exactly like `reverse` does.
+    expect(() =>
+      validateEditPlanSemantics(
+        {
+          ...draftOf([segment("c1", "a25", "1", "0", { num: "2", den: "1" })]),
+          audioOperations: [
+            {
+              opId: "audio-1",
+              order: "1",
+              trackId: "v1" as const,
+              clipId: "c1",
+              source: { assetId: "a25", assetContentHash: hash, streamUid: "stream:1", probeRevision: "1" },
+              sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+              recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+              gainMilli: "0",
+              mute: false,
+              frameHold: { num: "1", den: "2" },
+            },
+          ],
+        },
+        assets,
+        cfr,
+      ),
+    ).toThrow(/Put frameHold on the trim operation/);
+
     // Clip gain is bounded before it becomes a `volume=<dB>` filter.
     const gainOp = (gainMilli: string) => ({
       opId: "audio-1",

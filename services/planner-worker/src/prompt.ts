@@ -27,6 +27,7 @@ export const VIDEO_PLANNER_PROMPT = `你是 AVE 原生视频编辑规划 Agent�
 - 序列帧栅格：可选 sequenceRate（正有理数，如 {num:"30",den:"1"}）把整条序列钉在某个帧率；省略时由第一个带恒定帧率的片段决定，纯静帧序列按 30/1。每个主轨片段时长必须是该栅格的整帧——钉住帧率后单段序列同样受此约束。每段被 fps 重采样到该栅格，成片也按它编码。
 - trimOperations：连续片段列表，主轨 trackId="v1"，order 从 "1" 递增，recordRange.start 从 0 密铺不重叠；v2 叠加轨可选带 overlayX/overlayY。
 - 片段变速：trimOperations[].speed（正有理数，允许 0.25–4，缺省 1）是播放倍率。recordRange.duration 是时间线长度，sourceRange.duration 必须是 recordRange.duration × speed（1× 时两者相等）；audioOperations 的 sourceRange 必须复制所属片段同一窗口，否则被拒。
+- 定格：trimOperations[].frameHold={num,den}（素材媒体时间，必须落在该段的 sourceRange 之内）让这一段整段只显示那一帧，声音照常读完自己的窗口（FilmCraft 的 Frame Hold 是画面属性）；定格与 reverse、与 ≠1× 的 speed 互斥，静帧本身已是定格的一帧，不能写。
 - 倒放：trimOperations[].reverse=true 让这一段从素材窗口末尾往回播，sourceRange 仍按正向读同一个窗口，可与 speed 组合；单段倒放不超过 30 秒（渲染器要先缓冲整段），静帧不能倒放，reverse 只写在 trimOperations 上（写在 audioOperations 会被拒）。
 - 静帧：素材视频流带 still=true 表示它是一张图片，没有自己的时长与帧率。放置时长由你写成片段长度（工作台默认 5 秒并向下对齐栅格），sourceRange.start 必须是 0，且不能给静帧写 speed。
 - transitionOperations：crossfade（两段画面互相混合）或 fade（先压到全黑再进入下一段），连接相邻片段；时长不超过两侧片段各一半，且必须是栅格整帧。

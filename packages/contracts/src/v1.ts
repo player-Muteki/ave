@@ -194,6 +194,15 @@ const TrimOperationSchema = z
      * `MAX_REVERSE_SECONDS` of reversed media per segment.
      */
     reverse: z.boolean().optional(),
+    /**
+     * Freeze this segment's picture on one media time, as FilmCraft's
+     * `TrackItem.frame_hold` does: every frame of the segment shows the frame that
+     * starts at `frameHold`, while the sound keeps reading `sourceRange` normally
+     * (FilmCraft's hold is a picture property; the audio clip plays on). The value
+     * must sit inside `sourceRange`, and a held segment cannot be reversed or
+     * re-timed — a frozen picture has no direction and no speed.
+     */
+    frameHold: RationalSchema.optional(),
   })
   .strict();
 const TransformOperationSchema = TrimOperationSchema.extend({

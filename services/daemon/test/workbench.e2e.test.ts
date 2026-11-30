@@ -482,6 +482,18 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByLabel("第 2 段前转场").selectOption("follow");
     await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
 
+    // A frame hold freezes the clip's picture (FilmCraft's Add Frame Hold) and is
+    // refused while the clip is reversed: the band says why instead of dropping it.
+    const holdButton = page.getByRole("button", { name: "定格序列第 2 段" });
+    await holdButton.click();
+    await summary.filter({ hasText: "1 段定格" }).waitFor();
+    expect(await holdButton.getAttribute("aria-pressed")).toBe("true");
+    await page.getByRole("button", { name: "反向序列第 2 段" }).click();
+    await page.getByText(/定格的片段不能倒放/).first().waitFor();
+    expect(await holdButton.getAttribute("aria-pressed")).toBe("true");
+    await page.getByRole("button", { name: "定格序列第 2 段" }).click();
+    await summary.filter({ hasText: "段定格" }).waitFor({ state: "hidden" });
+
     // Framing is authored per clip: a centred aspect crop plus quarter turns, and
     // the band summary counts the clips it will change.
     await page.getByLabel("第 2 段画幅").selectOption("9:16");

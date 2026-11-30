@@ -101,6 +101,10 @@
 - **铺满证据**：`daemon.e2e` 用 160x320 纯白竖片交进 640x360 代理、同一方案渲染两次（缺省 / `scaleToFill`），量左三分之一 `YMAX`：缺省 **16**（竖片缩成 180x360 摆在中间，两侧是补出来的黑边）、`scaleToFill` **235**（放大到 640x1280 居中裁成 640x360，白片顶到左边缘）；`web` 单测钉住三档 key→线格式、未知 key 拒绝、「信箱」与「原素材+裁满」都不写进方案；Chromium 用例断言未选尺寸时下拉禁用、选 portrait 后「铺满 裁满 / 拉伸」进摘要、回到信箱摘要隐去、选回原素材再次禁用。
 - **门禁（铺满迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 135 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。首次全量在并行负载下 Chromium 收尾用例 `awaiting_review` 等待 30s 超时，单独重跑该用例与该文件全跑、以及再次全量均通过——属宿主资源抖动，非功能回归。
 
+- **定格帧（Frame Hold）**：FilmCraft 的 `TrackItem.frame_hold` 是"这一段的画面读哪一媒体时刻"的重写——`source_time_at()` 命中就恒返回该时刻，**声音照读自己的窗口**，写入的是素材时间并吸附到片段帧（详见 [`findings.md` §41](findings.md)）。AVE 此前只有"读哪段素材 / 什么速度 / 哪个方向"，唯一每帧相同的画面是静帧素材（那是素材没有时间轴），无法表达"把这一秒停住"。契约新增 `trimOperations[].frameHold`（素材媒体时间，必须落在该段 `sourceRange` 内，与 `reverse`、≠1× 的 `speed` 互斥，静帧不可再定格，写在 transform/audio 操作上被拒）；渲染器新增 `freezeChain()`：切定格那一帧 + `tpad=stop_mode=clone` 复读到段末，尾长用有理数相减保证段长与方案逐样本相等；工作台逐段行新增「❄ 定格」（`aria-pressed`）与摘要「N 段定格」，定格与反向/变速互相拒绝并说明理由；planner 提示词与漂移守护补上该字段。
+- **定格证据**：`daemon.e2e` 用红/绿/蓝各一秒素材 + 2 秒槽位（读 [0,2) = 红+绿）渲染两次预览：`frameHold=1/5` 时 0.2 / 1.0 / 1.9 秒 `YAVG` 全 < 110（尾帧仍红，不动画面会读到绿）；`frameHold=6/5` 时首帧即绿（110–190），说明颜色跟着定格时刻而不是时钟；同一预览仍 25/1、50 帧、2.0 秒，`volumedetect` 的 `mean_volume` > −40 dB。越界定格与"定格+倒放"在 `submit_plan` 阶段被拒。`web` 单测断言派生写法与三种拒绝；`domain` 单测覆盖窗口内/外/负数、+reverse、+speed、静帧、audio 操作；Chromium 用例点「❄ 定格」后摘要出现「1 段定格」、再点反向报「定格的片段不能倒放」且定格仍在。
+- **门禁（定格迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 136 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。

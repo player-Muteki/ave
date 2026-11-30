@@ -1061,17 +1061,25 @@ export class FfmpegBackend implements DeterministicBackend {
       if (!video) editorFailure("CAPABILITY_UNAVAILABLE", `Segment ${i} has no video stream`);
       const range = `start=${rationalSecondsPrecise(op.sourceRange.start)}:duration=${rationalSecondsPrecise(op.sourceRange.duration)}`;
       const speed = speedText(op.clipId);
+      // FilmCraft's `TrackItem.frame_hold`: the segment shows one media frame while
+      // the sound keeps reading its window. One frame is cut at the held time and
+      // cloned over the rest of the slot, so the segment is exactly as long as the
+      // plan says — QA compares the encoded stream with that number.
       let vchain = shot?.patch ? this.repairFilter(shot, filters, i, video.streamIndex, generatedIndex)
         : shot ? "[" + generatedIndex + ":v:0]setpts=PTS-STARTPTS"
-        : `[${i}:${video.streamIndex}]trim=${range},setpts=PTS-STARTPTS`;
+        : op.frameHold
+          ? freezeChain(i, video.streamIndex, op, gridRate ?? null)
+          : `[${i}:${video.streamIndex}]trim=${range},setpts=PTS-STARTPTS`;
       // FilmCraft's `TrackItem.reverse`: the same source window, played from its
       // end. `reverse` buffers the segment before it can emit a frame, so the
       // domain caps the length; it sits before the speed stage, which then plays
       // that backwards window inside the slot the plan declared.
-      if (!shot && op.reverse) vchain += ",reverse";
+      if (!shot && op.reverse && !op.frameHold) vchain += ",reverse";
       // A 2x segment consumed twice the source above; dividing the timestamps back
       // plays that window inside the slot the plan declared.
-      if (!shot && speed !== 1) vchain += `,setpts=(PTS-STARTPTS)/${speed.toFixed(6)}`;
+      if (!shot && speed !== 1 && !op.frameHold) {
+        vchain += `,setpts=(PTS-STARTPTS)/${speed.toFixed(6)}`;
+      }
       // Conform every segment to the sequence frame grid before concatenation:
       // the concat filter keeps whatever rate each input carries, so a 25 fps
       // sequence with a 30 fps (or VFR) segment would otherwise drift off the
@@ -1831,6 +1839,36 @@ function segmentGeometry(
     }
   }
   return { width: w, height: h };
+}
+
+/**
+ * The picture side of a frame hold (FilmCraft's `TrackItem.frame_hold`): cut the
+ * one frame that starts at the held media time, then clone it over the rest of the
+ * slot with `tpad`. The sound is untouched — it keeps reading `sourceRange`, which
+ * is what FilmCraft does too (the hold is a property of the video clip).
+ *
+ * The tail is computed as `record - 1/frame`, not as a rounded decimal, so the
+ * segment is exactly the length the plan declares: a short by one frame segment
+ * would make the concatenated program drift and QA would reject the stream.
+ */
+function freezeChain(
+  input: number,
+  streamIndex: number,
+  op: AcceptedEditPlan["trimOperations"][number],
+  gridRate: Rational | null,
+): string {
+  if (!gridRate) {
+    editorFailure("CAPABILITY_UNAVAILABLE", "A frame hold needs a constant frame rate");
+  }
+  const frame = { num: gridRate.den, den: gridRate.num };
+  const tail = rationalSub(op.recordRange.duration, frame);
+  const head = `[${input}:${streamIndex}]trim=start=${rationalSecondsPrecise(
+    op.frameHold!,
+  )}:duration=${rationalSecondsPrecise(frame)},setpts=PTS-STARTPTS`;
+  const clones = BigInt(tail.num) > 0n;
+  return clones
+    ? `${head},tpad=stop_mode=clone:stop_duration=${rationalSecondsPrecise(tail)}`
+    : head;
 }
 
 /**

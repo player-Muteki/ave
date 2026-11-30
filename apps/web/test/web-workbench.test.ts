@@ -438,6 +438,40 @@ describe("@ave/web workbench", () => {
       buildSequenceDraft(project, [{ ...fast, reverse: undefined }], "正向").trimOperations[0]!.reverse,
     ).toBeUndefined();
 
+    // FilmCraft's Add Frame Hold: the picture freezes on the clip's first source
+    // frame (derived, never typed), and the plan refuses the two knobs that
+    // describe motion instead of silently dropping the hold.
+    const heldClip = { id: "hold-1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("1", "2"), hold: true };
+    const heldDraft = buildSequenceDraft(project, [heldClip], "定格").trimOperations[0]!;
+    expect(heldDraft.frameHold).toEqual({ num: "1", den: "1" });
+    expect(heldDraft.reverse).toBeUndefined();
+    expect(buildSequenceDraft(project, [heldClip], "定格").trimOperations[0]!.speed).toBeUndefined();
+    expect(
+      buildSequenceDraft(project, [{ ...heldClip, hold: undefined }], "没定格").trimOperations[0]!
+        .frameHold,
+    ).toBeUndefined();
+    expect(() =>
+      buildSequenceDraft(project, [{ ...heldClip, reverse: true }], "定格又倒放"),
+    ).toThrow(/在倒放，不能再定格/);
+    expect(() => buildSequenceDraft(project, [{ ...heldClip, speed: "2" }], "定格又变速")).toThrow(
+      /在变速，不能再定格/,
+    );
+    expect(() =>
+      buildSequenceDraft(
+        project,
+        [
+          {
+            id: "hold-2",
+            assetId: "still-1",
+            assetName: "frame.png",
+            range: stillClipRange({ num: "25", den: "1" }),
+            hold: true,
+          },
+        ],
+        "静帧定格",
+      ),
+    ).toThrow(/静帧，本身就是定格/);
+
     // What the plan delivers: empty fields mean the whole program, otherwise the
     // two edges are floored to the grid (they become frame boundaries).
     const grid = { num: "25", den: "1" };

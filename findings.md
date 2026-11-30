@@ -618,3 +618,18 @@
   - **提示词**：planner 的可选字段与交付规格两段都补上 `outputScaling`，漂移守护把线格式 key 与提示词同时断言。
 - 未采用：FilmCraft 的 `pixel_aspect`（AVE 全链路方像素，非方像素要在每个滤镜与 encoder 里传 SAR，收益不明）、`max_render_quality`（渲染精度是引擎内部策略，不是交付字段）、把 `outputScaling` 变成逐段属性（它属于交付画幅，逐段的取景已经由 `transformOperations` 的 crop 表达）。
 - 实测：`daemon.e2e` 用 160x320 纯白竖片交进 640x360 代理，同一方案渲染两次（缺省 / `scaleToFill`），量左三分之一 `YMAX`：缺省 **16**（竖片被缩成 180x360 摆在中间，两侧是补出来的黑边）、`scaleToFill` **235**（放大到 640x1280 再居中裁成 640x360，白片顶到左边缘）——同一个方案字段只改"怎么装"，不改节目本身。`web` 单测钉住三个 key→线格式的映射、未知 key 的拒绝、「信箱」与「原素材 + 裁满」都不写进方案；`planner-worker` 的漂移守护把 `outputScaling` 加进线格式 key 与提示词断言。
+
+## 41. FilmCraft 的 Frame Hold → AVE 的定格帧（2026-12-02）
+
+源码对象：`filmcraft/crates/project/src/track.rs`（`TrackItem.frame_hold: Option<Tick>`；`source_time_at()` 命中它就恒返回该媒体时刻，`effect_time_at()` 只有 `hold_filters` 打开时才连带冻结效果）、`crates/engine/src/clip_ops/video_options.rs`（`frame_hold_options` 的 `holdOn: in|out|playhead|sequenceTime|sourceTimecode`，一律经 `rate.snap()` 对齐到片段帧；`add_frame_hold` 先在播放头处 `razor` 再让右半定格）。
+
+- 读出来的语义：**定格是"这一段的画面读哪一媒体时刻"的重写**，不是特效、不是变速：`source_time_at` 直接返回常量，所以画面不再随时间推进；**声音不受影响**（`frame_hold` 在视频 `TrackItem` 上，音频片段照读自己的窗口）；写入时报的是**素材时间**而不是时间线时间，并且会吸附到片段帧。
+- AVE 现状与差异：`trimOperations` 只能表达"读哪一段素材、以什么速度、朝哪个方向读"，所有帧都随时间推进；静帧素材（`still`）是唯一"每一帧都一样"的东西，但那是**素材本身**没有时间轴。于是"把这一秒停住当定格"在 AVE 里只能用「静帧 + 时间线」绕，而且完全没有画面与声音分家的可能。
+- 收敛方式：
+  - **契约**：`TrimOperationSchema.frameHold?: Rational`（素材媒体时间）。`transformOperations` / `audioOperations` 都从 trim 继承字段，所以两处**显式拒绝**（和 `reverse` 同一个理由：一个决定只有一个归属）；
+  - **领域**：`frameHold` 必须落在该段 `sourceRange` 之内（否则这一段等于宣称读一个它从没说要读的帧）、必须非负；与 `reverse`（冻结的画面没有方向）、与 ≠1× 的 `speed`（冻结的画面没有速度）互斥；静帧素材本身就是"定格的一帧"，再定格没有意义；
+  - **渲染**：`freezeChain()` 切出定格时刻那一帧（`trim=start=H:duration=1/fps`），再用 `tpad=stop_mode=clone:stop_duration=(record − 1/fps)` 把它复读到这一段结束。尾长用**有理数相减**而不是四舍五入的小数，段长与方案完全相等——QA 是拿成片流时长和方案区间逐样本比对的，短一帧就会全线失败；
+  - **工作台**：逐段行新增「❄ 定格」按钮（`aria-pressed` 反映状态），摘要显示「N 段定格」；定格与反向/变速互相拒绝并给出理由（"定格的片段不能倒放：先取消定格，再反向。"），因为静默丢弃是这类开关最常见的 bug；`buildSequenceDraft` 里另有一道防御性校验，避免从 planner 或状态恢复的脏数据悄悄少一个字段；
+  - **提示词**：planner 的能力清单补上 `trimOperations[].frameHold` 与三条互斥规则，漂移守护同时断言线格式 key 与提示词文本。
+- 未采用：`hold_filters`（效果跟随定格冻结；AVE 的片段级效果只有 fade，定格期间 fade 仍按时间线走，正是 FilmCraft 默认的 `hold_filters=false` 语义）、`holdOn: playhead|sequenceTime|sourceTimecode` 的多入口（工作台一个「定格」= `holdOn: in`，其余入口等真有需求再加）、把定格写进 `sourceRange`（那会改变"读了多长素材"这个契约事实，音轨会跟着错）。
+- 实测：`daemon.e2e` 用红/绿/蓝各一秒的素材 + 2 秒槽位（读 [0,2) = 红+绿）渲染两次预览：`frameHold=1/5`（0.2s 红）时 0.2 / 1.0 / 1.9 秒的 `YAVG` 全 < 110（尾帧仍红，而"不动画面"会读到绿）；`frameHold=6/5`（1.2s 绿）时首帧就是绿（110–190）——颜色跟着 `frameHold` 走而不是跟着时钟；同一预览 `ffprobe` 仍是 25/1、50 帧、2.0 秒，`volumedetect` 的 `mean_volume` > −40 dB（声音照常播完）。越界定格（5s）与"定格+倒放"都在 `submit_plan` 阶段被拒。`web` 单测断言 `frameHold = sourceRange.start` 的派生写法、三种拒绝文案；`domain` 单测覆盖窗口内/窗口外/负数、+reverse、+speed、静帧、以及写在 audio 操作上的拒绝。

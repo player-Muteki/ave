@@ -181,6 +181,9 @@ type TrimOperation = OperationBase & {
   fadeOut?: Rational;
   overlayX?: string; // 仅 v2 叠加轨：成对出现，整数像素落点
   overlayY?: string;
+  speed?: Rational; // 播放速度（缺省 1），source = record × speed
+  reverse?: boolean; // 画面与声音倒放（单段 ≤ 30 秒）
+  frameHold?: Rational; // 定格：整段只显示这个媒体时刻的那一帧，声音照常走；与 reverse / ≠1× speed 互斥
 };
 type TransformOperation = TrimOperation & {
   crop: { x: string; y: string; width: string; height: string };
