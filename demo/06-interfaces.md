@@ -155,6 +155,7 @@ type EditPlanDraftV1 = {
   outputQuality?: "high" | "standard" | "light"; // 成片编码档位（CRF 18/23/28），缺省 23
   outputScaling?: "scaleToFit" | "scaleToFill" | "stretchToFill"; // 画面怎么装进 outputFrame（信箱/裁满/拉伸），缺省 scaleToFit
   includeAudio?: boolean; // 缺省 true；false 时交付文件没有音轨（不是静音音轨）
+  outputRate?: Rational; // 交付帧率（缺省跟随序列栅格）：只重采样写出的文件，剪辑点不变
   trimOperations: TrimOperation[];
   transformOperations: TransformOperation[];
   audioOperations: AudioOperation[];

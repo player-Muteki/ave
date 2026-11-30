@@ -653,6 +653,35 @@ export const SEQUENCE_OUTPUT_SCALINGS: readonly SequenceOutputScaling[] = [
   { key: "stretch", label: "拉伸", plan: "stretchToFill" },
 ];
 
+/**
+ * Delivery frame rates the band offers — FilmCraft's `ExportSettings.frame_rate`
+ * ("None = Match Source"). This is the rate the *file* is encoded at; the editing
+ * grid stays whatever `帧率` pinned, so shipping a 25 fps edit as 30 fps does not
+ * re-time a single cut.
+ */
+export interface SequenceDeliveryRate {
+  key: string;
+  label: string;
+  rate: Rational | null;
+}
+
+export const SEQUENCE_DELIVERY_RATES: readonly SequenceDeliveryRate[] = [
+  { key: "grid", label: "跟随栅格", rate: null },
+  { key: "24", label: "24p", rate: { num: "24", den: "1" } },
+  { key: "25", label: "25p", rate: { num: "25", den: "1" } },
+  { key: "30", label: "30p", rate: { num: "30", den: "1" } },
+  { key: "50", label: "50p", rate: { num: "50", den: "1" } },
+  { key: "60", label: "60p", rate: { num: "60", den: "1" } },
+];
+
+/** The plan value for a band key; `null` keeps the program's own rate. */
+export function outputRateFor(key: string): Rational | undefined {
+  if (key === "grid") return undefined;
+  const choice = SEQUENCE_DELIVERY_RATES.find((candidate) => candidate.key === key);
+  if (!choice) throw new Error(`未知的交付帧率：${key}。`);
+  return choice.rate ?? undefined;
+}
+
 /** The plan value for a band key; `undefined` keeps the daemon's letterbox default. */
 export function outputScalingFor(key: string): SequenceOutputScaling["plan"] | undefined {
   if (key === "fit") return undefined;
@@ -1032,6 +1061,8 @@ export interface SequenceDraftOptions {
   scaling?: "scaleToFit" | "scaleToFill" | "stretchToFill" | null;
   /** Whether the delivery carries sound at all; absent keeps the audio stream. */
   audio?: boolean | null;
+  /** The rate the file is encoded at; absent keeps the program's own rate. */
+  deliveryRate?: Rational | null;
   overlay?: SequenceOverlay | null;
   quality?: "high" | "standard" | "light" | null;
 }
@@ -2038,6 +2069,9 @@ export function buildSequenceDraft(
     // FilmCraft's `include_audio`: only a silent delivery writes the field, so every
     // earlier plan keeps the stream it always had.
     ...(options.audio === false ? { includeAudio: false } : {}),
+    // FilmCraft keeps the delivery rate next to the export range: it describes the
+    // file, not the edit, so it only rides along when the operator picked one.
+    ...(options.deliveryRate ? { outputRate: options.deliveryRate } : {}),
     // Carried only when the operator pinned one: the daemon then holds the program
     // to that grid instead of deriving it from the first clip.
     ...(options.rate ? { sequenceRate: options.rate } : {}),

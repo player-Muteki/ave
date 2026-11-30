@@ -17,6 +17,7 @@ import {
   outputFrameFor,
   outputQualityFor,
   outputScalingFor,
+  outputRateFor,
   razorSequence,
   splitSequenceAt,
   nextOverlayCorner,
@@ -1264,6 +1265,21 @@ describe("@ave/web workbench", () => {
     ).toBeUndefined();
     // Without an authored frame there is nothing to fill, so the band's choice
     // stays out of the plan instead of describing a frame that is not there.
+    // The delivery rate is a third one (FilmCraft's `ExportSettings.frame_rate`,
+    // "None = Match Source"): the file is re-timed, the program is not.
+    expect(outputRateFor("grid")).toBeUndefined();
+    expect(outputRateFor("30")).toEqual({ num: "30", den: "1" });
+    expect(outputRateFor("24")).toEqual({ num: "24", den: "1" });
+    expect(() => outputRateFor("23.976")).toThrow(/未知的交付帧率/);
+    expect(
+      buildSequenceDraft(project, twoClips, "交付 30p", { deliveryRate: outputRateFor("30") })
+        .outputRate,
+    ).toEqual({ num: "30", den: "1" });
+    // Following the grid writes nothing, so an untouched plan keeps its hash.
+    expect(
+      buildSequenceDraft(project, twoClips, "跟随栅格", { deliveryRate: outputRateFor("grid") })
+        .outputRate,
+    ).toBeUndefined();
     // Sound is a delivery decision too (FilmCraft's `include_audio`): the default
     // keeps the stream, only a silent delivery writes the field.
     expect(buildSequenceDraft(project, twoClips, "有声").includeAudio).toBeUndefined();

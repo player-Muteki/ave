@@ -332,6 +332,14 @@ export const EditPlanDraftV1Schema = z
      */
     includeAudio: z.boolean().optional(),
     /**
+     * The rate the file is encoded at — FilmCraft's `ExportSettings.frame_rate`
+     * (absent = "Match Source"). It is a *delivery* decision: the program keeps the
+     * grid it was edited on (`sequenceRate`), and this only re-times the finished
+     * picture for the file, which is how a 25 fps edit ships as 30 fps without
+     * re-cutting anything.
+     */
+    outputRate: RationalSchema.optional(),
+    /**
      * The frame grid this sequence is authored and delivered on, when the
      * operator picked one instead of following the clips. FilmCraft keeps the
      * same number in `SequenceSettings.frame_rate` (the working grid its ticks,

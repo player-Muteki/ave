@@ -317,7 +317,13 @@ export class FfmpegBackend implements DeterministicBackend {
 
     const reviewProxy =
       job.kind === "final"
-        ? await this.createFinalReviewProxy(outputBlob, probe.document, cas, signal, rate)
+        ? await this.createFinalReviewProxy(
+            outputBlob,
+            probe.document,
+            cas,
+            signal,
+            plan.outputRate ?? rate,
+          )
         : undefined;
     if (reviewProxy) {
       checkCandidate(
@@ -1441,6 +1447,21 @@ export class FfmpegBackend implements DeterministicBackend {
       filters.push(`[vout]ass='${escaped}'[vfinal]`);
       vOut = "[vfinal]";
     }
+    // FilmCraft's `ExportSettings.frame_rate` (absent = Match Source): the program
+    // keeps the grid it was edited on and only the *file* is re-timed, so a 25 fps
+    // edit ships as 30 fps without re-cutting a frame. It sits after the burn-in so
+    // the captions are re-timed with the picture, and before the encoder so
+    // `-r:v`/`-enc_time_base` describe the stream that is actually written.
+    const deliveryRate = plan.outputRate ?? gridRate;
+    if (
+      plan.outputRate &&
+      (!gridRate ||
+        plan.outputRate.num !== gridRate.num ||
+        plan.outputRate.den !== gridRate.den)
+    ) {
+      filters.push(`${vOut}fps=${plan.outputRate.num}/${plan.outputRate.den}[vdeliver]`);
+      vOut = "[vdeliver]";
+    }
     let metaSrtIndex = -1;
     if (metaCues.length) {
       subDir ??= await mkdtemp(path.join(tmpdir(), "ave-subs-"));
@@ -1462,8 +1483,9 @@ export class FfmpegBackend implements DeterministicBackend {
       filters.join(";"),
       "-map",
       vOut,
-      ...(await ffmpegOutputTimingArgs(this.tools.ffmpeg, gridRate ? "cfr" : "vfr")),
-      ...(gridRate ? ["-r:v", gridRate.num + "/" + gridRate.den, "-enc_time_base:v", gridRate.den + "/" + gridRate.num]
+      ...(await ffmpegOutputTimingArgs(this.tools.ffmpeg, deliveryRate ? "cfr" : "vfr")),
+      ...(deliveryRate
+        ? ["-r:v", deliveryRate.num + "/" + deliveryRate.den, "-enc_time_base:v", deliveryRate.den + "/" + deliveryRate.num]
         : kind === "preview" ? ["-enc_time_base:v", previewClock] : []),
       "-c:v",
       "libx264",

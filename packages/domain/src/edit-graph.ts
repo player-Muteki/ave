@@ -556,6 +556,17 @@ export function validateEditPlanSemantics(
   // the renderer conforms each segment to it with `fps`. Without one the grid
   // comes from the first segment that brings it (a still brings none), and a
   // still-only sequence uses the shared still grid.
+  // The delivery rate is a separate decision from the editing grid: it only says
+  // what rate the finished file is encoded at, so it is validated on its own.
+  if (
+    draft.outputRate &&
+    (BigInt(draft.outputRate.num) <= 0n ||
+      BigInt(draft.outputRate.den) <= 0n ||
+      draft.outputRate.num.startsWith("-") ||
+      draft.outputRate.den.startsWith("-"))
+  ) {
+    editorFailure("PLAN_SEMANTIC_INVALID", "The delivery frame rate must be a positive rational");
+  }
   const authoredRate = draft.sequenceRate;
   if (
     authoredRate &&

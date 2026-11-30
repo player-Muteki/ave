@@ -648,3 +648,18 @@
   - **提示词**：planner 的可选字段补 `includeAudio`，漂移守护同时断言线格式 key 与提示词。
 - 未采用：把 `includeAudio=false` 与 `audioOperations` 判冲突（FilmCraft 直接忽略；关掉声音时"混音长什么样"确实无关，硬报错只会逼用户先清空一堆操作）、纯音频导出（`Format::Aac/Mp3` 那条路要新的输出容器与 QA 规则，留作独立一轮）、"静音轨 vs 无音轨"两档开关（多一个几乎没人要的中间态，`mute` 已经能表达静音）。
 - 实测：`daemon.e2e` 用同一份 2 秒 A/V 样片提交两次预览：默认方案 `ffprobe` 流类型为 `["audio","video"]`；`includeAudio=false` 的方案为 `["video"]`，时长与有声版一致（2.0 秒）——同一个节目、同一段剪辑，只是文件里没有音轨。`web` 单测钉住"缺省不写字段、`audio: true` 不写、`audio: false` 写 `false`"；Chromium 用例取消勾选后摘要出现「静音交付」、重新勾选后消失。
+
+## 43. FilmCraft `ExportSettings.frame_rate` → AVE 的交付帧率（2026-12-02）
+
+源码对象：`filmcraft/crates/export/src/format.rs`（`frame_rate: Option<FrameRate>`，注释就是 "Output frame rate (None = Match Source)"）与 `crates/export/src/settings.rs::resolve()`（交付尺寸/帧率/像素比合并成一份 `Resolved`，`Geometry::new` 再据它决定画多大）。
+
+- 读出来的语义：**序列的帧率**（`SequenceSettings.frame_rate`，剪辑与吸附用的栅格）与 **交付的帧率**是两个字段，缺省才相等。前者决定每个 tick、每个剪辑点；后者只决定写出去的文件每秒多少帧——25 fps 剪的片子交 30 fps 不需要（也不应该）重排任何剪辑点。
+- AVE 现状与差异：`sequenceRate` 一旦钉住就同时是剪辑栅格**和**编码帧率（`-r:v` 直接取它），于是"25p 剪辑、30p 交付"根本表达不出来；想换交付帧率就得改序列栅格，那会把每段重采样、剪辑点像素对齐全变一遍。
+- 收敛方式：
+  - **契约**：`EditPlanDraftV1.outputRate?: Rational`，缺省不写 = 跟随节目自己的栅格（旧方案逐字节不变）；
+  - **领域**：交付帧率只要求正有理数（它不参与栅格对齐，也就不该被"整帧"规则约束）；
+  - **渲染**：`deliveryRate = outputRate ?? gridRate`；各段仍按 `gridRate` 重采样并 `concat`（拼接要求同率），**整条成片**在字幕烧录之后、编码之前过一道 `fps=<交付率>`，`-r:v`/`-enc_time_base` 也改用交付率——字幕跟着画面一起被重采样，审片代理同样按交付率生成；
+  - **工作台**：交付行新增「交付」下拉（跟随栅格 / 24p / 25p / 30p / 50p / 60p），摘要追加「· 交付 30p」；控件名故意叫 `交付速率` 而不是 `交付帧率`，因为序列带的「帧率」是剪辑栅格，两个控件不能被同一个 `getByLabel("帧率")` 命中（这一条在 e2e 里当场炸过一次）；
+  - **提示词**：planner 的可选字段补 `outputRate` 并写明"只重采样文件"，漂移守护同时断言线格式 key 与提示词。
+- 未采用：把交付帧率并进 `sequenceRate`（那正是现状的毛病）、支持变速交付（FilmCraft 用 `pixel_aspect` 之外的场景表达变速，AVE 没有对应语义）、按交付率重算字幕时间戳（`fps` 只改采样密度，时间轴不变，重算反而会漂）。
+- 实测：`daemon.e2e` 用红/绿/蓝各一秒的 25 fps 素材剪出 2 秒节目、`outputRate=30/1` 交付：`ffprobe` 的 `avg_frame_rate` 为 `30/1`、`nb_read_frames` 为 **60**、时长仍 2.0 秒；像素上 0.9 秒仍是红（`YAVG` < 110）、1.1 秒是绿（110–190）——**剪辑点没有滑动**，只是文件被重采样；`outputRate={num:"0"}` 在 `submit_plan` 阶段被领域层拒绝。`web` 单测钉住 `grid` 不写、`30`/`24` 映射与未知档位拒绝；Chromium 用例选 30p 后摘要出现「交付 30p」且同时仍显示「25/1 fps 栅格」，切回跟随栅格后消失。

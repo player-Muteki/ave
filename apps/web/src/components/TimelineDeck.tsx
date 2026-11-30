@@ -13,6 +13,7 @@ import {
   SEQUENCE_ASPECT_LABEL,
   SEQUENCE_OUTPUT_FRAMES,
   SEQUENCE_OUTPUT_SCALINGS,
+  SEQUENCE_DELIVERY_RATES,
   SEQUENCE_FRAME_RATES,
   SEQUENCE_OUTPUT_QUALITIES,
   SEQUENCE_TRANSITION_LABEL,
@@ -115,6 +116,9 @@ interface TimelineDeckProps {
   /** Whether the delivered file carries sound at all (FilmCraft's `include_audio`). */
   sequenceAudio: boolean;
   onSequenceAudioChange: (on: boolean) => void;
+  /** The rate the file is encoded at; "grid" keeps the program's own rate. */
+  sequenceDeliveryRate: string;
+  onSequenceDeliveryRateChange: (key: string) => void;
   /** Delivered slice of the program, as typed; empty means the whole program. */
   sequenceRangeStart: string;
   sequenceRangeLength: string;
@@ -401,6 +405,8 @@ export function TimelineDeck({
   onSequenceOutputScalingChange,
   sequenceAudio,
   onSequenceAudioChange,
+  sequenceDeliveryRate,
+  onSequenceDeliveryRateChange,
   onSequenceQualityChange,
   sequenceRangeStart,
   sequenceRangeLength,
@@ -524,6 +530,11 @@ export function TimelineDeck({
     (choice) => choice.key === sequenceOutputScaling,
   )?.label;
   const audioSummary = sequenceAudio ? "" : " · 静音交付";
+  const deliveryRateLabel = SEQUENCE_DELIVERY_RATES.find(
+    (choice) => choice.key === sequenceDeliveryRate,
+  )?.label;
+  const deliveryRateSummary =
+    sequenceDeliveryRate !== "grid" && deliveryRateLabel ? ` · 交付 ${deliveryRateLabel}` : "";
   // The overlay is bounded by the dissolved program: its own length shrinks to
   // whatever the transitions leave, and its start is backed off so it still fits.
   const programSec = dissolvedProgramSeconds(sequenceTotalSec, cuts);
@@ -876,6 +887,7 @@ export function TimelineDeck({
                 ? ` · 铺满 ${scalingLabel}`
                 : ""}
               {audioSummary}
+              {deliveryRateSummary}
               {sequenceRangeSummary
                 ? ` · 区间 ${sequenceRangeSummary}${sequenceRangeSource ? `（${sequenceRangeSource}）` : ""}`
                 : ""}
@@ -1136,6 +1148,21 @@ export function TimelineDeck({
                 onChange={(e) => onSequenceAudioChange(e.target.checked)}
               />
               声音
+            </label>
+            <label className="ave-seq-output">
+              交付
+              <select
+                aria-label="交付速率"
+                value={sequenceDeliveryRate}
+                title="交付速率（FilmCraft 的 ExportSettings.frame_rate，缺省=跟随栅格）：只重采样写出去的文件，时间线仍是原来的栅格，剪辑点不变。名字里不带「帧率」，因为序列带的「帧率」是剪辑栅格，两个控件不能被同一个标签命中"
+                onChange={(e) => onSequenceDeliveryRateChange(e.target.value)}
+              >
+                {SEQUENCE_DELIVERY_RATES.map((choice) => (
+                  <option key={choice.key} value={choice.key}>
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
             </label>
             <label
               className="ave-seq-start"

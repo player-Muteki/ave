@@ -60,6 +60,7 @@ import {
   outputFrameFor,
   outputQualityFor,
   outputScalingFor,
+  outputRateFor,
   nextFadeSeconds,
   razorSequence,
   nextOverlayCorner,
@@ -233,6 +234,9 @@ export function App() {
   // Whether the delivery carries sound (FilmCraft's `include_audio`). On by default:
   // a silent file is a choice, not an accident of an empty audio track.
   const [sequenceAudio, setSequenceAudio] = useState(true);
+  // The rate the file is encoded at (FilmCraft's `ExportSettings.frame_rate`).
+  // "grid" keeps the program's own rate, which is what every earlier plan did.
+  const [sequenceDeliveryRate, setSequenceDeliveryRate] = useState("grid");
   // Delivered slice of the program, as typed: empty means "the whole program"
   // (FilmCraft's `ExportSettings.range` defaults the same way).
   const [sequenceRangeStart, setSequenceRangeStart] = useState("");
@@ -1184,6 +1188,7 @@ export function App() {
           quality: outputQualityFor(sequenceQuality),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
+          deliveryRate: outputRateFor(sequenceDeliveryRate),
           rate: authoredSequenceRate,
           range: sequenceRange,
           overlay: sequenceOverlay,
@@ -1239,6 +1244,7 @@ export function App() {
           quality: outputQualityFor(sequenceQuality),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
+          deliveryRate: outputRateFor(sequenceDeliveryRate),
           rate: authoredSequenceRate,
           range: sequenceRange,
           overlay: sequenceOverlay,
@@ -2090,6 +2096,8 @@ export function App() {
                 onSequenceOutputScalingChange={setSequenceOutputScaling}
                 sequenceAudio={sequenceAudio}
                 onSequenceAudioChange={setSequenceAudio}
+                sequenceDeliveryRate={sequenceDeliveryRate}
+                onSequenceDeliveryRateChange={setSequenceDeliveryRate}
                 sequenceRangeStart={sequenceRangeStart}
                 sequenceRangeLength={sequenceRangeLength}
                 onSequenceRangeStartChange={setSequenceRangeStart}

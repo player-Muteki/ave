@@ -307,6 +307,14 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByLabel("成片尺寸").selectOption("source");
     expect(await page.getByLabel("铺满").isDisabled()).toBe(true);
 
+    // The delivery rate is the file's, not the edit's: picking 30p re-times what is
+    // written while the band keeps the 25/1 grid it is cutting on.
+    await page.getByLabel("交付速率").selectOption("30");
+    await summary.filter({ hasText: "交付 30p" }).waitFor();
+    await summary.filter({ hasText: "25/1 fps 栅格" }).waitFor();
+    await page.getByLabel("交付速率").selectOption("grid");
+    await summary.filter({ hasText: "交付 30p" }).waitFor({ state: "hidden" });
+
     // Sound is a delivery decision too (FilmCraft's `include_audio`): unchecking it
     // says the file will have no track at all, not a quiet one.
     const audioToggle = page.getByLabel("交付带声音");

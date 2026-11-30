@@ -2565,6 +2565,161 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("encodes the file at the authored delivery rate without moving a cut", async () => {
+    const mediaDir = await makeTempDir("ave-deliverate-");
+    // Red / lime / blue, one second each at 25 fps: the colour boundary at 1.0 s is
+    // the cut, so a delivery rate that shifts the program would move it.
+    const stripes = path.join(mediaDir, "stripes.mp4");
+    await execFileAsync("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "color=c=red:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "color=c=lime:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:d=3",
+      "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+      "-map", "[v]", "-map", "3:a",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", stripes,
+    ]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "dr-proj-1", title: "Delivery rate" });
+    const bytes = await readFile(stripes);
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "stripes.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "dr-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "dr-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    // A 2 s program on the footage's own 25 fps grid, delivered at 30 fps: the file
+    // is re-timed, the program is not.
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "25p 剪辑交付 30p",
+      outputRate: { num: "30", den: "1" },
+      trimOperations: [
+        {
+          opId: "trim-dr-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-dr-1",
+          source: {
+            assetId: asset.assetId,
+            assetContentHash: asset.original.sha256,
+            streamUid: video.streamUid,
+            probeRevision: "1",
+          },
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    // A rate that is not a positive rational is refused before any render.
+    await expect(
+      client.submitPlan({
+        requestId: "dr-plan-bad",
+        runId: "dr-run-bad",
+        toolCallId: "dr-tc-bad",
+        draft: { ...draft, outputRate: { num: "0", den: "1" } },
+      }),
+    ).rejects.toThrow(/delivery frame rate/);
+
+    const { approval } = await client.submitPlan({
+      requestId: "dr-plan-1",
+      runId: "dr-run-1",
+      toolCallId: "dr-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "dr-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const job = await client.createJob({
+      requestId: "dr-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, job.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "delivery-30p.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    // 2 s at 30 fps: 60 frames, and the program is still 2 s long.
+    expect(probed.streams[0]!.avg_frame_rate).toBe("30/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("60");
+    expect(Number(probed.format.duration)).toBeCloseTo(2, 2);
+
+    /** Average luma of one frame: red ≈ 76, lime ≈ 150, blue ≈ 29. */
+    const luma = async (seconds: number) => {
+      const { stdout: out } = await execFileAsync("ffmpeg", [
+        "-v", "info", "-nostdin", "-y", "-ss", String(seconds), "-i", outPath,
+        "-vf", "signalstats,metadata=mode=print:file=-", "-frames:v", "1", "-an", "-f", "null", "-",
+      ]);
+      return Number(/lavfi\.signalstats\.YAVG=([0-9.]+)/.exec(out)?.[1]);
+    };
+    // The cut is still at 1.0 s: re-timing the file must not slide the program.
+    expect(await luma(0.9)).toBeLessThan(110);
+    const afterCut = await luma(1.1);
+    expect(afterCut).toBeGreaterThan(110);
+    expect(afterCut).toBeLessThan(190);
+    client.close();
+  }, 120_000);
+
   it("delivers a file without a sound track when the plan asks for one", async () => {
     const mediaDir = await makeTempDir("ave-noaudio-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);

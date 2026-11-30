@@ -109,6 +109,10 @@
 - **无声交付证据**：`daemon.e2e` 用同一份 2 秒 A/V 样片提交两次预览——默认方案 `ffprobe` 流类型 `["audio","video"]`，`includeAudio=false` 的方案为 `["video"]`，时长同为 2.0 秒（同节目、同剪辑，只是文件里没有音轨）；`web` 单测钉住"缺省不写 / `audio:true` 不写 / `audio:false` 写 false"；Chromium 用例取消勾选后摘要出现「静音交付」、重新勾选后消失。
 - **门禁（无声交付迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 137 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
 
+- **交付帧率（outputRate）**：FilmCraft 把「序列帧率」与「交付帧率」分成两个字段（`ExportSettings.frame_rate`，缺省 "Match Source"）。AVE 的 `sequenceRate` 同时是剪辑栅格与编码帧率，于是"25p 剪辑、30p 交付"表达不出来，换交付帧率只能改栅格、把每段重采样与剪辑点对齐全变一遍（详见 [`findings.md` §43](findings.md)）。契约新增可选 `outputRate`（缺省不写 = 跟随节目栅格，旧方案逐字节不变）；领域只要求正有理数（不参与栅格对齐）；渲染器 `deliveryRate = outputRate ?? gridRate`，各段仍按栅格拼接，整条成片在字幕烧录后、编码前过 `fps=<交付率>`，`-r:v`/`-enc_time_base` 与审片代理都改用交付率；工作台交付行新增「交付」下拉（跟随栅格 / 24p / 25p / 30p / 50p / 60p），摘要追加「· 交付 30p」，控件名用「交付速率」以免与剪辑栅格的「帧率」撞标签；提示词与漂移守护同步补上。
+- **交付帧率证据**：`daemon.e2e` 用红/绿/蓝各一秒的 25 fps 素材剪出 2 秒节目、`outputRate=30/1` 交付：`avg_frame_rate` 为 `30/1`、`nb_read_frames` 为 **60**、时长仍 2.0 秒；像素上 0.9 秒仍是红（`YAVG` < 110）、1.1 秒是绿（110–190），说明剪辑点没有滑动，只是文件被重采样；`outputRate={num:"0"}` 在 `submit_plan` 被拒。`web` 单测钉住 grid 不写、30/24 映射与未知档位拒绝；Chromium 用例选 30p 后摘要出现「交付 30p」且仍显示「25/1 fps 栅格」。
+- **门禁（交付帧率迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 138 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。
