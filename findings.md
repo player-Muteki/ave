@@ -864,3 +864,23 @@
   - **提示词**：五种 kind 各自描述观感（含「适合回忆/闪白」这种用法提示，避免模型只会用交叉淡化）。
 - 未采用：`dip_to_color` 的任意颜色（要往契约里塞颜色、还要定义白场是不是它的特例；真实用法里白/黑已够）、给白场单独加 `hold` 参数（FilmCraft 的 `hold` 是 `dip_to_color` 的停留比例，AVE 的转场时长已经能表达停留感）、把白场实现成 `fade` + 调色（那会在回调段落里引入色偏，而 xfade 的 `fadewhite` 就是这条曲线）。
 - 实测：`daemon.e2e` 用红/蓝各 1 秒素材、0.4 s 转场只跑预览（转场代码预览与成片共用），在重叠中点 0.79 s 取整幅 `YAVG`：`fadeWhite` 181、`fade` 14、`crossfade` 61，三条判据（>150 / <30 / 50–72）互斥，说明白场既不是黑场也不是混合。`web-workbench.test.ts` 钉住 `fadeWhite` 原样进方案。Chromium 用例在转场下拉里选「白场过渡」后摘要出现 `1 个 0.4s 白场过渡`。
+
+## 57. FilmCraft 的「合成输入 + 解码容差」→ 黄金样片生成的互斥与字节确定性（2026-12-01）
+
+源码对象：`filmcraft/crates/engine/src/voiceover.rs`（`SyntheticInput`：模块头写明「headless sessions (CLI, MCP, tests) use [`SyntheticInput`], a deterministic generated signal that produces exactly as many samples as the timeline asks for」，信号是 440 Hz 正弦/安静，不依赖真实录音）、`filmcraft/crates/export/src/mjpeg.rs` 的回归测试注释（「Lossy implementations need not produce the same bytes/pixels. Keep the mean decoded difference within 4/255 and source-error regression within 1/255 across flat fields, ramps, saturated edges and deterministic noise」）。
+
+- 读出来的两条设计判断：
+  1. **测试素材要能自己造**，且造出来的东西与「时间轴要求多少」严格对应；这样无头会话不需要外部素材，也不需要网络。
+  2. **有损编码器不承诺字节相同**，只承诺「解码后的均值误差在容差内」。也就是说 FilmCraft 把「字节确定」与「观感等价」分成两件事，对前者只在格式真的保证时才声明。
+- AVE 现状与差异：`conformance/r0-baseline/generate_golden_media.py` 的 docstring 自称「deterministic R0 golden media samples」，质检脚本也把每个样片的 `sha256` 打进报告，但实测**同一台机器同一命令跑两次，`multistream_sub.mkv` 的哈希不同**（Matroska 每次写随机 Segment UID），MP4 也会带编码器版本字样——「确定性」只是文档里的一句话，不是可验证的事实。更要紧的是这个生成器被两个 e2e 文件（`daemon.e2e`、`workbench.e2e`）在 vitest 的两个并行 worker 里各调一次，六路 libx264 同时起线程时 x264 创建线程失败，报 `Error while opening encoder - maybe incorrect parameters such as bit_rate, rate, width or height`，于是全量测试偶发**假红**（上一次迭代已把它记成「与本改动无关的失败」）。
+- 收敛方式（一个文件，两件事，互不混淆）：
+  - **资源争用不是不确定性**：进程间文件锁（POSIX `fcntl.flock`，Windows 走 `msvcrt.locking` 的等价分支——生成器也被 `npm test` 在 Windows 开发机上调起，不能让 `import fcntl` 变成新的失败点）在 `$TMPDIR/ave-r0-golden-media.lock` 上做跨进程互斥，非阻塞轮询 0.05 s、超时 300 s 报错（而不是静默等死）；`--verify` 的解码校验也在同一次持锁内完成，避免一边编码一边全量解码。**不动编码参数**（没有 `-threads` 覆盖），所以画面与码控与改动前逐帧一致。
+  - **确定性要真的成立**：四条 ffmpeg 命令都加 `-flags +bitexact -fflags +bitexact`（`BITEXACT` 常量），去掉编码器版本字样与 Matroska 随机 UID。这样 `--verify` 报告里的 `sha256` 才是一个可以跨运行比对的数（跨机器/跨 libx264 版本仍不承诺，这一点与 FilmCraft 的容差立场一致：判据看解码属性，不看哈希）。
+- 未采用：给 ffmpeg 加 `-threads 1`（能让并发不崩，但会改掉样片的码控轨迹，等于用「样本变了」换「并发不崩」）、把样片提交进仓库当 fixture（四份二进制会让仓库与 CI 缓存变重，而它们 1.7 s 就能重造）、让 `verify_r0_baseline.py` pin 住四个哈希（那会把「本机 libx264 版本」写进基线，任何 ffmpeg 升级都变红）、把生成器整体换成 Python 自己写 MP4（为了确定性重写一个编码器是本末倒置）。
+- 实测：
+  - 加锁前 6 并发（`/tmp/gen-race`）：2 个进程 exit=1，stderr 即上面那句 x264 报错。
+  - 加锁后 8 并发 `--verify`（`/tmp/par8`）：**8/8 exit=0**，总耗时 5.3 s；8 份产物按哈希分组，四个文件各 8 份完全相同（`08094d71…`、`37dc62b9…`、`9a86ad37…`、`30a7cb29…`）。
+  - 两次串行 `--verify`（`/tmp/det-a`、`/tmp/det-b`）：四个文件 `SAME`，含此前哈希每次不同的 `multistream_sub.mkv`。
+  - 锁本身的语义单独探过（`/tmp/lockprobe.py`，同一把锁由子进程持有）：持有 1.2 s 时本进程实测等待 1.00 s 后拿到锁；`timeout=0.2` 时抛出 `Timed out after 0.2s waiting for /tmp/ave-r0-golden-media.lock`（不是静默死等）；持有者退出后立即重新获得。
+  - 全量 `npm test`：24 文件 / 157 用例全绿；`verify_r0_baseline.py` 仍然报「4 golden media samples verified & decoded」——它校验的是流数与帧率等属性，没有 pin 哈希，因此字节变化不影响基线。
+

@@ -4,11 +4,76 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
+
+# One generation at a time across processes. Two test files that both build the
+# samples run in parallel workers, and each libx264 encoder opens a thread per
+# core: with six of them at once x264 fails to create its threads and reports
+# "Error while opening encoder - maybe incorrect parameters". Serialising the
+# encode keeps that out of the suite without changing what is encoded: no
+# `-threads` override, so the frames and rate control stay identical.
+LOCK_PATH = Path(tempfile.gettempdir()) / "ave-r0-golden-media.lock"
+LOCK_TIMEOUT_SECONDS = 300.0
+
+# Byte-exact muxing. Without these the containers stamp the encoder build and
+# Matroska adds a random segment UID, so two runs of the same command produce
+# different bytes — which would make the "deterministic golden samples"
+# docstring a lie and any hash comparison meaningless.
+BITEXACT = ["-flags", "+bitexact", "-fflags", "+bitexact"]
+
+
+try:  # POSIX
+    import fcntl
+
+    def _try_lock(fh) -> bool:
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+
+    def _unlock(fh) -> None:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+except ImportError:  # Windows: lock one byte of the file instead
+    import msvcrt
+
+    def _try_lock(fh) -> bool:
+        fh.seek(0)
+        try:
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+
+    def _unlock(fh) -> None:
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+@contextlib.contextmanager
+def generation_lock(timeout: float = LOCK_TIMEOUT_SECONDS):
+    LOCK_PATH.touch(exist_ok=True)
+    with LOCK_PATH.open("r+") as fh:
+        deadline = time.monotonic() + timeout
+        while not _try_lock(fh):
+            if time.monotonic() > deadline:
+                raise RuntimeError(
+                    f"Timed out after {timeout:g}s waiting for {LOCK_PATH}; "
+                    "another golden media generation is still running"
+                )
+            time.sleep(0.05)
+        try:
+            yield
+        finally:
+            _unlock(fh)
 
 
 def run_cmd(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -49,6 +114,7 @@ def generate_samples(out_dir: Path) -> list[Path]:
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-g", "25",
         "-c:a", "aac", "-b:a", "96k",
         "-movflags", "+faststart",
+        *BITEXACT,
         str(p1),
     ])
     created.append(p1)
@@ -64,6 +130,7 @@ def generate_samples(out_dir: Path) -> list[Path]:
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-g", "30",
         "-c:a", "aac", "-b:a", "96k",
         "-movflags", "+faststart",
+        *BITEXACT,
         str(p2),
     ])
     created.append(p2)
@@ -82,6 +149,7 @@ def generate_samples(out_dir: Path) -> list[Path]:
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast",
         "-c:a", "aac", "-b:a", "96k",
         "-movflags", "+faststart",
+        *BITEXACT,
         str(p3),
     ])
     created.append(p3)
@@ -107,6 +175,7 @@ def generate_samples(out_dir: Path) -> list[Path]:
             "-c:s", "srt",
             "-metadata:s:a:0", "language=eng",
             "-metadata:s:a:1", "language=zho",
+            *BITEXACT,
             str(p4),
         ])
     finally:
@@ -182,12 +251,15 @@ def main() -> int:
     parser.add_argument("--verify", action="store_true")
     args = parser.parse_args()
 
-    generate_samples(args.out_dir)
-    if args.verify:
-        report = verify_samples(args.out_dir)
-        print(json.dumps({"outDir": str(args.out_dir), "samples": report}, indent=2))
-    else:
-        print(f"Generated 4 golden media samples in {args.out_dir}")
+    # One hold covers the encode and the decode check: a parallel worker must not
+    # start its own encoders (or its own full decodes) while this one runs.
+    with generation_lock():
+        generate_samples(args.out_dir)
+        if args.verify:
+            report = verify_samples(args.out_dir)
+            print(json.dumps({"outDir": str(args.out_dir), "samples": report}, indent=2))
+        else:
+            print(f"Generated 4 golden media samples in {args.out_dir}")
     return 0
 
 

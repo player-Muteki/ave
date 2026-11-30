@@ -157,6 +157,11 @@
 - **白场证据**：红/蓝各 1 秒 + 0.4 s 转场，三份预览在重叠中点 0.79 s 的整幅 `YAVG`：`fadeWhite` 181、`fade` 14、`crossfade` 61，判据（>150 / <30 / 50–72）互斥 —— 白场既不是黑场也不是混合。`web-workbench.test.ts` 把 `fadeWhite` 加入「kind 原样进方案」的循环；Chromium 用例选「白场过渡」后摘要出现 `1 个 0.4s 白场过渡`。
 - **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 157 用例全绿；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）全部 PASS。
 
+- **黄金样片的并发与「确定性」**：上一轮记录过「2 个与本改动无关的黄金样片生成失败」。复现后确认是真 bug：`generate_golden_media.py` 被 `daemon.e2e` 与 `workbench.e2e` 在 vitest 两个 worker 里各调一次，六路 libx264 同起线程时报 `Error while opening encoder - maybe incorrect parameters such as bit_rate, rate, width or height`（6 并发实测 2 个 exit=1）。同时发现 docstring 自称的确定性并不成立：MKV 每次写随机 Segment UID，两次运行哈希不同。参照 FilmCraft 的 `SyntheticInput`（无头会话用确定性合成信号）与 `mjpeg.rs` 的「有损编码器不承诺字节相同、只承诺解码均值误差」两条判断，把问题拆开处理。
+- **做法**：① `fcntl.flock` 跨进程互斥（`$TMPDIR/ave-r0-golden-media.lock`，0.05 s 轮询、300 s 超时报错），`--verify` 的解码校验也在同一次持锁内完成；不动编码参数（没有 `-threads` 覆盖），画面与码控保持原样。② 四条 ffmpeg 命令加 `-flags +bitexact -fflags +bitexact`，去掉编码器版本字样与 Matroska 随机 UID，让报告里的 `sha256` 真正可比。
+- **证据**：加锁后 8 并发 `--verify` **8/8 exit=0**，总耗时 5.3 s，四份产物各 8 份哈希完全一致（`08094d71…`/`37dc62b9…`/`9a86ad37…`/`30a7cb29…`）；两次串行 `--verify` 四个文件 `SAME`（含此前每次都不同的 `multistream_sub.mkv`）。`verify_r0_baseline.py` 未 pin 哈希，故字节变化不影响基线。
+- **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 157 用例全绿（本轮首跑即全绿，无并行假红）；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py`（22 份 Markdown）全部 PASS。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。
