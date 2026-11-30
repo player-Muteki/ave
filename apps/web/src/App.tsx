@@ -40,6 +40,7 @@ import { TopBar, type WorkspaceMode } from "./components/TopBar.js";
 import { nextShuttleSpeed, shouldIgnoreSingleKeyShortcut } from "./keyboard-scope.js";
 import {
   buildSequenceDraft,
+  moveSequenceClip,
   nextSequenceGain,
   buildSingleTrimDraft,
   clampTrimWindow,
@@ -637,6 +638,11 @@ export function App() {
     setSequence([]);
     setSequenceError("");
     setStatus("序列已清空");
+  };
+
+  const moveSequenceClipSlot = (id: string, delta: -1 | 1) => {
+    setSequence((prev) => moveSequenceClip(prev, id, delta));
+    setSequenceError("");
   };
 
   const toggleSequenceMute = (id: string) => {
@@ -1528,6 +1534,7 @@ export function App() {
                 onToggleSequenceCrossfade={() => setSequenceCrossfade((v) => !v)}
                 onToggleSequenceMute={toggleSequenceMute}
                 onCycleSequenceGain={cycleSequenceGain}
+                onMoveSequenceClip={moveSequenceClipSlot}
               />
             </>
           )}

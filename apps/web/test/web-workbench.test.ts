@@ -14,6 +14,7 @@ import {
   describeAssetMeta,
   describeSequence,
   formatGainDb,
+  moveSequenceClip,
   nextSequenceGain,
   findActiveMention,
   formatBytes,
@@ -457,5 +458,34 @@ describe("@ave/web workbench", () => {
         "无声静音",
       ),
     ).toThrow(/音频流/);
+
+    // Reordering swaps slots in place; the record ranges then follow the new order.
+    const ordered = moveSequenceClip(
+      [
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1") },
+        { id: "s2", assetId: "a-25", assetName: "b.mp4", range: readTrimRange("0", "2") },
+        { id: "s3", assetId: "a-25", assetName: "c.mp4", range: readTrimRange("0", "3") },
+      ],
+      "s3",
+      -1,
+    );
+    expect(ordered.map((clip) => clip.id)).toEqual(["s1", "s3", "s2"]);
+    // Moving past either end is a no-op instead of dropping a clip.
+    expect(moveSequenceClip(ordered, "s1", -1).map((clip) => clip.id)).toEqual(["s1", "s3", "s2"]);
+    expect(moveSequenceClip(ordered, "s2", 1).map((clip) => clip.id)).toEqual(["s1", "s3", "s2"]);
+    expect(moveSequenceClip(ordered, "unknown", 1).map((clip) => clip.id)).toEqual(["s1", "s3", "s2"]);
+    const reordered = buildSequenceDraft(
+      project,
+      [
+        { id: "b", assetId: "a-25", assetName: "b.mp4", range: readTrimRange("1", "1") },
+        { id: "a", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+      ],
+      "顺序调整",
+    );
+    expect(reordered.trimOperations.map((op) => op.clipId)).toEqual(["clip-seq-1", "clip-seq-2"]);
+    expect(reordered.trimOperations.map((op) => op.recordRange.start)).toEqual([
+      { num: "0", den: "1" },
+      { num: "1", den: "1" },
+    ]);
   });
 });

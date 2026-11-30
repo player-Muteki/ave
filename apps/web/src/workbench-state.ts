@@ -443,6 +443,25 @@ export interface SequenceView {
   totalDuration: Rational;
 }
 
+/**
+ * Move a sequence clip one slot towards the head or tail. The record ranges are
+ * derived from list order, so this is the whole reorder: no other state moves.
+ */
+export function moveSequenceClip(
+  clips: readonly SequenceClip[],
+  id: string,
+  delta: -1 | 1,
+): SequenceClip[] {
+  const index = clips.findIndex((clip) => clip.id === id);
+  if (index < 0) return [...clips];
+  const target = index + delta;
+  if (target < 0 || target >= clips.length) return [...clips];
+  const next = [...clips];
+  const [moved] = next.splice(index, 1);
+  next.splice(target, 0, moved!);
+  return next;
+}
+
 /** The clip-gain ladder the sequence band cycles through, in thousandths of a dB. */
 export const SEQUENCE_GAIN_STEPS = ["0", "-6000", "-12000", "-24000"] as const;
 

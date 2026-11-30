@@ -75,6 +75,7 @@ interface TimelineDeckProps {
   onToggleSequenceCrossfade: () => void;
   onToggleSequenceMute: (id: string) => void;
   onCycleSequenceGain: (id: string) => void;
+  onMoveSequenceClip: (id: string, delta: -1 | 1) => void;
 }
 
 const EMPTY_CUTS: SceneCuts["cuts"] = [];
@@ -262,6 +263,7 @@ export function TimelineDeck({
   onToggleSequenceCrossfade,
   onToggleSequenceMute,
   onCycleSequenceGain,
+  onMoveSequenceClip,
 }: TimelineDeckProps) {
   const trackAreaRef = useRef<HTMLDivElement>(null);
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
@@ -527,6 +529,26 @@ export function TimelineDeck({
                   }`}
                 >
                   <span className="ave-seq-index">{index + 1}</span>
+                  <button
+                    type="button"
+                    className="ave-seq-move"
+                    aria-label={`前移序列第 ${index + 1} 段`}
+                    disabled={index === 0}
+                    title="与前一段交换顺序（记录时间随顺序重排）"
+                    onClick={() => onMoveSequenceClip(entry.clip.id, -1)}
+                  >
+                    ←
+                  </button>
+                  <button
+                    type="button"
+                    className="ave-seq-move"
+                    aria-label={`后移序列第 ${index + 1} 段`}
+                    disabled={index === sequence.length - 1}
+                    title="与后一段交换顺序（记录时间随顺序重排）"
+                    onClick={() => onMoveSequenceClip(entry.clip.id, 1)}
+                  >
+                    →
+                  </button>
                   <span className="ave-seq-name">{entry.clip.assetName}</span>
                   <span className="ave-seq-dur">{secondsToCleanString(seconds, 2)}s</span>
                   <button

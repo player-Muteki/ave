@@ -204,6 +204,13 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByRole("button", { name: "交叉淡化" }).click();
     await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
 
+    // Reordering swaps the two clips and the band relabels them in record order.
+    await page.getByRole("button", { name: "前移序列第 2 段" }).click();
+    expect(await page.getByTestId("sequence-clip").first().getAttribute("title")).toContain("#1 sequence-demo.mp4 · 1s");
+    await page.getByRole("button", { name: "后移序列第 1 段" }).click();
+    expect(await page.getByTestId("sequence-clip").first().getAttribute("title")).toContain("#1 sequence-demo.mp4 · 2s");
+    expect(await page.getByRole("button", { name: "前移序列第 1 段" }).isDisabled()).toBe(true);
+
     // Clip gain cycles and mute latch on the second clip, and both reach the plan.
     const gainButton = page.getByRole("button", { name: "调整序列第 2 段增益" });
     expect(await gainButton.innerText()).toBe("0dB");

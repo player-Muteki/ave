@@ -1111,6 +1111,26 @@ textarea:focus {
   font-size: 9.5px;
 }
 
+.ave-seq-move {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1;
+  padding: 0 1px;
+  cursor: pointer;
+}
+
+.ave-seq-move:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.ave-seq-move:not(:disabled):hover {
+  color: var(--focus-ring);
+}
+
 /* Clip gain and mute ride in the block: tiny, monospace, and stateful. */
 .ave-seq-gain,
 .ave-seq-mute {
