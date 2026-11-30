@@ -890,6 +890,22 @@ describe("@ave/web workbench", () => {
     });
     expect(perCut.transitionOperations.map((op) => op.opId)).toEqual(["tr-seq-2"]);
     expect(perCut.transitionOperations[0]!.leftClipId).toBe("clip-seq-2");
+    // A join can also carry its own kind: dissolve at one cut, dip through black
+    // at the next, hard cut at the third.
+    const mixedCuts = buildSequenceDraft(
+      project,
+      [
+        ...three.slice(0, 2),
+        { ...three[2]!, transitionIn: "fade" as const },
+        { id: "s4", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), transitionIn: false },
+      ].map((clip, index) => (index === 1 ? { ...clip, transitionIn: "crossfade" as const } : clip)),
+      "混排种类",
+      { transition: { kind: "crossfade", duration: { num: "2", den: "5" } } },
+    );
+    expect(mixedCuts.transitionOperations.map((op) => [op.opId, op.kind])).toEqual([
+      ["tr-seq-1", "crossfade"],
+      ["tr-seq-2", "fade"],
+    ]);
     // The dissolved program is 6.0 − 0.4 = 5.6 s, and cues follow that clock.
     const perCutCues = buildSequenceDraft(
       project,

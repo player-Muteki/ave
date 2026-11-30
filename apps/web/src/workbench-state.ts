@@ -433,11 +433,12 @@ export interface SequenceClip {
   fadeIn?: string;
   fadeOut?: string;
   /**
-   * `false` turns the cut before this clip into a hard cut even when the band
-   * has a transition kind selected. FilmCraft keeps transitions per cut, so a
-   * sequence can dissolve at one join and cut at the next.
+   * The transition at the cut before this clip: `undefined` follows the band's
+   * chosen kind, `false` is a hard cut, and a kind overrides it for this join
+   * only. FilmCraft keeps transitions per cut (`Track.transitions`), so one
+   * sequence can dissolve at a join and dip through black at the next.
    */
-  transitionIn?: boolean;
+  transitionIn?: SequenceTransitionKind | false;
 }
 
 /**
@@ -1029,7 +1030,7 @@ export function splitSequenceAt(
       range: { start: addRationally(sourceStart, leftDuration), duration: rightDuration },
       // The fade-in opened the shot; the middle join is a hard cut.
       ...(entry.clip.fadeIn ? { fadeIn: "0" } : {}),
-      transitionIn: false,
+      transitionIn: false as const,
       ...(entry.clip.caption ? { caption: "" } : {}),
     };
     const sequence = [
@@ -1110,9 +1111,10 @@ function sequenceTransitions(
   for (let index = 1; index < view.clips.length; index += 1) {
     const left = view.clips[index - 1]!;
     const right = view.clips[index]!;
-    // A cut the operator switched off stays a hard cut, even though the same
-    // kind and length apply to every other join.
-    if (right.clip.transitionIn === false) continue;
+    // The join's own kind wins: `false` keeps it a hard cut, a kind overrides the
+    // band's choice for this cut only.
+    const cutKind = right.clip.transitionIn === undefined ? kind : right.clip.transitionIn;
+    if (cutKind === false) continue;
     // Half of each neighbour, so the transition can never exceed a segment.
     const limit = framesOnGrid(left.recordRange.duration, rate) / 2n;
     const rightLimit = framesOnGrid(right.recordRange.duration, rate) / 2n;
@@ -1132,7 +1134,7 @@ function sequenceTransitions(
       clipId: `clip-seq-${index + 1}`,
       leftClipId: `clip-seq-${index}`,
       rightClipId: `clip-seq-${index + 1}`,
-      kind,
+      kind: cutKind,
       duration: durationOfFrames(frames, rate),
     });
   }

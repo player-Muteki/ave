@@ -720,11 +720,12 @@ export function App() {
     setSequenceError("");
   };
 
-  const toggleSequenceTransitionIn = (id: string) => {
+  /** `follow` = use the band's kind, `hard` = no transition, otherwise a kind. */
+  const setSequenceTransitionIn = (id: string, choice: "follow" | "hard" | SequenceTransitionKind) => {
     setSequence((prev) =>
       prev.map((clip) =>
         clip.id === id
-          ? { ...clip, transitionIn: clip.transitionIn === false ? true : false }
+          ? { ...clip, transitionIn: choice === "follow" ? undefined : choice === "hard" ? false : choice }
           : clip,
       ),
     );
@@ -1745,7 +1746,7 @@ export function App() {
                 sequenceFadesOpen={sequenceFadesOpen}
                 onToggleSequenceFades={() => setSequenceFadesOpen((v) => !v)}
                 onCycleSequenceFade={cycleSequenceFade}
-                onToggleSequenceTransitionIn={toggleSequenceTransitionIn}
+                onSequenceTransitionInChange={setSequenceTransitionIn}
                 sequenceCaptionsOpen={sequenceCaptionsOpen}
                 onToggleSequenceCaptions={() => setSequenceCaptionsOpen((v) => !v)}
                 sequenceCaptionMode={sequenceCaptionMode}
