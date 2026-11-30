@@ -19,6 +19,7 @@ import {
   SEQUENCE_CAPTION_SIDECARS,
   SEQUENCE_KEYFRAME_CHOICES,
   SEQUENCE_BITRATE_CAPS,
+  SEQUENCE_AUDIO_CURVES,
   SEQUENCE_OUTPUT_LOUDNESS,
   SEQUENCE_OUTPUT_QUALITIES,
   SEQUENCE_TRANSITION_LABEL,
@@ -110,7 +111,10 @@ interface TimelineDeckProps {
   onSequenceTransitionChange: (choice: SequenceTransitionKind | "none") => void;
   /** Authored transition length in seconds, clamped to the shortest neighbour. */
   sequenceTransitionSeconds: string;
+  sequenceTransitionAudio: string;
   onSequenceTransitionSecondsChange: (value: string) => void;
+  /** Gain curve of the sound across each cut (`constantGain` is the default). */
+  onSequenceTransitionAudioChange: (key: string) => void;
   /** Delivery frame key (see `SEQUENCE_OUTPUT_FRAMES`); "source" = no override. */
   sequenceOutputFrame: string;
   onSequenceOutputFrameChange: (key: string) => void;
@@ -427,7 +431,9 @@ export function TimelineDeck({
   sequenceTransition,
   onSequenceTransitionChange,
   sequenceTransitionSeconds,
+  sequenceTransitionAudio,
   onSequenceTransitionSecondsChange,
+  onSequenceTransitionAudioChange,
   sequenceOutputFrame,
   onSequenceOutputFrameChange,
   sequenceQuality,
@@ -565,6 +571,9 @@ export function TimelineDeck({
   const mixedKinds = new Set(cutKinds).size > 1;
   const cutSeconds = cuts.map((cut) => Number(cut.seconds.toFixed(2)));
   const uniformSeconds = new Set(cutSeconds).size === 1 ? cutSeconds[0]! : null;
+  const transitionAudioLabel = SEQUENCE_AUDIO_CURVES.find(
+    (choice) => choice.key === sequenceTransitionAudio,
+  )?.label;
   const outputFrameLabel = SEQUENCE_OUTPUT_FRAMES.find(
     (frame) => frame.key === sequenceOutputFrame,
   )?.label;
@@ -942,7 +951,11 @@ export function TimelineDeck({
                     uniformSeconds !== null
                       ? `${uniformSeconds}s`
                       : `${cutSeconds.map((seconds) => `${seconds}s`).join("/")}`
-                  } ${mixedKinds ? "转场" : SEQUENCE_TRANSITION_LABEL[cutKinds[0]!]}`
+                  } ${mixedKinds ? "转场" : SEQUENCE_TRANSITION_LABEL[cutKinds[0]!]}${
+                    sequenceTransitionAudio !== "constantGain" && transitionAudioLabel
+                      ? ` · 音频${transitionAudioLabel}`
+                      : ""
+                  }`
                 : ""}
               {sequenceOutputFrame !== "source" && outputFrameLabel
                 ? ` · 成片 ${outputFrameLabel}`
@@ -1184,6 +1197,22 @@ export function TimelineDeck({
                 title="转场时长（秒）：提交时向下对齐到序列帧栅格，并夹到两侧片段各一半以内"
                 onChange={(e) => onSequenceTransitionSecondsChange(e.target.value)}
               />
+            </label>
+            <label className="ave-seq-transition">
+              音频
+              <select
+                aria-label="转场音频"
+                value={sequenceTransitionAudio}
+                disabled={sequenceTransition === "none" || sequence.length < 2}
+                title="转场的声音曲线（FilmCraft 的音频转场：constant_gain / constant_power）：等增益是线性交叉，独立素材在中点约掉 3 dB；等功率保持整段电平不变"
+                onChange={(e) => onSequenceTransitionAudioChange(e.target.value)}
+              >
+                {SEQUENCE_AUDIO_CURVES.map((choice) => (
+                  <option key={choice.key} value={choice.key}>
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="ave-seq-output">
               成片

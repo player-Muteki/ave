@@ -137,6 +137,10 @@
 - **全帧内证据**：`daemon.e2e` 用黄金样片取 2 秒、`outputIntraOnly: true` 走完预览 → 成片 → 导出 → `verify_export`，交付文件 50 帧的 `key_frame` 全为 1（`ffprobe -skip_frame nokey` 列出 50 个时间戳），全片 `-xerror` 解码无错；「全帧内 + 间隔」「全帧内 + 纯音频」两例在 `submit_plan` 被拒。`web-workbench.test.ts` 钉住字段落地（纯音频/缺省不写）与草稿层互斥报错；Chromium 用例勾选后摘要出现、关键帧档位复位且 `option[value="4"]` 带 `disabled`，取消后摘要消失，纯音频时勾选禁用。
 - **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 152 用例全绿；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）全部 PASS。
 
+- **转场音频曲线**：参照 FilmCraft 的 `EffectKind::AudioTransition` 族（`effect.rs` 的 `constant_gain`/`constant_power`/`exponential_fade`，`engine/src/lib.rs` 的 `default_audio_transition = "constant_power"`），`transitionOperations` 新增可选 `audioCurve`（`constantGain`/`constantPower`）。映射到 FFmpeg `acrossfade`：等增益 → `tri`（线性幅度，**缺省仍走这条**，旧方案字节不变），等功率 → `qsin`。画面 `xfade` 不受影响。工作台转场区新增「音频」下拉，选等功率后摘要写 `· 音频等功率`，转场为「无」时禁用；草稿只写 `constantPower`。planner 提示词补两条曲线的听感差别。
+- **音频曲线证据（含一次否证）**：两份 1 秒素材（红底 440 Hz / 蓝底 660 Hz，互不相关）各取 1 秒、0.4 s 交叉淡化走完整条交付链，`astats` 实测交叉中点：`constantPower` 与单段参考差 < 0.7 dB、`constantGain` 比参考低 2 dB 以上（线性交叉的 3 dB 坑），两者相差 > 2 dB；两份文件全片 `-xerror` 解码无错。**`exponential_fade` 明确不落地**：FFmpeg 的 `exp` 曲线在同一点实测 −65.0 dBFS（近乎静音），与 Premiere 的指数淡出不是同一件事，因此只开两个名实相符的档（记入 findings §52）。
+- **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 153 用例全绿；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）全部 PASS。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。

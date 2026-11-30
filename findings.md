@@ -789,3 +789,17 @@
   - **提示词**：planner 的交付规格补 `outputIntraOnly`（true = 每帧 IDR、代价是体积、与间隔互斥、纯音频不能写）。
 - 未采用：按 FilmCraft 的做法静默丢掉间隔（作者的意图不可判定，且 AVE 的验收判据都是「字段 ↔ 可观测行为」一对一）、用 `-force_key_frames` 或 `-intra`（`-g 1` 就是 x264 的原生表达，`-intra` 是别的编码器的旗标）、把全帧内也应用到预览（审片代理的字节与判据都按长 GOP 校准，改了会让一大批像素判据一起动）、新增「中间片」专用预设（AVE 的 `outputQuality` 与这个布尔已经正交，组合即可）。
 - 实测：`daemon.e2e` 用黄金样片取 2 秒、`outputIntraOnly: true` 走完预览 → 成片 → 导出 → `verify_export`：交付文件 50 帧的 `key_frame` 全为 1（`ffprobe -skip_frame nokey` 列出 50 个时间戳，`-show_entries frame=key_frame` 逐行都是 `1`），而长 GOP 的对照不满足这一点（关键帧用例里总数 < 5、首帧为 0）；全片 `-xerror` 解码无错。「全帧内 + `outputKeyframeDistance="10"`」与「全帧内 + `outputMedia="audio"`」两例都在 `submit_plan` 被拒。`web-workbench.test.ts` 钉住 `outputIntraOnly` 的落地（`true` → 字段、纯音频 → 不写、缺省 → 不写）与「全帧内 + 间隔」在草稿层就抛出中文错误（比 daemon 的拒绝更早、更好读）。Chromium 用例勾上「全帧内」后摘要出现 `全帧内（每帧关键帧）`、关键帧档位复位为 `auto` 且 `option[value="4"]` 带 `disabled`，取消勾选后摘要消失，切纯音频时勾选 `isDisabled()`。
+
+## 52. FilmCraft 的音频转场族 → AVE 的转场增益曲线（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/effect.rs`（`EffectKind::AudioTransition` 的三条定义：`constant_gain`、`constant_power`、`exponential_fade`，分类 `A_TRANS = ["Audio Transitions", "Crossfade"]`）、`engine/src/lib.rs`（会话默认 `default_audio_transition: "constant_power"`）、`engine/src/mixer.rs`（`effects.setDefaultTransition` 按 `EffectKind` 决定设的是视频还是音频默认转场）、`engine/src/commands.rs`（`constant_power|constant_gain|exponential_fade|<video transition>` 的公开参数串）。
+
+- 读出来的语义：交叉淡化不是「把两段电平都乘一条直线」那么简单——**穿过剪辑点的增益曲线是有名字的**，Premiere 系的名字就是我们熟悉的三个：Constant Gain（线性幅度）、Constant Power（等功率）、Exponential Fade（指数）。FilmCraft 甚至把「等功率」当默认（`default_audio_transition = "constant_power"`），说明它认为绝大多数素材互不相关，守住电平比守住波形连续更贴近听感。
+- AVE 现状与差异：`acrossfade` 自第一个版本起硬编码 `c1=tri:c2=tri`（线性幅度交叉）。这对互不相关的素材会在剪辑点掉约 3 dB —— 观众听到的是「转场处音量塌一下」，正是等功率曲线要解决的问题；而且这个选择此前无法被方案表达或审计。
+- 收敛方式：
+  - **契约**：`transitionOperations[].audioCurve = "constantGain" | "constantPower"`（可选）。**默认仍是 `constantGain`**（即 `tri`），与 AVE「不写的字段不改变既有字节」的不变量一致；FilmCraft 的「默认等功率」没有照抄，因为它会改变每一个旧方案的渲染结果。
+  - **后端**：`constantPower` → `c1=qsin:c2=qsin`，其余 → `tri`。曲线的选择只作用于声音，画面 `xfade` 不受影响。
+  - **工作台**：转场区新增「音频」下拉（等增益 / 等功率），选了等功率摘要写 `· 音频等功率`；转场为「无」或片段不足两段时禁用。草稿只写 `constantPower`（等增益就是不写，避免给旧方案添字段）。
+  - **提示词**：planner 说明两条曲线的听感差别与「不写 = 等增益」。
+- **未采用 `exponential_fade`**：这不是省略，是量出来的结论。FFmpeg 的 `acrossfade` 虽有一个叫 `exp` 的曲线，但在两段互不相关素材的窗口中点实测 **−65.0 dBFS**（单段是 −21.1 dBFS），等于把声音掐断，与 Premiere 的指数淡出（缓起、快收）不是同一件事。AVE 宁可只开两个名实相符的档，也不提供一个名不副实的选项；其余曲线（`qua`/`cub`/`par`/`esin` 等）同理没有对应的语义名，暂不暴露。
+- 实测：`daemon.e2e` 造两段 1 秒素材（红底 440 Hz、蓝底 660 Hz，互不相关），各取 1 秒、0.4 s 交叉淡化，走完预览 → 成片 → 导出 → `verify_export`；用 `astats` 量交付文件的两个窗口（0.2 s 单段参考、0.8 s 交叉中点）：`constantPower` 的中点与参考差 < 0.7 dB，`constantGain` 比参考低 2 dB 以上，两者相差 > 2 dB —— 线性交叉掉 3 dB、等功率守住电平都被观测到；两份文件全片 `-xerror` 解码无错。`web-workbench.test.ts` 钉住 `audioCurveFor` 与「只写等功率、等增益不写」；Chromium 用例选等功率后摘要出现 `音频等功率`、切回等增益消失、转场设为「无」时下拉 `isDisabled()`。

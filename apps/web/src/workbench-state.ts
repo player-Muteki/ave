@@ -1151,6 +1151,28 @@ export const SEQUENCE_BITRATE_CAPS: readonly SequenceBitrateCap[] = [
   { key: "20000", label: "20 Mbps", kbps: 20000 },
 ];
 
+/**
+ * Gain curves of the sound across a transition. FilmCraft keeps them as audio
+ * transition effects (`constant_gain`, `constant_power`, `exponential_fade`);
+ * AVE offers the two that map faithfully onto FFmpeg's `acrossfade` curves, and
+ * `constantGain` is what every earlier plan rendered.
+ */
+export interface SequenceAudioCurve {
+  key: "constantGain" | "constantPower";
+  label: string;
+}
+
+export const SEQUENCE_AUDIO_CURVES: readonly SequenceAudioCurve[] = [
+  { key: "constantGain", label: "等增益" },
+  { key: "constantPower", label: "等功率" },
+];
+
+export function audioCurveFor(key: string): "constantGain" | "constantPower" {
+  const choice = SEQUENCE_AUDIO_CURVES.find((candidate) => candidate.key === key);
+  if (!choice) throw new Error(`未知的转场音频曲线：${key}。`);
+  return choice.key;
+}
+
 export function bitrateCapFor(key: string): number | null {
   const choice = SEQUENCE_BITRATE_CAPS.find((candidate) => candidate.key === key);
   if (!choice) throw new Error(`未知的码率上限档位：${key}。`);
@@ -1179,7 +1201,11 @@ export function razorSequence(
   project: ProjectSnapshot,
   clips: readonly SequenceClip[],
   atSeconds: number,
-  transition: { kind: SequenceTransitionKind; duration: Rational } | null,
+  transition: {
+    kind: SequenceTransitionKind;
+    duration: Rational;
+    audioCurve?: "constantGain" | "constantPower";
+  } | null,
   rate: Rational | null = null,
 ): { sequence: SequenceClip[]; index: number; atSeconds: number } | null {
   if (clips.length === 0) return null;
@@ -1187,7 +1213,13 @@ export function razorSequence(
   let transitions: EditPlanDraftV1["transitionOperations"] = [];
   if (transition) {
     try {
-      transitions = sequenceTransitions(project, view, transition.kind, transition.duration);
+      transitions = sequenceTransitions(
+        project,
+        view,
+        transition.kind,
+        transition.duration,
+        transition.audioCurve,
+      );
     } catch {
       transitions = [];
     }
@@ -1204,7 +1236,12 @@ export interface SequenceDraftOptions {
    * is what FilmCraft's `ExportSettings.range` defaults to as well.
    */
   range?: { start: Rational; duration: Rational };
-  transition?: { kind: SequenceTransitionKind; duration: Rational } | null;
+  transition?: {
+    kind: SequenceTransitionKind;
+    duration: Rational;
+    /** Gain curve of the sound across the cut; absent is the linear crossfade. */
+    audioCurve?: "constantGain" | "constantPower";
+  } | null;
   captions?: SequenceCaptionSettings | null;
   audioTrack?: SequenceAudioTrackSetting | null;
   outputFrame?: { width: number; height: number } | null;
@@ -1850,6 +1887,7 @@ function sequenceTransitions(
   view: SequenceView,
   kind: SequenceTransitionKind,
   crossfade: Rational,
+  audioCurve?: "constantGain" | "constantPower",
 ): EditPlanDraftV1["transitionOperations"] {
   const label = SEQUENCE_TRANSITION_LABEL[kind];
   if (!view.rate) throw new Error(`序列帧栅格未建立，无法放置${label}。`);
@@ -1897,6 +1935,9 @@ function sequenceTransitions(
       rightClipId: `clip-seq-${index + 1}`,
       kind: cutKind,
       duration: cut.duration,
+      // Only the equal-power curve is a deviation worth writing: the linear one is
+      // what an absent field already means, so every earlier plan keeps its bytes.
+      ...(audioCurve === "constantPower" ? { audioCurve } : {}),
     });
   }
   return transitions;
@@ -2343,7 +2384,13 @@ export function buildSequenceDraft(
   });
   const transition = options.transition ?? null;
   const transitionOperations = transition
-    ? sequenceTransitions(project, view, transition.kind, transition.duration)
+    ? sequenceTransitions(
+        project,
+        view,
+        transition.kind,
+        transition.duration,
+        transition.audioCurve,
+      )
     : [];
   const audioTrackOperations = sequenceAudioTrackOperations(options.audioTrack) ?? [];
   // FilmCraft's `keyframe_distance` counts frames of the *delivered* stream, so a

@@ -1394,8 +1394,13 @@ export class FfmpegBackend implements DeterministicBackend {
           }
           const trDur = Number(rationalSecondsPrecise(tr.duration));
           const offset = Math.max(0, aAccDur - trDur);
+          // FilmCraft's audio transitions are gain curves: `constant_gain` is a
+          // linear amplitude crossfade (`tri`), `constant_power` holds the level
+          // through the overlap (`qsin`, measured at the same RMS as one segment).
+          // `exponential_fade` has no faithful FFmpeg curve — see findings.
+          const curve = tr.audioCurve === "constantPower" ? "qsin" : "tri";
           filters.push(
-            `[${aAcc}][as${i}]acrossfade=d=${trDur.toFixed(6)}:c1=tri:c2=tri[aacc${k}]`,
+            `[${aAcc}][as${i}]acrossfade=d=${trDur.toFixed(6)}:c1=${curve}:c2=${curve}[aacc${k}]`,
           );
           aAcc = `aacc${k}`;
           aAccDur = offset + segDur(i);

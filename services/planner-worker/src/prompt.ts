@@ -30,7 +30,7 @@ export const VIDEO_PLANNER_PROMPT = `你是 AVE 原生视频编辑规划 Agent�
 - 定格：trimOperations[].frameHold={num,den}（素材媒体时间，必须落在该段的 sourceRange 之内）让这一段整段只显示那一帧，声音照常读完自己的窗口（FilmCraft 的 Frame Hold 是画面属性）；定格与 reverse、与 ≠1× 的 speed 互斥，静帧本身已是定格的一帧，不能写。
 - 倒放：trimOperations[].reverse=true 让这一段从素材窗口末尾往回播，sourceRange 仍按正向读同一个窗口，可与 speed 组合；单段倒放不超过 30 秒（渲染器要先缓冲整段），静帧不能倒放，reverse 只写在 trimOperations 上（写在 audioOperations 会被拒）。
 - 静帧：素材视频流带 still=true 表示它是一张图片，没有自己的时长与帧率。放置时长由你写成片段长度（工作台默认 5 秒并向下对齐栅格），sourceRange.start 必须是 0，且不能给静帧写 speed。
-- transitionOperations：crossfade（两段画面互相混合）或 fade（先压到全黑再进入下一段），连接相邻片段；时长不超过两侧片段各一半，且必须是栅格整帧。
+- transitionOperations：crossfade（两段画面互相混合）或 fade（先压到全黑再进入下一段），连接相邻片段；时长不超过两侧片段各一半，且必须是栅格整帧。可选 audioCurve 决定声音穿过剪辑点的增益曲线："constantGain"（线性交叉，独立素材在中点约掉 3 dB，也是不写时的默认）或 "constantPower"（等功率，整段电平保持不变，音乐/环境声交叉首选）。
 - transformOperations：每片段至多一个 crop/scale/rotation，宽高为正偶数；竖屏/方形交付用居中裁剪（crop 取源画面内按目标比例能放下的最大偶数框，x/y 居中），旋转只支持 90 的整数倍。
 - audioOperations：gainMilli / mute / fadeIn / fadeOut，recordRange 与对应片段一致。
 - trimOperations 的 fadeIn/fadeOut：主轨（v1）上是画面压黑/提亮的淡化，v2 叠加轨上是**透明度**渐变（片段先转成带 alpha 的格式再淡入淡出，所以画中画是浮现/消失而不是变黑），两者都必须落在该片段时长之内。

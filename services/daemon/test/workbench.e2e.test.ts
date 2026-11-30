@@ -285,6 +285,17 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByLabel("转场时长").fill("0.4");
     await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
 
+    // The sound takes a named curve across the cut (FilmCraft's audio
+    // transitions): 等功率 holds the level through the overlap and is written,
+    // 等增益 is what an absent curve already means.
+    await page.getByLabel("转场音频").selectOption("constantPower");
+    await summary.filter({ hasText: "音频等功率" }).waitFor();
+    await page.getByLabel("转场音频").selectOption("constantGain");
+    await summary.filter({ hasText: "音频等功率" }).waitFor({ state: "hidden" });
+    await page.getByLabel("转场", { exact: true }).selectOption("none");
+    expect(await page.getByLabel("转场音频").isDisabled()).toBe(true);
+    await page.getByLabel("转场", { exact: true }).selectOption("crossfade");
+
     // The delivery frame is authored in the band, not implied by clip order:
     // "原素材" leaves the plan untouched, a preset lands in the summary.
     await page.getByLabel("成片尺寸").selectOption("720p");

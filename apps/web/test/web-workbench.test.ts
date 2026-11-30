@@ -10,6 +10,7 @@ import {
   captionSidecarFor,
   keyframeSecondsFor,
   bitrateCapFor,
+  audioCurveFor,
   centeredAspectCrop,
   describeDelivery,
   rangeSeconds,
@@ -792,6 +793,32 @@ describe("@ave/web workbench", () => {
     expect(draft.transitionOperations.map((op) => [op.clipId, op.kind])).toEqual([
       ["clip-seq-2", "crossfade"],
     ]);
+
+    // The sound takes a named curve across each cut (FilmCraft's audio
+    // transitions): equal power is authored, the linear default is not written.
+    expect(audioCurveFor("constantGain")).toBe("constantGain");
+    expect(audioCurveFor("constantPower")).toBe("constantPower");
+    expect(() => audioCurveFor("exp")).toThrow(/未知的转场音频曲线/);
+    const equalPower = buildSequenceDraft(
+      project,
+      [
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+      ],
+      "等功率转场",
+      { transition: { kind: "crossfade", duration: { num: "2", den: "5" }, audioCurve: "constantPower" } },
+    );
+    expect(equalPower.transitionOperations[0]!.audioCurve).toBe("constantPower");
+    const linear = buildSequenceDraft(
+      project,
+      [
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+      ],
+      "等增益转场",
+      { transition: { kind: "crossfade", duration: { num: "2", den: "5" }, audioCurve: "constantGain" } },
+    );
+    expect(linear.transitionOperations[0]!.audioCurve).toBeUndefined();
     expect(draft.transitionOperations[0]!.leftClipId).toBe("clip-seq-1");
   });
 

@@ -241,6 +241,13 @@ const TransitionOperationSchema = z
     rightClipId: id,
     kind: z.enum(["crossfade", "fade"]),
     duration: RationalSchema,
+    /**
+     * The gain curve the sound takes across the transition — FilmCraft names its
+     * audio transitions after these curves (`constant_gain`, `constant_power`,
+     * `exponential_fade` in `effect.rs`). Absent is `constantGain`, the linear
+     * amplitude crossfade every earlier plan was rendered with.
+     */
+    audioCurve: z.enum(["constantGain", "constantPower"]).optional(),
   })
   .strict();
 /**

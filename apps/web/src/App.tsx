@@ -60,6 +60,7 @@ import {
   outputFrameFor,
   captionSidecarFor,
   keyframeSecondsFor,
+  audioCurveFor,
   bitrateCapFor,
   outputLoudnessFor,
   outputQualityFor,
@@ -244,6 +245,7 @@ export function App() {
   const [sequenceKeyframe, setSequenceKeyframe] = useState("auto");
   const [sequenceBitrateCap, setSequenceBitrateCap] = useState("auto");
   const [sequenceIntraOnly, setSequenceIntraOnly] = useState(false);
+  const [sequenceTransitionAudio, setSequenceTransitionAudio] = useState("constantGain");
   // How the picture fills the authored delivery frame; "fit" is the daemon default.
   const [sequenceOutputScaling, setSequenceOutputScaling] = useState("fit");
   // Whether the delivery carries sound (FilmCraft's `include_audio`). On by default:
@@ -1241,6 +1243,7 @@ export function App() {
               : {
                   kind: sequenceTransition,
                   duration: parseTransitionSeconds(sequenceTransitionSeconds),
+                  audioCurve: audioCurveFor(sequenceTransitionAudio),
                 },
           captions: sequenceCaptionsOpen
             ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
@@ -1303,6 +1306,7 @@ export function App() {
               : {
                   kind: sequenceTransition,
                   duration: parseTransitionSeconds(sequenceTransitionSeconds),
+                  audioCurve: audioCurveFor(sequenceTransitionAudio),
                 },
           captions: sequenceCaptionsOpen
             ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
@@ -2198,6 +2202,8 @@ export function App() {
                 sequenceTransition={sequenceTransition}
                 sequenceTransitionSeconds={sequenceTransitionSeconds}
                 onSequenceTransitionSecondsChange={setSequenceTransitionSeconds}
+                sequenceTransitionAudio={sequenceTransitionAudio}
+                onSequenceTransitionAudioChange={setSequenceTransitionAudio}
                 sequenceOutputFrame={sequenceOutputFrame}
                 onSequenceOutputFrameChange={setSequenceOutputFrame}
                 sequenceQuality={sequenceQuality}

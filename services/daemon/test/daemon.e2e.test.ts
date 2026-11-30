@@ -3720,6 +3720,115 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 180_000);
 
+  it("holds the sound level through a crossfade when the curve is equal-power", async () => {
+    const { mediaDir, client } = await openWorkbench("ave-acurve-");
+    // Two uncorrelated tones, so the curves have something to disagree about: a
+    // linear crossfade sums two half-level sources (−3 dB) while an equal-power
+    // one keeps the level of a single segment.
+    const build = async (tag: string, color: string, frequency: number) => {
+      const file = path.join(mediaDir, `${tag}.mp4`);
+      await execFileAsync("ffmpeg", [
+        "-v", "error", "-y",
+        "-f", "lavfi", "-i", `color=c=${color}:s=320x180:r=25:d=1`,
+        "-f", "lavfi", "-i", `sine=frequency=${frequency}:sample_rate=48000:d=1`,
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", file,
+      ]);
+      return file;
+    };
+    const left = await build("ac-left", "red", 440);
+    const right = await build("ac-right", "blue", 660);
+
+    /** Overall RMS of one window of the delivered mix, in dBFS. */
+    const rmsDb = async (file: string, from: number, to: number) => {
+      const { stderr } = await execFileAsync("ffmpeg", [
+        "-nostdin", "-ss", from.toFixed(3), "-t", (to - from).toFixed(3), "-i", file,
+        "-af", "astats", "-f", "null", "-",
+      ]);
+      return Number(/RMS level dB: (-?[0-9.]+)/.exec(stderr)?.[1]);
+    };
+
+    const render = async (tag: string, curve?: "constantGain" | "constantPower") => {
+      const project = await client.createProject({ requestId: `${tag}-proj`, title: tag });
+      const leftAsset = await importMedia(client, project.projectId, left, `${tag}-l`);
+      const rightAsset = await importMedia(client, project.projectId, right, `${tag}-r`);
+      const snapshot = await client.getProject(project.projectId);
+      const source = (asset: typeof leftAsset) => {
+        const video = asset.streams.find((stream) => stream.kind === "video")!;
+        return {
+          assetId: asset.assetId,
+          assetContentHash: asset.original.sha256,
+          streamUid: video.streamUid,
+          probeRevision: "1",
+        };
+      };
+      const one = { num: "1", den: "1" };
+      const draft: EditPlanDraftV1 = {
+        schemaVersion: "video.edit-plan/v1",
+        projectId: project.projectId,
+        baseTimelineRevision: snapshot.revision,
+        baseAssetManifestHash: snapshot.baseAssetManifestHash,
+        preferredDeterministicBackendId: "ffmpeg",
+        intent: `Crossfade with ${curve ?? "the default curve"}`,
+        trimOperations: [
+          {
+            opId: "trim-ac-1",
+            order: "1",
+            trackId: "v1",
+            clipId: "clip-ac-1",
+            source: source(leftAsset),
+            sourceRange: { start: { num: "0", den: "1" }, duration: one },
+            recordRange: { start: { num: "0", den: "1" }, duration: one },
+          },
+          {
+            opId: "trim-ac-2",
+            order: "2",
+            trackId: "v1",
+            clipId: "clip-ac-2",
+            source: source(rightAsset),
+            sourceRange: { start: { num: "0", den: "1" }, duration: one },
+            recordRange: { start: { num: "1", den: "1" }, duration: one },
+          },
+        ],
+        transformOperations: [],
+        audioOperations: [],
+        transitionOperations: [
+          {
+            opId: "tr-ac-1",
+            order: "1",
+            trackId: "v1",
+            clipId: "clip-ac-2",
+            leftClipId: "clip-ac-1",
+            rightClipId: "clip-ac-2",
+            kind: "crossfade",
+            duration: { num: "2", den: "5" },
+            ...(curve ? { audioCurve: curve } : {}),
+          },
+        ],
+        subtitleOperations: [],
+        generationRequests: [],
+        qaRequirements: [],
+        externalDestinations: [],
+        maxCostMicros: "0",
+      };
+      return deliver(client, draft, mediaDir, tag);
+    };
+
+    const powerFile = await render("ac-power", "constantPower");
+    const gainFile = await render("ac-gain");
+    // The overlap runs 0.6–1.0 s of the 1.6 s programme, so 0.2 s is a steady
+    // single segment and 0.8 s is the exact middle of the crossfade.
+    const reference = await rmsDb(powerFile, 0.2, 0.28);
+    const powerMid = await rmsDb(powerFile, 0.76, 0.84);
+    const gainMid = await rmsDb(gainFile, 0.76, 0.84);
+    expect(Math.abs(powerMid - reference)).toBeLessThan(0.7);
+    expect(gainMid).toBeLessThan(reference - 2);
+    expect(powerMid - gainMid).toBeGreaterThan(2);
+    for (const file of [powerFile, gainFile]) {
+      await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", file, "-f", "null", "-"]);
+    }
+    client.close();
+  }, 240_000);
+
   it("caps the delivered picture at the authored bitrate", async () => {
     const { mediaDir, client } = await openWorkbench("ave-bitrate-");
     // Noise at 640x360 is the one picture a CRF encoder cannot buy cheaply, so a
