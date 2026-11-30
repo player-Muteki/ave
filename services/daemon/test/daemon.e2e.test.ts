@@ -6122,6 +6122,131 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("sweeps a hard edge across the frame for kind=wipe and kind=slide", async () => {
+    const { mediaDir, client } = await openWorkbench("ave-wipe-");
+    const build = async (tag: string, color: string, frequency: number) => {
+      const file = path.join(mediaDir, `${tag}.mp4`);
+      await execFileAsync("ffmpeg", [
+        "-v", "error", "-y",
+        "-f", "lavfi", "-i", `color=c=${color}:s=320x180:r=25:d=1`,
+        "-f", "lavfi", "-i", `sine=frequency=${frequency}:sample_rate=48000:d=1`,
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", file,
+      ]);
+      return file;
+    };
+    const red = await build("wp-red", "red", 440);
+    const blue = await build("wp-blue", "blue", 660);
+
+    /**
+     * Mean luma of the outer thirds at the middle of the overlap. The review proxy
+     * is 640x360, so the thirds are 200 wide at x=0 and x=440.
+     */
+    const thirds = async (file: string) => {
+      const luma = async (crop: string) => {
+        const { stdout } = await execFileAsync("ffmpeg", [
+          "-v", "info", "-nostdin", "-y", "-ss", "0.79", "-i", file, "-frames:v", "1",
+          "-vf", `${crop},signalstats,metadata=mode=print:file=-`, "-an", "-f", "null", "-",
+        ]);
+        return Number(/lavfi\.signalstats\.YAVG=([0-9.]+)/.exec(stdout)?.[1]);
+      };
+      return { left: await luma("crop=200:360:0:0"), right: await luma("crop=200:360:440:0") };
+    };
+
+    const render = async (kind: "crossfade" | "wipe" | "slide") => {
+      const project = await client.createProject({ requestId: `wp-${kind}`, title: kind });
+      const leftAsset = await importMedia(client, project.projectId, red, `wp-${kind}-r`);
+      const rightAsset = await importMedia(client, project.projectId, blue, `wp-${kind}-b`);
+      const snapshot = await client.getProject(project.projectId);
+      const source = (asset: typeof leftAsset) => {
+        const video = asset.streams.find((stream) => stream.kind === "video")!;
+        return {
+          assetId: asset.assetId,
+          assetContentHash: asset.original.sha256,
+          streamUid: video.streamUid,
+          probeRevision: "1",
+        };
+      };
+      const one = { num: "1", den: "1" };
+      const draft: EditPlanDraftV1 = {
+        schemaVersion: "video.edit-plan/v1",
+        projectId: project.projectId,
+        baseTimelineRevision: snapshot.revision,
+        baseAssetManifestHash: snapshot.baseAssetManifestHash,
+        preferredDeterministicBackendId: "ffmpeg",
+        intent: `Transition ${kind}`,
+        trimOperations: [
+          {
+            opId: "trim-wp-1", order: "1", trackId: "v1", clipId: "clip-wp-1",
+            source: source(leftAsset),
+            sourceRange: { start: { num: "0", den: "1" }, duration: one },
+            recordRange: { start: { num: "0", den: "1" }, duration: one },
+          },
+          {
+            opId: "trim-wp-2", order: "2", trackId: "v1", clipId: "clip-wp-2",
+            source: source(rightAsset),
+            sourceRange: { start: { num: "0", den: "1" }, duration: one },
+            recordRange: { start: { num: "1", den: "1" }, duration: one },
+          },
+        ],
+        transformOperations: [],
+        audioOperations: [],
+        transitionOperations: [
+          {
+            opId: "tr-wp-1", order: "1", trackId: "v1", clipId: "clip-wp-2",
+            leftClipId: "clip-wp-1", rightClipId: "clip-wp-2",
+            kind, duration: { num: "2", den: "5" },
+          },
+        ],
+        subtitleOperations: [],
+        generationRequests: [],
+        qaRequirements: [],
+        externalDestinations: [],
+        maxCostMicros: "0",
+      };
+      const { approval } = await client.submitPlan({
+        requestId: `wp-plan-${kind}`, runId: `wp-run-${kind}`, toolCallId: `wp-tc-${kind}`, draft,
+      });
+      const decided = await client.decideApproval({
+        requestId: `wp-dec-${kind}`,
+        approvalId: approval.approvalId,
+        expectedRevision: snapshot.revision,
+        decision: "approve",
+      });
+      const job = await client.createJob({
+        requestId: `wp-job-${kind}`,
+        projectId: project.projectId,
+        approvalId: approval.approvalId,
+        grantId: decided.grant!.grantId,
+        expectedRevision: snapshot.revision,
+      });
+      const done = await waitForJobTerminal(client, project.projectId, job.job.jobId, [
+        "awaiting_review",
+      ]);
+      const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+      const bytes = await downloadArtifactBytes(
+        client,
+        { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+        sha256HexBrowserSafe,
+      );
+      const file = path.join(mediaDir, `wp-${kind}.mp4`);
+      await writeFile(file, bytes.bytes);
+      return file;
+    };
+
+    // At the middle of the overlap a blend shows one colour across the frame,
+    // while a wipe or a slide shows the outgoing red on one side and the
+    // incoming blue on the other.
+    const blended = await thirds(await render("crossfade"));
+    expect(Math.abs(blended.left - blended.right)).toBeLessThan(6);
+    for (const kind of ["wipe", "slide"] as const) {
+      const swept = await thirds(await render(kind));
+      expect(swept.right - swept.left).toBeGreaterThan(25);
+      expect(swept.right).toBeGreaterThan(70);
+      expect(swept.left).toBeLessThan(50);
+    }
+    client.close();
+  }, 240_000);
+
   it("renders a dip through black for kind=fade and a blend for kind=crossfade", async () => {
     const mediaDir = await makeTempDir("ave-dip-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);

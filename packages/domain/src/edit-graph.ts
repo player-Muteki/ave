@@ -22,6 +22,9 @@ export const MAX_DELIVERY_KEYFRAMES = 600;
  */
 export const MAX_DELIVERY_PIXEL_ASPECT = 8;
 
+/** Transition looks the renderer can draw (FilmCraft's Video Transitions). */
+export const TRANSITION_LOOKS: readonly string[] = ["crossfade", "fade", "wipe", "slide"];
+
 /**
  * The H.264 levels worth signalling, with the two limits that decide whether a
  * delivery fits: the largest frame in macroblocks (`MaxFS`) and the macroblocks
@@ -430,8 +433,14 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
   const byClip = new Map(ops.map((op) => [op.clipId, op]));
   const transitionByLeft = new Map<string, number>();
   for (const tr of draft.transitionOperations) {
-    if (tr.kind !== "crossfade" && tr.kind !== "fade") {
-      editorFailure("CAPABILITY_UNAVAILABLE", "Only crossfade/fade transitions are supported");
+    // The contract enum is the real gate; this keeps the runtime refusal in one
+    // place if a stored plan predates a kind. FilmCraft's Video Transitions
+    // folders map onto these four looks in the renderer.
+    if (!TRANSITION_LOOKS.includes(tr.kind)) {
+      editorFailure(
+        "CAPABILITY_UNAVAILABLE",
+        "Only crossfade/fade/wipe/slide transitions are supported",
+      );
     }
     if (BigInt(tr.duration.num) <= 0n) {
       editorFailure("CAPABILITY_UNAVAILABLE", "Transition duration must be positive");

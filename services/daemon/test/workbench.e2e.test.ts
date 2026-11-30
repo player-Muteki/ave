@@ -272,6 +272,13 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await summary.filter({ hasText: "交叉淡化" }).waitFor({ state: "hidden" });
     await page.getByLabel("转场", { exact: true }).selectOption("fade");
     await summary.filter({ hasText: "1 个 0.4s 黑场过渡" }).waitFor();
+    // The swept looks are the other two Video Transitions AVE can promise: the
+    // band names them, and the plan keeps the editor's word (xfade is the
+    // renderer's spelling, not the plan's).
+    await page.getByLabel("转场", { exact: true }).selectOption("wipe");
+    await summary.filter({ hasText: "1 个 0.4s 擦除" }).waitFor();
+    await page.getByLabel("转场", { exact: true }).selectOption("slide");
+    await summary.filter({ hasText: "1 个 0.4s 推入" }).waitFor();
     await page.getByLabel("转场", { exact: true }).selectOption("crossfade");
     await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
     // The length is authored, and the summary reports the length that will be

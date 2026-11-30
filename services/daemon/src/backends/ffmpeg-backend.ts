@@ -1325,8 +1325,20 @@ export class FfmpegBackend implements DeterministicBackend {
         }
         const trDur = Number(rationalSecondsPrecise(tr.duration));
         const offset = Math.max(0, vAccDur - trDur);
+        // FilmCraft's Video Transitions folders, as FFmpeg spells them: the two
+        // dissolves blend or dip, the wipe sweeps a hard edge in from the left and
+        // the slide pushes the outgoing shot out to the right. The boundary moves
+        // rightwards in both swept looks, which is what the band's label says.
+        const look =
+          tr.kind === "crossfade"
+            ? "fade"
+            : tr.kind === "fade"
+              ? "fadeblack"
+              : tr.kind === "wipe"
+                ? "wiperight"
+                : "slideright";
         filters.push(
-          `[${vAcc}][vs${i}]xfade=transition=${tr.kind === "crossfade" ? "fade" : "fadeblack"}:duration=${trDur.toFixed(6)}:offset=${offset.toFixed(6)}[vacc_${tag}_${k}]`,
+          `[${vAcc}][vs${i}]xfade=transition=${look}:duration=${trDur.toFixed(6)}:offset=${offset.toFixed(6)}[vacc_${tag}_${k}]`,
         );
         vAcc = `vacc_${tag}_${k}`;
         vAccDur = offset + segDur(i);

@@ -239,7 +239,15 @@ const TransitionOperationSchema = z
     clipId: id,
     leftClipId: id,
     rightClipId: id,
-    kind: z.enum(["crossfade", "fade"]),
+    /**
+     * The look of the cut. FilmCraft ships the same family as `Video Transitions`
+     * folders (`Dissolve` holds cross dissolve and dip to black, `Wipe` and
+     * `Slide` hold the swept looks); AVE keeps the four this profile can promise:
+     * `crossfade` blends the two shots, `fade` dips through black, `wipe` sweeps a
+     * hard edge across the frame and `slide` pushes the old shot out with the new
+     * one. Sound is crossfaded in every case, with the plan's `audioCurve`.
+     */
+    kind: z.enum(["crossfade", "fade", "wipe", "slide"]),
     duration: RationalSchema,
     /**
      * The gain curve the sound takes across the transition — FilmCraft names its

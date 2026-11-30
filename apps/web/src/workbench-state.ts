@@ -608,14 +608,19 @@ export interface SequenceCaptionSettings {
 /**
  * Transition kinds the preview profile renders at a cut. `crossfade` blends the
  * two shots (`xfade=transition=fade`); `fade` dips through black
- * (`xfade=transition=fadeblack`), the FilmCraft `Transition` effect slot
- * restricted to the two looks this profile can guarantee.
+ * (`xfade=transition=fadeblack`); `wipe` sweeps a hard edge across the frame
+ * (`wiperight`) and `slide` pushes the outgoing shot out with the new one
+ * (`slideright`). The last two are FilmCraft's `Wipe` and `Slide` folders,
+ * restricted to the direction this profile draws (the boundary moves right, so
+ * the new shot arrives from the left).
  */
-export type SequenceTransitionKind = "crossfade" | "fade";
+export type SequenceTransitionKind = "crossfade" | "fade" | "wipe" | "slide";
 
 export const SEQUENCE_TRANSITION_LABEL: Record<SequenceTransitionKind, string> = {
   crossfade: "交叉淡化",
   fade: "黑场过渡",
+  wipe: "擦除",
+  slide: "推入",
 };
 
 /** Track-level audio state (the A1 strip), applied to the mixed program. */

@@ -821,6 +821,21 @@ describe("@ave/web workbench", () => {
       { transition: { kind: "crossfade", duration: { num: "2", den: "5" }, audioCurve: "constantGain" } },
     );
     expect(linear.transitionOperations[0]!.audioCurve).toBeUndefined();
+
+    // The swept looks are their own kinds, carried as written: the renderer is
+    // what maps them onto xfade, the plan keeps the editor's word for it.
+    for (const kind of ["wipe", "slide"] as const) {
+      const swept = buildSequenceDraft(
+        project,
+        [
+          { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+          { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+        ],
+        `转场 ${kind}`,
+        { transition: { kind, duration: { num: "2", den: "5" } } },
+      );
+      expect(swept.transitionOperations[0]!.kind).toBe(kind);
+    }
     expect(draft.transitionOperations[0]!.leftClipId).toBe("clip-seq-1");
   });
 

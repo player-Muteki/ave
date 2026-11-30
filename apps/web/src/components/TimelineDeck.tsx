@@ -1206,6 +1206,8 @@ export function TimelineDeck({
                 <option value="none">无</option>
                 <option value="crossfade">{SEQUENCE_TRANSITION_LABEL.crossfade}</option>
                 <option value="fade">{SEQUENCE_TRANSITION_LABEL.fade}</option>
+                <option value="wipe">{SEQUENCE_TRANSITION_LABEL.wipe}</option>
+                <option value="slide">{SEQUENCE_TRANSITION_LABEL.slide}</option>
               </select>
             </label>
             <label className="ave-seq-transition">

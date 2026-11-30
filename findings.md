@@ -834,3 +834,18 @@
   - **提示词**：planner 说明单位（×10）、标准级别集合、抬升语义与纯音频不能写。
 - 未采用：把级别也应用到预览（代理固定 640x360，级别随几何自动够用；给预览写 `-level:v` 只会改变代理字节）、在契约里接受任意整数再在编码时夹紧（那会让 `43` 变成 `42`，作者永远不知道写错了）、按级别推导码率上限（`outputMaxBitrateKbps` 已经是显式字段，两个来源决定一件事会互相打架）、把 QA 的 `h264Level` 也塞进 `export_summary`（`ExportSummarySchema` 是 strict 的，改它要动契约与 196 个基线 fixture，收益小于风险；QA 产物本身已是项目事实）。
 - 实测：`daemon.e2e` 用黄金样片取 2 秒、`outputFrame=320x180`：写 `outputH264Level="41"` 时交付文件 `ffprobe` 的 `level=41`（自动编码时同一素材是 30）；写 `"11"`（1.1 的 396 宏块/帧够 240，但 3000 宏块/秒不够 6000）时文件被抬到 `level=12`，且成片 QA 报告里恰为 `h264Level={authored:11, signalled:12}` —— 抬升既发生了，也留下了记录；`"43"` 与「纯音频 + 级别」在 `submit_plan` 被拒；两份交付全片 `-xerror` 解码无错。`web-workbench.test.ts` 钉住 `h264LevelFor` 与字段落地（纯音频/缺省不写）。Chromium 用例选 4.1 后摘要出现 `级别 4.1`、切回自动消失、纯音频时下拉 `isDisabled()`。
+
+## 55. FilmCraft 的 `Video Transitions` 文件夹 → AVE 的擦除/推入（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/vtransition.rs`（模块头写明「84 transitions in 10 folders」；`VIDEO_TRANSITION_FOLDERS = ["Animation", "Dissolve", "Grunge & Distort", "Immersive Video", "Lights & Blurs", "Slide", "Smart Tools", "Text", "Transformers", "Wipe"]`，`DIR_OPTS = ["From North", "From East", "From South", "From West"]` 且注释说明 `From West` 是「moves left → right」；`cross_dissolve`、`dip_to_black`、`wipe`、`push` 等都有稳定 id）、`render` crate 按 id 查像素实现（本仓库不含）。
+
+- 读出来的语义：转场不是「一条曲线」，而是**按视觉行为分族的目录**——溶解族改变混合比例，擦除/推入族让一条边界扫过画面。后者的关键性质是「同一时刻画面被分成两个区域，各自仍是原素材的颜色」，这与溶解的「每个像素都是两者加权」在像素上可判定地不同；方向是这族的一个参数（FilmCraft 用 `direction` 枚举），而不是另一个转场。
+- AVE 现状与差异：此前只有 `crossfade`（`xfade=fade`）与 `fade`（`xfade=fadeblack`），都是溶解族；想做「硬切感更强的转场」只能在外部剪好再导入。
+- 收敛方式：
+  - **契约**：`transitionOperations[].kind` 扩为 `["crossfade", "fade", "wipe", "slide"]`。
+  - **域校验**：`TRANSITION_LOOKS` 作为运行期兜底（顺序错的存储方案仍被拒），文案改为 `Only crossfade/fade/wipe/slide transitions are supported`；同帧率、整帧对齐等既有不变量对这四种一视同仁。
+  - **后端**：`wipe → xfade=wiperight`、`slide → xfade=slideright`（实测这两个方向都是「新画面自左进入、边界向右走」，与工作台标签一致）；`crossfade`/`fade` 映射不变。声音仍按 `audioCurve` 交叉淡化，四种转场共用同一条 `acrossfade`。
+  - **工作台**：转场下拉从三项变五项（无 / 交叉淡化 / 黑场过渡 / 擦除 / 推入），摘要照旧由 `SEQUENCE_TRANSITION_LABEL` 生成（`1 个 0.4s 擦除`）。
+  - **提示词**：planner 的 `transitionOperations` 一条改成四选一并各自描述视觉行为，避免模型把 wipe 说成「混合」。
+- 未采用：把 84 个转场一次搬过来（每个都要有像素判据与参数模型，AVE 的 profile 只需要「能承诺」的几种）、给 wipe/slide 加方向参数（反方向 = 交换片段顺序，再加一个枚举只会让方案更难读）、把擦除做成「带羽化的混合」（那就退回溶解族了，失去这族的意义）、按 FilmCraft 的 `From West` 默认方向命名（AVE 的标签直接说「自左进入」，不引入方位词）。
+- 实测：`daemon.e2e` 用红/蓝各 1 秒素材、0.4 s 转场，只跑预览（转场在预览与成片共用同一段滤镜代码），在重叠中点 0.79 s 取左右外三分之一（预览是 640x360，故 200 宽、x=0 与 x=440）：`crossfade` 的左右都是 61（整幅混合），`wipe` 与 `slide` 都是左 41 / 右 81（左侧纯蓝 incoming、右侧纯红 outgoing），差值 > 25 且方向固定 —— 「硬边扫过」与「整幅混合」被互斥地判出来。`web-workbench.test.ts` 钉住 `kind` 原样进方案（渲染器才做 xfade 映射）。Chromium 用例在转场下拉里选「擦除」「推入」后摘要分别出现 `1 个 0.4s 擦除` / `1 个 0.4s 推入`。
