@@ -268,6 +268,18 @@ export const EditPlanDraftV1Schema = z
     outputFrame: OutputFrameSchema.optional(),
     // Optional so existing plans keep the previous encoder defaults.
     outputQuality: OutputQualitySchema.optional(),
+    /**
+     * The frame grid this sequence is authored and delivered on, when the
+     * operator picked one instead of following the clips. FilmCraft keeps the
+     * same number in `SequenceSettings.frame_rate` (the working grid its ticks,
+     * still durations and snapping are expressed in) and lets
+     * `ExportSettings.frame_rate` override it on the way out; AVE's preview
+     * profile has one rate, so this field is both the grid every segment is
+     * conformed to and the rate the program is encoded at. Absent means "derive
+     * it from the first clip that has a constant rate", which is what every plan
+     * written before this field did.
+     */
+    sequenceRate: RationalSchema.optional(),
     trimOperations: z.array(TrimOperationSchema).max(1024),
     transformOperations: z.array(TransformOperationSchema).max(1024),
     audioOperations: z.array(AudioOperationSchema).max(1024),

@@ -706,9 +706,10 @@ export function razorSequence(
   clips: readonly SequenceClip[],
   atSeconds: number,
   transition: { kind: SequenceTransitionKind; duration: Rational } | null,
+  rate: Rational | null = null,
 ): { sequence: SequenceClip[]; index: number; atSeconds: number } | null {
   if (clips.length === 0) return null;
-  const view = describeSequence(project, clips);
+  const view = describeSequence(project, clips, rate);
   let transitions: EditPlanDraftV1["transitionOperations"] = [];
   if (transition) {
     try {
@@ -722,6 +723,8 @@ export function razorSequence(
 
 /** What the band hands to the plan builder. */
 export interface SequenceDraftOptions {
+  /** The authored sequence grid; absent follows the footage. */
+  rate?: Rational | null;
   transition?: { kind: SequenceTransitionKind; duration: Rational } | null;
   captions?: SequenceCaptionSettings | null;
   audioTrack?: SequenceAudioTrackSetting | null;
@@ -811,6 +814,35 @@ export function nextSequenceGain(current: string | undefined): string {
     (current ?? "0") as (typeof SEQUENCE_GAIN_STEPS)[number],
   );
   return SEQUENCE_GAIN_STEPS[(index + 1) % SEQUENCE_GAIN_STEPS.length]!;
+}
+
+/**
+ * Frame grids the band can author, mirroring FilmCraft's "Timebase" list in
+ * Sequence Settings (`timebase_rate`): follow the footage, or pin the sequence to
+ * a rate every segment is conformed to. The integer rates are the ones whose
+ * frame durations are exact in this arithmetic, and a sequence that is nothing
+ * but stills needs one of them (a photograph brings no rate of its own).
+ */
+export interface SequenceFrameRateChoice {
+  key: string;
+  label: string;
+  rate: Rational | null;
+}
+
+export const SEQUENCE_FRAME_RATES: readonly SequenceFrameRateChoice[] = [
+  { key: "source", label: "跟随素材", rate: null },
+  { key: "24", label: "24 fps", rate: { num: "24", den: "1" } },
+  { key: "25", label: "25 fps", rate: { num: "25", den: "1" } },
+  { key: "30", label: "30 fps", rate: { num: "30", den: "1" } },
+  { key: "50", label: "50 fps", rate: { num: "50", den: "1" } },
+  { key: "60", label: "60 fps", rate: { num: "60", den: "1" } },
+];
+
+/** The authored grid for a ladder key; `null` means "follow the footage". */
+export function sequenceRateFor(key: string): Rational | null {
+  const choice = SEQUENCE_FRAME_RATES.find((candidate) => candidate.key === key);
+  if (!choice) throw new Error(`未知的序列帧率：${key}。`);
+  return choice.rate;
 }
 
 /** `-6` for −6 dB, `0` for unity — the label the band shows on a clip. */
@@ -933,9 +965,13 @@ function requireSequenceAsset(project: ProjectSnapshot, clip: SequenceClip): Sou
 export function describeSequence(
   project: ProjectSnapshot,
   clips: readonly SequenceClip[],
+  authoredRate: Rational | null = null,
 ): SequenceView {
   if (clips.length === 0) {
     return { rate: null, clips: [], totalSec: 0, totalDuration: { num: "0", den: "1" } };
+  }
+  if (authoredRate && !isPositiveRational(authoredRate)) {
+    throw new Error("序列帧率必须是正有理数。");
   }
   const ids = new Set<string>();
   const clipAssets = clips.map((clip) => requireSequenceAsset(project, clip));
@@ -948,7 +984,10 @@ export function describeSequence(
   const rated = clipAssets
     .map((asset) => (isStillAsset(asset) ? null : assetSequenceRate(asset)))
     .find((candidate) => candidate !== null);
-  const rate: Rational | null = rated ?? (holdsStill ? { ...STILL_ONLY_SEQUENCE_RATE } : null);
+  // An authored rate outranks the footage: it is the grid the operator chose, and
+  // every segment is conformed to it (the renderer re-times with `fps`).
+  const rate: Rational | null =
+    authoredRate ?? rated ?? (holdsStill ? { ...STILL_ONLY_SEQUENCE_RATE } : null);
   if (clips.length > 1 && !rate) {
     throw new Error("序列里没有带恒定帧率的片段，无法建立序列帧栅格；请先用恒定帧率素材起头。");
   }
@@ -1575,7 +1614,7 @@ export function buildSequenceDraft(
   options: SequenceDraftOptions = {},
 ): EditPlanDraftV1 {
   if (clips.length === 0) throw new Error("序列至少需要一个片段。");
-  const view = describeSequence(project, clips);
+  const view = describeSequence(project, clips, options.rate ?? null);
   const transition = options.transition ?? null;
   const transitionOperations = transition
     ? sequenceTransitions(project, view, transition.kind, transition.duration)
@@ -1599,6 +1638,9 @@ export function buildSequenceDraft(
     intent: intent.trim() || "工作台多片段串联序列",
     ...(options.outputFrame ? { outputFrame: options.outputFrame } : {}),
     ...(options.quality ? { outputQuality: options.quality } : {}),
+    // Carried only when the operator pinned one: the daemon then holds the program
+    // to that grid instead of deriving it from the first clip.
+    ...(options.rate ? { sequenceRate: options.rate } : {}),
     trimOperations: [
       ...view.clips.map((entry, index) => {
       const asset = requireSequenceAsset(project, entry.clip);

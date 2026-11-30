@@ -426,12 +426,30 @@ export function validateEditPlanSemantics(
       : undefined;
   };
   const holdsStill = mainTrims.some((op) => videoOf(op).video?.still === true);
+  // An authored rate outranks every clip: it is the grid the operator chose, and
+  // the renderer conforms each segment to it with `fps`. Without one the grid
+  // comes from the first segment that brings it (a still brings none), and a
+  // still-only sequence uses the shared still grid.
+  const authoredRate = draft.sequenceRate;
+  if (
+    authoredRate &&
+    (BigInt(authoredRate.num) <= 0n ||
+      BigInt(authoredRate.den) <= 0n ||
+      authoredRate.num.startsWith("-") ||
+      authoredRate.den.startsWith("-"))
+  ) {
+    editorFailure("PLAN_SEMANTIC_INVALID", "The sequence frame rate must be a positive rational");
+  }
   const sequenceRate: Rational | undefined =
-    mainTrims.length > 1
+    authoredRate ??
+    (mainTrims.length > 1
       ? mainTrims.map(constantRateOf).find((rate) => rate !== undefined) ??
         (holdsStill ? { ...STILL_ONLY_SEQUENCE_RATE } : undefined)
-      : undefined;
-  if (mainTrims.length > 1) {
+      : undefined);
+  // A multi-segment sequence always needs a grid; a single segment needs one only
+  // when the operator authored the rate, because that is what the encoder will
+  // hold it to.
+  if (mainTrims.length > 1 || (authoredRate !== undefined && mainTrims.length > 0)) {
     if (!sequenceRate) {
       editorFailure(
         "PLAN_SEMANTIC_INVALID",

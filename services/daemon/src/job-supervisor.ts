@@ -272,7 +272,9 @@ export class AveJobSupervisor {
     const gridVideo = gridAsset?.streams.find(
       (s) => s.streamUid === gridOp!.source.streamUid && s.kind === "video",
     );
-    const constantRate = gridVideo?.averageRate;
+    // An authored sequence rate outranks the clip-derived one: it is the grid the
+    // plan asks the renderer to use, and the review proxy is built at the same rate.
+    const constantRate = plan.sequenceRate ?? gridVideo?.averageRate;
     const rendered = await renderBackend.renderPlan({
       job,
       plan,

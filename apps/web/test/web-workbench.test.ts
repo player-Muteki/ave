@@ -39,6 +39,7 @@ import {
   parseComposerCommand,
   readTrimRange,
   secondsToCleanString,
+  sequenceRateFor,
   slideTrimWindow,
   stepPromptHistory,
   stillClipRange,
@@ -334,6 +335,95 @@ describe("@ave/web workbench", () => {
     expect(grouped).toHaveLength(2);
     expect(grouped[0]!.events).toHaveLength(2);
     expect(grouped[1]!.terminal).toBe(true);
+  });
+
+  it("pins the sequence to an authored frame grid and writes it into the plan", () => {
+    const hash = "e".repeat(64);
+    const clip = (assetId: string, name: string, rate: { num: string; den: string }) => ({
+      assetId,
+      original: { sha256: hash, bytes: "100", mediaType: "video/mp4" },
+      displayName: name,
+      streams: [
+        {
+          streamUid: "v0",
+          streamIndex: 0,
+          kind: "video" as const,
+          codec: "h264",
+          width: 640,
+          height: 360,
+          averageRate: rate,
+          timeBase: { num: "1", den: rate.num },
+          disposition: {},
+        },
+        {
+          streamUid: "a0",
+          streamIndex: 1,
+          kind: "audio" as const,
+          codec: "aac",
+          channels: 2,
+          timeBase: { num: "1", den: "48000" },
+          disposition: {},
+        },
+      ],
+      presentationIndex: { sha256: hash, bytes: "10", mediaType: "application/json" },
+      probe: { sha256: hash, bytes: "10", mediaType: "application/json" },
+      sourceNeverWritable: true as const,
+    });
+    const project = {
+      protocolVersion: "1",
+      projectId: "proj-rate",
+      title: "Rate",
+      revision: "2",
+      baseAssetManifestHash: hash,
+      assets: [clip("a-25", "a.mp4", { num: "25", den: "1" })],
+      plans: [],
+      approvals: [],
+      jobs: [],
+      objectEdits: [],
+      latestSeq: "0",
+    };
+
+    expect(sequenceRateFor("source")).toBeNull();
+    expect(sequenceRateFor("30")).toEqual({ num: "30", den: "1" });
+    expect(() => sequenceRateFor("nope")).toThrow(/未知的序列帧率/);
+
+    // The grid decides how a short window lands: 0.1 s is two 25 fps frames
+    // (0.08 s) but three 30 fps frames (exactly 0.1 s).
+    const shortClip = { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "0.1") };
+    const followed = describeSequence(project, [shortClip]);
+    expect(followed.rate).toEqual({ num: "25", den: "1" });
+    expect(followed.clips[0]!.recordRange.duration).toEqual({ num: "2", den: "25" });
+    const pinned = describeSequence(project, [shortClip], sequenceRateFor("30"));
+    expect(pinned.rate).toEqual({ num: "30", den: "1" });
+    expect(pinned.clips[0]!.recordRange.duration).toEqual({ num: "1", den: "10" });
+    // An authored rate is a grid like any other, so it still refuses nonsense.
+    expect(() => describeSequence(project, [shortClip], { num: "0", den: "1" })).toThrow(/正有理数/);
+
+    // The plan carries it only when the operator pinned one: the daemon then holds
+    // the program to that grid instead of deriving it from the first clip.
+    const twoClips = [
+      { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+      { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1.4") },
+    ];
+    expect(buildSequenceDraft(project, twoClips, "跟随素材").sequenceRate).toBeUndefined();
+    const authored = buildSequenceDraft(project, twoClips, "作者帧率", {
+      rate: sequenceRateFor("30"),
+    });
+    expect(authored.sequenceRate).toEqual({ num: "30", den: "1" });
+    // 2 s and 1.4 s are whole frames of 30 fps, so the record ranges are untouched.
+    expect(authored.trimOperations.map((op) => op.recordRange.duration)).toEqual([
+      { num: "2", den: "1" },
+      { num: "7", den: "5" },
+    ]);
+    // A still is laid out on the authored grid too, not on the 30 fps fallback: the
+    // author's choice wins over the slideshow default.
+    expect(
+      describeSequence(
+        project,
+        [{ id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "0.1") }],
+        sequenceRateFor("60"),
+      ).clips[0]!.frameCount,
+    ).toBe("6");
   });
 
   it("holds a still picture for the still default duration on the sequence grid", () => {

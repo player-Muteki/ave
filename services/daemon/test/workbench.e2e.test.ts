@@ -300,6 +300,14 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByLabel("画质").selectOption("default");
     await summary.filter({ hasText: "画质 " }).waitFor({ state: "hidden" });
 
+    // The frame grid is authored next to them (FilmCraft's Sequence Settings ▸
+    // Timebase): "跟随素材" keeps the footage's rate, a choice pins it.
+    await summary.filter({ hasText: "25/1 fps 栅格" }).waitFor();
+    await page.getByLabel("帧率").selectOption("30");
+    await summary.filter({ hasText: "30/1 fps 栅格" }).waitFor();
+    await page.getByLabel("帧率").selectOption("source");
+    await summary.filter({ hasText: "25/1 fps 栅格" }).waitFor();
+
     // Reordering swaps the two clips and the band relabels them in record order.
     await page.getByRole("button", { name: "前移序列第 2 段" }).click();
     expect(await page.getByTestId("sequence-clip").first().getAttribute("title")).toContain("#1 sequence-demo.mp4 · 1s");

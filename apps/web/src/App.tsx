@@ -58,6 +58,7 @@ import {
   describeAssetMeta,
   describeSequence,
   formatError,
+  sequenceRateFor,
   isStillAsset,
   parseComposerCommand,
   rationalToSeconds,
@@ -150,6 +151,9 @@ export function App() {
   const [sequenceOutputFrame, setSequenceOutputFrame] = useState("source");
   // Encoder tier for the final render; "default" keeps the daemon's own default.
   const [sequenceQuality, setSequenceQuality] = useState("default");
+  // The authored frame grid (FilmCraft's Sequence Settings ▸ Timebase); "source"
+  // follows the footage, which is what every sequence used to do implicitly.
+  const [sequenceFrameRate, setSequenceFrameRate] = useState("source");
   // Picture-in-picture lives on the overlay track (v2): one clip, one corner.
   const [sequenceOverlay, setSequenceOverlay] = useState<SequenceOverlay | null>(null);
   const [sequenceRangesOpen, setSequenceRangesOpen] = useState(false);
@@ -639,6 +643,14 @@ export function App() {
   // The sequence is the workbench's multi-clip concatenation: each entry keeps the
   // source window the user picked, and describeSequence lays them on the first
   // clip's frame grid so the record ranges the daemon validates are exact.
+  const authoredSequenceRate = useMemo(() => {
+    try {
+      return sequenceRateFor(sequenceFrameRate);
+    } catch {
+      return null;
+    }
+  }, [sequenceFrameRate]);
+
   const sequenceView = useMemo(() => {
     if (!snapshot || sequence.length === 0) {
       return {
@@ -647,14 +659,14 @@ export function App() {
       };
     }
     try {
-      return { error: "", view: describeSequence(snapshot, sequence) };
+      return { error: "", view: describeSequence(snapshot, sequence, authoredSequenceRate) };
     } catch (err) {
       return {
         error: formatError(err),
         view: { rate: null, clips: [], totalSec: 0, totalDuration: { num: "0", den: "1" } },
       };
     }
-  }, [snapshot, sequence]);
+  }, [snapshot, sequence, authoredSequenceRate]);
 
   const addSequenceClip = () => {
     if (!snapshot || !selectedAsset) return;
@@ -774,6 +786,7 @@ export function App() {
         sequenceTransition === "none"
           ? null
           : { kind: sequenceTransition, duration: parseTransitionSeconds(sequenceTransitionSeconds) },
+        authoredSequenceRate,
       );
       if (!result) {
         setSequenceError("把切开位置放在某个片段内部（剪辑点上已经是一条切缝）。");
@@ -881,11 +894,12 @@ export function App() {
             : null,
           outputFrame: outputFrameFor(sequenceOutputFrame),
           quality: outputQualityFor(sequenceQuality),
+          rate: authoredSequenceRate,
           overlay: sequenceOverlay,
           audioTrack: { gainMilli: a1GainMilli, mute: a1Muted },
         },
       );
-      const view = describeSequence(snapshot, resolved);
+      const view = describeSequence(snapshot, resolved, authoredSequenceRate);
       const est = await client.call<EstimateTimelineResult>("video.v1.estimate_timeline", {
         requestId: nextReqId("est-seq"),
         draft,
@@ -926,11 +940,12 @@ export function App() {
             : null,
           outputFrame: outputFrameFor(sequenceOutputFrame),
           quality: outputQualityFor(sequenceQuality),
+          rate: authoredSequenceRate,
           overlay: sequenceOverlay,
           audioTrack: { gainMilli: a1GainMilli, mute: a1Muted },
         },
       );
-      const view = describeSequence(snapshot, resolved);
+      const view = describeSequence(snapshot, resolved, authoredSequenceRate);
       await client.submitPlan({
         requestId: nextReqId("plan-seq"),
         runId: nextReqId("run-seq"),
@@ -1746,6 +1761,8 @@ export function App() {
                 sequenceOutputFrame={sequenceOutputFrame}
                 onSequenceOutputFrameChange={setSequenceOutputFrame}
                 sequenceQuality={sequenceQuality}
+                sequenceFrameRate={sequenceFrameRate}
+                onSequenceFrameRateChange={setSequenceFrameRate}
                 onSequenceQualityChange={setSequenceQuality}
                 sequenceOverlay={sequenceOverlay}
                 onAddSequenceOverlay={addSequenceOverlay}

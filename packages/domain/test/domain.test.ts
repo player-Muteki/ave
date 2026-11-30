@@ -231,6 +231,47 @@ describe("@ave/domain", () => {
       ),
     ).toThrow(/constant-frame-rate segment/);
 
+    // An authored rate is the grid: the operator's 30 fps wins over the footage's
+    // 25, so 1.4 s (35 frames at 25, 42 at 30) is still whole frames, while a
+    // duration that only lands on 25 fps frames is refused.
+    expect(() =>
+      validateEditPlanSemantics(
+        {
+          ...draftOf([
+            segment("c1", "a25", "1", "0", { num: "2", den: "1" }),
+            segment("c2", "b30", "2", "2", { num: "7", den: "5" }),
+          ]),
+          sequenceRate: { num: "30", den: "1" },
+        },
+        assets,
+        cfr,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateEditPlanSemantics(
+        {
+          ...draftOf([segment("c1", "a25", "1", "0", { num: "1", den: "25" })]),
+          sequenceRate: { num: "30", den: "1" },
+        },
+        assets,
+        cfr,
+      ),
+    ).toThrow(/whole frames of the sequence frame grid/);
+    // …and it has to be a positive rational, not just any pair of digits.
+    expect(() =>
+      validateEditPlanSemantics(
+        {
+          ...draftOf([
+            segment("c1", "a25", "1", "0", { num: "2", den: "1" }),
+            segment("c2", "a25", "2", "2", { num: "1", den: "1" }),
+          ]),
+          sequenceRate: { num: "0", den: "1" },
+        },
+        assets,
+        cfr,
+      ),
+    ).toThrow(/positive rational/);
+
     // A single VFR segment keeps its own timestamps: the existing preview profile.
     expect(() =>
       validateEditPlanSemantics(

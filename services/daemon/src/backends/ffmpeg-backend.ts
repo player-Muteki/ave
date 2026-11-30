@@ -962,10 +962,12 @@ export class FfmpegBackend implements DeterministicBackend {
       return video?.still ? video : undefined;
     };
     const hasStill = ops.some((op) => stillOf(op));
-    // The grid is what every still is authored against. A plan whose clips all are
-    // stills carries no rate of its own, so it falls back to the still grid the
-    // workbench lays it out on.
-    const gridRate = rate ?? (hasStill ? STILL_ONLY_SEQUENCE_RATE : undefined);
+    // The grid is what every segment is conformed to and what the program is
+    // encoded at, in this order: the rate the operator authored on the sequence
+    // (FilmCraft's `SequenceSettings.frame_rate`), the rate the first clip brings,
+    // and — for a plan that is nothing but stills — the shared still grid the
+    // workbench laid it out on.
+    const gridRate = plan.sequenceRate ?? rate ?? (hasStill ? STILL_ONLY_SEQUENCE_RATE : undefined);
     if (hasStill && !gridRate) editorFailure("CAPABILITY_UNAVAILABLE", "A still segment needs a frame grid");
 
     // Every segment is put on one time base before it can meet `concat` or

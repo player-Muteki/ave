@@ -12,6 +12,7 @@ import {
   OVERLAY_CORNER_LABEL,
   SEQUENCE_ASPECT_LABEL,
   SEQUENCE_OUTPUT_FRAMES,
+  SEQUENCE_FRAME_RATES,
   SEQUENCE_OUTPUT_QUALITIES,
   SEQUENCE_TRANSITION_LABEL,
   clampTrimWindow,
@@ -104,6 +105,9 @@ interface TimelineDeckProps {
   /** Encoder tier for the final render ("default" keeps the daemon's own). */
   sequenceQuality: string;
   onSequenceQualityChange: (key: string) => void;
+  /** The authored frame grid key ("source" follows the footage). */
+  sequenceFrameRate: string;
+  onSequenceFrameRateChange: (key: string) => void;
   /** One picture-in-picture clip on the overlay track, or null when there is none. */
   sequenceOverlay: SequenceOverlay | null;
   onAddSequenceOverlay: () => void;
@@ -355,6 +359,8 @@ export function TimelineDeck({
   onSequenceOutputFrameChange,
   sequenceQuality,
   onSequenceQualityChange,
+  sequenceFrameRate,
+  onSequenceFrameRateChange,
   sequenceOverlay,
   onAddSequenceOverlay,
   onRemoveSequenceOverlay,
@@ -927,6 +933,21 @@ export function TimelineDeck({
                 {SEQUENCE_OUTPUT_QUALITIES.map((tier) => (
                   <option key={tier.key} value={tier.key}>
                     {tier.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="ave-seq-output">
+              帧率
+              <select
+                aria-label="帧率"
+                value={sequenceFrameRate}
+                title="序列帧栅格（FilmCraft 的 Sequence Settings ▸ Timebase）：跟随素材，或把整条序列钉在某个帧率上——每段被 fps 重采样到它，成片也按它编码"
+                onChange={(e) => onSequenceFrameRateChange(e.target.value)}
+              >
+                {SEQUENCE_FRAME_RATES.map((choice) => (
+                  <option key={choice.key} value={choice.key}>
+                    {choice.label}
                   </option>
                 ))}
               </select>

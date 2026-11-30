@@ -438,3 +438,14 @@
 - 混合时长的摘要写法：各剪辑点秒数一致时沿用「N 个 0.4s 交叉淡化」；不一致时退化成「N 个 0.48s/0.2s 转场」，不假装它们一样长。
 - 未采用：`align`（`Start at Cut` / `Center at Cut` 会改变成片时长与字幕时钟的推导，需要先决定 AVE 的成片时长定义）、`reverse`、同一剪辑点叠加多个转场。
 - 实测：`web` 单测三段各 2s、剪辑点时长 0.8s 与 0.1s（0.1s 向下取整为 2/25s）→ 方案里两条 `transitionOperations` 的 `duration` 分别为 4/5 与 2/25；空字符串与 `abc` 都回落到序列带的 0.4s（10 帧）；被关掉的剪辑点不贡献时长。Chromium 里把第 2 段转场时长改成 0.2s → 摘要 `1 个 0.2s 交叉淡化`，切成黑场过渡后是 `1 个 0.2s 黑场过渡`，清空后回到 `1 个 0.4s 交叉淡化`，切成硬切后该输入框随转场一起消失。
+
+## 30. FilmCraft `SequenceSettings.frame_rate` 到 AVE 可写序列帧率的收敛（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/sequence.rs`（`SequenceSettings { width, height, frame_rate, par, sample_rate, drop_frame, … }`，新序列默认 1920×1080 / 23.976）、`crates/engine/src/settings/prefs.rs`（`sequence_rate()` 是 `still_duration`、吸附、帧步进等一切时间换算的基准）、`crates/export/src/settings.rs` 的 `ExportSettings::resolve(seq_w, seq_h, seq_rate, seq_sr)`（`self.frame_rate.filter(valid).unwrap_or(seq_rate)`：导出帧率缺省就是序列帧率）。
+
+- 读出来的语义：FilmCraft 的序列帧率是**工作栅格**——时间线上的 tick、静帧默认时长、吸附、`add_edit` 的帧步进都换算到它；导出那边再给一个可选覆盖，缺省沿用序列帧率。也就是说「序列帧率」不是导出选项，而是这条序列自己的定义性参数。
+- AVE 现状与差异：AVE 没有序列设置，栅格是**推导**出来的（第一个带恒定帧率的片段；纯静帧序列用共享的 30）。这带来两个具体问题：一是「把 25fps 素材按 30 交付」做不到（只能先转码再导入），二是纯静帧序列的 30fps 是契约里发明出来的常量，作者没法改。
+- 收敛方式：方案新增可选字段 `sequenceRate`（正有理数）。给了就同时是 (1) 每段被 `fps` 重采样的目标栅格、(2) 成片编码帧率；缺省沿用推导规则，因此所有旧方案无需迁移、RPC 表面不变（`estimate_timeline` 直接吃 draft，不关心帧率）。`describeSequence` / `razorSequence` / `buildSequenceDraft` 接受作者帧率，界面据此排版并把 5 秒静帧默认、`+序列` 入点、转场整帧夹取全部落到新栅格上。
+- 一个刻意不做的事：FilmCraft 里「导出帧率 ≠ 序列帧率」的二次覆盖没有跟进。AVE 的渲染器只跑一条时基（`xfade`/`concat` 都要求单一栅格），同时保留两个帧率会让「记录时间＝成片时间」这条不变量失效；真要支持时正确做法是把序列帧率与交付帧率分开存，并允许交付帧率成为序列帧率的整数倍或约数（否则就要在两处做不同取整）。这条写在 demo/04 里而不是留给读者猜。
+- 单段序列为什么也要对齐：作者钉住帧率后，成片会被按该帧率编码，若片段时长不是整帧，编码器会补帧或丢帧，成片长度就不再等于方案写的数字。所以 `validateEditPlanSemantics` 在作者帧率存在时对单段也检查整帧（无作者帧率时单段仍保留源时基，行为不变）。
+- 实测：真实渲染 25fps 素材的 1s+1s 方案、作者帧率 30 → `avg_frame_rate` 与 `r_frame_rate` 都是 `30/1`、60 帧、总时长 2.0s（重采样而非拉伸）；`web` 单测 0.1s 片段在 25fps 栅格下取 2 帧（2/25s）、在 30fps 下取 3 帧（1/10s）、在 60fps 下 6 帧；`domain` 单测作者 30fps 接受 2.0s+1.4s、拒绝 1/25s、拒绝 `{0/1}`；Chromium 里「帧率」下拉切到 30 后摘要 `30/1 fps 栅格`，切回跟随素材后 `25/1 fps 栅格`。

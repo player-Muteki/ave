@@ -2278,6 +2278,132 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("encodes on an authored sequence rate instead of the footage's", async () => {
+    const mediaDir = await makeTempDir("ave-rate-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "rate-proj-1", title: "Authored rate" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const clip = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "rate-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "rate-an-1",
+      projectId: project.projectId,
+      assetId: clip.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = clip.streams.find((stream) => stream.kind === "video")!;
+    expect(video.averageRate).toEqual({ num: "25", den: "1" });
+    const source = {
+      assetId: clip.assetId,
+      assetContentHash: clip.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    const segment = (index: number, start: string, duration: string) => ({
+      opId: `trim-rate-${index}`,
+      order: String(index),
+      trackId: "v1" as const,
+      clipId: `clip-rate-${index}`,
+      source,
+      sourceRange: { start: { num: "0", den: "1" }, duration: { num: duration, den: "1" } },
+      recordRange: { start: { num: start, den: "1" }, duration: { num: duration, den: "1" } },
+    });
+    // 1 s + 1 s of 25 fps footage, delivered on a 30 fps grid: the program keeps
+    // its 2.0 s length and gains the frames 30 fps needs.
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "作者帧率 30",
+      sequenceRate: { num: "30", den: "1" },
+      trimOperations: [segment(1, "0", "1"), segment(2, "1", "1")],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    const { approval } = await client.submitPlan({
+      requestId: "rate-plan-1",
+      runId: "rate-run-1",
+      toolCallId: "rate-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "rate-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "rate-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      {
+        projectId: project.projectId,
+        assetId: candidate.artifactId,
+        revision: candidate.revision,
+      },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "rate-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames,r_frame_rate",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; r_frame_rate: string; nb_read_frames: string }>;
+    };
+    // 2.0 s on a 30 fps grid is 60 frames — the 25 fps footage was re-timed, not
+    // stretched, so the program still lasts two seconds.
+    expect(probed.streams[0]!.avg_frame_rate).toBe("30/1");
+    expect(probed.streams[0]!.r_frame_rate).toBe("30/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("60");
+    expect(Number(probed.format.duration)).toBeCloseTo(2, 3);
+    client.close();
+  }, 120_000);
+
   it("holds an imported still picture for its whole segment on the sequence grid", async () => {
     const mediaDir = await makeTempDir("ave-still-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
