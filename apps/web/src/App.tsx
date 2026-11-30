@@ -72,6 +72,10 @@ import {
   formatError,
   sequenceRateFor,
   sequenceDeliveryRange,
+  sequenceMarkedRange,
+  dissolvedProgramSeconds,
+  planSequenceCuts,
+  transitionLengthFrames,
   isStillAsset,
   parseComposerCommand,
   rationalToSeconds,
@@ -237,6 +241,10 @@ export function App() {
   // Razor position on the *program* clock (the band's own time axis, not the
   // source preview's playhead).
   const [sequenceRazorSec, setSequenceRazorSec] = useState("1");
+  // FilmCraft's `Sequence.mark_in` / `mark_out`, on the same program clock. They
+  // are the delivery range whenever the range fields are empty.
+  const [sequenceMarkIn, setSequenceMarkIn] = useState<number | null>(null);
+  const [sequenceMarkOut, setSequenceMarkOut] = useState<number | null>(null);
   const [sequenceCaptionsOpen, setSequenceCaptionsOpen] = useState(false);
   const [sequenceCaptionMode, setSequenceCaptionMode] = useState<SequenceCaptionMode>("metadata");
   const [sequenceCaptionStyle, setSequenceCaptionStyle] = useState<SequenceCaptionStyle>(
@@ -746,9 +754,33 @@ export function App() {
     }
   }, [snapshot, sequence, authoredSequenceRate]);
 
+  // The dissolved program: what the transitions leave of the record sum. The
+  // band's cursor and the In/Out marks are both measured on this clock.
+  const sequenceProgramSec = useMemo(() => {
+    if (sequenceTransition === "none" || !sequenceView.view.rate) {
+      return sequenceView.view.totalSec;
+    }
+    try {
+      const bandFrames = transitionLengthFrames(
+        sequenceTransitionSeconds,
+        0n,
+        sequenceView.view.rate,
+      );
+      const cuts = planSequenceCuts(
+        sequenceView.view.clips,
+        sequenceView.view.rate,
+        sequenceTransition,
+        bandFrames,
+      );
+      return dissolvedProgramSeconds(sequenceView.view.totalSec, cuts);
+    } catch {
+      return sequenceView.view.totalSec;
+    }
+  }, [sequenceTransition, sequenceTransitionSeconds, sequenceView.view]);
+
   // The delivered slice, floored to the grid: `undefined` means the whole program,
   // and a malformed pair keeps the plan whole instead of guessing.
-  const sequenceRange = useMemo(() => {
+  const sequenceTypedRange = useMemo(() => {
     try {
       return sequenceDeliveryRange(sequenceRangeStart, sequenceRangeLength, sequenceView.view.rate);
     } catch {
@@ -756,12 +788,85 @@ export function App() {
     }
   }, [sequenceRangeStart, sequenceRangeLength, sequenceView.view.rate]);
 
+  // FilmCraft's precedence: a typed range wins, then the sequence's In/Out marks,
+  // then the whole program. A refused mark pair says why and delivers nothing.
+  const sequenceMarkedDelivery = useMemo(() => {
+    try {
+      return {
+        range: sequenceMarkedRange(
+          sequenceMarkIn,
+          sequenceMarkOut,
+          sequenceView.view.rate,
+          sequenceProgramSec,
+        ),
+        error: "",
+      };
+    } catch (err) {
+      return { range: undefined, error: formatError(err) };
+    }
+  }, [sequenceMarkIn, sequenceMarkOut, sequenceView.view.rate, sequenceProgramSec]);
+
+  const sequenceRange = sequenceTypedRange ?? sequenceMarkedDelivery.range;
+  const sequenceRangeSource = sequenceTypedRange
+    ? "手填"
+    : sequenceMarkedDelivery.range
+      ? "入/出点"
+      : "";
+
   const sequenceRangeSummary = useMemo(() => {
     if (!sequenceRange) return "";
     const from = secondsToCleanString(rationalToSeconds(sequenceRange.start), 2);
     const length = secondsToCleanString(rationalToSeconds(sequenceRange.duration), 2);
     return `${from}s 起 · ${length}s 长`;
   }, [sequenceRange]);
+
+  // The marks are the band's own fields (FilmCraft keeps them on the Sequence),
+  // so they survive clip edits and are only ever cut to the program on read.
+  const markSequenceIn = () => {
+    const at = Number(sequenceRazorSec);
+    if (!Number.isFinite(at) || at < 0) {
+      setSequenceError("入点位置必须是成片秒数（≥0）。");
+      return;
+    }
+    if (sequenceMarkOut !== null && at >= sequenceMarkOut) {
+      setSequenceError("入点要在出点之前：先把成片游标移到出点左边，再标入点。");
+      return;
+    }
+    setSequenceMarkIn(at);
+    setSequenceError("");
+    setStatus(`成片入点已标在 ${secondsToCleanString(at, 2)}s`);
+  };
+
+  const markSequenceOut = () => {
+    const at = Number(sequenceRazorSec);
+    if (!Number.isFinite(at) || at < 0) {
+      setSequenceError("出点位置必须是成片秒数（≥0）。");
+      return;
+    }
+    if (sequenceMarkIn !== null && at <= sequenceMarkIn) {
+      setSequenceError("出点要在入点之后：先把成片游标移到入点右边，再标出点。");
+      return;
+    }
+    setSequenceMarkOut(at);
+    setSequenceError("");
+    setStatus(`成片出点已标在 ${secondsToCleanString(at, 2)}s`);
+  };
+
+  const clearSequenceMarks = () => {
+    setSequenceMarkIn(null);
+    setSequenceMarkOut(null);
+    setSequenceError("");
+    setStatus("已清除成片入点/出点");
+  };
+
+  // Marks belong to the band: an empty program has no range to mark, so
+  // clearing (or removing the last clip) drops them instead of keeping a
+  // delivery range that no longer exists.
+  useEffect(() => {
+    if (sequence.length > 0) return;
+    if (sequenceMarkIn !== null) setSequenceMarkIn(null);
+    if (sequenceMarkOut !== null) setSequenceMarkOut(null);
+  }, [sequence.length, sequenceMarkIn, sequenceMarkOut]);
 
   const addSequenceClip = () => {
     if (!snapshot || !selectedAsset) return;
@@ -1042,8 +1147,14 @@ export function App() {
         draft,
       });
       setTimelineEstimate(est);
+      // The estimate is the program the daemon measured; when only a slice of it
+      // is delivered, say so here instead of letting the number read as the file's
+      // length. (FilmCraft shows the export range next to the timeline length too.)
+      const delivered = sequenceRange
+        ? `（交付 ${secondsToCleanString(rationalToSeconds(sequenceRange.duration), 2)} 秒）`
+        : "";
       setStatus(
-        `序列预估输出 ${est.effectiveMainDurationSeconds} 秒 · ${view.clips.length} 段 · ${secondsToCleanString(view.totalSec, 2)} 秒成片`,
+        `序列预估输出 ${est.effectiveMainDurationSeconds} 秒${delivered} · ${view.clips.length} 段 · ${secondsToCleanString(view.totalSec, 2)} 秒成片`,
       );
     } catch (err) {
       setSequenceError(formatError(err));
@@ -1929,6 +2040,13 @@ export function App() {
                 onSequenceRangeStartChange={setSequenceRangeStart}
                 onSequenceRangeLengthChange={setSequenceRangeLength}
                 sequenceRangeSummary={sequenceRangeSummary}
+                sequenceRangeSource={sequenceRangeSource}
+                sequenceMarkIn={sequenceMarkIn}
+                sequenceMarkOut={sequenceMarkOut}
+                sequenceMarkError={sequenceMarkedDelivery.error}
+                onMarkSequenceIn={markSequenceIn}
+                onMarkSequenceOut={markSequenceOut}
+                onClearSequenceMarks={clearSequenceMarks}
                 sequenceFrameRate={sequenceFrameRate}
                 onSequenceFrameRateChange={setSequenceFrameRate}
                 onSequenceQualityChange={setSequenceQuality}

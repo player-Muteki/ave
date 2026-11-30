@@ -17,6 +17,7 @@ import {
   SEQUENCE_TRANSITION_LABEL,
   clampTrimWindow,
   describeAssetMeta,
+  dissolvedProgramSeconds,
   floorToSequenceFrames,
   formatGainDb,
   formatSequenceSpeed,
@@ -114,6 +115,16 @@ interface TimelineDeckProps {
   onSequenceRangeLengthChange: (value: string) => void;
   /** The range the plan will carry (floored to the grid), or "" for the whole program. */
   sequenceRangeSummary: string;
+  /** Where that range came from: "手填" (typed) or "入/出点" (the sequence marks). */
+  sequenceRangeSource: string;
+  /** FilmCraft's `Sequence.mark_in` / `mark_out`, on the program clock. */
+  sequenceMarkIn: number | null;
+  sequenceMarkOut: number | null;
+  /** Why a mark pair could not become a range (empty while it can). */
+  sequenceMarkError: string;
+  onMarkSequenceIn: () => void;
+  onMarkSequenceOut: () => void;
+  onClearSequenceMarks: () => void;
   /** The authored frame grid key ("source" follows the footage). */
   sequenceFrameRate: string;
   onSequenceFrameRateChange: (key: string) => void;
@@ -383,6 +394,13 @@ export function TimelineDeck({
   onSequenceRangeStartChange,
   onSequenceRangeLengthChange,
   sequenceRangeSummary,
+  sequenceRangeSource,
+  sequenceMarkIn,
+  sequenceMarkOut,
+  sequenceMarkError,
+  onMarkSequenceIn,
+  onMarkSequenceOut,
+  onClearSequenceMarks,
   sequenceFrameRate,
   onSequenceFrameRateChange,
   sequenceOverlay,
@@ -488,10 +506,18 @@ export function TimelineDeck({
   )?.label;
   // The overlay is bounded by the dissolved program: its own length shrinks to
   // whatever the transitions leave, and its start is backed off so it still fits.
-  const programSec = Math.max(
-    0,
-    cutSeconds.reduce((total, seconds) => total - seconds, sequenceTotalSec),
-  );
+  const programSec = dissolvedProgramSeconds(sequenceTotalSec, cuts);
+  // The In/Out marks as the operator set them; the range itself is decided in
+  // App (typed fields first), so this only names what is marked.
+  const markSummary =
+    sequenceMarkIn === null && sequenceMarkOut === null
+      ? ""
+      : [
+          sequenceMarkIn === null ? null : `入 ${secondsToCleanString(sequenceMarkIn, 2)}s`,
+          sequenceMarkOut === null ? null : `出 ${secondsToCleanString(sequenceMarkOut, 2)}s`,
+        ]
+          .filter((part): part is string => part !== null)
+          .join(" · ");
   const overlayDurationSec = sequenceOverlay
     ? Math.min(rationalToSeconds(sequenceOverlay.clip.range.duration), programSec)
     : 0;
@@ -826,7 +852,9 @@ export function TimelineDeck({
                 ? ` · 成片 ${outputFrameLabel}`
                 : ""}
               {sequenceQuality !== "default" && qualityLabel ? ` · 画质 ${qualityLabel}` : ""}
-              {sequenceRangeSummary ? ` · 区间 ${sequenceRangeSummary}` : ""}
+              {sequenceRangeSummary
+                ? ` · 区间 ${sequenceRangeSummary}${sequenceRangeSource ? `（${sequenceRangeSource}）` : ""}`
+                : ""}
               {sequenceOverlay
                 ? ` · 画中画 ${OVERLAY_CORNER_LABEL[sequenceOverlay.corner]} ${sequenceOverlay.sizePercent}% @${Number(overlayStartSec.toFixed(2))}s`
                 : ""}
@@ -1053,6 +1081,74 @@ export function TimelineDeck({
               </select>
             </label>
             <label
+              className="ave-seq-start"
+              title="成片游标（FilmCraft 的序列播放头）：切开、入点、出点都读这个秒数，按序列帧栅格向下取整"
+            >
+              游标@
+              <input
+                type="number"
+                aria-label="成片游标"
+                min={0}
+                step={0.1}
+                value={sequenceRazorSec}
+                onChange={(event) => onSequenceRazorSecChange(event.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="secondary sm"
+              aria-label="切开序列"
+              title="在游标处切开所在片段：左半保留原入点、右半从切开点继续，两半继承画幅，淡入留在左半、淡出留在右半"
+              onClick={onSplitSequence}
+            >
+              切开
+            </button>
+            <div
+              className="ave-seq-marks"
+              aria-label="成片入出点"
+              title="序列入点/出点（FilmCraft 的 Sequence.mark_in / mark_out）：手填区间优先，没填时就用这两个标记；出点含当帧，所以会把出点那一帧也写出去"
+            >
+              <button
+                type="button"
+                className={`secondary sm ${sequenceMarkIn !== null ? "active" : ""}`}
+                aria-label="标记入点"
+                title="把成片游标（切开位置）记为入点；不标就是成片开头"
+                onClick={onMarkSequenceIn}
+              >
+                入点
+              </button>
+              <button
+                type="button"
+                className={`secondary sm ${sequenceMarkOut !== null ? "active" : ""}`}
+                aria-label="标记出点"
+                title="把成片游标（切开位置）记为出点；不标就是成片结尾。出点那一帧算在交付里"
+                onClick={onMarkSequenceOut}
+              >
+                出点
+              </button>
+              {markSummary ? (
+                <span className="ave-seq-mark-summary" data-testid="sequence-marks">
+                  {markSummary}
+                </span>
+              ) : null}
+              {sequenceMarkIn !== null || sequenceMarkOut !== null ? (
+                <button
+                  type="button"
+                  className="secondary sm"
+                  aria-label="清除入出点"
+                  title="删掉入点/出点，交付回到全长或手填区间"
+                  onClick={onClearSequenceMarks}
+                >
+                  清标记
+                </button>
+              ) : null}
+              {sequenceMarkError ? (
+                <span className="ave-seq-mark-note" role="alert">
+                  {sequenceMarkError}
+                </span>
+              ) : null}
+            </div>
+            <label
               className="ave-seq-output"
               title="交付区间（FilmCraft ExportSettings.range）：只把成片的这一段写出去，时间线本身不变；两端向下对齐帧栅格"
             >
@@ -1168,26 +1264,6 @@ export function TimelineDeck({
       {sequence.length > 0 && sequenceRangesOpen && (
         <div className="ave-seq-caption-row" aria-label="序列区间" data-testid="sequence-ranges">
           <span className="ave-seq-caption-mode">区间</span>
-          <label className="ave-seq-start" title="在成片第几秒把该片段切成两段（FilmCraft 的 Add Edit：只切片段内部，剪辑点上已经是切缝；两半保持素材连续）">
-            切开@
-            <input
-              type="number"
-              aria-label="切开位置"
-              min={0}
-              step={0.1}
-              value={sequenceRazorSec}
-              onChange={(event) => onSequenceRazorSecChange(event.target.value)}
-            />
-          </label>
-          <button
-            type="button"
-            className="secondary sm"
-            aria-label="切开序列"
-            title="在指定成片秒处切开所在片段：左半保留原入点、右半从切开点继续，两半继承画幅，淡入留在左半、淡出留在右半"
-            onClick={onSplitSequence}
-          >
-            切开
-          </button>
           <div className="ave-seq-caption-list">
             {sequence.map((entry, index) => (
               <label key={entry.clip.id} className="ave-seq-caption-item">

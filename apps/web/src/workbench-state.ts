@@ -835,6 +835,64 @@ export function sequenceDeliveryRange(
 }
 
 /**
+ * The dissolved program length: a transition ends on its cut, so each one takes
+ * its own length out of the sum of the record ranges. The band's cursor, the
+ * overlay and the delivery marks are all measured on this clock.
+ */
+export function dissolvedProgramSeconds(
+  totalSec: number,
+  cuts: readonly { seconds: number }[],
+): number {
+  return Math.max(0, cuts.reduce((total, cut) => total - cut.seconds, totalSec));
+}
+
+/**
+ * FilmCraft's `Sequence.mark_in` / `mark_out`, in seconds of the dissolved
+ * program. They are the delivery range whenever no range is typed: the In point
+ * defaults to the program start, the Out point to its end, and the Out point is
+ * *inclusive* — `export_range` adds one frame to it, so marking the frame at
+ * 1.5 s on 25 fps delivers through that frame (1.54 s).
+ *
+ * The marks are cut to the program so a stale mark cannot ask for a range the
+ * renderer will fall short of (the daemon's QA compares the streams to the
+ * approved range). Two mistakes are refused rather than clamped, because the
+ * band's marks are two buttons pressed in any order: an In point past the end,
+ * and an Out point before the In point — the latter would otherwise collapse to
+ * a single frame, which reads as "the button did nothing".
+ */
+export function sequenceMarkedRange(
+  markInSeconds: number | null,
+  markOutSeconds: number | null,
+  rate: Rational | null,
+  programSeconds: number,
+): { start: Rational; duration: Rational } | undefined {
+  if (markInSeconds === null && markOutSeconds === null) return undefined;
+  if (!rate) throw new Error("入点/出点要落在序列帧栅格上：先把序列帧率定下来。");
+  const fps = Number(rate.num) / Number(rate.den);
+  if (!Number.isFinite(fps) || fps <= 0) {
+    throw new Error("序列帧率不可用，入点/出点对不齐帧。");
+  }
+  // A mark is a time the operator read off the band, so it floors like every
+  // other program time; the epsilon keeps 0.1 × 25 from landing on 2.9999.
+  const frameAt = (seconds: number) => Math.floor(Math.max(0, seconds) * fps + 1e-9);
+  const programFrames = Math.max(1, frameAt(programSeconds));
+  const inFrame = frameAt(markInSeconds ?? 0);
+  if (inFrame >= programFrames) {
+    throw new Error(
+      `入点要落在成片之内：成片只有 ${secondsToCleanString(programSeconds, 2)}s。`,
+    );
+  }
+  const outFrame = markOutSeconds === null ? programFrames - 1 : frameAt(markOutSeconds);
+  if (outFrame < inFrame) {
+    throw new Error("出点不能早于入点：把出点标在入点之后。");
+  }
+  return {
+    start: durationOfFrames(BigInt(inFrame), rate),
+    duration: durationOfFrames(BigInt(Math.min(outFrame, programFrames - 1) + 1 - inFrame), rate),
+  };
+}
+
+/**
  * Floor a program time to the sequence grid: the band shows the time the
  * renderer will actually use, not the keystroke that produced it.
  */

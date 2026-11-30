@@ -1328,6 +1328,30 @@ textarea:focus {
   flex-shrink: 1;
 }
 
+/* FilmCraft's Sequence In/Out marks: two buttons and what they currently hold. */
+.ave-seq-marks {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ave-seq-mark-summary {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.ave-seq-mark-note {
+  font-size: 10.5px;
+  color: var(--danger);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
 .ave-track-controls {
   display: flex;
   align-items: center;

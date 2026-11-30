@@ -318,6 +318,39 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByLabel("成片区间长度").fill("");
     await summary.filter({ hasText: "区间 " }).waitFor({ state: "hidden" });
 
+    // FilmCraft's Sequence In/Out marks: untyped, they are the delivery range and
+    // the typed fields still win over them. The Out point is inclusive
+    // (`export_range` adds one frame), so 0.5 … 1 s on the 2.6 s dissolved program
+    // delivers 0.48 s … 1 s — 14 frames, not 13.
+    await page.getByLabel("成片游标").fill("0.5");
+    await page.getByRole("button", { name: "标记入点" }).click();
+    await page.getByTestId("sequence-marks").filter({ hasText: "入 0.5s" }).waitFor();
+    await summary.filter({ hasText: "区间 0.48s 起 · 2.12s 长（入/出点）" }).waitFor();
+    await page.getByLabel("成片游标").fill("1");
+    await page.getByRole("button", { name: "标记出点" }).click();
+    await page.getByTestId("sequence-marks").filter({ hasText: "出 1s" }).waitFor();
+    await summary.filter({ hasText: "区间 0.48s 起 · 0.56s 长（入/出点）" }).waitFor();
+    await page.getByLabel("成片区间起点").fill("0.4");
+    await page.getByLabel("成片区间长度").fill("1");
+    await summary.filter({ hasText: "区间 0.4s 起 · 1s 长（手填）" }).waitFor();
+    await page.getByLabel("成片区间起点").fill("");
+    await page.getByLabel("成片区间长度").fill("");
+    await summary.filter({ hasText: "区间 0.48s 起 · 0.56s 长（入/出点）" }).waitFor();
+    // The marks are a real draft, not a label: the daemon accepts the range and
+    // measures the 2.6 s dissolved program, while the status says what the file
+    // will actually be (0.56 s), so the number cannot be read as the file length.
+    await page.getByTitle("按整帧序列栅格预估成片时长").click();
+    await page.getByText(/序列预估输出 2\.600 秒（交付 0\.56 秒） · 2 段/).first().waitFor();
+    // A mark the wrong way round says why and keeps the pair it had: two buttons
+    // pressed in any order must not silently deliver a single frame.
+    await page.getByLabel("成片游标").fill("0.2");
+    await page.getByRole("button", { name: "标记出点" }).click();
+    await page.getByText(/出点要在入点之后/).first().waitFor();
+    await page.getByTestId("sequence-marks").filter({ hasText: "出 1s" }).waitFor();
+    await page.getByRole("button", { name: "清除入出点" }).click();
+    await page.getByTestId("sequence-marks").waitFor({ state: "hidden" });
+    await summary.filter({ hasText: "区间 " }).waitFor({ state: "hidden" });
+
     // FilmCraft's `Track.locked`: the lock refuses every band edit — the band says
     // so, and nothing is destroyed behind the message.
     await page.getByRole("button", { name: "锁定 V1 轨道" }).click();
@@ -493,14 +526,14 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
 
     // The razor cuts the clip the program second falls inside: 0.5 s is inside
     // the 1 s first shot, so the band grows to three clips with the same length.
-    await page.getByLabel("切开位置").fill("0.5");
+    await page.getByLabel("成片游标").fill("0.5");
     await page.getByRole("button", { name: "切开序列" }).click();
     await summary.filter({ hasText: "3 段 · 总时长 2.4s" }).waitFor();
     expect(await page.getByTestId("sequence-clip").count()).toBe(3);
     // A position outside the program is refused instead of splitting nothing
     // (with the band's crossfades on, the program clock is not the record clock,
     // so "past the end" is the stable refusal to assert here).
-    await page.getByLabel("切开位置").fill("99");
+    await page.getByLabel("成片游标").fill("99");
     await page.getByRole("button", { name: "切开序列" }).click();
     await page.getByText(/剪辑点上已经是一条切缝/).waitFor();
     expect(await page.getByTestId("sequence-clip").count()).toBe(3);

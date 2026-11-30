@@ -93,6 +93,10 @@
 - **门禁（字幕底色迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 134 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
 - **门禁（锁定迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 134 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
 
+- **序列入点/出点（交付区间的缺省来源）**：FilmCraft 的 `export_range` 是三层优先级——显式 `range` → 序列 `mark_in`/`mark_out` → 整条序列，且**出点含当帧**（`mark_out + frame_duration`），只标一头也成立（入点缺省 0、出点缺省末尾，详见 [`findings.md` §39](findings.md)）。AVE 此前只有两个手填区间输入框，契约里那句「explicit range wins over the In/Out marks」没有对应物。现在：`workbench-state` 新增纯函数 `sequenceMarkedRange`（帧栅格取整、出点 +1 帧、越界裁到成片、入点越界与出点早于入点明确拒绝）与 `dissolvedProgramSeconds`（把「记录总长 − 转场」提成共享函数，游标/画中画/标记三处共用）；序列带新增常驻「游标@」输入（原「切开位置」移出「逐段」面板，序列播放头不是逐段参数）与「入点 / 出点 / 清标记」按钮、`入 0.5s · 出 1s` chip，摘要写成 `区间 0.48s 起 · 0.56s 长（入/出点）` / `（手填）`；优先级落地为 `手填 ?? 标记 ?? 全长`，标错方向时给出理由并保留原标记；清空序列时标记一起清掉；预估行在区间存在时补「（交付 X 秒）」，因为 daemon 的 `effectiveMainDurationSeconds` 给的是节目长度而不是文件长度。
+- **入点/出点证据**：`web` 单测钉住 3.0s / 25fps 下四组值——只标出点 1s → `0 … 26/25`（含当帧）、只标入点 0.5s → `12/25 … 63/25`、两头都标 → `12/25 … 56/25`、出点写 9s 与只标入点逐字节相同；入点 3s、出点早于入点、缺栅格三种拒绝；`buildSequenceDraft` 带标记区间时 `outputRange` 与手填一致；`dissolvedProgramSeconds(3, [0.4, 0.4])` = 2.2。Chromium 用例在真实工作台里走完 游标 0.5 标入点 → `0.48s 起 · 2.12s 长（入/出点）`、游标 1 标出点 → `0.48s 起 · 0.56s 长（入/出点）`、手填 0.4/1 → `（手填）`、清空手填 → 回到 `（入/出点）`，点「预估时长」拿到 daemon 的真实往返 `序列预估输出 2.600 秒（交付 0.56 秒） · 2 段`；游标 0.2 标出点被拒且 chip 仍是 `出 1s`；清标记后摘要与 chip 一起消失。
+- **门禁（入出点迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 134 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。

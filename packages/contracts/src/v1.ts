@@ -318,8 +318,10 @@ export const EditPlanDraftV1Schema = z
      * `ExportSettings.range` works the same way: the timeline is what it is, and
      * the export range only decides which slice of it is written out (an explicit
      * range wins over the In/Out marks, and the whole sequence is the default).
-     * Absent means "the whole program", so every plan written before this field
-     * delivers exactly what it used to.
+     * The marks live in the workbench and are inclusive at the end — marking the
+     * frame at 1.5 s on 25 fps delivers through it, like `export_range` adding one
+     * frame to `mark_out`. Absent means "the whole program", so every plan written
+     * before this field delivers exactly what it used to.
      */
     outputRange: TimeRangeSchema.optional(),
     trimOperations: z.array(TrimOperationSchema).max(1024),

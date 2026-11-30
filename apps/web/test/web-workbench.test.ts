@@ -53,6 +53,8 @@ import {
   secondsToCleanString,
   sequenceRateFor,
   sequenceDeliveryRange,
+  sequenceMarkedRange,
+  dissolvedProgramSeconds,
   slideTrimWindow,
   stepPromptHistory,
   stillClipRange,
@@ -456,6 +458,40 @@ describe("@ave/web workbench", () => {
       duration: { num: "7", den: "5" },
     });
     expect(buildSequenceDraft(project, [fast], "全长").outputRange).toBeUndefined();
+
+    // FilmCraft's Sequence In/Out marks: untyped, they are the delivery range.
+    // The Out point is inclusive (`export_range` adds one frame), the far edge is
+    // cut to the program, and a reversed pair is refused instead of collapsed.
+    expect(sequenceMarkedRange(null, null, grid, 3)).toBeUndefined();
+    expect(sequenceMarkedRange(null, 1, grid, 3)).toEqual({
+      start: { num: "0", den: "1" },
+      duration: { num: "26", den: "25" },
+    });
+    expect(sequenceMarkedRange(0.5, null, grid, 3)).toEqual({
+      start: { num: "12", den: "25" },
+      duration: { num: "63", den: "25" },
+    });
+    expect(sequenceMarkedRange(0.5, 1, grid, 3)).toEqual({
+      start: { num: "12", den: "25" },
+      duration: { num: "14", den: "25" },
+    });
+    // A stale mark past the end delivers to the end the renderer can reach.
+    expect(sequenceMarkedRange(0.5, 9, grid, 3)).toEqual(sequenceMarkedRange(0.5, null, grid, 3));
+    expect(() => sequenceMarkedRange(3, null, grid, 3)).toThrow(/入点要落在成片之内/);
+    expect(() => sequenceMarkedRange(2, 1, grid, 3)).toThrow(/出点不能早于入点/);
+    expect(() => sequenceMarkedRange(0.5, null, null, 3)).toThrow(/帧栅格/);
+    // The marked range reaches the plan like a typed one does.
+    expect(
+      buildSequenceDraft(project, [fast], "含出点", {
+        range: sequenceMarkedRange(null, 1, grid, 3),
+      }).outputRange,
+    ).toEqual({ start: { num: "0", den: "1" }, duration: { num: "26", den: "25" } });
+
+    // The dissolved program is the record sum minus what the transitions eat; the
+    // band cursor, the overlay and the marks are all bounded by it.
+    expect(dissolvedProgramSeconds(3, [])).toBe(3);
+    expect(dissolvedProgramSeconds(3, [{ seconds: 0.4 }, { seconds: 0.4 }])).toBe(2.2);
+    expect(dissolvedProgramSeconds(0.2, [{ seconds: 0.4 }])).toBe(0);
 
     // The razor splits the media at the speed: 1 s of a 2× clip consumes 2 s.
     const razor = splitSequenceAt(describeSequence(project, [fast]), [], 1)!;
