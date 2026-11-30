@@ -204,6 +204,17 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByRole("button", { name: "交叉淡化" }).click();
     await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
 
+    // Clip gain cycles and mute latch on the second clip, and both reach the plan.
+    const gainButton = page.getByRole("button", { name: "调整序列第 2 段增益" });
+    expect(await gainButton.innerText()).toBe("0dB");
+    await gainButton.click();
+    expect(await gainButton.innerText()).toBe("-6dB");
+    expect(await gainButton.getAttribute("aria-pressed")).toBe("true");
+    const muteButton = page.getByRole("button", { name: "静音序列第 2 段" });
+    expect(await muteButton.getAttribute("aria-pressed")).toBe("false");
+    await muteButton.click();
+    expect(await muteButton.getAttribute("aria-pressed")).toBe("true");
+
     // Submission goes through the same approval gate as a single trim.
     await page.getByRole("button", { name: "提交序列 (2 段)" }).click();
     await page.getByText(/序列方案已提交 · 2 段 \/ 3 秒/).first().waitFor();

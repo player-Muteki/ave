@@ -266,6 +266,26 @@ describe("@ave/domain", () => {
     expect(() => validateEditPlanSemantics(withTransition(pair("silent")), assets, cfr)).toThrow(
       /audio stream on every main-track segment/,
     );
+
+    // Clip gain is bounded before it becomes a `volume=<dB>` filter.
+    const gainOp = (gainMilli: string) => ({
+      opId: "audio-1",
+      order: "1",
+      trackId: "v1" as const,
+      clipId: "c1",
+      source: { assetId: "a25", assetContentHash: hash, streamUid: "stream:1", probeRevision: "1" },
+      sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+      recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+      gainMilli,
+      mute: false,
+    });
+    const withGain = (gainMilli: string) => ({
+      ...draftOf([segment("c1", "a25", "1", "0", { num: "2", den: "1" })]),
+      audioOperations: [gainOp(gainMilli)],
+    });
+    expect(() => validateEditPlanSemantics(withGain("-6000"), assets, cfr)).not.toThrow();
+    expect(() => validateEditPlanSemantics(withGain("60001"), assets, cfr)).toThrow(/60 dB/);
+    expect(() => validateEditPlanSemantics(withGain("-61000"), assets, cfr)).toThrow(/60 dB/);
   });
 
   it("enforces R0 authorization matrix for viewer, operator, owner and unauthenticated", () => {

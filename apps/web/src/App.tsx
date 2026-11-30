@@ -40,6 +40,7 @@ import { TopBar, type WorkspaceMode } from "./components/TopBar.js";
 import { nextShuttleSpeed, shouldIgnoreSingleKeyShortcut } from "./keyboard-scope.js";
 import {
   buildSequenceDraft,
+  nextSequenceGain,
   buildSingleTrimDraft,
   clampTrimWindow,
   deriveRenderBarStatus,
@@ -636,6 +637,22 @@ export function App() {
     setSequence([]);
     setSequenceError("");
     setStatus("序列已清空");
+  };
+
+  const toggleSequenceMute = (id: string) => {
+    setSequence((prev) =>
+      prev.map((clip) => (clip.id === id ? { ...clip, muted: !clip.muted } : clip)),
+    );
+    setSequenceError("");
+  };
+
+  const cycleSequenceGain = (id: string) => {
+    setSequence((prev) =>
+      prev.map((clip) =>
+        clip.id === id ? { ...clip, gainMilli: nextSequenceGain(clip.gainMilli) } : clip,
+      ),
+    );
+    setSequenceError("");
   };
 
   const resolveSequence = async (client: AveClient, snap: ProjectSnapshot) => {
@@ -1509,6 +1526,8 @@ export function App() {
                 onEstimateSequence={() => void handleEstimateSequence()}
                 sequenceCrossfade={sequenceCrossfade}
                 onToggleSequenceCrossfade={() => setSequenceCrossfade((v) => !v)}
+                onToggleSequenceMute={toggleSequenceMute}
+                onCycleSequenceGain={cycleSequenceGain}
               />
             </>
           )}

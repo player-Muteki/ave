@@ -69,9 +69,10 @@ VFR 转模型 CFR 工作副本是显式预处理。生成结果帧数/时长不�
 - **序列帧栅格由首段定义。** 首段主轨片段的恒定帧率就是整条序列的帧率；每个主轨片段时长必须是该栅格的整帧。工作台追加片段时按同一规则向下取整到整帧（界面显示「对齐」徽标），daemon 在 `validateEditPlanSemantics` 中拒绝非整帧方案（`PLAN_SEMANTIC_INVALID`），首段为 VFR 时拒绝建立多片段序列。
 - **渲染按栅格整形。** 各片段先 `trim`，再对与栅格不同的片段插入 `fps=<序列帧率>`，然后 `concat`；输出以 `-r`/`-enc_time_base` 固定到序列帧率。否则 `concat` 会原样带上各输入的帧率，实测 25fps 1s + 30fps 1s 在 `-r 25` 下产出 51 帧 / 2.04s（方案声明 2.0s），QA 会以「Candidate stream duration differs from the approved trim」拒绝。
 - **允许混用源帧率、不允许隐式变速。** 25/30fps 素材可同序列，只要每段时长落在序列栅格上；音频按 `recordRange` 时长 `atrim`/`aresample=48000` 后 `concat`，期望样本数等于各段样本数之和。
+- **片段增益与静音是片段属性。** 参照 FilmCraft `TrackItem.gain_db`（片段增益，独立于轨道 Volume 与效果），每段可设 `gainMilli`（0 / −6 / −12 / −24 dB 阶梯）与 `mute`；它们编译成该段唯一的 `audioOperations` 条目（`sourceRange`/`recordRange` 必须与 trim 完全一致，因此不支持音频变速），渲染为 `volume=<dB>` 或 `volume=-inf`。daemon 在 `assertRenderablePreview` 限制 |gain| ≤ 60 dB，应用增益或静音仍要求该段恰好一条音频流。
 - **交叉淡化结束在剪辑点。** `transitionOperations` 在预览档位是 `crossfade`：`xfade` 的 `offset = 左段累计时长 − 转场时长`，即转场占左段尾部、下段仍从剪辑点开始（FilmCraft `TransitionAlign::EndAtCut` 语义），因此成片时长 = 各段之和 − 转场之和。约束与渲染器一致：两侧必须同帧率、主轨每段恰好一条音频（`acrossfade` 需要完整的节目音频）、时长不超过任一侧片段；工作台把每处剪辑点的转场夹到两侧各一半以内并向下取整到序列栅格。
 
-已由 `services/daemon/test/daemon.e2e.test.ts` 的真实 FFmpeg 双段渲染（2.0s@25fps + 1.4s@30fps → 85 帧、3.4s、全片解码；2.0s + 1.6s 加 0.4s 交叉淡化 → 80 帧、3.2s、全片解码）、`packages/domain/test/domain.test.ts` 的栅格/转场拒绝用例与 `services/daemon/test/workbench.e2e.test.ts` 的 Chromium 序列编辑与交叉淡化开关链路验证。
+已由 `services/daemon/test/daemon.e2e.test.ts` 的真实 FFmpeg 双段渲染（2.0s@25fps + 1.4s@30fps → 85 帧、3.4s、全片解码；2.0s + 1.6s 加 0.4s 交叉淡化 → 80 帧、3.2s、全片解码；第二段静音后 `volumedetect` 实测尾段 < −60 dB 而首段 > −40 dB）、`packages/domain/test/domain.test.ts` 的栅格/转场拒绝用例与 `services/daemon/test/workbench.e2e.test.ts` 的 Chromium 序列编辑与交叉淡化开关链路验证。
 
 ### 3.4 OTIO/EDL 的定位
 

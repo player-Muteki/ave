@@ -10,6 +10,7 @@ import { snapToTargets } from "../keyboard-scope.js";
 import {
   clampTrimWindow,
   describeAssetMeta,
+  formatGainDb,
   formatTimecode,
   rationalToSeconds,
   secondsToCleanString,
@@ -72,6 +73,8 @@ interface TimelineDeckProps {
   /** Places a 0.4 s crossfade at every sequence cut when enabled. */
   sequenceCrossfade: boolean;
   onToggleSequenceCrossfade: () => void;
+  onToggleSequenceMute: (id: string) => void;
+  onCycleSequenceGain: (id: string) => void;
 }
 
 const EMPTY_CUTS: SceneCuts["cuts"] = [];
@@ -257,6 +260,8 @@ export function TimelineDeck({
   onEstimateSequence,
   sequenceCrossfade,
   onToggleSequenceCrossfade,
+  onToggleSequenceMute,
+  onCycleSequenceGain,
 }: TimelineDeckProps) {
   const trackAreaRef = useRef<HTMLDivElement>(null);
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
@@ -524,6 +529,26 @@ export function TimelineDeck({
                   <span className="ave-seq-index">{index + 1}</span>
                   <span className="ave-seq-name">{entry.clip.assetName}</span>
                   <span className="ave-seq-dur">{secondsToCleanString(seconds, 2)}s</span>
+                  <button
+                    type="button"
+                    className={`ave-seq-gain ${entry.muted ? "muted" : ""}`}
+                    aria-label={`调整序列第 ${index + 1} 段增益`}
+                    aria-pressed={entry.muted || entry.gainMilli !== "0"}
+                    title={`片段增益 ${formatGainDb(entry.gainMilli)} dB（点击切换 0 / −6 / −12 / −24 dB）`}
+                    onClick={() => onCycleSequenceGain(entry.clip.id)}
+                  >
+                    {formatGainDb(entry.gainMilli)}dB
+                  </button>
+                  <button
+                    type="button"
+                    className={`ave-seq-mute ${entry.muted ? "on" : ""}`}
+                    aria-label={`静音序列第 ${index + 1} 段`}
+                    aria-pressed={entry.muted}
+                    title="片段静音（volume=-inf dB）"
+                    onClick={() => onToggleSequenceMute(entry.clip.id)}
+                  >
+                    M
+                  </button>
                   {entry.aligned && <span className="ave-badge warn">对齐</span>}
                   <button
                     type="button"

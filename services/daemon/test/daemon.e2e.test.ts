@@ -615,6 +615,175 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 60_000);
 
+  it("mutes one sequence clip's audio while the other segment keeps its level", async () => {
+    const mediaDir = await makeTempDir("ave-mute-media-");
+    const aveHome = await makeTempDir("ave-mute-home-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "mute-proj-1", title: "Clip mute" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "mute-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "mute-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snap = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const audio = asset.streams.find((stream) => stream.kind === "audio")!;
+    const source = {
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snap.revision,
+      baseAssetManifestHash: snap.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "Keep the first segment audible, mute the second",
+      trimOperations: [
+        {
+          opId: "trim-mute-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-mute-1",
+          source,
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+        },
+        {
+          opId: "trim-mute-2",
+          order: "2",
+          trackId: "v1",
+          clipId: "clip-mute-2",
+          source,
+          sourceRange: { start: { num: "1", den: "1" }, duration: { num: "7", den: "5" } },
+          recordRange: { start: { num: "2", den: "1" }, duration: { num: "7", den: "5" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [
+        {
+          opId: "audio-mute-2",
+          order: "2",
+          trackId: "v1",
+          clipId: "clip-mute-2",
+          source: { ...source, streamUid: audio.streamUid },
+          sourceRange: { start: { num: "1", den: "1" }, duration: { num: "7", den: "5" } },
+          recordRange: { start: { num: "2", den: "1" }, duration: { num: "7", den: "5" } },
+          gainMilli: "0",
+          mute: true,
+        },
+      ],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+
+    // A gain far outside a mixer's range is refused before it reaches the encoder.
+    await expect(
+      client.submitPlan({
+        requestId: "mute-plan-bad",
+        runId: "mute-run-bad",
+        toolCallId: "mute-tc-bad",
+        draft: {
+          ...draft,
+          audioOperations: [{ ...draft.audioOperations[0]!, gainMilli: "99000" }],
+        },
+      }),
+    ).rejects.toThrow(/60 dB/);
+
+    const { approval } = await client.submitPlan({
+      requestId: "mute-plan-1",
+      runId: "mute-run-1",
+      toolCallId: "mute-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "mute-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snap.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "mute-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snap.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "clip-mute-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    const meanVolume = async (from: string, seconds: string) => {
+      const { stderr } = await execFileAsync("ffmpeg", [
+        "-nostdin", "-hide_banner", "-ss", from, "-t", seconds, "-i", outPath,
+        "-map", "0:a:0", "-af", "volumedetect", "-f", "null", "-",
+      ]);
+      const value = /mean_volume:\s*(-?[0-9.]+|-inf) dB/.exec(stderr)?.[1];
+      return value === undefined ? null : value === "-inf" ? -Infinity : Number(value);
+    };
+    // The first segment still carries the 440 Hz tone — the measurement has teeth.
+    const head = await meanVolume("0.2", "1.5");
+    expect(head).not.toBeNull();
+    expect(head!).toBeGreaterThan(-40);
+    // The muted second segment is digital silence, and the program length is untouched.
+    const tail = await meanVolume("2.2", "1");
+    expect(tail).not.toBeNull();
+    expect(tail!).toBeLessThan(-60);
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    expect(probed.streams[0]!.avg_frame_rate).toBe("25/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("85");
+    expect(Number(probed.format.duration)).toBeCloseTo(3.4, 3);
+    client.close();
+  }, 60_000);
+
   it("enforces device pairing, RBAC, and immediate WebSocket disconnection on device revocation", async () => {
     const aveHome = await makeTempDir("ave-r2-rbac-");
     const daemon = await AveDaemon.create({ aveHome });

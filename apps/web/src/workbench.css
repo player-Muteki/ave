@@ -1111,6 +1111,34 @@ textarea:focus {
   font-size: 9.5px;
 }
 
+/* Clip gain and mute ride in the block: tiny, monospace, and stateful. */
+.ave-seq-gain,
+.ave-seq-mute {
+  flex-shrink: 0;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1;
+  padding: 1px 3px;
+  cursor: pointer;
+}
+
+.ave-seq-gain[aria-pressed="true"],
+.ave-seq-mute.on {
+  border-color: #d8a24a;
+  color: #f3c983;
+  background: rgba(216, 162, 74, 0.14);
+}
+
+.ave-seq-gain.muted {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
 .ave-seq-remove {
   margin-left: auto;
   flex-shrink: 0;

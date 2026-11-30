@@ -13,6 +13,8 @@ import {
   deriveRenderBarStatus,
   describeAssetMeta,
   describeSequence,
+  formatGainDb,
+  nextSequenceGain,
   findActiveMention,
   formatBytes,
   formatTimecode,
@@ -414,6 +416,45 @@ describe("@ave/web workbench", () => {
         ],
         "无声淡化",
         { num: "2", den: "5" },
+      ),
+    ).toThrow(/音频流/);
+
+    // Clip gain and mute become one audio operation per changed clip, ranges untouched.
+    expect(nextSequenceGain(undefined)).toBe("-6000");
+    expect(nextSequenceGain("-6000")).toBe("-12000");
+    expect(nextSequenceGain("-24000")).toBe("0");
+    expect(formatGainDb("-6000")).toBe("-6");
+    const gained = buildSequenceDraft(project, [
+      { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), gainMilli: "-6000" },
+      { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("1", "1"), muted: true },
+      { id: "s3", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("2", "1") },
+    ], "增益串联");
+    expect(gained.audioOperations).toHaveLength(2);
+    expect(gained.audioOperations[0]).toMatchObject({
+      opId: "audio-seq-1",
+      order: "1",
+      trackId: "v1",
+      clipId: "clip-seq-1",
+      gainMilli: "-6000",
+      mute: false,
+      source: { streamUid: "a0" },
+    });
+    expect(gained.audioOperations[0]!.recordRange).toEqual(gained.trimOperations[0]!.recordRange);
+    expect(gained.audioOperations[0]!.sourceRange).toEqual(gained.trimOperations[0]!.sourceRange);
+    expect(gained.audioOperations[1]).toMatchObject({
+      opId: "audio-seq-2",
+      clipId: "clip-seq-2",
+      gainMilli: "0",
+      mute: true,
+    });
+    expect(() =>
+      buildSequenceDraft(
+        { ...project, assets: [asset("a-25", "a.mp4", { num: "25", den: "1" }), asset("silent", "silent.mp4", { num: "25", den: "1" }, false)] },
+        [
+          { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+          { id: "s2", assetId: "silent", assetName: "silent.mp4", range: readTrimRange("0", "1"), muted: true },
+        ],
+        "无声静音",
       ),
     ).toThrow(/音频流/);
   });

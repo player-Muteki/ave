@@ -82,6 +82,11 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
     ) {
       editorFailure("CAPABILITY_UNAVAILABLE", "Audio fades must fit the clip duration");
     }
+    // Clip gain reaches the encoder as a `volume=<dB>` filter; keep a planner from
+    // asking for a gain far outside any mixer's range.
+    if (Math.abs(Number(op.gainMilli)) > 60_000) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "Clip gain must stay within ±60 dB");
+    }
   }
   if (draft.subtitleOperations.length > 64) {
     editorFailure("CAPABILITY_UNAVAILABLE", "At most 64 subtitle cues per plan");

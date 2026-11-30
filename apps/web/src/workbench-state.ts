@@ -417,12 +417,18 @@ export interface SequenceClip {
   assetId: string;
   assetName: string;
   range: TimeRange;
+  /** Clip gain in thousandths of a dB (0 = unity), as the plan's audio operation carries it. */
+  gainMilli?: string;
+  muted?: boolean;
 }
 
 export interface SequenceClipView {
   clip: SequenceClip;
   sourceRange: TimeRange;
   recordRange: TimeRange;
+  /** Effective clip gain in thousandths of a dB; muted clips report "0". */
+  gainMilli: string;
+  muted: boolean;
   /** Whole frames on the sequence grid, or null when the grid is unknown. */
   frameCount: string | null;
   /** True when the grid floored the requested duration to a whole frame count. */
@@ -435,6 +441,25 @@ export interface SequenceView {
   clips: SequenceClipView[];
   totalSec: number;
   totalDuration: Rational;
+}
+
+/** The clip-gain ladder the sequence band cycles through, in thousandths of a dB. */
+export const SEQUENCE_GAIN_STEPS = ["0", "-6000", "-12000", "-24000"] as const;
+
+/** Next rung of the clip-gain ladder (0 → −6 → −12 → −24 → 0 dB). */
+export function nextSequenceGain(current: string | undefined): string {
+  const index = SEQUENCE_GAIN_STEPS.indexOf(
+    (current ?? "0") as (typeof SEQUENCE_GAIN_STEPS)[number],
+  );
+  return SEQUENCE_GAIN_STEPS[(index + 1) % SEQUENCE_GAIN_STEPS.length]!;
+}
+
+/** `-6` for −6 dB, `0` for unity — the label the band shows on a clip. */
+export function formatGainDb(gainMilli: string | undefined): string {
+  const value = Number(gainMilli ?? "0");
+  if (!Number.isFinite(value) || value === 0) return "0";
+  const db = value / 1000;
+  return Number.isInteger(db) ? String(db) : db.toFixed(1);
 }
 
 function gcd(a: bigint, b: bigint): bigint {
@@ -547,6 +572,8 @@ export function describeSequence(
       clip,
       sourceRange: { start: clip.range.start, duration: gridDuration },
       recordRange,
+      gainMilli: clip.muted ? "0" : clip.gainMilli ?? "0",
+      muted: Boolean(clip.muted),
       frameCount,
       aligned,
     };
@@ -621,10 +648,59 @@ function sequenceCrossfades(
 }
 
 /**
+ * One audio operation per clip that changes the program audio: clip gain in dB
+ * (FilmCraft `TrackItem.gain_db`) or mute. Ranges must equal the clip's own
+ * ranges, because the preview profile applies gain to the already-trimmed
+ * segment instead of retiming it.
+ */
+function sequenceAudioOperations(
+  project: ProjectSnapshot,
+  view: SequenceView,
+): EditPlanDraftV1["audioOperations"] {
+  const operations: EditPlanDraftV1["audioOperations"] = [];
+  view.clips.forEach((entry, index) => {
+    const changed = entry.muted || (entry.gainMilli !== "0" && entry.gainMilli !== "");
+    if (!changed) return;
+    const gainMilli = entry.muted ? "0" : entry.gainMilli;
+    if (!/^-?(0|[1-9][0-9]*)$/.test(gainMilli)) {
+      throw new Error(`片段增益「${gainMilli}」必须是整数毫分贝。`);
+    }
+    if (Math.abs(Number(gainMilli)) > 60_000) {
+      throw new Error("片段增益不能超过 ±60 dB。");
+    }
+    const asset = requireSequenceAsset(project, entry.clip);
+    const audio = asset.streams.filter((stream) => stream.kind === "audio");
+    if (audio.length !== 1) {
+      throw new Error(
+        `片段「${entry.clip.assetName}」需要恰好一条音频流才能应用增益或静音。`,
+      );
+    }
+    operations.push({
+      opId: `audio-seq-${index + 1}`,
+      order: String(index + 1),
+      trackId: "v1",
+      clipId: `clip-seq-${index + 1}`,
+      source: {
+        assetId: asset.assetId,
+        assetContentHash: asset.original.sha256,
+        streamUid: audio[0]!.streamUid,
+        probeRevision: "1",
+      },
+      sourceRange: entry.sourceRange,
+      recordRange: entry.recordRange,
+      gainMilli,
+      mute: entry.muted,
+    });
+  });
+  return operations;
+}
+
+/**
  * Build the multi-clip concatenation plan the workbench submits. Segments are
  * ordered, frame-aligned on the sequence grid and tiled from zero so the
  * approved record ranges equal the rendered timeline; an optional crossfade is
- * placed at every cut, clamped to half of each neighbour.
+ * placed at every cut, clamped to half of each neighbour, and clip gain/mute
+ * rides along as one audio operation per changed clip.
  */
 export function buildSequenceDraft(
   project: ProjectSnapshot,
@@ -660,7 +736,7 @@ export function buildSequenceDraft(
       };
     }),
     transformOperations: [],
-    audioOperations: [],
+    audioOperations: sequenceAudioOperations(project, view),
     transitionOperations:
       crossfade !== undefined ? sequenceCrossfades(project, view, crossfade) : [],
     subtitleOperations: [],
