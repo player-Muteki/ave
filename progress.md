@@ -88,7 +88,10 @@
 - **字幕底色（色块）**：FilmCraft 的 `CaptionStyle.background` 默认就开（75% 黑），AVE 此前没有；libass 只有 `BorderStyle` 一个开关（1=描字边、3=画底框），所以"文字描边 + 底色"在 ASS 里互斥（详见 [`findings.md` §37](findings.md)）。契约新增 `background: none|box`（缺省 none），渲染器 `box` → `BorderStyle 3` + `BackColour &H40000000` + 框边宽 `max(2, outline 档位)`，`none` 保持旧行；`Box` 进样式名后缀，默认无后缀所以旧脚本逐字节不变。工作台字幕行新增「底色」下拉（仅烧录）与摘要「·黑底」，提示词与漂移守护补上第三个枚举。
 - **底色证据**：同一条 4s 柠檬节目上的第四条 cue（白字黑底）一次渲染测得下三分之一 `{9,239}`——没有任何文字描边，却把带内最暗值从 137 压到 9，白字仍顶到 239；成片 100 帧 / 4.0s 且不含字幕流。`caption-ass.test.ts` 断言 `BorderStyle`/`BackColour`/框边宽与 `Box` 样式名；Chromium 用例选「黑底」后摘要出现「·黑底」、切回无色后消失。
 - **门禁（字幕样式迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 133 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
+- **V1 锁的意义**：参考 FilmCraft `Track.locked`——锁是"这条轨上的编辑被拒绝"（命令级判定、给明确错误），不是"不能播/不能导出"（详见 [`findings.md` §38](findings.md)）。此前 AVE 的「锁」只挡源素材拖动与 I/O 打点，序列带的追加/移除/重排/切开/清空/逐段参数照改不误，两个规则并存。现在 `editSequence`（序列带唯一变更入口）在锁定时统一拒绝，覆盖全部片段级操作；拒绝理由写进独立的 `sequenceLockNotice`（因为各 handler 成功路径都会清 `sequenceError`，共用会被清掉——e2e 暴露的真实缺陷），序列带显示「锁定」徽标；`markIn`/`markOut` 不再静默 return，改为在状态栏说明原因；解锁后同一次点击立刻生效，撤销/重做不受锁影响。
+- **锁定证据**：Chromium 用例锁上 V1 → 徽标出现 → 点「移除第 2 段」出现「V1 已锁定…」且仍 2 段 → 点「清空」仍 2 段 → 点「前移第 2 段」顺序不变 → 解锁后同一次「移除」生效（1 段），再追加回 2 段 / 3s 继续跑完既有用例（含提交与审批）。
 - **门禁（字幕底色迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 134 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
+- **门禁（锁定迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 134 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
 
 ## 明确未验证项（诚实边界）
 

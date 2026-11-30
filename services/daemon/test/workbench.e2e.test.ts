@@ -318,6 +318,26 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByLabel("成片区间长度").fill("");
     await summary.filter({ hasText: "区间 " }).waitFor({ state: "hidden" });
 
+    // FilmCraft's `Track.locked`: the lock refuses every band edit — the band says
+    // so, and nothing is destroyed behind the message.
+    await page.getByRole("button", { name: "锁定 V1 轨道" }).click();
+    await page.getByText("锁定", { exact: true }).waitFor();
+    await page.getByRole("button", { name: /移除序列第 2 段/ }).click();
+    await page.getByText(/V1 已锁定/).first().waitFor();
+    expect(await page.getByTestId("sequence-clip").count()).toBe(2);
+    await page.getByRole("button", { name: "清空", exact: true }).click();
+    expect(await page.getByTestId("sequence-clip").count()).toBe(2);
+    await page.getByRole("button", { name: /前移序列第 2 段/ }).click();
+    expect(await page.getByTestId("sequence-clip").first().getAttribute("title")).toContain("#1 sequence-demo.mp4 · 2s");
+    // Unlocked again, the same click does what it says.
+    await page.getByRole("button", { name: "锁定 V1 轨道" }).click();
+    await page.getByText("锁定", { exact: true }).waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: /移除序列第 2 段/ }).click();
+    await summary.filter({ hasText: "1 段" }).waitFor();
+    await page.getByLabel("时长秒数").fill("1");
+    await page.getByRole("button", { name: "+序列" }).click();
+    await summary.filter({ hasText: "2 段 · 总时长 3s" }).waitFor();
+
     // Reordering swaps the two clips and the band relabels them in record order.
     await page.getByRole("button", { name: "前移序列第 2 段" }).click();
     expect(await page.getByTestId("sequence-clip").first().getAttribute("title")).toContain("#1 sequence-demo.mp4 · 1s");

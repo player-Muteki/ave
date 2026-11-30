@@ -69,6 +69,7 @@ interface TimelineDeckProps {
   markers: TimelineMarker[];
   onAddMarker: () => void;
   v1Visible: boolean;
+  /** FilmCraft's `Track.locked`: the band's edits are refused while it is on. */
   v1Locked: boolean;
   a1Muted: boolean;
   a1Solo: boolean;
@@ -803,6 +804,14 @@ export function TimelineDeck({
         <div className="ave-seq-band" aria-label="串联序列">
           <div className="ave-seq-band-head">
             <span className="ave-track-tag seq">SEQ</span>
+            {v1Locked && (
+              <span
+                className="ave-badge warn"
+                title="V1 已锁定：序列带的所有编辑（追加/移除/重排/切开/清空/逐段参数）都会被拒绝，解锁后才能改"
+              >
+                锁定
+              </span>
+            )}
             <span className="ave-seq-summary" data-testid="sequence-summary">
               {sequence.length} 段 · 总时长 {secondsToCleanString(sequenceTotalSec, 2)}s
               {sequenceRate ? ` · ${sequenceRate.num}/${sequenceRate.den} fps 栅格` : " · 帧栅格未知"}
@@ -1492,8 +1501,9 @@ export function TimelineDeck({
                 type="button"
                 className={`ave-track-btn ${v1Locked ? "warn" : ""}`}
                 aria-pressed={v1Locked}
+                aria-label="锁定 V1 轨道"
                 onClick={onToggleV1Locked}
-                title="锁定 V1 轨道防止误拖裁剪"
+                title="锁定 V1：拒绝拖动裁剪与序列带的所有编辑（FilmCraft 的 Track.locked）"
               >
                 {v1Locked ? "锁" : "解"}
               </button>

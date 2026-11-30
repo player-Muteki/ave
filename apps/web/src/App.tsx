@@ -177,6 +177,14 @@ export function App() {
     next: SequenceClip[] | ((prev: SequenceClip[]) => SequenceClip[]),
     mergeKey?: string,
   ) => {
+    // FilmCraft's `Track.locked`: every edit on a locked track is refused, and the
+    // refusal belongs at the track, not at each button. Undo/redo stay allowed —
+    // they restore a snapshot instead of editing the track.
+    if (v1Locked) {
+      setSequenceLockNotice("V1 已锁定：先解锁（时间轴左侧「锁」）才能修改序列。");
+      return;
+    }
+    setSequenceLockNotice("");
     setSequenceEdits((prev) => {
       const clips = typeof next === "function" ? next(prev.clips) : next;
       return {
@@ -204,6 +212,9 @@ export function App() {
     setStatus(`已重做：${move.label}`);
   };
   const [sequenceError, setSequenceError] = useState("");
+  // A refused edit while V1 is locked gets its own slot: every handler clears
+  // `sequenceError` after an edit, which is exactly what would wipe the reason.
+  const [sequenceLockNotice, setSequenceLockNotice] = useState("");
   const [sequenceBusy, setSequenceBusy] = useState(false);
   // 0.4 s is a whole frame count on 25/30 fps and stays inside any 0.8 s+ clip.
   const [sequenceTransition, setSequenceTransition] = useState<SequenceTransitionChoice>("crossfade");
@@ -1505,7 +1516,10 @@ export function App() {
   );
 
   const markIn = useCallback(() => {
-    if (v1Locked) return;
+    if (v1Locked) {
+      setStatus("V1 已锁定：解锁后才能改入点。");
+      return;
+    }
     const curStart = Number.parseFloat(startSec) || 0;
     const curDur = Number.parseFloat(durSec) || 2;
     const curEnd = Math.max(playheadSec + 0.04, curStart + curDur);
@@ -1517,7 +1531,10 @@ export function App() {
   }, [v1Locked, playheadSec, startSec, durSec, totalMediaSec]);
 
   const markOut = useCallback(() => {
-    if (v1Locked) return;
+    if (v1Locked) {
+      setStatus("V1 已锁定：解锁后才能改出点。");
+      return;
+    }
     const curStart = Math.min(Number.parseFloat(startSec) || 0, Math.max(0, playheadSec - 0.04));
     const nextDur = Math.max(0.04, playheadSec - curStart);
     const clamped = clampTrimWindow(curStart, nextDur, totalMediaSec || playheadSec);
@@ -1878,7 +1895,10 @@ export function App() {
                 a1Solo={a1Solo}
                 a1GainMilli={a1GainMilli}
                 onToggleV1Visible={() => setV1Visible((v) => !v)}
-                onToggleV1Locked={() => setV1Locked((v) => !v)}
+                onToggleV1Locked={() => {
+                  setV1Locked((locked) => !locked);
+                  setSequenceLockNotice("");
+                }}
                 onToggleA1Muted={() => setA1Muted((v) => !v)}
                 onToggleA1Solo={() => setA1Solo((v) => !v)}
                 onCycleA1Gain={() =>
@@ -1891,7 +1911,7 @@ export function App() {
                 sequence={sequenceView.view.clips}
                 sequenceRate={sequenceView.view.rate}
                 sequenceTotalSec={sequenceView.view.totalSec}
-                sequenceError={sequenceError || sequenceView.error}
+                sequenceError={sequenceError || sequenceView.error || sequenceLockNotice}
                 sequenceBusy={sequenceBusy}
                 onAppendSequenceClip={addSequenceClip}
                 onRemoveSequenceClip={removeSequenceClip}
