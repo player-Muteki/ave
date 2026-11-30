@@ -268,11 +268,20 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     const summary = page.getByTestId("sequence-summary");
     await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
     // The kind is authored, not implied: none / blend / dip through black.
-    await page.getByLabel("转场").selectOption("none");
+    await page.getByLabel("转场", { exact: true }).selectOption("none");
     await summary.filter({ hasText: "交叉淡化" }).waitFor({ state: "hidden" });
-    await page.getByLabel("转场").selectOption("fade");
+    await page.getByLabel("转场", { exact: true }).selectOption("fade");
     await summary.filter({ hasText: "1 个 0.4s 黑场过渡" }).waitFor();
-    await page.getByLabel("转场").selectOption("crossfade");
+    await page.getByLabel("转场", { exact: true }).selectOption("crossfade");
+    await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
+    // The length is authored, and the summary reports the length that will be
+    // applied (floored to the sequence grid, clamped to half a neighbour).
+    // 0.6 s is longer than half of the 1 s clip, so the band clamps it to 0.5 s
+    // and says so before submission ever happens.
+    expect(await page.getByLabel("转场时长").getAttribute("max")).toBe("0.5");
+    await page.getByLabel("转场时长").fill("0.6");
+    await summary.filter({ hasText: "1 个 0.5s 交叉淡化" }).waitFor();
+    await page.getByLabel("转场时长").fill("0.4");
     await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
 
     // Reordering swaps the two clips and the band relabels them in record order.

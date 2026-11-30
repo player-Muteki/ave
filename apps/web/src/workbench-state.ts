@@ -478,6 +478,29 @@ export function rangeSeconds(value: Rational): string {
   return (Number(value.num) / Number(value.den)).toFixed(2);
 }
 
+/** Bounds of an authored transition: a tenth of a second up to two seconds. */
+export const MIN_TRANSITION_SECONDS = 0.1;
+export const MAX_TRANSITION_SECONDS = 2;
+
+/**
+ * Read a transition duration the operator typed. This only checks the shape and
+ * the profile's bounds; whole-frame alignment stays with `sequenceTransitions`,
+ * which floors to the sequence grid and clamps to half of each neighbour.
+ */
+export function parseTransitionSeconds(value: string): Rational {
+  const seconds = Number(value.trim());
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    throw new Error("转场时长必须是正数（秒）。");
+  }
+  if (seconds < MIN_TRANSITION_SECONDS || seconds > MAX_TRANSITION_SECONDS) {
+    throw new Error(
+      `转场时长需在 ${MIN_TRANSITION_SECONDS}–${MAX_TRANSITION_SECONDS} 秒之间。`,
+    );
+  }
+  const hundredths = Math.round(seconds * 100);
+  return { num: String(hundredths), den: "100" };
+}
+
 /** Quarter turns in click order, so one button cycles through all four. */
 export function nextSequenceRotation(current: SequenceRotation | undefined): SequenceRotation {
   const order: SequenceRotation[] = ["0", "90", "180", "270"];
@@ -809,7 +832,14 @@ function sequenceTransitions(
     const limit = framesOnGrid(left.recordRange.duration, rate) / 2n;
     const rightLimit = framesOnGrid(right.recordRange.duration, rate) / 2n;
     const frames = [fadeFrames, limit, rightLimit].reduce((a, b) => (a < b ? a : b));
-    if (frames <= 0n) continue;
+    // FilmCraft refuses a transition with less than one frame of room at the cut
+    // instead of silently dropping it; a dropped operation would still cost a full
+    // render and only be visible as a missing dissolve afterwards.
+    if (frames <= 0n) {
+      throw new Error(
+        `${label}至少要一整帧，但「${left.clip.assetName}」与「${right.clip.assetName}」之间的剪辑点余量不足一帧。`,
+      );
+    }
     transitions.push({
       opId: `tr-seq-${index}`,
       order: String(index),

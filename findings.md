@@ -322,3 +322,15 @@
 - AVE 的 `trimOperations` 早就是同一二分（`recordRange` vs `sourceRange`），但工作台只能整体重排：序列片段的 `sourceRange` 在追加时就固定为素材默认窗口。因此「同一个素材取不同入点」在界面上根本无法表达，虽然不是协议限制。
 - 决定：序列带增加「逐段」行，逐段编辑源入点与时长；`recordRange` 继续由列表顺序密铺派生（这是 AVE 的简化：不支持 gap 与变速），所以编辑源区间不会移动任何片段的位置，只改它们取素材的哪一段。界面只做形状校验，真实边界交给 daemon 的 `get_asset_metadata(requestedTrimRange)`——这保持了「事实源只有一个」。
 - 顺带修掉的界面缺陷：单行 38px 序列带在摘要变长后会把动作行挤到片段块上（Playwright 点不到被覆盖的按钮）。改为固定两行 + 摘要省略 + 作者化控件下移到独立行。
+
+## 21. FilmCraft `Transition.duration` 到 AVE 可写转场时长的收敛（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/track.rs`（`Transition { start, duration, align, from, to }`）、`filmcraft/crates/engine/src/commands.rs`（`add_transition` 的 room 夹紧与 `Alignment` 解析）、`filmcraft/crates/engine/src/tests.rs`（三种 `align` 的期望起点）。
+
+- FilmCraft 的转场是「覆盖区间 + 对齐」：`start`/`duration` 是 Timeline 上的真实区间，`align ∈ {CenterAtCut, StartAtCut, EndAtCut}` 决定区间相对剪辑点的落位（测试里 `end` 期望 `cut - dur`、`center` 期望 `cut - dur/2`），三者几何互不相同，画面外观（`effect`）与之正交。
+- 时长不是自由填写就完事：`add_transition` 先算剪辑点两侧的余量 `room`（双侧转场是 `2 * min(cut - lo, hi - cut)`，单侧是到片段边缘的距离），再 `dur = min(dur, room)`，最后若 `dur < rate.tick_of(1)` 直接报错「no room for a transition at this cut: the clip(s) around it are shorter than a frame」。也就是说：**夹紧是静默的，夹到不足一帧才拒绝**。
+- AVE 此前把转场时长写死在 `CROSSFADE_SECONDS = 0.4`，用户无法表达「短促一甩」或「慢一点化开」，虽然协议里 `transitionOperations[].duration` 一直是任意 `Rational`。这与 FilmCraft 的差异不在能力而在界面：能力早就存在，没人能触达。
+- 收敛方式：序列带新增「转场时长」输入（0.1–2.0s，HTML 上界进一步取 `min(2, 最短片段 / 2)`）。`parseTransitionSeconds` 只做形状与档案边界校验并量化到百分之一秒，**整帧取整仍归 `buildSequenceDraft` 的序列栅格**——否则界面会变成第二个时间轴事实源。摘要显示的是夹紧后的值，避免「填 0.6 显示 0.5」的错觉。
+- 采纳了 FilmCraft 的「不足一帧就拒绝」：此前 `frames <= 0n` 会静默 `continue`，用户花一次完整渲染才发现某个剪辑点没有淡化。现在抛「…剪辑点余量不足一帧」并点出两侧片段名，错误照样走界面的 `sequenceError` 通道。
+- 未采用：`align` 三选一（AVE 只有 `EndAtCut`，即 `xfade offset = 左段 − 时长`）、`reverse`、单侧转场（片段级 `fadeIn`/`fadeOut` 已覆盖）、按秒存储（FilmCraft 用 `Tick`，AVE 存 `Rational` 秒并在栅格上取整）。扩展路径是给 `transitionOperations` 增加 `align` 枚举，渲染器换 `xfade offset` 公式即可。
+- 实测：2.0s + 1.6s 双段方案写 0.6s（15 帧）→ 75 帧 / 3.0s；写 0.5s（12.5 帧）在 `submit_plan` 被 `Transition duration must align to whole frames` 拒绝；Chromium 里把输入框改成 0.6 时摘要显示 `1 个 0.5s 交叉淡化`，因为 1.6s 段的一半是 0.5s——夹紧在界面上是可见的。

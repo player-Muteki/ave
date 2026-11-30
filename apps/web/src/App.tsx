@@ -44,6 +44,7 @@ import {
   describeDelivery,
   updateSequenceRange as changeSequenceRange,
   nextSequenceGain,
+  parseTransitionSeconds,
   nextSequenceRotation,
   buildSingleTrimDraft,
   clampTrimWindow,
@@ -73,7 +74,6 @@ declare global {
 }
 
 /** Duration of the crossfade the workbench places at every sequence cut. */
-const CROSSFADE_SECONDS = { num: "2", den: "5" };
 /** The band's three-way choice: no transition, or one of the two rendered kinds. */
 type SequenceTransitionChoice = SequenceTransitionKind | "none";
 
@@ -135,6 +135,7 @@ export function App() {
   const [sequenceBusy, setSequenceBusy] = useState(false);
   // 0.4 s is a whole frame count on 25/30 fps and stays inside any 0.8 s+ clip.
   const [sequenceTransition, setSequenceTransition] = useState<SequenceTransitionChoice>("crossfade");
+  const [sequenceTransitionSeconds, setSequenceTransitionSeconds] = useState("0.4");
   const [sequenceRangesOpen, setSequenceRangesOpen] = useState(false);
   const [sequenceCaptionsOpen, setSequenceCaptionsOpen] = useState(false);
   const [sequenceCaptionMode, setSequenceCaptionMode] = useState<SequenceCaptionMode>("metadata");
@@ -272,6 +273,7 @@ export function App() {
         setSequenceError("");
         setSequenceBusy(false);
         setSequenceTransition("crossfade");
+        setSequenceTransitionSeconds("0.4");
         setSequenceRangesOpen(false);
         setSequenceCaptionsOpen(false);
         setSequenceCaptionMode("metadata");
@@ -735,7 +737,10 @@ export function App() {
           transition:
             sequenceTransition === "none"
               ? null
-              : { kind: sequenceTransition, duration: CROSSFADE_SECONDS },
+              : {
+                  kind: sequenceTransition,
+                  duration: parseTransitionSeconds(sequenceTransitionSeconds),
+                },
           captions: sequenceCaptionsOpen
             ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
             : null,
@@ -774,7 +779,10 @@ export function App() {
           transition:
             sequenceTransition === "none"
               ? null
-              : { kind: sequenceTransition, duration: CROSSFADE_SECONDS },
+              : {
+                  kind: sequenceTransition,
+                  duration: parseTransitionSeconds(sequenceTransitionSeconds),
+                },
           captions: sequenceCaptionsOpen
             ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
             : null,
@@ -1592,6 +1600,8 @@ export function App() {
                 onSubmitSequence={() => void handleSubmitSequence()}
                 onEstimateSequence={() => void handleEstimateSequence()}
                 sequenceTransition={sequenceTransition}
+                sequenceTransitionSeconds={sequenceTransitionSeconds}
+                onSequenceTransitionSecondsChange={setSequenceTransitionSeconds}
                 onSequenceTransitionChange={setSequenceTransition}
                 onToggleSequenceMute={toggleSequenceMute}
                 onCycleSequenceGain={cycleSequenceGain}

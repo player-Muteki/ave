@@ -12,6 +12,7 @@ import {
   rangeSeconds,
   updateSequenceRange,
   nextSequenceRotation,
+  parseTransitionSeconds,
   buildSingleTrimDraft,
   clampTrimWindow,
   deriveProjectHealth,
@@ -720,6 +721,30 @@ describe("@ave/web workbench", () => {
     expect(() => updateSequenceRange(source, { duration: "0" })).toThrow(/大于零/);
     expect(() => updateSequenceRange(source, { start: "-1" })).toThrow(/非负|负数|不能为负/);
     expect(rangeSeconds({ num: "7", den: "5" })).toBe("1.40");
+
+    // Transition length is authored, bounded, and quantised to hundredths.
+    expect(parseTransitionSeconds("0.4")).toEqual({ num: "40", den: "100" });
+    expect(parseTransitionSeconds("0.65")).toEqual({ num: "65", den: "100" });
+    expect(() => parseTransitionSeconds("0")).toThrow(/正数/);
+    expect(() => parseTransitionSeconds("2.5")).toThrow(/0.1–2/);
+    // Whatever the keystroke, the renderer still floors to the sequence grid.
+    const shortTransition = buildSequenceDraft(project, twoClips, "短转场", {
+      transition: { kind: "crossfade", duration: parseTransitionSeconds("0.5") },
+    });
+    // 0.5 s is 12.5 frames at 25 fps: the band floors it to 12 frames (0.48 s).
+    expect(shortTransition.transitionOperations[0]!.duration).toEqual({ num: "12", den: "25" });
+    // A cut with less than one frame of room is refused, not silently skipped.
+    expect(() =>
+      buildSequenceDraft(
+        project,
+        [
+          { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+          { id: "s2", assetId: "a-25", assetName: "b.mp4", range: readTrimRange("0", "0.04") },
+        ],
+        "一帧余量",
+        { transition: { kind: "crossfade", duration: parseTransitionSeconds("0.4") } },
+      ),
+    ).toThrow(/不足一帧/);
 
     // Framing is a centred crop plus quarter turns: 640x360 → 9:16 keeps the full
     // height and floors the width to an even 200, centred at x=220.

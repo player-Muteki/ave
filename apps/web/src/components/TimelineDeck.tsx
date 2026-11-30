@@ -14,6 +14,8 @@ import {
   describeAssetMeta,
   formatGainDb,
   formatTimecode,
+  MAX_TRANSITION_SECONDS,
+  MIN_TRANSITION_SECONDS,
   rangeSeconds,
   rationalToSeconds,
   secondsToCleanString,
@@ -84,6 +86,9 @@ interface TimelineDeckProps {
   /** Places a 0.4 s crossfade at every sequence cut when enabled. */
   sequenceTransition: SequenceTransitionKind | "none";
   onSequenceTransitionChange: (choice: SequenceTransitionKind | "none") => void;
+  /** Authored transition length in seconds, clamped to the shortest neighbour. */
+  sequenceTransitionSeconds: string;
+  onSequenceTransitionSecondsChange: (value: string) => void;
   onToggleSequenceMute: (id: string) => void;
   onCycleSequenceGain: (id: string) => void;
   onMoveSequenceClip: (id: string, delta: -1 | 1) => void;
@@ -306,6 +311,8 @@ export function TimelineDeck({
   onEstimateSequence,
   sequenceTransition,
   onSequenceTransitionChange,
+  sequenceTransitionSeconds,
+  onSequenceTransitionSecondsChange,
   onToggleSequenceMute,
   onCycleSequenceGain,
   onMoveSequenceClip,
@@ -334,6 +341,21 @@ export function TimelineDeck({
     return Boolean(framing && (framing.aspect !== "source" || framing.rotation !== "0"));
   }).length;
   const framingSummary = framedCount ? ` · ${framedCount} 段改画幅` : "";
+  // The applied length floors to the grid and halves at the shortest neighbour;
+  // the summary shows that number, not the raw keystroke.
+  const requestedTransition = Math.max(
+    0,
+    Number(sequenceTransitionSeconds) || 0,
+  );
+  const shortestClip = sequence.reduce(
+    (best, entry) => Math.min(best, rationalToSeconds(entry.recordRange.duration)),
+    Number.POSITIVE_INFINITY,
+  );
+  const transitionMaxSeconds = Number.isFinite(shortestClip)
+    ? Math.min(MAX_TRANSITION_SECONDS, Math.max(MIN_TRANSITION_SECONDS, shortestClip / 2))
+    : MAX_TRANSITION_SECONDS;
+  const transitionApplied = Math.min(requestedTransition, transitionMaxSeconds);
+  const transitionLabelSeconds = Number(transitionApplied.toFixed(2));
   const captionSummary = !sequenceCaptionsOpen
     ? ""
     : sequenceCaptionMode === "burn-in"
@@ -593,7 +615,7 @@ export function TimelineDeck({
               {sequence.length} 段 · 总时长 {secondsToCleanString(sequenceTotalSec, 2)}s
               {sequenceRate ? ` · ${sequenceRate.num}/${sequenceRate.den} fps 栅格` : " · 帧栅格未知"}
               {sequenceTransition !== "none" && sequence.length > 1
-                ? ` · ${sequence.length - 1} 个 0.4s ${SEQUENCE_TRANSITION_LABEL[sequenceTransition]}`
+                ? ` · ${sequence.length - 1} 个 ${transitionLabelSeconds}s ${SEQUENCE_TRANSITION_LABEL[sequenceTransition]}`
                 : ""}
               {framingSummary}
               {captionSummary ? ` · ${captionSummary}` : ""}
@@ -676,7 +698,7 @@ export function TimelineDeck({
                 aria-label="转场"
                 value={sequenceTransition}
                 disabled={sequence.length < 2}
-                title="每个剪辑点 0.4s 转场：交叉淡化混合两段画面，黑场过渡先压到全黑再进入下一段（视频 xfade + 音频 acrossfade，成片时长按转场段落回收）"
+                title={`在每个剪辑点放一段${sequenceTransition === "none" ? "转场" : SEQUENCE_TRANSITION_LABEL[sequenceTransition]}：交叉淡化混合两段画面，黑场过渡先压到全黑再进入下一段（视频 xfade + 音频 acrossfade，成片时长按转场段落回收）`}
                 onChange={(e) =>
                   onSequenceTransitionChange(
                     e.target.value as SequenceTransitionKind | "none",
@@ -687,6 +709,20 @@ export function TimelineDeck({
                 <option value="crossfade">{SEQUENCE_TRANSITION_LABEL.crossfade}</option>
                 <option value="fade">{SEQUENCE_TRANSITION_LABEL.fade}</option>
               </select>
+            </label>
+            <label className="ave-seq-transition">
+              时长
+              <input
+                type="number"
+                aria-label="转场时长"
+                min={MIN_TRANSITION_SECONDS}
+                max={transitionMaxSeconds}
+                step={0.02}
+                value={sequenceTransitionSeconds}
+                disabled={sequenceTransition === "none" || sequence.length < 2}
+                title="转场时长（秒）：提交时向下对齐到序列帧栅格，并夹到两侧片段各一半以内"
+                onChange={(e) => onSequenceTransitionSecondsChange(e.target.value)}
+              />
             </label>
             <button
               type="button"

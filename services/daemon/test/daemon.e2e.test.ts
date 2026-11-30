@@ -964,6 +964,146 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("honours an authored transition length and refuses one that is not whole frames", async () => {
+    const mediaDir = await makeTempDir("ave-trdur-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "trdur-proj-1", title: "Transition length" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "trdur-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "trdur-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const source = {
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    const segment = (index: number, start: Rational, duration: Rational) => ({
+      opId: `trim-trdur-${index}`,
+      order: String(index),
+      trackId: "v1" as const,
+      clipId: `clip-trdur-${index}`,
+      source,
+      sourceRange: { start: { num: "0", den: "1" }, duration },
+      recordRange: { start, duration },
+    });
+    const withTransition = (duration: Rational): EditPlanDraftV1 => ({
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "自定转场时长",
+      trimOperations: [
+        segment(1, { num: "0", den: "1" }, { num: "2", den: "1" }),
+        segment(2, { num: "2", den: "1" }, { num: "8", den: "5" }),
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [
+        {
+          opId: "tr-trdur-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-trdur-2",
+          leftClipId: "clip-trdur-1",
+          rightClipId: "clip-trdur-2",
+          kind: "crossfade",
+          duration,
+        },
+      ],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    });
+
+    // 0.5 s is 12.5 frames at 25 fps: the renderer cannot place it on the grid.
+    await expect(
+      client.submitPlan({
+        requestId: "trdur-plan-bad",
+        runId: "trdur-run-bad",
+        toolCallId: "trdur-tc-bad",
+        draft: withTransition({ num: "1", den: "2" }),
+      }),
+    ).rejects.toThrow(/whole frames/);
+
+    // 0.6 s is 15 frames: 2.0 s + 1.6 s − 0.6 s = 3.0 s of program, 75 frames.
+    const { approval } = await client.submitPlan({
+      requestId: "trdur-plan-1",
+      runId: "trdur-run-1",
+      toolCallId: "trdur-tc-1",
+      draft: withTransition({ num: "3", den: "5" }),
+    });
+    const decided = await client.decideApproval({
+      requestId: "trdur-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "trdur-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "trdur-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    expect(probed.streams[0]!.avg_frame_rate).toBe("25/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("75");
+    expect(Number(probed.format.duration)).toBeCloseTo(3, 3);
+    client.close();
+  }, 120_000);
+
   it("crops one sequence clip to a portrait frame and pillarboxes only that clip", async () => {
     const mediaDir = await makeTempDir("ave-frame-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
