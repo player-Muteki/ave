@@ -774,3 +774,18 @@
   - **提示词**：planner 的交付规格补上 `outputMaxBitrateKbps`（kbps、100–200000、缺省不限、只压最坏一秒、纯音频不能写）。
 - 未采用：把 `BitrateMode` 整个搬过来（AVE 只有 libx264 + 恒定质量一条路，CBR / 2-pass 需要两趟渲染与码率目标，属于另一件事）、`None ⇒ 1.5 × target`（AVE 没有 target 可乘）、`-b:v` 目标码率（会和 `outputQuality` 的 CRF 语义冲突：同一份方案里两个来源决定画质）、给预览也加限制（预览的判据按 CRF 23 校准，改了会让全量像素判据一起动）。
 - 实测：`daemon.e2e` 用 `testsrc2+noise` 生成的 640x360 噪声源（CRF 18，码率极高，是「恒质量压不小」的最坏情况），取 2 秒走完预览 → 成片 → 导出 → `verify_export`：写 `outputMaxBitrateKbps="500"` 的交付文件 `ffprobe stream=bit_rate` < 1.2 Mbps（含封装开销），同一方案不写上限时 > 4 倍于此，两份都是 50 帧、全片 `-xerror` 解码无错。`"99"`、`"200001"`、`outputMedia="audio"` 三例都在 `submit_plan` 被拒。`web-workbench.test.ts` 钉住 `bitrateCapFor`（`auto → null`、`"8000" → 8000`、未知档位抛错）与字段落地（8000 → `"8000"`、纯音频 → 不写、未选 → 不写）。Chromium 用例选中 8 Mbps 后摘要出现 `码率上限 8 Mbps`、切回不限消失；切到纯音频交付后摘要消失、档位复位为 `auto`。
+
+## 51. FilmCraft 的 `h264_intra_only` → AVE 的全帧内交付（2026-12-01）
+
+源码对象：`filmcraft/crates/export/src/format.rs`（`h264_intra_only: bool`，"every frame is a keyframe (IDR), for edit-friendly intermediates; High 10 becomes High 10 Intra. **The keyframe distance is ignored.**"）、`encoders.rs`（`cfg.intra_only = s.h264_intra_only;`，与 `cfg.keyint` 并行设置）、`settings.rs`（摘要里写 `, every frame a keyframe` 而不是 `keyframe every N frames`）、`presets.rs`（`high10(crf, intra)` 有一条全帧内的中间片预设，`mxf_out.rs` 也把 `intra` 带进 MXF 参数）。
+
+- 读出来的语义：全帧内是**交付文件的 GOP 形状**（每帧都是 IDR），为的是「可随处起播、随处下刀」——剪辑软件、平台二次剪辑、逐帧抽帧都不需要解码前序帧。它和「关键帧间隔」不是同一维度的两个旋钮，而是同一维度的两种极端：FilmCraft 用注释明确了优先级（间隔被忽略）。
+- AVE 现状与差异：此前只有「间隔」一个方向（上一个迭代刚做），没有「每帧都是 IDR」的路径；一个 2 秒的成片在长 GOP 下只有片头是 IDR，想交给下游再剪就得先转码。
+- 收敛方式：
+  - **契约**：`outputIntraOnly?: boolean`。
+  - **域校验**：与 `outputKeyframeDistance` 同时写 → `PLAN_SEMANTIC_INVALID`（"An all-intra delivery keys every frame, so it cannot also space them"）；`outputMedia="audio"` → `CAPABILITY_UNAVAILABLE`（"An audio-only delivery has no frames to key"）。**这里刻意偏离 FilmCraft 的「静默忽略间隔」**：AVE 的每个交付字段都承诺「写了就发生」，同时写两个相反的要求只能报错，不能替作者挑一个。
+  - **后端**：成片追加 `-g 1 -keyint_min 1 -sc_threshold 0`（间隔为 1 帧等于每帧 IDR，`sc_threshold 0` 让场景切换无法再插队）；与间隔分支互斥，代码里是一条三目链，域校验保证两者不会同时为真。预览不变。
+  - **工作台**：交付行新增「全帧内」勾选，勾上时关键帧下拉其余档位 `disabled` 且自动复位为「默认」，摘要显示 `全帧内（每帧关键帧）`；切到纯音频交付时勾选被禁用并复位。
+  - **提示词**：planner 的交付规格补 `outputIntraOnly`（true = 每帧 IDR、代价是体积、与间隔互斥、纯音频不能写）。
+- 未采用：按 FilmCraft 的做法静默丢掉间隔（作者的意图不可判定，且 AVE 的验收判据都是「字段 ↔ 可观测行为」一对一）、用 `-force_key_frames` 或 `-intra`（`-g 1` 就是 x264 的原生表达，`-intra` 是别的编码器的旗标）、把全帧内也应用到预览（审片代理的字节与判据都按长 GOP 校准，改了会让一大批像素判据一起动）、新增「中间片」专用预设（AVE 的 `outputQuality` 与这个布尔已经正交，组合即可）。
+- 实测：`daemon.e2e` 用黄金样片取 2 秒、`outputIntraOnly: true` 走完预览 → 成片 → 导出 → `verify_export`：交付文件 50 帧的 `key_frame` 全为 1（`ffprobe -skip_frame nokey` 列出 50 个时间戳，`-show_entries frame=key_frame` 逐行都是 `1`），而长 GOP 的对照不满足这一点（关键帧用例里总数 < 5、首帧为 0）；全片 `-xerror` 解码无错。「全帧内 + `outputKeyframeDistance="10"`」与「全帧内 + `outputMedia="audio"`」两例都在 `submit_plan` 被拒。`web-workbench.test.ts` 钉住 `outputIntraOnly` 的落地（`true` → 字段、纯音频 → 不写、缺省 → 不写）与「全帧内 + 间隔」在草稿层就抛出中文错误（比 daemon 的拒绝更早、更好读）。Chromium 用例勾上「全帧内」后摘要出现 `全帧内（每帧关键帧）`、关键帧档位复位为 `auto` 且 `option[value="4"]` 带 `disabled`，取消勾选后摘要消失，切纯音频时勾选 `isDisabled()`。

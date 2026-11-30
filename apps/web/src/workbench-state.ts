@@ -1226,6 +1226,8 @@ export interface SequenceDraftOptions {
   keyframeSeconds?: number | null;
   /** kbps ceiling on the delivered picture; absent writes no cap. */
   maxBitrateKbps?: number | null;
+  /** Key every frame of the delivery (an edit-friendly intermediate). */
+  intraOnly?: boolean | null;
 }
 
 /**
@@ -2346,6 +2348,12 @@ export function buildSequenceDraft(
   const audioTrackOperations = sequenceAudioTrackOperations(options.audioTrack) ?? [];
   // FilmCraft's `keyframe_distance` counts frames of the *delivered* stream, so a
   // 25 fps edit shipped at 30 fps keeps the same wall-clock spacing.
+  // All-intra keys every frame, so an authored interval has nothing left to
+  // space: say so here rather than letting one of the two win silently (the
+  // daemon refuses the pair too, this is the earlier, kinder error).
+  if (options.intraOnly && options.keyframeSeconds) {
+    throw new Error("全帧内交付每帧都是关键帧，不能再设关键帧间隔。");
+  }
   const keyframeRate = options.deliveryRate ?? view.rate ?? null;
   const keyframeFrames =
     options.keyframeSeconds && options.keyframeSeconds > 0 && options.media !== "audio"
@@ -2390,6 +2398,9 @@ export function buildSequenceDraft(
     // FilmCraft's `keyframe_distance` is counted in frames of the delivered stream,
     // so the authored seconds are converted at the delivery rate (not the grid).
     ...(keyframeFrames ? { outputKeyframeDistance: String(keyframeFrames) } : {}),
+    // FilmCraft's `h264_intra_only`: every frame an IDR, for a file that can be
+    // cut anywhere; a sound-only delivery has no frames to key.
+    ...(options.intraOnly && options.media !== "audio" ? { outputIntraOnly: true } : {}),
     // FilmCraft's `max_bitrate_kbps`: a ceiling, not a target, and only for a
     // delivery that has a picture to spend it on.
     ...(options.maxBitrateKbps && options.media !== "audio"

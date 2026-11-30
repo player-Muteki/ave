@@ -384,6 +384,15 @@ export const EditPlanDraftV1Schema = z
      */
     outputMaxBitrateKbps: uint.optional(),
     /**
+     * Key every frame — FilmCraft's `ExportSettings.h264_intra_only` ("every
+     * frame is a keyframe (IDR), for edit-friendly intermediates"). The delivered
+     * file becomes trivially seekable and every frame is a clean cut point, at the
+     * cost of size. AVE refuses it together with `outputKeyframeDistance` instead
+     * of silently ignoring one of the two, and for an audio-only delivery. Absent
+     * keeps the usual long-GOP stream every earlier plan wrote.
+     */
+    outputIntraOnly: z.boolean().optional(),
+    /**
      * The frame grid this sequence is authored and delivered on, when the
      * operator picked one instead of following the clips. FilmCraft keeps the
      * same number in `SequenceSettings.frame_rate` (the working grid its ticks,

@@ -653,6 +653,22 @@ export function validateEditPlanSemantics(
       );
     }
   }
+  // All-intra keys every frame, which is the opposite of spacing them: refusing
+  // the pair beats honouring one and quietly dropping the other.
+  if (draft.outputIntraOnly) {
+    if (draft.outputKeyframeDistance !== undefined) {
+      editorFailure(
+        "PLAN_SEMANTIC_INVALID",
+        "An all-intra delivery keys every frame, so it cannot also space them",
+      );
+    }
+    if (draft.outputMedia === "audio") {
+      editorFailure(
+        "CAPABILITY_UNAVAILABLE",
+        "An audio-only delivery has no frames to key",
+      );
+    }
+  }
   // A bitrate cap bounds the picture stream, so it is a number a delivery can only
   // honour with a picture: an audio-only file has nothing to cap.
   if (draft.outputMaxBitrateKbps !== undefined) {

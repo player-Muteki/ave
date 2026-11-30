@@ -133,6 +133,10 @@
 - **码率上限证据**：`daemon.e2e` 用 `testsrc2+noise` 的 640x360 噪声源（CRF 18，恒质量压不小）取 2 秒走完预览 → 成片 → 导出 → `verify_export`：写 `outputMaxBitrateKbps="500"` 的交付文件 `ffprobe stream=bit_rate` < 1.2 Mbps，同一方案不写上限时 > 4 倍于此；两份都是 50 帧且全片 `-xerror` 解码无错。`web-workbench.test.ts` 钉住 `bitrateCapFor` 与字段落地（纯音频不写、未选不写）；Chromium 用例选中 8 Mbps 后摘要出现 `码率上限 8 Mbps`，切纯音频后摘要消失、档位复位。
 - **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 151 用例全绿；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）全部 PASS。
 
+- **全帧内交付**：参照 FilmCraft `ExportSettings.h264_intra_only`（"every frame is a keyframe (IDR), for edit-friendly intermediates"，`settings.rs` 摘要写 `every frame a keyframe`，`presets.rs` 有 `high10(crf, intra)` 中间片预设），契约新增可选 `outputIntraOnly`。成片追加 `-g 1 -keyint_min 1 -sc_threshold 0`（每帧 IDR、场景切换无法插队），预览不变。**冲突处理刻意偏离 FilmCraft**：那边同时写间隔就静默忽略间隔，AVE 在 `submit_plan` 拒绝「全帧内 + 关键帧间隔」（`PLAN_SEMANTIC_INVALID`）与「全帧内 + 纯音频」（`CAPABILITY_UNAVAILABLE`），因为每个交付字段都承诺「写了就发生」。工作台交付行新增「全帧内」勾选：勾上后关键帧档位复位为默认且其余禁用，摘要显示 `全帧内（每帧关键帧）`；草稿层对「全帧内 + 间隔」抛出更早的中文错误。planner 提示词补该字段。
+- **全帧内证据**：`daemon.e2e` 用黄金样片取 2 秒、`outputIntraOnly: true` 走完预览 → 成片 → 导出 → `verify_export`，交付文件 50 帧的 `key_frame` 全为 1（`ffprobe -skip_frame nokey` 列出 50 个时间戳），全片 `-xerror` 解码无错；「全帧内 + 间隔」「全帧内 + 纯音频」两例在 `submit_plan` 被拒。`web-workbench.test.ts` 钉住字段落地（纯音频/缺省不写）与草稿层互斥报错；Chromium 用例勾选后摘要出现、关键帧档位复位且 `option[value="4"]` 带 `disabled`，取消后摘要消失，纯音频时勾选禁用。
+- **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 152 用例全绿；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）全部 PASS。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。

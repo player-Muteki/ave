@@ -1869,6 +1869,20 @@ describe("@ave/web workbench", () => {
     ).toBeUndefined();
     expect(buildSequenceDraft(project, twoClips, "不设上限").outputMaxBitrateKbps).toBeUndefined();
 
+    // All-intra is the opposite of spacing keyframes: the draft refuses the pair
+    // instead of letting one of them win, and drops the flag for a sound-only file.
+    expect(buildSequenceDraft(project, twoClips, "全帧内", { intraOnly: true }).outputIntraOnly).toBe(
+      true,
+    );
+    expect(
+      buildSequenceDraft(project, twoClips, "纯音频全帧内", { intraOnly: true, media: "audio" })
+        .outputIntraOnly,
+    ).toBeUndefined();
+    expect(() =>
+      buildSequenceDraft(project, twoClips, "全帧内+间隔", { intraOnly: true, keyframeSeconds: 1 }),
+    ).toThrow(/全帧内交付每帧都是关键帧/);
+    expect(buildSequenceDraft(project, twoClips, "长 GOP").outputIntraOnly).toBeUndefined();
+
     // A cut with less than one frame of room is refused, not silently skipped.
     expect(() =>
       buildSequenceDraft(

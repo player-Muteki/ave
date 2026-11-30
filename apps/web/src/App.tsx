@@ -243,6 +243,7 @@ export function App() {
   // FilmCraft's `keyframe_distance`, authored in seconds and converted at delivery.
   const [sequenceKeyframe, setSequenceKeyframe] = useState("auto");
   const [sequenceBitrateCap, setSequenceBitrateCap] = useState("auto");
+  const [sequenceIntraOnly, setSequenceIntraOnly] = useState(false);
   // How the picture fills the authored delivery frame; "fit" is the daemon default.
   const [sequenceOutputScaling, setSequenceOutputScaling] = useState("fit");
   // Whether the delivery carries sound (FilmCraft's `include_audio`). On by default:
@@ -1250,6 +1251,7 @@ export function App() {
           captionSidecar: captionSidecarFor(sequenceCaptionSidecar),
           keyframeSeconds: keyframeSecondsFor(sequenceKeyframe),
           maxBitrateKbps: bitrateCapFor(sequenceBitrateCap),
+          intraOnly: sequenceIntraOnly,
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
@@ -1311,6 +1313,7 @@ export function App() {
           captionSidecar: captionSidecarFor(sequenceCaptionSidecar),
           keyframeSeconds: keyframeSecondsFor(sequenceKeyframe),
           maxBitrateKbps: bitrateCapFor(sequenceBitrateCap),
+          intraOnly: sequenceIntraOnly,
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
@@ -2212,6 +2215,7 @@ export function App() {
                   if (next === "audio") {
                     setSequenceKeyframe("auto");
                     setSequenceBitrateCap("auto");
+                    setSequenceIntraOnly(false);
                   }
                 }}
                 sequenceRangeStart={sequenceRangeStart}
@@ -2237,6 +2241,13 @@ export function App() {
                 onSequenceKeyframeChange={setSequenceKeyframe}
                 sequenceBitrateCap={sequenceBitrateCap}
                 onSequenceBitrateCapChange={setSequenceBitrateCap}
+                sequenceIntraOnly={sequenceIntraOnly}
+                onSequenceIntraOnlyChange={(on) => {
+                  setSequenceIntraOnly(on);
+                  // Every frame stays a keyframe, so an authored interval has
+                  // nothing left to space: drop it rather than author both.
+                  if (on) setSequenceKeyframe("auto");
+                }}
                 sequenceOverlay={sequenceOverlay}
                 onAddSequenceOverlay={addSequenceOverlay}
                 onRemoveSequenceOverlay={removeSequenceOverlay}

@@ -357,6 +357,24 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     ).not.toBeNull();
     await page.getByLabel("交付介质").selectOption("video");
 
+    // All-intra is the opposite of a keyframe interval (FilmCraft's
+    // `h264_intra_only`): ticking it says every frame is an IDR, so the interval
+    // choices go dark and the band says what the file is.
+    const intraToggle = page.getByLabel("全帧内交付");
+    expect(await intraToggle.isChecked()).toBe(false);
+    await page.getByLabel("关键帧间隔").selectOption("4");
+    await intraToggle.check();
+    await summary.filter({ hasText: "全帧内（每帧关键帧）" }).waitFor();
+    expect(await page.getByLabel("关键帧间隔").inputValue()).toBe("auto");
+    expect(
+      await page.getByLabel("关键帧间隔").locator('option[value="4"]').getAttribute("disabled"),
+    ).not.toBeNull();
+    await intraToggle.uncheck();
+    await summary.filter({ hasText: "全帧内（每帧关键帧）" }).waitFor({ state: "hidden" });
+    await page.getByLabel("交付介质").selectOption("audio");
+    expect(await intraToggle.isDisabled()).toBe(true);
+    await page.getByLabel("交付介质").selectOption("video");
+
     // A bitrate ceiling is the upload budget of the file (FilmCraft's
     // `max_bitrate_kbps`): 不限 writes nothing, a chosen one shows in the band,
     // and a sound-only delivery drops it like it drops the keyframe interval.

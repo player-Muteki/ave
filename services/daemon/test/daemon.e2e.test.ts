@@ -3679,6 +3679,47 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 180_000);
 
+  it("keys every frame of an all-intra delivery and nothing else", async () => {
+    const { mediaDir, client } = await openWorkbench("ave-intra-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+    const project = await client.createProject({ requestId: "in-proj", title: "All-intra" });
+    const asset = await importGolden(client, project.projectId, mediaDir, "in");
+    const snapshot = await client.getProject(project.projectId);
+    const draft: EditPlanDraftV1 = {
+      ...clipDraft(snapshot, asset, { tag: "in", intent: "全帧内中间片" }),
+      outputIntraOnly: true,
+    };
+    // Every frame is an IDR, so there is no interval left to space: asking for both
+    // is a contradiction, and a sound-only file has no frames at all.
+    for (const [tag, patch, expected] of [
+      ["both", { outputKeyframeDistance: "10" }, /cannot also space them/i],
+      ["audio", { outputMedia: "audio" }, /no frames to key/i],
+    ] as const) {
+      await expect(
+        client.submitPlan({
+          requestId: `in-plan-${tag}`,
+          runId: `in-run-${tag}`,
+          toolCallId: `in-tc-${tag}`,
+          draft: { ...draft, ...patch },
+        }),
+      ).rejects.toThrow(expected);
+    }
+
+    const file = await deliver(client, draft, mediaDir, "in");
+    // 50 frames of the two-second golden clip, every one of them a key frame with
+    // no scene-cut exception, which is what an edit-friendly intermediate means.
+    expect((await keyFrameTimes(file)).length).toBe(50);
+    const { stdout: flags } = await execFileAsync("ffprobe", [
+      "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=key_frame",
+      "-of", "csv=p=0", file,
+    ]);
+    expect(flags.split("\n").filter((line) => line.trim()).every((line) => line.trim().startsWith("1"))).toBe(
+      true,
+    );
+    await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", file, "-f", "null", "-"]);
+    client.close();
+  }, 180_000);
+
   it("caps the delivered picture at the authored bitrate", async () => {
     const { mediaDir, client } = await openWorkbench("ave-bitrate-");
     // Noise at 640x360 is the one picture a CRF encoder cannot buy cheaply, so a

@@ -1546,12 +1546,17 @@ export class FfmpegBackend implements DeterministicBackend {
         String(crf),
         "-pix_fmt",
         "yuv420p",
-        // FilmCraft's `keyframe_distance`: an authored interval has to be *exact*,
-        // so scene-change detection is off — otherwise a cut inserts its own IDR
-        // between two of them and the spacing the operator asked for is gone.
-        ...(kind !== "preview" && plan.outputKeyframeDistance
-          ? ["-g", plan.outputKeyframeDistance, "-keyint_min", plan.outputKeyframeDistance, "-sc_threshold", "0"]
-          : []),
+        // FilmCraft's `h264_intra_only`: an all-intra file is a keyframe interval
+        // of one, which is also why the domain refuses it next to an authored
+        // interval — the two branches below can never both apply.
+        ...(kind !== "preview" && plan.outputIntraOnly
+          ? ["-g", "1", "-keyint_min", "1", "-sc_threshold", "0"]
+          : // FilmCraft's `keyframe_distance`: an authored interval has to be *exact*,
+            // so scene-change detection is off — otherwise a cut inserts its own IDR
+            // between two of them and the spacing the operator asked for is gone.
+            kind !== "preview" && plan.outputKeyframeDistance
+            ? ["-g", plan.outputKeyframeDistance, "-keyint_min", plan.outputKeyframeDistance, "-sc_threshold", "0"]
+            : []),
         // FilmCraft's `max_bitrate_kbps` is a ceiling on the stream, not a target:
         // constant quality still decides what each frame costs, and a busy second
         // is not allowed to spend more than the operator's upload can take. The

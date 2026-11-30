@@ -120,6 +120,7 @@ interface TimelineDeckProps {
   sequenceCaptionSidecar: string;
   sequenceKeyframe: string;
   sequenceBitrateCap: string;
+  sequenceIntraOnly: boolean;
   onSequenceQualityChange: (key: string) => void;
   /** Target integrated loudness of the delivery (`off` leaves the mix alone). */
   onSequenceOutputLoudnessChange: (key: string) => void;
@@ -129,6 +130,8 @@ interface TimelineDeckProps {
   onSequenceKeyframeChange: (key: string) => void;
   /** kbps ceiling on the delivered picture (`auto` writes no cap). */
   onSequenceBitrateCapChange: (key: string) => void;
+  /** Key every frame of the delivery instead of spacing them. */
+  onSequenceIntraOnlyChange: (on: boolean) => void;
   /** How the picture fills the delivery frame ("fit" letterboxes, the default). */
   sequenceOutputScaling: string;
   onSequenceOutputScalingChange: (key: string) => void;
@@ -445,6 +448,8 @@ export function TimelineDeck({
   onSequenceKeyframeChange,
   sequenceBitrateCap,
   onSequenceBitrateCapChange,
+  sequenceIntraOnly,
+  onSequenceIntraOnlyChange,
   sequenceRangeStart,
   sequenceRangeLength,
   onSequenceRangeStartChange,
@@ -952,6 +957,9 @@ export function TimelineDeck({
               {sequenceKeyframe !== "auto" && keyframeLabel && sequenceOutputMedia !== "audio"
                 ? ` · 关键帧 ${keyframeLabel}`
                 : ""}
+              {sequenceIntraOnly && sequenceOutputMedia !== "audio"
+                ? " · 全帧内（每帧关键帧）"
+                : ""}
               {sequenceBitrateCap !== "auto" && bitrateCapLabel && sequenceOutputMedia !== "audio"
                 ? ` · 码率上限 ${bitrateCapLabel}`
                 : ""}
@@ -1242,12 +1250,27 @@ export function TimelineDeck({
                   <option
                     key={choice.key}
                     value={choice.key}
-                    disabled={sequenceOutputMedia === "audio" && choice.key !== "auto"}
+                    disabled={
+                      (sequenceOutputMedia === "audio" || sequenceIntraOnly) && choice.key !== "auto"
+                    }
                   >
                     {choice.label}
                   </option>
                 ))}
               </select>
+            </label>
+            <label
+              className="ave-seq-output"
+              title="全帧内交付（FilmCraft 的 ExportSettings.h264_intra_only）：每帧都写成 IDR，文件可以随处起播、随处下刀，代价是体积；与关键帧间隔互斥"
+            >
+              <input
+                type="checkbox"
+                aria-label="全帧内交付"
+                checked={sequenceIntraOnly}
+                disabled={sequenceOutputMedia === "audio"}
+                onChange={(e) => onSequenceIntraOnlyChange(e.target.checked)}
+              />
+              全帧内
             </label>
             <label
               className="ave-seq-output"
