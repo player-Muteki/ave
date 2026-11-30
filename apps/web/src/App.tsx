@@ -86,6 +86,8 @@ import {
   secondsToCleanString,
   stillClipRange,
   DEFAULT_SEQUENCE_CAPTION_STYLE,
+  MAX_SEQUENCE_CAPTION_LINES,
+  type SequenceCaptionLine,
   type SequenceCaptionMode,
   type SequenceCaptionStyle,
   type SequenceTransitionKind,
@@ -1059,13 +1061,56 @@ export function App() {
     }
   };
 
-  const setSequenceCaption = (id: string, caption: string) => {
+  /**
+   * Rewrite one clip's caption lines. A cue list is a list, not a field, so every
+   * gesture (typing words, moving an edge, adding or deleting a line) goes through
+   * here and lands as one named, undoable step.
+   */
+  const writeSequenceCaptionLines = (
+    id: string,
+    lines: SequenceCaptionLine[],
+    label: string,
+    mergeKey?: string,
+  ) => {
     editSequence(
-      `改第 ${sequenceIndexOf(id)} 段字幕`,
-      (prev) => prev.map((clip) => (clip.id === id ? { ...clip, caption } : clip)),
-      `caption:${id}`,
+      label,
+      (prev) =>
+        prev.map((clip) => (clip.id === id ? { ...clip, captions: lines } : clip)),
+      mergeKey,
     );
     setSequenceError("");
+  };
+
+  const setSequenceCaption = (id: string, index: number, patch: Partial<SequenceCaptionLine>) => {
+    const clip = sequence.find((candidate) => candidate.id === id);
+    const lines = [...(clip?.captions ?? [])];
+    lines[index] = { ...(lines[index] ?? { text: "" }), ...patch };
+    writeSequenceCaptionLines(
+      id,
+      lines,
+      `改第 ${sequenceIndexOf(id)} 段第 ${index + 1} 句字幕`,
+      `caption:${id}:${index}`,
+    );
+  };
+
+  const addSequenceCaption = (id: string) => {
+    const clip = sequence.find((candidate) => candidate.id === id);
+    const lines = [...(clip?.captions ?? [])];
+    if (lines.length >= MAX_SEQUENCE_CAPTION_LINES) {
+      setSequenceError(
+        `第 ${sequenceIndexOf(id)} 段已有 ${lines.length} 句字幕，一段最多 ${MAX_SEQUENCE_CAPTION_LINES} 句。`,
+      );
+      return;
+    }
+    writeSequenceCaptionLines(id, [...lines, { text: "" }], `给第 ${sequenceIndexOf(id)} 段加一句字幕`);
+  };
+
+  const removeSequenceCaption = (id: string, index: number) => {
+    const clip = sequence.find((candidate) => candidate.id === id);
+    const lines = [...(clip?.captions ?? [])];
+    if (index < 0 || index >= lines.length) return;
+    lines.splice(index, 1);
+    writeSequenceCaptionLines(id, lines, `删第 ${sequenceIndexOf(id)} 段第 ${index + 1} 句字幕`);
   };
 
   const cycleSequenceGain = (id: string) => {
@@ -2163,6 +2208,8 @@ export function App() {
                 sequenceCaptionStyle={sequenceCaptionStyle}
                 onSequenceCaptionStyleChange={setSequenceCaptionStyle}
                 onSequenceCaptionChange={setSequenceCaption}
+                onAddSequenceCaption={addSequenceCaption}
+                onRemoveSequenceCaption={removeSequenceCaption}
                 onSequenceRangeChange={updateSequenceRange}
                 onSequenceFramingChange={(id, aspect) =>
                   editSequence(

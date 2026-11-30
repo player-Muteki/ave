@@ -21,6 +21,8 @@ import {
   outputMediaFor,
   razorSequence,
   splitSequenceAt,
+  divideCaptionLines,
+  countSequenceCaptions,
   nextOverlayCorner,
   nextOverlaySize,
   nextFadeSeconds,
@@ -1082,8 +1084,8 @@ describe("@ave/web workbench", () => {
     const captioned = buildSequenceDraft(
       project,
       [
-        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), caption: "开场白" },
-        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1.6"), caption: "  第二句  " },
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), captions: [{ text: "开场白" }] },
+        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1.6"), captions: [{ text: "  第二句  " }] },
       ],
       "字幕串联",
       {
@@ -1097,9 +1099,9 @@ describe("@ave/web workbench", () => {
     const partiallyCaptioned = buildSequenceDraft(
       project,
       [
-        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), caption: "开场白" },
-        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1"), caption: "   " },
-        { id: "s3", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1"), caption: "收尾" },
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), captions: [{ text: "开场白" }] },
+        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1"), captions: [{ text: "   " }] },
+        { id: "s3", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1"), captions: [{ text: "收尾" }] },
       ],
       "部分字幕",
       { captions: { mode: "metadata" } },
@@ -1108,6 +1110,186 @@ describe("@ave/web workbench", () => {
     expect(partiallyCaptioned.subtitleOperations.map((cue) => cue.clipId)).toEqual([
       "clip-seq-1",
       "clip-seq-3",
+    ]);
+    // A cue is a span, not a whole clip: one shot can carry two lines that do not
+    // overlap, exactly like two FilmCraft cues on the same stretch of picture.
+    const twoInOneShot = buildSequenceDraft(
+      project,
+      [
+        {
+          id: "s1",
+          assetId: "a-25",
+          assetName: "a.mp4",
+          range: readTrimRange("0", "2"),
+          captions: [
+            { text: "前半句", fromSec: "0", toSec: "1" },
+            { text: "后半句", fromSec: "1", toSec: "1.8" },
+          ],
+        },
+      ],
+      "同镜头两句",
+      { captions: { mode: "metadata" } },
+    );
+    expect(twoInOneShot.subtitleOperations.map((cue) => cue.text)).toEqual(["前半句", "后半句"]);
+    expect(twoInOneShot.subtitleOperations.map((cue) => cue.range)).toEqual([
+      { start: { num: "0", den: "1" }, duration: { num: "1", den: "1" } },
+      { start: { num: "1", den: "1" }, duration: { num: "4", den: "5" } },
+    ]);
+    // Blank edges mean the clip's own slot; a blank `to` still ends at the cut.
+    const openEnds = buildSequenceDraft(
+      project,
+      [
+        {
+          id: "s1",
+          assetId: "a-25",
+          assetName: "a.mp4",
+          range: readTrimRange("0", "2"),
+          captions: [{ text: "整段" }],
+        },
+        {
+          id: "s2",
+          assetId: "a-25",
+          assetName: "a.mp4",
+          range: readTrimRange("0", "1"),
+          captions: [{ text: "半段", fromSec: "0.25" }],
+        },
+      ],
+      "缺省边界",
+      { captions: { mode: "metadata" } },
+    );
+    expect(openEnds.subtitleOperations.map((cue) => cue.range)).toEqual([
+      { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+      { start: { num: "9", den: "4" }, duration: { num: "3", den: "4" } },
+    ]);
+    // A line may run past its own clip: FilmCraft's cue list knows nothing of clip
+    // boundaries, so "draw while the next shot is still speaking" is legal here too.
+    const crossing = buildSequenceDraft(
+      project,
+      [
+        {
+          id: "s1",
+          assetId: "a-25",
+          assetName: "a.mp4",
+          range: readTrimRange("0", "2"),
+          captions: [{ text: "跨过剪辑点", toSec: "2.6" }],
+        },
+        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1") },
+      ],
+      "跨切点字幕",
+      { captions: { mode: "metadata" } },
+    );
+    expect(crossing.subtitleOperations).toHaveLength(1);
+    expect(crossing.subtitleOperations[0]!.range).toEqual({
+      start: { num: "0", den: "1" },
+      duration: { num: "13", den: "5" },
+    });
+    // Cue ids and order follow the program clock across clips, not the clip index,
+    // so a plan keeps a stable sequence even when a shot carries several lines.
+    expect(openEnds.subtitleOperations.map((cue) => [cue.opId, cue.order, cue.cueId])).toEqual([
+      ["caption-seq-1", "1", "cue-seq-1"],
+      ["caption-seq-2", "2", "cue-seq-2"],
+    ]);
+    // Ranges that cannot exist are refused with the line named, not silently
+    // dropped: a typo in one of five lines must not vanish from the render.
+    const oneShot = (lines: { text: string; fromSec?: string; toSec?: string }[]) => [
+      {
+        id: "s1",
+        assetId: "a-25",
+        assetName: "a.mp4",
+        range: readTrimRange("0", "2"),
+        captions: lines,
+      },
+      { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1") },
+    ];
+    expect(() =>
+      buildSequenceDraft(project, oneShot([{ text: "越界起点", fromSec: "2.5" }]), "越界", {
+        captions: { mode: "metadata" },
+      }),
+    ).toThrow(/第 1 段第 1 句的起点超出了本段时长/);
+    expect(() =>
+      buildSequenceDraft(project, oneShot([{ text: "倒置", fromSec: "1", toSec: "1" }]), "倒置", {
+        captions: { mode: "metadata" },
+      }),
+    ).toThrow(/第 1 段第 1 句的终点必须晚于起点/);
+    expect(() =>
+      buildSequenceDraft(project, oneShot([{ text: "越过片尾", toSec: "9" }]), "越过片尾", {
+        captions: { mode: "metadata" },
+      }),
+    ).toThrow(/第 1 段第 1 句的终点超出了成片结尾/);
+    expect(() =>
+      buildSequenceDraft(project, oneShot([{ text: "坏数字", fromSec: "一秒" }]), "坏数字", {
+        captions: { mode: "metadata" },
+      }),
+    ).toThrow(/第 1 段第 1 句的起点请填非负秒数/);
+    expect(() =>
+      buildSequenceDraft(
+        project,
+        oneShot(Array.from({ length: 9 }, (_unused, index) => ({ text: `第${index + 1}句` }))),
+        "太多句",
+        { captions: { mode: "metadata" } },
+      ),
+    ).toThrow(/一段最多 8 句/);
+    // FilmCraft's caption track refuses overlapping cues, so two lines that would
+    // draw at the same instant are refused with both lines named.
+    expect(() =>
+      buildSequenceDraft(
+        project,
+        oneShot([
+          { text: "长句", toSec: "1.5" },
+          { text: "压上来", fromSec: "1" },
+        ]),
+        "重叠",
+        { captions: { mode: "metadata" } },
+      ),
+    ).toThrow(/在成片里重叠了/);
+    // A line that runs past the cut into the next shot's line is the same clash
+    // seen from the other clip, so it is caught too.
+    expect(() =>
+      buildSequenceDraft(
+        project,
+        [
+          {
+            id: "s1",
+            assetId: "a-25",
+            assetName: "a.mp4",
+            range: readTrimRange("0", "2"),
+            captions: [{ text: "跨过去", toSec: "2.6" }],
+          },
+          {
+            id: "s2",
+            assetId: "a-25",
+            assetName: "a.mp4",
+            range: readTrimRange("0", "1"),
+            captions: [{ text: "紧接着" }],
+          },
+        ],
+        "跨段重叠",
+        { captions: { mode: "metadata" } },
+      ),
+    ).toThrow(/第 2 段第 1 句与第 1 段第 1 句在成片里重叠了/);
+    // Cues are emitted in program order even when the lines were typed in another
+    // order, because the sidecar and the burn-in graph both assume sorted cues.
+    const sortedCues = buildSequenceDraft(
+      project,
+      [
+        {
+          id: "s1",
+          assetId: "a-25",
+          assetName: "a.mp4",
+          range: readTrimRange("0", "2"),
+          captions: [
+            { text: "后说", fromSec: "1" },
+            { text: "先说", toSec: "0.8" },
+          ],
+        },
+      ],
+      "按成片排序",
+      { captions: { mode: "metadata" } },
+    );
+    expect(sortedCues.subtitleOperations.map((cue) => cue.text)).toEqual(["先说", "后说"]);
+    expect(sortedCues.subtitleOperations.map((cue) => [cue.opId, cue.order])).toEqual([
+      ["caption-seq-1", "1"],
+      ["caption-seq-2", "2"],
     ]);
     // Program time: cue 1 [0, 1.6), cue 2 [1.6, 3.2) after the first cut's 0.4 s overlap.
     expect(captioned.subtitleOperations[0]).toMatchObject({
@@ -1130,8 +1312,8 @@ describe("@ave/web workbench", () => {
     const plainCues = buildSequenceDraft(
       project,
       [
-        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), caption: "一" },
-        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1"), caption: "二" },
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), captions: [{ text: "一" }] },
+        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1"), captions: [{ text: "二" }] },
       ],
       "无转场字幕",
       { captions: { mode: "burn-in" } },
@@ -1147,7 +1329,7 @@ describe("@ave/web workbench", () => {
     const styledCues = buildSequenceDraft(
       project,
       [
-        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), caption: "一" },
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), captions: [{ text: "一" }] },
       ],
       "烧录样式",
       { captions: { mode: "burn-in", style: { anchor: "top", size: "large" } } },
@@ -1158,7 +1340,7 @@ describe("@ave/web workbench", () => {
     const colouredCues = buildSequenceDraft(
       project,
       [
-        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), caption: "黄字" },
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), captions: [{ text: "黄字" }] },
       ],
       "黄字粗边",
       {
@@ -1385,7 +1567,7 @@ describe("@ave/web workbench", () => {
       range: readTrimRange("0", "4"),
       fadeIn: "0.5",
       fadeOut: "0.5",
-      caption: "一句话",
+      captions: [{ text: "一句话" }],
     };
     const razorView = describeSequence(project, [razoredClip]);
     // 1.5 s snaps to the nearest of 25 frames: 38 frames, i.e. 1.52 s.
@@ -1405,8 +1587,21 @@ describe("@ave/web workbench", () => {
     expect(rightHalf!.fadeOut).toBe("0.5");
     // The middle join is a hard cut, and the words stay with the left half.
     expect(rightHalf!.transitionIn).toBe(false);
-    expect(leftHalf!.caption).toBe("一句话");
-    expect(rightHalf!.caption).toBe("");
+    expect(leftHalf!.captions).toEqual([{ text: "一句话" }]);
+    expect(rightHalf!.captions).toEqual([]);
+    // A line typed inside the right half moves over with its window rebased; a
+    // line that starts on the left keeps the cut inside its own span.
+    const divided = divideCaptionLines(
+      [
+        { text: "开头", toSec: "3" },
+        { text: "右半", fromSec: "1.8", toSec: "2.5" },
+      ],
+      1.52,
+    );
+    expect(divided.left).toEqual([{ text: "开头", toSec: "3" }]);
+    expect(divided.right).toEqual([{ text: "右半", fromSec: "0.28", toSec: "0.98" }]);
+    // Two lines on one shot survive the cut as two lines, not one.
+    expect(countSequenceCaptions(cut.sequence)).toBe(1);
     // The halves still tile the same program length.
     expect(describeSequence(project, cut.sequence).totalSec).toBe(4);
     // Clip edges are already cuts: nothing to do there, and off-grid times floor.
@@ -1527,7 +1722,7 @@ describe("@ave/web workbench", () => {
     // The dissolved program is 6.0 − 0.4 = 5.6 s, and cues follow that clock.
     const perCutCues = buildSequenceDraft(
       project,
-      three.map((clip, index) => ({ ...clip, caption: `第${index + 1}句` })),
+      three.map((clip, index) => ({ ...clip, captions: [{ text: `第${index + 1}句` }] })),
       "逐切点字幕",
       {
       transition: { kind: "crossfade", duration: { num: "2", den: "5" } },

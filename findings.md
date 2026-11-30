@@ -679,3 +679,20 @@
   - **提示词**：planner 的可选字段补 `outputMedia` 与两条互斥规则，漂移守护同时断言线格式 key 与提示词。
 - 未采用：把 `outputMedia` 做成完整 `Format` 枚举（MP3/FLAC/WAV/ProRes… 每个都要自己的编码器、容器与 QA 规则，AVE 的确定性后端只有 libx264 + AAC；`audio` 这一档已经覆盖真实需求）、纯音频也做"波形审片代理"（要另画一张图，收益只是好看）、纯音频交付时仍写 `.mp4` 扩展名（内容一样但用户预期是 `.m4a`）。
 - 实测：`daemon.e2e` 用它跑完整条审批链——预览候选 `ffprobe` 仍是 `["audio","video"]`（剪辑照常审）；final 完成后 `artifacts` 里**没有** review 代理；导出并经 `verify_export` 校验的文件 `ffprobe` 为单条 `aac` 流、`format_name` 含 `mp4`、时长 2.0 秒。同一计划改成 `includeAudio=false` 或加一条字幕，都在 `submit_plan` 阶段被领域层拒绝（两条拒绝文案分别断言）。`web` 单测钉住 `video` 不写字段、`audio` 写 `"audio"`、未知档位拒绝；Chromium 用例选「纯音频」后摘要出现「纯音频交付」，切回视频后消失。
+
+## 45. FilmCraft 的 caption cue 列表 → AVE 每段的字幕句列表（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/caption.rs`（`Caption { id, start, duration, text, speaker, cue_id, settings }` 与 `CaptionTrack { captions, style, enabled, … }`；`CaptionTrack::caption_at` 按起点二分找可见 cue，`CaptionTrack::sort` 按起点排序，`CaptionTrack::check` 要求 cue 起点有序、时长正、**彼此不重叠**）。
+
+- 读出来的语义：字幕是**序列时间轴上的一条 cue 列表**，cue 只拥有自己的 `range` 与 `text`，与 clip 边界没有任何关系。于是"一个 4 秒镜头里两句台词"和"一句台词跨过剪辑点继续显示"在 FilmCraft 里都不需要特别支持——它们本来就是 cue 列表的自然结果。
+- AVE 现状与差异：`SequenceClip.caption?: string` 让"一个片段 = 一句话"，cue 的 `range` 由片段在成片上的窗口算出来。于是想要两句就得先用剃刀把镜头切开（切开后字幕只留在左半），而"跨剪辑点"根本表达不出来。契约层其实早就没这个限制：`SubtitleOperationSchema` 的 `range` 是自由的，域层只要求它落在成片之内、`clipId` 指向真实 trim 片段（`services/daemon/test/daemon.e2e.test.ts` 新增用例正是靠这一点直接提交了三条 cue）。
+- 收敛方式：把片段上的一个字符串换成**句列表** `SequenceClip.captions?: SequenceCaptionLine[]`（`{ text, fromSec?, toSec? }`）。
+  - **区间语义**：`fromSec`/`toSec` 是**相对该片段成片起点**的秒数（不是素材时间，也不是绝对成片时间），留空分别是段首/段尾——这样重排片段时每句跟着自己的镜头走，与 FilmCraft cue 跟着时间轴"走"的效果一致；`toSec` 允许超过本段时长，多出来的部分就是"跨过下一个剪辑点继续显示"；
+  - **成片时钟**：cue 起点 = `sequenceProgramStarts` 推出的该段成片起点 + `fromSec`（淡化在剪辑点回卷，所以绝不能直接用 `recordRange`），终点上限是成片结尾，越界在组方案时就按「第 i 段第 j 句」报错；
+  - **不重叠 + 有序**：编译完成先按成片起点排序（同起点保持输入顺序），再逐对检查；两句在成片里任何时刻同时可见就报错并点名两句（`CaptionTrack::check` 的同一条不变量），`opId`/`order`/`cueId` 也按排序后的成片顺序编号（`caption-seq-N`/`cue-seq-N`），不再借用片段序号——侧车与烧录图都假定 cue 有序；
+  - **剃刀**：`divideCaptionLines` 按新的切点分配——起点落在右半的句子跟着右半走并把窗口重算到新的段首，起点在左半的句子留在左半（于是它的窗口自然跨过新切缝），与 FilmCraft"切开画面不动 cue 列表"一致；
+  - **上限**：一段最多 8 句（方案层本来就有 64 条 cue 上限），超出在组方案与工作台按钮两处都拒绝；
+  - **界面**：字幕行从"每段一个输入框"变成"每段一行句编辑器"：`文本 [起点] [终点] ×`＋`+句`；空段也画一条空行，输入即建句（和空字幕轨一样从空白开始），aria-label 用「第 N 段第 M 句文本/起点/终点」并刻意让三个名字互不为子串（`getByLabel` 是子串匹配）；
+  - **提示词**：planner 的 `subtitleOperations` 条目补上"同一 clipId 可有多条 cue、cue 区间不必落在该 trim 的 recordRange 内"。
+- 未采用：给工作台加一条独立的"字幕轨"（要新的轨道渲染、命中测试与拖动交互，收益是把"归属"从片段搬到时间轴，而 cue 的语义已经由句列表拿到了）、做成全局 cue 列表（重排/删片段时 cue 会失去锚点，只能悬空）、把 `fromSec`/`toSec` 写成绝对成片时间（片段一重排就全错位，而且和 FilmCraft"cue 属于时间轴"的直觉相反——那里的时间轴是序列，不是镜头）。
+- 实测：`daemon.e2e` 新用例提交"首段两句（0–0.8 s / 0.8–1.4 s）＋次段一句从 1.4 s 画到 2.6 s（剪辑点在 2.0 s）"的方案，真机 FFmpeg 渲染后 `ffmpeg -f srt` 抽出的侧车逐条断言 `00:00:00,000 --> 00:00:00,800`、`00:00:00,800 --> 00:00:01,400`、`00:00:01,400 --> 00:00:02,600` 且三条按顺序出现，`ffprobe` 时长 3.6 秒、全片解码无错；`web` 单测钉住同镜头两句的区间、缺省边界、跨切点 cue（2.6 s）、cue 编号按成片顺序、以及四类拒绝文案（起点超段、终点不晚于起点、越过片尾、句数超限）；剃刀用例断言 `divideCaptionLines` 把右半的句子重算到 `0.28/0.98`、左半保留跨切缝的句子。Chromium 用例填两句、改第二句的起止秒、删掉一句，摘要从「字幕 1 条」→「字幕 3 条」→「字幕 2 条」。

@@ -1256,7 +1256,8 @@ textarea:focus {
   color: var(--danger);
 }
 
-/* Per-clip caption row: one text input per sequence clip, tiling the program. */
+/* Per-clip caption row: each clip owns a list of lines, so a shot may carry
+   several cues and one cue may run past the clip's own tail. */
 .ave-seq-caption-row {
   display: flex;
   align-items: center;
@@ -1309,6 +1310,41 @@ textarea:focus {
   width: 150px;
   font-size: 10.5px;
   padding: 2px 5px;
+}
+
+/* One authored line: words, its start and end (seconds from the clip's
+   program start), and a way to drop it. */
+.ave-seq-caption-line {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(87, 148, 236, 0.08);
+}
+
+.ave-seq-caption-line input[type="number"] {
+  width: 52px;
+  text-align: center;
+}
+
+.ave-seq-add {
+  flex-shrink: 0;
+  border: 1px dashed var(--border-subtle);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 4px;
+}
+
+.ave-seq-add:hover,
+.ave-seq-add:focus-visible {
+  color: #a5f3fc;
+  border-color: #a5f3fc;
 }
 
 .ave-seq-actions {

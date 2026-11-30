@@ -529,12 +529,29 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await summary.filter({ hasText: "1 段改画幅" }).waitFor();
     expect(await page.getByTestId("sequence-clip").nth(1).getAttribute("title")).toContain("9:16 90°");
 
-    // Captions are authored per clip on the program clock (sidecar by default).
+    // Captions are authored per clip on the program clock (sidecar by default),
+    // and a shot carries a list of lines: one field per clip could not say what a
+    // 4 s shot with two spoken beats needs, so the row is a cue list.
     await page.getByRole("button", { name: "字幕", exact: true }).click();
     await page.getByLabel("字幕模式").selectOption("metadata");
-    await page.getByLabel("第 1 段字幕").fill("开场白");
-    await page.getByLabel("第 2 段字幕").fill("第二句");
-    expect(await page.getByLabel("第 1 段字幕").inputValue()).toBe("开场白");
+    await page.getByLabel("第 1 段第 1 句文本").fill("开场白");
+    await summary.filter({ hasText: "字幕 1 条 · 侧车" }).waitFor();
+    await page.getByRole("button", { name: "第 1 段加一句" }).click();
+    await page.getByLabel("第 1 段第 2 句文本").fill("接着说他");
+    // Each line owns a window inside its clip, so the second cue can start after
+    // the first one ends instead of covering the whole shot.
+    await page.getByLabel("第 1 段第 2 句起点").fill("0.6");
+    await page.getByLabel("第 1 段第 2 句起点").blur();
+    await page.getByLabel("第 1 段第 2 句终点").fill("0.9");
+    await page.getByLabel("第 1 段第 2 句终点").blur();
+    expect(await page.getByLabel("第 1 段第 2 句起点").inputValue()).toBe("0.6");
+    expect(await page.getByLabel("第 1 段第 2 句终点").inputValue()).toBe("0.9");
+    await page.getByLabel("第 2 段第 1 句文本").fill("第二句");
+    expect(await page.getByLabel("第 1 段第 1 句文本").inputValue()).toBe("开场白");
+    await summary.filter({ hasText: "字幕 3 条 · 侧车" }).waitFor();
+    // Dropping a line is one edit of the band, so it leaves the other lines alone.
+    await page.getByRole("button", { name: "删除第 1 段第 2 句" }).click();
+    await summary.filter({ hasText: "字幕 2 条 · 侧车" }).waitFor();
     // Placement and size belong to the burn-in renderer only, so they stay
     // disabled while the sidecar is the destination.
     expect(await page.getByLabel("字幕位置").isDisabled()).toBe(true);

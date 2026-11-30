@@ -411,6 +411,24 @@ export function buildSingleTrimDraft(
 }
 
 /**
+ * One spoken line authored inside a clip. FilmCraft keeps captions on their own
+ * track as a list of `{ range, text }` cues: the cue owns its own span and needs
+ * no relation to a clip boundary, so a shot can carry two lines and one line can
+ * run across a cut. The band has no separate caption track — a line is anchored
+ * to the clip the operator typed it under — so the anchor is the clip and the
+ * span is measured from that clip's program start. Blank `fromSec`/`toSec` mean
+ * "this clip's first frame" / "this clip's last frame", and a `toSec` past the
+ * clip's own length deliberately carries the line across the following cut.
+ */
+export interface SequenceCaptionLine {
+  text: string;
+  /** Seconds from this clip's program start; blank starts on its first frame. */
+  fromSec?: string;
+  /** Seconds from this clip's program start; blank ends on its last frame. */
+  toSec?: string;
+}
+
+/**
  * One clip of the record-order sequence the workbench concatenates on the main
  * track. `range` is the source window the user picked; the sequence frame grid
  * aligns it before it reaches the plan.
@@ -423,8 +441,8 @@ export interface SequenceClip {
   /** Clip gain in thousandths of a dB (0 = unity), as the plan's audio operation carries it. */
   gainMilli?: string;
   muted?: boolean;
-  /** One caption spanning this clip's program slot; empty means no cue. */
-  caption?: string;
+  /** Lines authored under this clip, in the order they were added. */
+  captions?: SequenceCaptionLine[];
   /** Delivery framing: a centred aspect crop plus a quarter-turn rotation. */
   framing?: SequenceFraming;
   /**
@@ -1510,6 +1528,39 @@ export function sequenceProgramStarts(
 }
 
 /**
+ * Cut a caption list at one clip's internal split. FilmCraft's Add Edit only
+ * cuts the picture: the cue list is untouched, so a cue that covers the cut keeps
+ * covering it from both sides. The band measures a line from its anchor clip's
+ * start, so a line that begins inside the right half has to be re-anchored there —
+ * otherwise its start would sit past the end of the clip that owns it. A line that
+ * begins on the left stays on the left even when its end runs into the right half:
+ * it simply keeps drawing across the new cut.
+ */
+export function divideCaptionLines(
+  lines: readonly SequenceCaptionLine[],
+  cutSeconds: number,
+): { left: SequenceCaptionLine[]; right: SequenceCaptionLine[] } {
+  const left: SequenceCaptionLine[] = [];
+  const right: SequenceCaptionLine[] = [];
+  for (const line of lines) {
+    const from = line.fromSec?.trim() ? Number(line.fromSec) : 0;
+    if (!Number.isFinite(from) || from < cutSeconds) {
+      left.push(line);
+      continue;
+    }
+    const to = line.toSec?.trim() ? Number(line.toSec) : null;
+    right.push({
+      text: line.text,
+      fromSec: secondsToCleanString(from - cutSeconds),
+      ...(to !== null && Number.isFinite(to)
+        ? { toSec: secondsToCleanString(to - cutSeconds) }
+        : {}),
+    });
+  }
+  return { left, right };
+}
+
+/**
  * Cut the clip the playhead sits inside, like FilmCraft's Add Edit: the split
  * only happens strictly inside a clip (its edges are already cuts), the picture
  * keeps its source continuity — the right half starts where the left half
@@ -1539,13 +1590,19 @@ export function splitSequenceAt(
     const leftDuration = durationOfFrames(cutFrames, rate);
     const rightDuration = durationOfFrames(totalFrames - cutFrames, rate);
     const sourceStart = entry.clip.range.start;
+    // A caption crossing the cut keeps crossing it; a line typed inside the right
+    // half moves over with its windows rebased on the new start.
+    const divided = divideCaptionLines(
+      entry.clip.captions ?? [],
+      rationalToSeconds(leftDuration),
+    );
     const leftClip: SequenceClip = {
       ...entry.clip,
       id: `${entry.clip.id}-a`,
       range: { start: sourceStart, duration: leftDuration },
       // The fade-out belonged to the shot's tail, which is now the right half.
       ...(entry.clip.fadeOut ? { fadeOut: "0" } : {}),
-      // The caption spanned the whole shot; the left half keeps the words.
+      ...(entry.clip.captions ? { captions: divided.left } : {}),
     };
     // At speed the left half consumed `leftDuration × speed` of media, so that is
     // where the right half has to continue from.
@@ -1557,7 +1614,7 @@ export function splitSequenceAt(
       // The fade-in opened the shot; the middle join is a hard cut.
       ...(entry.clip.fadeIn ? { fadeIn: "0" } : {}),
       transitionIn: false as const,
-      ...(entry.clip.caption ? { caption: "" } : {}),
+      ...(entry.clip.captions ? { captions: divided.right } : {}),
     };
     const sequence = [
       ...view.clips.slice(0, index).map((c) => c.clip),
@@ -1990,11 +2047,27 @@ function sequenceAudioOperations(
   return operations;
 }
 
+/** How many lines one clip may carry, so one shot cannot flood the 64-cue plan. */
+export const MAX_SEQUENCE_CAPTION_LINES = 8;
+
+/** The lines of a clip that would actually become cues (blank text is dropped). */
+export function sequenceCaptionLines(clip: SequenceClip): SequenceCaptionLine[] {
+  return (clip.captions ?? []).filter((line) => line.text.trim());
+}
+
+/** Cue count the caption row reports in its summary line. */
+export function countSequenceCaptions(clips: readonly SequenceClip[]): number {
+  return clips.reduce((sum, clip) => sum + sequenceCaptionLines(clip).length, 0);
+}
+
 /**
- * Captions tile the rendered program, one cue per captioned clip. Crossfades end
- * on the cut, so every clip after a transition starts that much earlier in the
- * program than in the plan's record timeline: the cue ranges are therefore
- * derived from program time, never copied from `recordRange`.
+ * Captions follow the rendered program. FilmCraft's cue list is independent of
+ * clip boundaries, so a line is a span of its own inside its anchor clip rather
+ * than the clip's whole slot: two lines can share one shot, and a line whose end
+ * runs past the clip keeps drawing across the following cut. Crossfades end on
+ * the cut, so every clip after a transition starts that much earlier in the
+ * program than in the plan's record timeline: cue ranges are therefore derived
+ * from program time, never copied from `recordRange`.
  */
 function sequenceCaptionOperations(
   view: SequenceView,
@@ -2012,27 +2085,87 @@ function sequenceCaptionOperations(
   for (const tr of transitions) {
     total = subRationally(total, tr.duration);
   }
-  const cues: EditPlanDraftV1["subtitleOperations"] = [];
+  const zero: Rational = { num: "0", den: "1" };
+  // Ranges are validated in place, then sorted on the program clock: FilmCraft's
+  // `CaptionTrack::check` requires cue order and no overlap, so a line that runs
+  // into the next one has to be refused here rather than in the renderer.
+  const placed: Array<{
+    where: string;
+    clipIndex: number;
+    start: Rational;
+    duration: Rational;
+    text: string;
+  }> = [];
   view.clips.forEach((entry, index) => {
-    const text = entry.clip.caption?.trim();
-    if (!text) return;
+    const lines = sequenceCaptionLines(entry.clip);
+    if (lines.length === 0) return;
     const start = starts[index]!;
-    const end = index + 1 < view.clips.length ? starts[index + 1]! : total;
-    const duration = subRationally(end, start);
-    if (compareRationally(duration, { num: "0", den: "1" }) <= 0) return;
-    cues.push({
-      opId: `caption-seq-${index + 1}`,
-      order: String(index + 1),
-      trackId: "v1",
-      clipId: `clip-seq-${index + 1}`,
-      cueId: `cue-seq-${index + 1}`,
-      range: { start, duration },
-      text,
-      mode: settings.mode,
-      ...(style ? { style } : {}),
+    // This clip's own slot on the program clock: the next cut (not the next
+    // record start) because a crossfade has already pulled the next clip early.
+    const slotEnd = index + 1 < view.clips.length ? starts[index + 1]! : total;
+    const slot = subRationally(slotEnd, start);
+    // The furthest a line may reach: the end of the program. Anything past it
+    // would be refused by the domain, so it is clamped here with the same
+    // meaning ("draw until there is no more picture").
+    const reach = subRationally(total, start);
+    if (compareRationally(slot, zero) <= 0) return;
+    lines.forEach((line, lineIndex) => {
+      const where = `第 ${index + 1} 段第 ${lineIndex + 1} 句`;
+      const readSec = (value: string, field: string): Rational => {
+        try {
+          return parseSeconds(value);
+        } catch {
+          throw new Error(`${where}的${field}请填非负秒数，可以使用小数。`);
+        }
+      };
+      const from = line.fromSec?.trim() ? readSec(line.fromSec, "起点") : zero;
+      if (compareRationally(from, slot) > 0) {
+        throw new Error(`${where}的起点超出了本段时长（${rangeSeconds(slot)} 秒）。`);
+      }
+      const to = line.toSec?.trim() ? readSec(line.toSec, "终点") : slot;
+      if (compareRationally(to, from) <= 0) {
+        throw new Error(`${where}的终点必须晚于起点。`);
+      }
+      if (compareRationally(to, reach) > 0) {
+        throw new Error(`${where}的终点超出了成片结尾。`);
+      }
+      placed.push({
+        where,
+        clipIndex: index,
+        start: addRationally(start, from),
+        duration: subRationally(to, from),
+        text: line.text.trim(),
+      });
     });
   });
-  return cues;
+  const timelineOrder = placed
+    .map((cue, index) => ({ cue, index }))
+    .sort((left, right) => {
+      const byStart = compareRationally(left.cue.start, right.cue.start);
+      return byStart !== 0 ? byStart : left.index - right.index;
+    })
+    .map((entry) => entry.cue);
+  timelineOrder.forEach((cue, index) => {
+    const previous = timelineOrder[index - 1];
+    if (!previous) return;
+    const previousEnd = addRationally(previous.start, previous.duration);
+    if (compareRationally(cue.start, previousEnd) < 0) {
+      throw new Error(
+        `${cue.where}与${previous.where}在成片里重叠了：字幕不能同时显示两句。`,
+      );
+    }
+  });
+  return timelineOrder.map((cue, index) => ({
+    opId: `caption-seq-${index + 1}`,
+    order: String(index + 1),
+    trackId: "v1",
+    clipId: `clip-seq-${cue.clipIndex + 1}`,
+    cueId: `cue-seq-${index + 1}`,
+    range: { start: cue.start, duration: cue.duration },
+    text: cue.text,
+    mode: settings.mode,
+    ...(style ? { style } : {}),
+  }));
 }
 
 /**
@@ -2060,6 +2193,16 @@ export function buildSequenceDraft(
     if (entry.clip.reverse) throw new Error(`第 ${index + 1} 段在倒放，不能再定格。`);
     if (entry.speed.num !== "1" || entry.speed.den !== "1") {
       throw new Error(`第 ${index + 1} 段在变速，不能再定格。`);
+    }
+  });
+  // One shot may carry several lines, but the plan caps cues at 64 and a strip of
+  // dozens of inputs is unreadable: the band's own ceiling is what it draws.
+  view.clips.forEach((entry, index) => {
+    const lines = entry.clip.captions ?? [];
+    if (lines.length > MAX_SEQUENCE_CAPTION_LINES) {
+      throw new Error(
+        `第 ${index + 1} 段写了 ${lines.length} 句字幕，一段最多 ${MAX_SEQUENCE_CAPTION_LINES} 句。`,
+      );
     }
   });
   const transition = options.transition ?? null;

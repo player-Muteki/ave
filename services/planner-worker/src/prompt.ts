@@ -34,7 +34,7 @@ export const VIDEO_PLANNER_PROMPT = `你是 AVE 原生视频编辑规划 Agent�
 - transformOperations：每片段至多一个 crop/scale/rotation，宽高为正偶数；竖屏/方形交付用居中裁剪（crop 取源画面内按目标比例能放下的最大偶数框，x/y 居中），旋转只支持 90 的整数倍。
 - audioOperations：gainMilli / mute / fadeIn / fadeOut，recordRange 与对应片段一致。
 - audioTrackOperations（可选，最多一条）：整条主轨的推子与静音，trackId="v1"、gainMilli 限 ±60 dB，渲染时作用于混合后的节目音轨，与片段级增益叠加。
-- subtitleOperations：burn-in 或 metadata，区间落在输出时间线内；只有 burn-in 可带 style={anchor:"bottom"|"top",size:"small"|"medium"|"large",color:"white"|"yellow"|"black",outline:"none"|"thin"|"thick",background:"none"|"box"}（缺省为底部·中号·白字·细描边，随成片高度等比缩放），metadata 带 style 会被拒绝。
+- subtitleOperations：burn-in 或 metadata，区间落在输出时间线内；cue 是序列时间轴上的独立区间，同一 clipId 可以有多条 cue（一个长镜头里两句台词），cue 的区间也不必落在那条 trim 的 recordRange 之内（一句话可以横跨剪辑点继续显示），只需 clipId 指向真实的 trim 片段；只有 burn-in 可带 style={anchor:"bottom"|"top",size:"small"|"medium"|"large",color:"white"|"yellow"|"black",outline:"none"|"thin"|"thick",background:"none"|"box"}（缺省为底部·中号·白字·细描边，随成片高度等比缩放），metadata 带 style 会被拒绝。
 - 交付规格（可选，缺省沿用素材）：outputFrame={width,height}（正偶数；交片装入该画幅，怎么装由 outputScaling 决定，预览始终是 640x360 代理）、outputScaling="scaleToFit"|"scaleToFill"|"stretchToFill"（缺省 scaleToFit=整幅可见补黑边；scaleToFill=填满画幅、裁掉超出的部分；stretchToFill=填满但变形。只在写了 outputFrame 时进方案）、outputQuality="high"|"standard"|"light"（成片编码档位，预览固定标准档）、outputRange={start,duration}（只交付成片的这一段，时间线本身不变；两端必须是栅格整帧、不超出成片，缺省即整段，字幕按区间起点平移）。
 - get_scene_cuts / get_waveform：可辅助选择对齐整帧的场景切点与静音点。
 - get_qa_summary / get_qa_report / list_artifacts / diff_plans / estimate_timeline：用于规划检查与迭代对比。

@@ -27,6 +27,7 @@ import {
   formatTimecode,
   MAX_TRANSITION_SECONDS,
   MIN_TRANSITION_SECONDS,
+  countSequenceCaptions,
   planSequenceCuts,
   rangeSeconds,
   rationalToSeconds,
@@ -35,6 +36,7 @@ import {
   secondsToCleanString,
   slideTrimWindow,
   type RenderBarState,
+  type SequenceCaptionLine,
   type SequenceCaptionMode,
   type SequenceCaptionStyle,
   type SequenceClip,
@@ -190,7 +192,10 @@ interface TimelineDeckProps {
   onSequenceCaptionModeChange: (mode: SequenceCaptionMode) => void;
   sequenceCaptionStyle: SequenceCaptionStyle;
   onSequenceCaptionStyleChange: (style: SequenceCaptionStyle) => void;
-  onSequenceCaptionChange: (id: string, caption: string) => void;
+  /** Patch one authored line: its words, or the window it covers. */
+  onSequenceCaptionChange: (id: string, index: number, patch: Partial<SequenceCaptionLine>) => void;
+  onAddSequenceCaption: (id: string) => void;
+  onRemoveSequenceCaption: (id: string, index: number) => void;
   onSequenceRangeChange: (id: string, patch: { start?: string; duration?: string }) => void;
   onSequenceFramingChange: (id: string, aspect: SequenceFrameAspect) => void;
   onCycleSequenceRotation: (id: string) => void;
@@ -461,6 +466,8 @@ export function TimelineDeck({
   sequenceCaptionStyle,
   onSequenceCaptionStyleChange,
   onSequenceCaptionChange,
+  onAddSequenceCaption,
+  onRemoveSequenceCaption,
   onSequenceRangeChange,
   onSequenceFramingChange,
   onCycleSequenceRotation,
@@ -469,7 +476,7 @@ export function TimelineDeck({
   const trackAreaRef = useRef<HTMLDivElement>(null);
   // What the band will actually submit: cue count plus the destination (sidecar
   // or burned-in) and, for burn-in, the placement the renderer will draw.
-  const captionCount = sequence.filter((entry) => (entry.clip.caption ?? "").trim()).length;
+  const captionCount = countSequenceCaptions(sequence.map((entry) => entry.clip));
   // Framing is per clip, so the summary only counts how many clips will be
   // cropped or rotated — the popover on each clip names the exact box.
   const framedCount = sequence.filter((entry) => {
@@ -1656,20 +1663,86 @@ export function TimelineDeck({
               <option value="box">黑底</option>
             </select>
           </label>
-          <div className="ave-seq-caption-list">
-            {sequence.map((entry, index) => (
-              <label key={entry.clip.id} className="ave-seq-caption-item">
-                <span className="ave-seq-caption-index">{index + 1}</span>
-                <input
-                  type="text"
-                  aria-label={`第 ${index + 1} 段字幕`}
-                  placeholder={`第 ${index + 1} 段字幕`}
-                  maxLength={120}
-                  defaultValue={entry.clip.caption ?? ""}
-                  onChange={(e) => onSequenceCaptionChange(entry.clip.id, e.target.value)}
-                />
-              </label>
-            ))}
+          <div className="ave-seq-caption-list" data-testid="sequence-caption-lines">
+            {sequence.map((entry, index) => {
+              const lines = entry.clip.captions ?? [];
+              // An empty row still draws one blank line: the operator starts a cue
+              // by typing, the way a caption track starts as an empty lane.
+              const rows = lines.length > 0 ? lines : [{ text: "" }];
+              return (
+                <div
+                  key={entry.clip.id}
+                  className="ave-seq-caption-item"
+                  data-testid={`sequence-caption-${index + 1}`}
+                >
+                  <span className="ave-seq-caption-index">{index + 1}</span>
+                  {rows.map((line, lineIndex) => (
+                    <div key={`${entry.clip.id}:${lineIndex}`} className="ave-seq-caption-line">
+                      <input
+                        type="text"
+                        aria-label={`第 ${index + 1} 段第 ${lineIndex + 1} 句文本`}
+                        placeholder={`第 ${lineIndex + 1} 句`}
+                        maxLength={120}
+                        defaultValue={line.text}
+                        onChange={(e) =>
+                          onSequenceCaptionChange(entry.clip.id, lineIndex, { text: e.target.value })
+                        }
+                      />
+                      {/* Windows are measured from this clip's program start, like
+                          FilmCraft's cue range on the sequence timeline. */}
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        className="ave-seq-caption-time"
+                        aria-label={`第 ${index + 1} 段第 ${lineIndex + 1} 句起点`}
+                        placeholder="0"
+                        title="本句起点（相对本段成片起点的秒数，留空为本段首帧）"
+                        defaultValue={line.fromSec ?? ""}
+                        onBlur={(e) =>
+                          onSequenceCaptionChange(entry.clip.id, lineIndex, {
+                            fromSec: e.target.value,
+                          })
+                        }
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        className="ave-seq-caption-time"
+                        aria-label={`第 ${index + 1} 段第 ${lineIndex + 1} 句终点`}
+                        placeholder="段尾"
+                        title="本句终点（秒；留空为本段尾帧，填大于本段时长的秒数即可跨过剪辑点继续显示）"
+                        defaultValue={line.toSec ?? ""}
+                        onBlur={(e) =>
+                          onSequenceCaptionChange(entry.clip.id, lineIndex, {
+                            toSec: e.target.value,
+                          })
+                        }
+                      />
+                      {lineIndex < lines.length && (
+                        <button
+                          type="button"
+                          className="ave-seq-remove"
+                          aria-label={`删除第 ${index + 1} 段第 ${lineIndex + 1} 句`}
+                          onClick={() => onRemoveSequenceCaption(entry.clip.id, lineIndex)}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="ave-seq-add"
+                    aria-label={`第 ${index + 1} 段加一句`}
+                    onClick={() => onAddSequenceCaption(entry.clip.id)}
+                  >
+                    +句
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

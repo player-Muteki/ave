@@ -4260,6 +4260,154 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 60_000);
 
+  it("carries several cues per shot and a cue that runs across the cut", async () => {
+    const mediaDir = await makeTempDir("ave-cue-list-media-");
+    const aveHome = await makeTempDir("ave-cue-list-home-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "cue-list-proj", title: "Cue list" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "cue-list-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "cue-list-an",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snap = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const source = {
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    const clip = (index: number, duration: { num: string; den: string }, start: string) => ({
+      opId: `trim-cue-${index}`,
+      order: String(index),
+      trackId: "v1" as const,
+      clipId: `clip-cue-${index}`,
+      source,
+      sourceRange: { start: { num: "0", den: "1" }, duration },
+      recordRange: { start: { num: start, den: "1" }, duration },
+    });
+    // FilmCraft's caption track is a cue list, not one cue per clip: two lines
+    // share the first shot, and the third line starts inside the second shot but
+    // keeps drawing past the cut — so its span straddles two clips.
+    const cues = [
+      { cueId: "cue-a", clipId: "clip-cue-1", start: "0", duration: "4", text: "第一次开口" },
+      { cueId: "cue-b", clipId: "clip-cue-1", start: "4", duration: "3", text: "同一镜头第二句" },
+      { cueId: "cue-c", clipId: "clip-cue-2", start: "7", duration: "6", text: "跨过剪辑点" },
+    ];
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snap.revision,
+      baseAssetManifestHash: snap.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "Two cues in one shot and one cue across the cut",
+      trimOperations: [
+        clip(1, { num: "2", den: "1" }, "0"),
+        clip(2, { num: "8", den: "5" }, "2"),
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: cues.map((cue, index) => ({
+        opId: `caption-cue-${index + 1}`,
+        order: String(index + 1),
+        trackId: "v1" as const,
+        clipId: cue.clipId,
+        cueId: cue.cueId,
+        range: {
+          start: { num: String(cue.start), den: "5" },
+          duration: { num: String(cue.duration), den: "5" },
+        },
+        text: cue.text,
+        mode: "metadata" as const,
+      })),
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+
+    const { approval } = await client.submitPlan({
+      requestId: "cue-list-plan",
+      runId: "cue-list-run",
+      toolCallId: "cue-list-tc",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "cue-list-dec",
+      approvalId: approval.approvalId,
+      expectedRevision: snap.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "cue-list-job",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snap.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "cue-list-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    // The sidecar keeps all three cues on the program clock: 0.8 s and 0.6 s of
+    // the first shot, then a line that starts at 1.4 s and runs to 2.6 s, i.e.
+    // 0.6 s of the second shot after the cut at 2.0 s.
+    const { stdout: srt } = await execFileAsync("ffmpeg", [
+      "-v", "error", "-i", outPath, "-map", "0:s:0", "-f", "srt", "-",
+    ]);
+    expect(srt).toContain("00:00:00,000 --> 00:00:00,800");
+    expect(srt).toContain("00:00:00,800 --> 00:00:01,400");
+    expect(srt).toContain("00:00:01,400 --> 00:00:02,600");
+    expect(srt.indexOf("第一次开口")).toBeLessThan(srt.indexOf("同一镜头第二句"));
+    expect(srt.indexOf("同一镜头第二句")).toBeLessThan(srt.indexOf("跨过剪辑点"));
+    // Still a normal deliverable: full decode, both segments on the record clock.
+    const { stdout: probed } = await execFileAsync("ffprobe", [
+      "-v", "error", "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    expect(Number((JSON.parse(probed) as { format: { duration: string } }).format.duration)).toBeCloseTo(
+      3.6,
+      1,
+    );
+    await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", outPath, "-f", "null", "-"]);
+    client.close();
+  }, 60_000);
+
   it("burns each cue into its own band and size, proven by pixels", async (ctx) => {
     const mediaDir = await makeTempDir("ave-burn-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
