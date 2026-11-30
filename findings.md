@@ -449,3 +449,20 @@
 - 一个刻意不做的事：FilmCraft 里「导出帧率 ≠ 序列帧率」的二次覆盖没有跟进。AVE 的渲染器只跑一条时基（`xfade`/`concat` 都要求单一栅格），同时保留两个帧率会让「记录时间＝成片时间」这条不变量失效；真要支持时正确做法是把序列帧率与交付帧率分开存，并允许交付帧率成为序列帧率的整数倍或约数（否则就要在两处做不同取整）。这条写在 demo/04 里而不是留给读者猜。
 - 单段序列为什么也要对齐：作者钉住帧率后，成片会被按该帧率编码，若片段时长不是整帧，编码器会补帧或丢帧，成片长度就不再等于方案写的数字。所以 `validateEditPlanSemantics` 在作者帧率存在时对单段也检查整帧（无作者帧率时单段仍保留源时基，行为不变）。
 - 实测：真实渲染 25fps 素材的 1s+1s 方案、作者帧率 30 → `avg_frame_rate` 与 `r_frame_rate` 都是 `30/1`、60 帧、总时长 2.0s（重采样而非拉伸）；`web` 单测 0.1s 片段在 25fps 栅格下取 2 帧（2/25s）、在 30fps 下取 3 帧（1/10s）、在 60fps 下 6 帧；`domain` 单测作者 30fps 接受 2.0s+1.4s、拒绝 1/25s、拒绝 `{0/1}`；Chromium 里「帧率」下拉切到 30 后摘要 `30/1 fps 栅格`，切回跟随素材后 `25/1 fps 栅格`。
+
+## 31. FilmCraft `TrackItem.speed` 到 AVE 逐段变速的收敛（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/track.rs`（`TrackItem { start, duration, source_in, speed, reverse, frame_hold, … }`：`duration` 是时间线长度、`speed` 是这个片段的播放倍率、`reverse`/`frame_hold` 是另外两件事）、`crates/engine/src/sequence_tools.rs` 的 `timeline_time_of`（`start + (src − source_in)/speed`）、`crates/engine/src/keyframe_move.rs`、`crates/engine/src/presets.rs`（工具函数一律用 `duration × speed.abs()` 算消耗的素材）。
+
+- 读出来的语义：
+  - **长度与素材是两件事**：时间线上占 `duration`，读进来的素材是 `duration × speed`；
+  - **倍率是每个片段自己的**，同一轨可以一段 0.5× 一段 2×；
+  - **反向与定格不是变速**：`reverse` 单独一列，`frame_hold`（定格帧）也是单独状态，`speed <= 0` 被视为无效。
+- AVE 现状与差异：`sourceRange.duration == recordRange.duration` 是写死的不变量，`assertRenderablePreview` 明确拒绝「Retiming is not supported by this preview profile」——文档也写着「该预览档不支持变速」。于是想快放/慢放只能先在外面转码再导入。
+- 收敛方式：
+  - **契约**：trim 上加可选 `speed`（正有理数，允许 0.25×–4×），缺省 1×；
+  - **领域**：不变量从「相等」放宽成 `sourceRange.duration == recordRange.duration × speed`（1× 时退化成原规则，旧方案无感）；音轨操作必须复制所属 trim 的源区间（声音跟着画面一起变速）；`0.25 ≤ speed ≤ 4` 才可渲染；
+  - **渲染器**：`trim` 出消耗的源区间后 `setpts=(PTS-STARTPTS)/speed` 把时间戳压回片段时长，声音在 `atrim` 后串 `atempo`（0.5–2 单段，之外按 2 或 0.5 分段串联，保音高）；**变速段必定补一格 `fps=<栅格>`**——压密的时间戳如果不重采样，编码器只能猜该丢哪一帧，QA 的「时长 = 方案时长」就会失败（第一次实现正是这么挂的）；
+  - **工作台**：速度按钮按 0.5× → 1× → 2× 循环，1× 等于清空字段；`describeSequence` 把 `sourceRange.duration` 算成 `record × speed`，razor 切开时右半的源起点按 `左半时长 × speed` 前进；`resolveSequence` 向 daemon 请求的是**素材窗口**（`sequenceSourceRequest`），再把夹过界的答复除回时间线长度（`sequenceClipFromResolved`），因此「2× 但素材不够长」会老老实实缩短片段而不是渲染出半段；静帧没有源时间，变速按钮不出现、`describeSequence` 直接报错。
+- 未采用：`reverse`（需要 `-vf reverse` 或按帧倒排，代价与音高处理都不一样）、`frame_hold` 定格、任意浮点倍率（`atempo` 单段只吃 0.5–2，任意倍率要串联到非整数段，误差会累积到帧边界）、`maintain_pitch` 开关（AVE 一律保音高）。
+- 实测：红/柠檬/蓝各一秒的素材放进 **1.4 s 的 2× 片段**（消耗 [0, 2.8)）真实渲染，成片 25fps / 35 帧 / 1.4 s，`YAVG` 在 0.2 s 是红（<110）、0.7 s 是柠檬（110–190）、1.3 s 是蓝（<70）——同一段 1.4 s 原速只到得了红与柠檬，所以这三条断言只有真变速才成立；`web` 单测固定 2× 片段 `sourceRange.duration` = 4 s 而槽仍是 2 s、0.5× 是 1 s、`abc`/`0` 回落到 1×、razor 切开后右半源起点 2 s、静帧变速被拒、`resolveSequence` 的请求/回填换算；`domain` 单测确认 2× 接受 4 s 源、拒绝 2 s 源（不满足 `record × speed`）、5× 与 1/8× 被拒。

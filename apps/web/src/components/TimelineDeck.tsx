@@ -19,6 +19,7 @@ import {
   describeAssetMeta,
   floorToSequenceFrames,
   formatGainDb,
+  formatSequenceSpeed,
   formatTimecode,
   MAX_TRANSITION_SECONDS,
   MIN_TRANSITION_SECONDS,
@@ -118,6 +119,8 @@ interface TimelineDeckProps {
   onSequenceOverlayStartChange: (value: string) => void;
   onToggleSequenceMute: (id: string) => void;
   onCycleSequenceGain: (id: string) => void;
+  /** Cycle a clip's playback speed (0.5× → 1× → 2×). */
+  onCycleSequenceSpeed: (id: string) => void;
   onMoveSequenceClip: (id: string, delta: -1 | 1) => void;
   /** Whether the per-clip source-window row is open. */
   sequenceRangesOpen: boolean;
@@ -369,6 +372,7 @@ export function TimelineDeck({
   onSequenceOverlayStartChange,
   onToggleSequenceMute,
   onCycleSequenceGain,
+  onCycleSequenceSpeed,
   onMoveSequenceClip,
   sequenceRangesOpen,
   onToggleSequenceRanges,
@@ -410,6 +414,11 @@ export function TimelineDeck({
     return fade.inSec.num !== "0" || fade.outSec.num !== "0";
   }).length;
   const fadeSummary = fadedCount ? ` · ${fadedCount} 段淡化` : "";
+  // Only the clips whose speed will change the render: 1× is the default.
+  const speedCount = sequence.filter(
+    (entry) => entry.speed.num !== "1" || entry.speed.den !== "1",
+  ).length;
+  const speedSummary = speedCount ? ` · ${speedCount} 段变速` : "";
   // The applied length floors to the grid and halves at the shortest neighbour;
   // the summary shows that number, not the raw keystroke.
   const requestedTransition = Math.max(
@@ -737,6 +746,7 @@ export function TimelineDeck({
                 : ""}
               {framingSummary}
               {fadeSummary}
+              {speedSummary}
               {captionSummary ? ` · ${captionSummary}` : ""}
             </span>
           </div>
@@ -752,6 +762,10 @@ export function TimelineDeck({
                   style={{ flexGrow: Math.max(1, seconds) }}
                   title={`#${index + 1} ${entry.clip.assetName} · ${secondsToCleanString(seconds, 2)}s${
                     entry.still ? "（静帧）" : ""
+                  }${
+                    entry.speed.num !== "1" || entry.speed.den !== "1"
+                      ? `（${formatSequenceSpeed(entry.speed)}）`
+                      : ""
                   }${entry.aligned ? "（已对齐到序列帧栅格）" : ""}${framingNote(entry.clip)}`}
                 >
                   <span className="ave-seq-index">{index + 1}</span>
@@ -784,6 +798,20 @@ export function TimelineDeck({
                     >
                       静帧
                     </span>
+                  )}
+                  {!entry.still && (
+                    <button
+                      type="button"
+                      className={`ave-seq-speed ${
+                        entry.speed.num !== "1" || entry.speed.den !== "1" ? "on" : ""
+                      }`}
+                      aria-label={`调整序列第 ${index + 1} 段速度`}
+                      aria-pressed={entry.speed.num !== "1" || entry.speed.den !== "1"}
+                      title={`播放速度 ${formatSequenceSpeed(entry.speed)}（点击切换 0.5× / 1× / 2×；片段时长不变，读入的素材长度按时长×速度）`}
+                      onClick={() => onCycleSequenceSpeed(entry.clip.id)}
+                    >
+                      {formatSequenceSpeed(entry.speed)}
+                    </button>
                   )}
                   <button
                     type="button"

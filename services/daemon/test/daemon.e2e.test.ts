@@ -2278,6 +2278,160 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("plays a segment at speed, proven by the colours it reaches", async () => {
+    const mediaDir = await makeTempDir("ave-speed-");
+    // Red / lime / blue, one second each: at 1× a 1.5 s slot never leaves red and
+    // green, at 2× the same slot reaches blue. No re-encode can fake that.
+    const stripes = path.join(mediaDir, "stripes.mp4");
+    await execFileAsync("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "color=c=red:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "color=c=lime:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:d=3",
+      "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+      "-map", "[v]", "-map", "3:a",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", stripes,
+    ]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "speed-proj-1", title: "Speed" });
+    const bytes = await readFile(stripes);
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "stripes.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "speed-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "speed-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const source = {
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    // One 1.4 s slot (35 frames) reading [0, 2.8) of media at 2×: the same slot at
+    // 1× stops at 1.4 s, so only the sped-up render can reach the blue second.
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "两倍速读满三段颜色",
+      trimOperations: [
+        {
+          opId: "trim-speed-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-speed-1",
+          source,
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "14", den: "5" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "7", den: "5" } },
+          speed: { num: "2", den: "1" },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    const { approval } = await client.submitPlan({
+      requestId: "speed-plan-1",
+      runId: "speed-run-1",
+      toolCallId: "speed-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "speed-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "speed-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      {
+        projectId: project.projectId,
+        assetId: candidate.artifactId,
+        revision: candidate.revision,
+      },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "speed-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    /** Average luma of one frame: red ≈ 76, lime ≈ 150, blue ≈ 29. */
+    const luma = async (seconds: number) => {
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-v", "info", "-nostdin", "-y", "-ss", String(seconds), "-i", outPath,
+        "-vf", "signalstats,metadata=mode=print:file=-", "-frames:v", "1", "-an", "-f", "null", "-",
+      ]);
+      return Number(/lavfi\.signalstats\.YAVG=([0-9.]+)/.exec(stdout)?.[1]);
+    };
+
+    // The slot is 1.4 s and the media is re-timed into it: red at the head, lime
+    // mid-way, blue at the tail — 0.2 s → source 0.4 s, 0.7 s → 1.4 s,
+    // 1.3 s → 2.6 s.
+    expect(await luma(0.2)).toBeLessThan(110);
+    const middle = await luma(0.7);
+    expect(middle).toBeGreaterThan(110);
+    expect(middle).toBeLessThan(190);
+    expect(await luma(1.3)).toBeLessThan(70);
+
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    // 1.4 s of program at 25 fps, and the sound was re-timed with it.
+    expect(probed.streams[0]!.avg_frame_rate).toBe("25/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("35");
+    expect(Number(probed.format.duration)).toBeCloseTo(1.4, 2);
+    client.close();
+  }, 120_000);
+
   it("encodes on an authored sequence rate instead of the footage's", async () => {
     const mediaDir = await makeTempDir("ave-rate-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);

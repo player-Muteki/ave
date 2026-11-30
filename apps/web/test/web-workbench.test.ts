@@ -29,6 +29,11 @@ import {
   defaultStillDuration,
   describeSequence,
   formatGainDb,
+  formatSequenceSpeed,
+  nextSequenceSpeed,
+  sequenceClipFromResolved,
+  sequenceSourceRequest,
+  sequenceSpeedOf,
   isStillAsset,
   moveSequenceClip,
   nextSequenceGain,
@@ -335,6 +340,109 @@ describe("@ave/web workbench", () => {
     expect(grouped).toHaveLength(2);
     expect(grouped[0]!.events).toHaveLength(2);
     expect(grouped[1]!.terminal).toBe(true);
+  });
+
+  it("reads duration × speed of media into a slot and writes the factor into the plan", () => {
+    const hash = "f".repeat(64);
+    const stream = (uid: string, index: number, kind: "video" | "audio", extra = {}) => ({
+      streamUid: uid,
+      streamIndex: index,
+      kind,
+      codec: kind === "video" ? "h264" : "aac",
+      ...(kind === "video" ? { width: 640, height: 360, averageRate: { num: "25", den: "1" } } : { channels: 2 }),
+      timeBase: { num: "1", den: kind === "video" ? "25" : "48000" },
+      disposition: {},
+      ...extra,
+    });
+    const asset = (assetId: string, name: string, still = false) => ({
+      assetId,
+      original: { sha256: hash, bytes: "100", mediaType: still ? "image/png" : "video/mp4" },
+      displayName: name,
+      streams: still
+        ? [stream("v0", 0, "video", { still: true as const, averageRate: undefined, codec: "png" })]
+        : [stream("v0", 0, "video"), stream("a0", 1, "audio")],
+      presentationIndex: { sha256: hash, bytes: "10", mediaType: "application/json" },
+      probe: { sha256: hash, bytes: "10", mediaType: "application/json" },
+      sourceNeverWritable: true as const,
+    });
+    const project = {
+      protocolVersion: "1",
+      projectId: "proj-speed",
+      title: "Speed",
+      revision: "2",
+      baseAssetManifestHash: hash,
+      assets: [asset("a-25", "a.mp4"), asset("still-1", "frame.png", true)],
+      plans: [],
+      approvals: [],
+      jobs: [],
+      objectEdits: [],
+      latestSeq: "0",
+    };
+
+    // The ladder is a cycle, and 1× is the "no override" rung.
+    expect(nextSequenceSpeed(undefined)).toBe("2");
+    expect(nextSequenceSpeed("0.5")).toBe("1");
+    expect(nextSequenceSpeed("1")).toBe("2");
+    expect(nextSequenceSpeed("2")).toBe("0.5");
+    expect(formatSequenceSpeed({ num: "2", den: "1" })).toBe("2×");
+    expect(formatSequenceSpeed({ num: "1", den: "2" })).toBe("0.5×");
+
+    // A 2× clip keeps its 2 s slot but reads 4 s of media; its sound copies the
+    // same window, and the program length does not move.
+    const fast = { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), speed: "2" };
+    const fastView = describeSequence(project, [fast]);
+    expect(fastView.clips[0]!.sourceRange).toEqual({
+      start: { num: "0", den: "1" },
+      duration: { num: "4", den: "1" },
+    });
+    expect(fastView.clips[0]!.recordRange.duration).toEqual({ num: "2", den: "1" });
+    expect(fastView.clips[0]!.speed).toEqual({ num: "2", den: "1" });
+    expect(fastView.totalSec).toBe(2);
+    // Half speed reads half the media into the same slot.
+    expect(
+      describeSequence(project, [{ ...fast, speed: "0.5" }]).clips[0]!.sourceRange.duration,
+    ).toEqual({ num: "1", den: "1" });
+    // Unreadable or zero speeds fall back to 1× instead of inventing a factor.
+    expect(sequenceSpeedOf({ ...fast, speed: "abc" })).toEqual({ num: "1", den: "1" });
+    expect(sequenceSpeedOf({ ...fast, speed: "0" })).toEqual({ num: "1", den: "1" });
+
+    const draft = buildSequenceDraft(project, [fast], "2 倍速");
+    expect(draft.trimOperations[0]!.speed).toEqual({ num: "2", den: "1" });
+    expect(draft.trimOperations[0]!.sourceRange.duration).toEqual({ num: "4", den: "1" });
+    // 1× stays absent so the plan keeps its old shape.
+    expect(
+      buildSequenceDraft(project, [{ ...fast, speed: undefined }], "原速").trimOperations[0]!.speed,
+    ).toBeUndefined();
+
+    // The razor splits the media at the speed: 1 s of a 2× clip consumes 2 s.
+    const razor = splitSequenceAt(describeSequence(project, [fast]), [], 1)!;
+    expect(razor.sequence[0]!.range.duration).toEqual({ num: "1", den: "1" });
+    expect(razor.sequence[1]!.range).toEqual({
+      start: { num: "2", den: "1" },
+      duration: { num: "1", den: "1" },
+    });
+    // …and the halves still tile the same program.
+    expect(describeSequence(project, razor.sequence).totalSec).toBe(2);
+
+    // A still has no source time to read at half speed.
+    const stillClip = {
+      id: "p1",
+      assetId: "still-1",
+      assetName: "frame.png",
+      range: stillClipRange({ num: "25", den: "1" }),
+      speed: "2",
+    };
+    expect(() => describeSequence(project, [stillClip])).toThrow(/没有源时间可变速/);
+
+    // The daemon resolves the source window, so a clip that wants more media than
+    // exists comes back shortened — and the slot shrinks with it.
+    const asked = sequenceSourceRequest(fast);
+    expect(asked).toEqual({ start: { num: "0", den: "1" }, duration: { num: "4", den: "1" } });
+    const clamped = sequenceClipFromResolved(fast, {
+      start: { num: "0", den: "1" },
+      duration: { num: "3", den: "1" },
+    });
+    expect(clamped.range.duration).toEqual({ num: "3", den: "2" });
   });
 
   it("pins the sequence to an authored frame grid and writes it into the plan", () => {

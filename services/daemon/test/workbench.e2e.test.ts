@@ -326,6 +326,23 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await muteButton.click();
     expect(await muteButton.getAttribute("aria-pressed")).toBe("true");
 
+    // Speed is per clip as well (FilmCraft's `TrackItem.speed`): the ladder cycles
+    // 0.5× / 1× / 2×, the block names the factor, and 1× clears it again.
+    const speedButton = page.getByRole("button", { name: "调整序列第 2 段速度" });
+    expect(await speedButton.innerText()).toBe("1×");
+    expect(await speedButton.getAttribute("aria-pressed")).toBe("false");
+    await speedButton.click();
+    expect(await speedButton.innerText()).toBe("2×");
+    expect(await speedButton.getAttribute("aria-pressed")).toBe("true");
+    await summary.filter({ hasText: "1 段变速" }).waitFor();
+    expect(await page.getByTestId("sequence-clip").nth(1).getAttribute("title")).toContain("（2×）");
+    await speedButton.click();
+    expect(await speedButton.innerText()).toBe("0.5×");
+    await speedButton.click();
+    expect(await speedButton.innerText()).toBe("1×");
+    expect(await speedButton.getAttribute("aria-pressed")).toBe("false");
+    await summary.filter({ hasText: "段变速" }).waitFor({ state: "hidden" });
+
     // The A1 strip is real: a fader that cycles and a mute latch, both carried to
     // the plan as one track operation. Solo stays disabled — with a single audio
     // track it would change nothing, and the band says so instead of pretending.

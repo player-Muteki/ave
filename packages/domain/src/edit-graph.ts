@@ -13,6 +13,40 @@ import { assertPositiveRange, rationalAdd, rationalCompare, rationalEquals, rati
 /** Style used by a burned-in cue that does not state one: centred, bottom band, medium tier. */
 export const DEFAULT_CAPTION_STYLE: CaptionStyle = { anchor: "bottom", size: "medium" };
 
+/** Playback speeds the preview profile can render; absent means 1×. */
+export const MIN_CLIP_SPEED = { num: "1", den: "4" } as const;
+export const MAX_CLIP_SPEED = { num: "4", den: "1" } as const;
+
+/**
+ * The source a segment consumes at its authored speed: FilmCraft reads
+ * `TrackItem.duration × speed` out of the media the same way. `setpts` (picture)
+ * and `atempo` (sound) then play that window back inside the timeline slot.
+ */
+export function consumedSourceDuration(op: {
+  recordRange: { duration: Rational };
+  speed?: Rational;
+}): Rational {
+  const speed = op.speed ?? { num: "1", den: "1" };
+  return {
+    num: (BigInt(op.recordRange.duration.num) * BigInt(speed.num)).toString(),
+    den: (BigInt(op.recordRange.duration.den) * BigInt(speed.den)).toString(),
+  };
+}
+
+/** True when the speed sits inside the renderable window (0.25× … 4×). */
+export function isRenderableSpeed(speed: Rational): boolean {
+  const within = (a: Rational, b: Rational) =>
+    BigInt(a.num) * BigInt(b.den) >= BigInt(b.num) * BigInt(a.den);
+  return (
+    !speed.num.startsWith("-") &&
+    !speed.den.startsWith("-") &&
+    BigInt(speed.num) > 0n &&
+    BigInt(speed.den) > 0n &&
+    within(speed, MIN_CLIP_SPEED) &&
+    within(MAX_CLIP_SPEED, speed)
+  );
+}
+
 /**
  * Resolve the drawing style of one cue. Metadata cues never reach the burn-in
  * filter, so the default style only ever describes a burned-in cue.
@@ -85,8 +119,13 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
     ) {
       editorFailure("CAPABILITY_UNAVAILABLE", "Audio record range must match its trim clip");
     }
-    if (!rationalEquals(op.sourceRange.duration, op.recordRange.duration)) {
-      editorFailure("CAPABILITY_UNAVAILABLE", "Audio retiming is not supported");
+    // The sound follows the picture: a sped-up segment consumes the same source
+    // window its trim does, so the audio operation copies the trim's source range.
+    if (
+      !rationalEquals(op.sourceRange.duration, trim.sourceRange.duration) ||
+      !rationalEquals(op.sourceRange.start, trim.sourceRange.start)
+    ) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "Audio source range must match its trim clip");
     }
     const fadeSum = rationalAdd(op.fadeIn ?? { num: "0", den: "1" }, op.fadeOut ?? { num: "0", den: "1" });
     if (
@@ -188,8 +227,16 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
       if (!rationalEquals(op.recordRange.start, cursor)) {
         editorFailure("CAPABILITY_UNAVAILABLE", "Timeline gaps or overlaps are not supported by this preview profile");
       }
-      if (!rationalEquals(op.sourceRange.duration, op.recordRange.duration)) {
-        editorFailure("CAPABILITY_UNAVAILABLE", "Retiming is not supported by this preview profile");
+      if (op.speed && !isRenderableSpeed(op.speed)) {
+        editorFailure("CAPABILITY_UNAVAILABLE", "Clip speed must stay between 0.25x and 4x");
+      }
+      // The source a segment consumes is its timeline length times its speed; at
+      // 1x that is exactly the old "no retiming" rule.
+      if (!rationalEquals(op.sourceRange.duration, consumedSourceDuration(op))) {
+        editorFailure(
+          "CAPABILITY_UNAVAILABLE",
+          "A segment's source range must be its record range times its speed",
+        );
       }
       const fadeSum = rationalAdd(op.fadeIn ?? { num: "0", den: "1" }, op.fadeOut ?? { num: "0", den: "1" });
       if (

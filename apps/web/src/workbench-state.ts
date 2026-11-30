@@ -442,6 +442,12 @@ export interface SequenceClip {
    */
   transitionIn?: SequenceTransitionKind | false;
   /**
+   * Playback speed as a ladder key ("0.5" / "1" / "2"), `undefined` = 1×. The
+   * clip's `range.duration` stays its timeline length, so a 2× clip consumes
+   * twice as much source — FilmCraft's `TrackItem.duration × speed`.
+   */
+  speed?: string;
+  /**
    * The transition's own length at this cut, in seconds as typed. FilmCraft
    * keeps `duration` on each `Transition` asset, so one sequence can dissolve
    * slowly at one join and quickly at the next; `undefined` follows the band's
@@ -772,6 +778,8 @@ export interface SequenceClipView {
   muted: boolean;
   /** True when the clip is one still picture held for its whole slot. */
   still: boolean;
+  /** The clip's playback speed (1× when it was never set). */
+  speed: Rational;
   /** Whole frames on the sequence grid, or null when the grid is unknown. */
   frameCount: string | null;
   /** True when the grid floored the requested duration to a whole frame count. */
@@ -803,6 +811,60 @@ export function moveSequenceClip(
   const [moved] = next.splice(index, 1);
   next.splice(target, 0, moved!);
   return next;
+}
+
+/**
+ * Playback speeds the band cycles through. FilmCraft stores an arbitrary
+ * `TrackItem.speed`; AVE offers the factors `atempo` applies in one stage without
+ * changing pitch, which is also what the renderer can guarantee frame-exact.
+ */
+export const SEQUENCE_SPEEDS = ["0.5", "1", "2"] as const;
+export type SequenceSpeed = (typeof SEQUENCE_SPEEDS)[number];
+
+/** Next rung of the speed ladder (0.5× → 1× → 2× → 0.5×). */
+export function nextSequenceSpeed(current: string | undefined): string {
+  const index = SEQUENCE_SPEEDS.indexOf((current ?? "1") as SequenceSpeed);
+  return SEQUENCE_SPEEDS[(index + 1) % SEQUENCE_SPEEDS.length]!;
+}
+
+/** A clip's speed as a rational; absent or unreadable means 1×. */
+export function sequenceSpeedOf(clip: SequenceClip): Rational {
+  const text = (clip.speed ?? "").trim();
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) return { num: "1", den: "1" };
+  const parsed = parseSeconds(text);
+  if (parsed.num === "0") return { num: "1", den: "1" };
+  return parsed;
+}
+
+/** `0.5×` / `2×` — the label the band shows on a clip. */
+export function formatSequenceSpeed(speed: Rational): string {
+  const value = rationalToSeconds(speed);
+  return `${Number.isInteger(value) ? value : value.toFixed(2).replace(/0+$/, "")}×`;
+}
+
+/**
+ * The source window a clip asks the daemon to resolve. A 2× clip on a 2 s slot
+ * needs 4 s of media, and asking for the record range instead would silently
+ * resolve a half-length segment.
+ */
+export function sequenceSourceRequest(clip: SequenceClip): TimeRange {
+  const speed = sequenceSpeedOf(clip);
+  return {
+    start: clip.range.start,
+    duration: multiplyRationally(clip.range.duration, speed),
+  };
+}
+
+/**
+ * Turn the daemon's resolved source window back into the clip's timeline range:
+ * the slot is what is left after the media ran out, divided by the speed.
+ */
+export function sequenceClipFromResolved(clip: SequenceClip, resolved: TimeRange): SequenceClip {
+  const speed = sequenceSpeedOf(clip);
+  return {
+    ...clip,
+    range: { start: resolved.start, duration: divideRationally(resolved.duration, speed) },
+  };
 }
 
 /** The clip-gain ladder the sequence band cycles through, in thousandths of a dB. */
@@ -885,6 +947,14 @@ function addRationally(a: Rational, b: Rational): Rational {
     BigInt(a.num) * BigInt(b.den) + BigInt(b.num) * BigInt(a.den),
     BigInt(a.den) * BigInt(b.den),
   );
+}
+
+function multiplyRationally(a: Rational, b: Rational): Rational {
+  return reduceRational(BigInt(a.num) * BigInt(b.num), BigInt(a.den) * BigInt(b.den));
+}
+
+function divideRationally(a: Rational, b: Rational): Rational {
+  return reduceRational(BigInt(a.num) * BigInt(b.den), BigInt(a.den) * BigInt(b.num));
 }
 
 function isPositiveRational(value: Rational): boolean {
@@ -1006,6 +1076,12 @@ export function describeSequence(
     const gridDuration = rate ? alignDurationToGrid(clip.range.duration, rate) : clip.range.duration;
     const recordRange: TimeRange = { start: cursor, duration: gridDuration };
     cursor = addRationally(cursor, gridDuration);
+    // The media this slot consumes: a 2× clip reads twice as much source, and a
+    // still has no source time to read at all, so being sped up is meaningless.
+    const speed = sequenceSpeedOf(clip);
+    if (still && speed.num !== "1") {
+      throw new Error(`静帧「${clip.assetName}」没有源时间可变速，请先切成普通片段。`);
+    }
     const aligned =
       BigInt(gridDuration.num) * BigInt(clip.range.duration.den) !==
       BigInt(clip.range.duration.num) * BigInt(gridDuration.den);
@@ -1018,9 +1094,14 @@ export function describeSequence(
     return {
       clip,
       // A still has no in-point: every segment cut out of it starts at zero and
-      // simply holds the same picture for its own length.
-      sourceRange: { start: still ? { num: "0", den: "1" } : clip.range.start, duration: gridDuration },
+      // simply holds the same picture for its own length. Everything else reads
+      // `duration × speed` of media into its slot.
+      sourceRange: {
+        start: still ? { num: "0", den: "1" } : clip.range.start,
+        duration: multiplyRationally(gridDuration, speed),
+      },
       recordRange,
+      speed,
       gainMilli: clip.muted ? "0" : clip.gainMilli ?? "0",
       muted: Boolean(clip.muted),
       still,
@@ -1114,10 +1195,13 @@ export function splitSequenceAt(
       ...(entry.clip.fadeOut ? { fadeOut: "0" } : {}),
       // The caption spanned the whole shot; the left half keeps the words.
     };
+    // At speed the left half consumed `leftDuration × speed` of media, so that is
+    // where the right half has to continue from.
+    const consumed = multiplyRationally(leftDuration, entry.speed);
     const rightClip: SequenceClip = {
       ...entry.clip,
       id: `${entry.clip.id}-b`,
-      range: { start: addRationally(sourceStart, leftDuration), duration: rightDuration },
+      range: { start: addRationally(sourceStart, consumed), duration: rightDuration },
       // The fade-in opened the shot; the middle join is a hard cut.
       ...(entry.clip.fadeIn ? { fadeIn: "0" } : {}),
       transitionIn: false as const,
@@ -1658,6 +1742,8 @@ export function buildSequenceDraft(
         },
         sourceRange: entry.sourceRange,
         recordRange: entry.recordRange,
+        // 1× is the default and stays absent, like every other authored knob.
+        ...(entry.speed.num === "1" && entry.speed.den === "1" ? {} : { speed: entry.speed }),
         ...fadeFields(entry, view.rate),
         };
       }),

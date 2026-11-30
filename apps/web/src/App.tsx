@@ -44,6 +44,9 @@ import {
   describeDelivery,
   updateSequenceRange as changeSequenceRange,
   nextSequenceGain,
+  nextSequenceSpeed,
+  sequenceClipFromResolved,
+  sequenceSourceRequest,
   parseTransitionSeconds,
   outputFrameFor,
   outputQualityFor,
@@ -850,22 +853,39 @@ export function App() {
     setSequenceError("");
   };
 
+  const cycleSequenceSpeed = (id: string) => {
+    try {
+      setSequence((prev) =>
+        prev.map((clip) => {
+          if (clip.id !== id) return clip;
+          const next = nextSequenceSpeed(clip.speed);
+          return { ...clip, speed: next === "1" ? undefined : next };
+        }),
+      );
+      setSequenceError("");
+    } catch (err) {
+      setSequenceError(formatError(err));
+    }
+  };
+
   const resolveSequence = async (client: AveClient, snap: ProjectSnapshot) => {
     const resolved: SequenceClip[] = [];
     for (const clip of sequence) {
       const asset = snap.assets.find((candidate) => candidate.assetId === clip.assetId);
       if (!asset) throw new Error(`序列片段「${clip.assetName}」的素材已不在项目中，请移除后重试。`);
+      // A sped-up clip needs more media than its slot: ask for the source window it
+      // actually reads, then turn the clamped answer back into a timeline length.
       const metadata = await client.call<AssetMetadata>("video.v1.get_asset_metadata", {
         requestId: nextReqId("seq-range"),
         projectId: snap.projectId,
         assetId: clip.assetId,
-        requestedTrimRange: clip.range,
+        requestedTrimRange: sequenceSourceRequest(clip),
       });
       if (metadata.contentHash !== asset.original.sha256 || !metadata.resolvedTrimRange) {
         throw new Error(`序列片段「${clip.assetName}」的素材时间已变化，请移除后重新加入。`);
       }
       setAssetMetadataMap((prev) => ({ ...prev, [clip.assetId]: metadata }));
-      resolved.push({ ...clip, range: metadata.resolvedTrimRange });
+      resolved.push(sequenceClipFromResolved(clip, metadata.resolvedTrimRange));
     }
     return resolved;
   };
@@ -1781,6 +1801,7 @@ export function App() {
                 onSequenceTransitionChange={setSequenceTransition}
                 onToggleSequenceMute={toggleSequenceMute}
                 onCycleSequenceGain={cycleSequenceGain}
+                onCycleSequenceSpeed={cycleSequenceSpeed}
                 onMoveSequenceClip={moveSequenceClipSlot}
                 sequenceRangesOpen={sequenceRangesOpen}
                 onToggleSequenceRanges={() => setSequenceRangesOpen((v) => !v)}

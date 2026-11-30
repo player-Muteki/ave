@@ -1174,6 +1174,7 @@ textarea:focus {
 
 /* Clip gain and mute ride in the block: tiny, monospace, and stateful. */
 .ave-seq-gain,
+.ave-seq-speed,
 .ave-seq-mute {
   flex-shrink: 0;
   border: 1px solid rgba(148, 163, 184, 0.25);
@@ -1188,6 +1189,7 @@ textarea:focus {
 }
 
 .ave-seq-gain[aria-pressed="true"],
+.ave-seq-speed[aria-pressed="true"],
 .ave-seq-mute.on {
   border-color: #d8a24a;
   color: #f3c983;

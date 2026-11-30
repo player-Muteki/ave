@@ -231,6 +231,28 @@ describe("@ave/domain", () => {
       ),
     ).toThrow(/constant-frame-rate segment/);
 
+    // Speed is FilmCraft's `TrackItem.speed`: the source a segment consumes is its
+    // slot times the factor, the sound has to copy that same window, and the
+    // factor has to be one the renderer can play (0.25× … 4×).
+    const spedUp = (speed: { num: string; den: string }, sourceDuration: { num: string; den: string }) =>
+      draftOf([
+        {
+          ...segment("c1", "a25", "1", "0", { num: "2", den: "1" }),
+          speed,
+          sourceRange: { start: { num: "0", den: "1" }, duration: sourceDuration },
+        },
+      ]);
+    expect(() => validateEditPlanSemantics(spedUp({ num: "2", den: "1" }, { num: "4", den: "1" }), assets, cfr)).not.toThrow();
+    expect(() =>
+      validateEditPlanSemantics(spedUp({ num: "2", den: "1" }, { num: "2", den: "1" }), assets, cfr),
+    ).toThrow(/record range times its speed/);
+    expect(() =>
+      validateEditPlanSemantics(spedUp({ num: "5", den: "1" }, { num: "10", den: "1" }), assets, cfr),
+    ).toThrow(/between 0.25x and 4x/);
+    expect(() =>
+      validateEditPlanSemantics(spedUp({ num: "1", den: "8" }, { num: "1", den: "4" }), assets, cfr),
+    ).toThrow(/between 0.25x and 4x/);
+
     // An authored rate is the grid: the operator's 30 fps wins over the footage's
     // 25, so 1.4 s (35 frames at 25, 42 at 30) is still whole frames, while a
     // duration that only lands on 25 fps frames is refused.

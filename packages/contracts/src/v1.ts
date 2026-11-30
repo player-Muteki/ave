@@ -163,6 +163,17 @@ const TrimOperationSchema = z
     // Optional video fade in/out at this segment's edges (seconds).
     fadeIn: RationalSchema.optional(),
     fadeOut: RationalSchema.optional(),
+    /**
+     * Playback speed of this segment, 1 when absent. FilmCraft keeps the same
+     * number on every `TrackItem` (`speed`, negative = reverse) and reads the
+     * media it consumes as `duration × speed`; here `recordRange.duration` stays
+     * the timeline length and `sourceRange.duration` is what the segment consumes,
+     * so a 2× clip shows twice as much source in the same slot. The renderer
+     * re-times the picture with `setpts` and the sound with `atempo`, which is why
+     * AVE offers a ladder (0.5× / 1× / 2×) rather than an arbitrary float: those
+     * are the factors `atempo` applies in one stage without changing pitch.
+     */
+    speed: RationalSchema.optional(),
   })
   .strict();
 const TransformOperationSchema = TrimOperationSchema.extend({

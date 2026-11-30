@@ -983,6 +983,31 @@ export class FfmpegBackend implements DeterministicBackend {
     const args = ["-v", "error", "-xerror", "-nostdin"];
     const filters: string[] = [];
     const audioOps = new Map(plan.audioOperations.map((op) => [op.clipId, op]));
+    // FilmCraft's `TrackItem.speed`, per clip: the picture and its sound are both
+    // played back in the timeline slot, so `sourceRange` is the media consumed.
+    const speeds = new Map(
+      plan.trimOperations.map((op) => [op.clipId, op.speed ?? { num: "1", den: "1" }]),
+    );
+    const speedText = (clipId: string) => {
+      const speed = speeds.get(clipId) ?? { num: "1", den: "1" };
+      return Number(speed.num) / Number(speed.den);
+    };
+    /** `atempo` takes 0.5…2 in one stage; outside that it is chained. */
+    const atempoChain = (speed: number): string => {
+      if (!Number.isFinite(speed) || speed <= 0) return "";
+      const stages: string[] = [];
+      let left = speed;
+      while (left > 2) {
+        stages.push("atempo=2");
+        left /= 2;
+      }
+      while (left < 0.5) {
+        stages.push("atempo=0.5");
+        left /= 0.5;
+      }
+      stages.push(`atempo=${Number(left.toFixed(6))}`);
+      return `,${stages.join(",")}`;
+    };
     // Default: the mixed program goes to the encoder untouched.
     let audioOut = "[acat]";
     const audioProfile = [...assets.values()].flatMap((a) => a.streams).find((s) => s.kind === "audio");
@@ -1029,17 +1054,29 @@ export class FfmpegBackend implements DeterministicBackend {
       );
       if (!video) editorFailure("CAPABILITY_UNAVAILABLE", `Segment ${i} has no video stream`);
       const range = `start=${rationalSecondsPrecise(op.sourceRange.start)}:duration=${rationalSecondsPrecise(op.sourceRange.duration)}`;
+      const speed = speedText(op.clipId);
       let vchain = shot?.patch ? this.repairFilter(shot, filters, i, video.streamIndex, generatedIndex)
         : shot ? "[" + generatedIndex + ":v:0]setpts=PTS-STARTPTS"
         : `[${i}:${video.streamIndex}]trim=${range},setpts=PTS-STARTPTS`;
+      // A 2x segment consumed twice the source above; dividing the timestamps back
+      // plays that window inside the slot the plan declared.
+      if (!shot && speed !== 1) vchain += `,setpts=(PTS-STARTPTS)/${speed.toFixed(6)}`;
       // Conform every segment to the sequence frame grid before concatenation:
       // the concat filter keeps whatever rate each input carries, so a 25 fps
       // sequence with a 30 fps (or VFR) segment would otherwise drift off the
       // durations the approved plan declares.
       // A still is generated at the grid rate already, so it never needs the
-      // conforming `fps` stage a real clip gets.
+      // conforming `fps` stage a real clip gets. A re-timed segment does: dividing
+      // the timestamps leaves the frames denser than the grid, and without this the
+      // encoder would have to guess how many to keep.
       const segmentRate = video.still ? gridRate ?? null : video.averageRate ?? null;
-      if (gridRate && (!segmentRate || segmentRate.num !== gridRate.num || segmentRate.den !== gridRate.den)) {
+      if (
+        gridRate &&
+        (speed !== 1 ||
+          !segmentRate ||
+          segmentRate.num !== gridRate.num ||
+          segmentRate.den !== gridRate.den)
+      ) {
         vchain += `,fps=${gridRate.num}/${gridRate.den}`;
       }
       vchain += transformFilterChain(video, transformOps.get(op.clipId));
@@ -1079,6 +1116,9 @@ export class FfmpegBackend implements DeterministicBackend {
         }
         audioSegments.push(i);
         let chain = `[${audioIdx}:${stream.streamIndex}]aresample=48000,atrim=${audioRange},asetpts=PTS-STARTPTS`;
+        // The sound is re-timed with it, so a sped-up clip keeps its slot: `atempo`
+        // changes duration without changing pitch.
+        if (speed !== 1) chain += atempoChain(speed);
         if (audioOp) {
           const gainDb = audioOp.mute ? "-inf" : (Number(audioOp.gainMilli) / 1000).toFixed(3);
           chain += `,volume=${gainDb}dB`;
