@@ -7,7 +7,7 @@ import {
   type Rational,
   type SourceAsset,
 } from "@ave/contracts";
-import { assertPositiveRange, rationalAdd, rationalEquals, rationalSeconds, rationalSub } from "./rational.js";
+import { assertPositiveRange, rationalAdd, rationalCompare, rationalEquals, rationalSeconds, rationalSub } from "./rational.js";
 
 /** Style used by a burned-in cue that does not state one: centred, bottom band, medium tier. */
 export const DEFAULT_CAPTION_STYLE: CaptionStyle = { anchor: "bottom", size: "medium" };
@@ -166,7 +166,10 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
 
   let mainTotal: Rational = { num: "0", den: "1" };
   for (const [trackId, list] of tracks) {
-    let cursor: Rational = { num: "0", den: "1" };
+    // The main track starts at zero; the overlay track may start later, which is
+    // how a picture-in-picture appears part-way through the program. Either way
+    // a track is dense from its own first segment.
+    let cursor: Rational = list[0]!.recordRange.start;
     list.forEach((op, k) => {
       if (op.order !== String(k + 1)) {
         editorFailure("CAPABILITY_UNAVAILABLE", `Expected trimOperations.order "${k + 1}" for segment ${k + 1} on ${trackId}`);
@@ -205,6 +208,23 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
   for (const tr of draft.transitionOperations) {
     if (!ops.some((op) => op.trackId === "v1" && op.clipId === tr.leftClipId)) continue;
     mainTotal = rationalSub(mainTotal, tr.duration);
+  }
+
+  // The overlay is composited over the dissolved program, so it has to fit
+  // inside it: an overlay that starts after the last frame would never be seen.
+  const overlayOps = tracks.get("v2") ?? [];
+  if (overlayOps.length) {
+    const overlayStart = overlayOps[0]!.recordRange.start;
+    const overlayTotal = overlayOps.reduce(
+      (acc, op) => rationalAdd(acc, op.recordRange.duration),
+      { num: "0", den: "1" } as Rational,
+    );
+    if (rationalCompare(rationalAdd(overlayStart, overlayTotal), mainTotal) > 0) {
+      editorFailure(
+        "CAPABILITY_UNAVAILABLE",
+        "Overlay segments must fit inside the program they are composited over",
+      );
+    }
   }
 
   for (const cue of draft.subtitleOperations) {

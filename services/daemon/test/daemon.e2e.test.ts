@@ -1023,9 +1023,9 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     const card = await importAsset("white.mp4", "ov-up-card");
     const snapshot = await client.getProject(project.projectId);
 
-    // v1: 2.0 s of the sample. v2: the white card for its first second, scaled
-    // to 160x90 and pinned to the bottom-right corner (160,90) — that is the
-    // quadrant the overlay must cover and nothing else.
+    // v1: 2.0 s of the sample. v2: the white card scaled to 160x90 and pinned to
+    // the bottom-right corner (160,90) — that is the quadrant the overlay must
+    // cover and nothing else — appearing at 0.6 s for one second.
     const range = (start: string, duration: string) => ({
       start: { num: start, den: "1" },
       duration: { num: duration, den: "1" },
@@ -1054,7 +1054,7 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
           clipId: "clip-overlay-1",
           source: card.source,
           sourceRange: range("0", "1"),
-          recordRange: range("0", "1"),
+          recordRange: { start: { num: "3", den: "5" }, duration: range("0", "1").duration },
           overlayX: "160",
           overlayY: "90",
         },
@@ -1067,7 +1067,7 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
           clipId: "clip-overlay-1",
           source: card.source,
           sourceRange: range("0", "1"),
-          recordRange: range("0", "1"),
+          recordRange: { start: { num: "3", den: "5" }, duration: range("0", "1").duration },
           crop: { x: "0", y: "0", width: "0", height: "0" },
           scale: { width: "160", height: "90" },
           rotationDegrees: "0",
@@ -1125,16 +1125,18 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
       return Number(match?.[1]);
     };
 
-    // 0.4 s is inside the overlay's first second: the bottom-right quadrant is
-    // the white card, the other three quadrants are untouched base picture.
-    const overlayOn = await quadrantAvg(0.4, "right", "bottom");
+    // 0.2 s is before the overlay starts: the quadrant is still base picture.
+    expect(await quadrantAvg(0.2, "right", "bottom")).toBeLessThan(160);
+    // 1.0 s is inside [0.6, 1.6): the bottom-right quadrant is the white card,
+    // the other three quadrants are untouched base picture.
+    const overlayOn = await quadrantAvg(1.0, "right", "bottom");
     expect(overlayOn).toBeGreaterThan(200);
-    expect(await quadrantAvg(0.4, "left", "top")).toBeLessThan(160);
-    expect(await quadrantAvg(0.4, "right", "top")).toBeLessThan(160);
-    expect(await quadrantAvg(0.4, "left", "bottom")).toBeLessThan(160);
-    // 1.4 s is past the overlay's end: the same quadrant is base again, and the
+    expect(await quadrantAvg(1.0, "left", "top")).toBeLessThan(160);
+    expect(await quadrantAvg(1.0, "right", "top")).toBeLessThan(160);
+    expect(await quadrantAvg(1.0, "left", "bottom")).toBeLessThan(160);
+    // 1.8 s is past the overlay's end: the same quadrant is base again, and the
     // main track was never cut short by the overlay.
-    const overlayOff = await quadrantAvg(1.4, "right", "bottom");
+    const overlayOff = await quadrantAvg(1.8, "right", "bottom");
     expect(overlayOff).toBeLessThan(160);
     expect(overlayOn - overlayOff).toBeGreaterThan(60);
 

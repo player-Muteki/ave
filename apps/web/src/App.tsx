@@ -674,12 +674,17 @@ export function App() {
         },
         corner: prev?.corner ?? "br",
         sizePercent: prev?.sizePercent ?? 33,
+        start: prev?.start ?? "0",
       }));
       setSequenceError("");
       setStatus("画中画已加到 V2（右上/左下角与尺寸可在序列带调整）");
     } catch (err) {
       setSequenceError(formatError(err));
     }
+  };
+
+  const setSequenceOverlayStart = (value: string) => {
+    setSequenceOverlay((prev) => (prev ? { ...prev, start: value } : prev));
   };
 
   const removeSequenceOverlay = () => {
@@ -1651,6 +1656,7 @@ export function App() {
                     prev ? { ...prev, corner: nextOverlayCorner(prev.corner) } : prev,
                   )
                 }
+                onSequenceOverlayStartChange={setSequenceOverlayStart}
                 onCycleSequenceOverlaySize={() =>
                   setSequenceOverlay((prev) =>
                     prev ? { ...prev, sizePercent: nextOverlaySize(prev.sizePercent) } : prev,

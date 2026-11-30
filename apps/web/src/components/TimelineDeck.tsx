@@ -14,6 +14,7 @@ import {
   SEQUENCE_TRANSITION_LABEL,
   clampTrimWindow,
   describeAssetMeta,
+  floorToSequenceFrames,
   formatGainDb,
   formatTimecode,
   MAX_TRANSITION_SECONDS,
@@ -101,6 +102,8 @@ interface TimelineDeckProps {
   onRemoveSequenceOverlay: () => void;
   onCycleSequenceOverlayCorner: () => void;
   onCycleSequenceOverlaySize: () => void;
+  /** Program second the overlay appears at, as typed. */
+  onSequenceOverlayStartChange: (value: string) => void;
   onToggleSequenceMute: (id: string) => void;
   onCycleSequenceGain: (id: string) => void;
   onMoveSequenceClip: (id: string, delta: -1 | 1) => void;
@@ -332,6 +335,7 @@ export function TimelineDeck({
   onRemoveSequenceOverlay,
   onCycleSequenceOverlayCorner,
   onCycleSequenceOverlaySize,
+  onSequenceOverlayStartChange,
   onToggleSequenceMute,
   onCycleSequenceGain,
   onMoveSequenceClip,
@@ -378,6 +382,23 @@ export function TimelineDeck({
   const outputFrameLabel = SEQUENCE_OUTPUT_FRAMES.find(
     (frame) => frame.key === sequenceOutputFrame,
   )?.label;
+  // The overlay is bounded by the dissolved program: its own length shrinks to
+  // whatever the transitions leave, and its start is backed off so it still fits.
+  const programSec = Math.max(
+    0,
+    sequenceTotalSec -
+      (sequenceTransition !== "none" && sequence.length > 1
+        ? (sequence.length - 1) * transitionLabelSeconds
+        : 0),
+  );
+  const overlayDurationSec = sequenceOverlay
+    ? Math.min(rationalToSeconds(sequenceOverlay.clip.range.duration), programSec)
+    : 0;
+  const overlayMaxStart = Math.max(0, Number((programSec - overlayDurationSec).toFixed(2)));
+  const overlayStartSec = floorToSequenceFrames(
+    Math.min(Math.max(0, Number(sequenceOverlay?.start ?? "0") || 0), overlayMaxStart),
+    sequenceRate,
+  );
   const captionSummary = !sequenceCaptionsOpen
     ? ""
     : sequenceCaptionMode === "burn-in"
@@ -643,7 +664,7 @@ export function TimelineDeck({
                 ? ` · 成片 ${outputFrameLabel}`
                 : ""}
               {sequenceOverlay
-                ? ` · 画中画 ${OVERLAY_CORNER_LABEL[sequenceOverlay.corner]} ${sequenceOverlay.sizePercent}%`
+                ? ` · 画中画 ${OVERLAY_CORNER_LABEL[sequenceOverlay.corner]} ${sequenceOverlay.sizePercent}% @${Number(overlayStartSec.toFixed(2))}s`
                 : ""}
               {framingSummary}
               {captionSummary ? ` · ${captionSummary}` : ""}
@@ -724,25 +745,27 @@ export function TimelineDeck({
                 className="ave-seq-block pip"
                 data-testid="sequence-overlay"
                 title={`V2 画中画 ${sequenceOverlay.clip.assetName} · ${secondsToCleanString(
-                  Math.min(
-                    rationalToSeconds(sequenceOverlay.clip.range.duration),
-                    sequenceTotalSec,
-                  ),
+                  overlayDurationSec,
                   2,
-                )}s（叠加轨从成片 0s 开始，位置与尺寸点击循环）`}
+                )}s @${Number(overlayStartSec.toFixed(2))}s（位置与尺寸点击循环，起点可直接输入）`}
               >
                 <span className="ave-track-tag fx">V2</span>
                 <span className="ave-seq-name">{sequenceOverlay.clip.assetName}</span>
                 <span className="ave-seq-dur">
-                  {secondsToCleanString(
-                    Math.min(
-                      rationalToSeconds(sequenceOverlay.clip.range.duration),
-                      sequenceTotalSec,
-                    ),
-                    2,
-                  )}
-                  s
+                  {secondsToCleanString(overlayDurationSec, 2)}s
                 </span>
+                <label className="ave-seq-start" title="画中画出现在成片第几秒（向下对齐到帧栅格，并被夹到成片长度以内）">
+                  @
+                  <input
+                    type="number"
+                    aria-label="画中画起点"
+                    min={0}
+                    max={overlayMaxStart}
+                    step={0.1}
+                    value={sequenceOverlay.start}
+                    onChange={(event) => onSequenceOverlayStartChange(event.target.value)}
+                  />
+                </label>
                 <button
                   type="button"
                   className="ave-seq-gain"

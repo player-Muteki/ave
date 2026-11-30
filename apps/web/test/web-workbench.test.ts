@@ -754,7 +754,7 @@ describe("@ave/web workbench", () => {
     // from its own start.
     const pipClip = { id: "pip-1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1") };
     const pip = buildSequenceDraft(project, twoClips, "画中画", {
-      overlay: { clip: pipClip, corner: "br", sizePercent: 33 },
+      overlay: { clip: pipClip, corner: "br", sizePercent: 33, start: "0" },
     });
     const overlayTrim = pip.trimOperations.find((op) => op.trackId === "v2")!;
     expect(overlayTrim.recordRange).toEqual({
@@ -770,18 +770,47 @@ describe("@ave/web workbench", () => {
     expect(overlayTransform.scale).toEqual({ width: "210", height: "118" });
     // The top-left corner is the margin on both axes.
     const topLeft = buildSequenceDraft(project, twoClips, "左上", {
-      overlay: { clip: pipClip, corner: "tl", sizePercent: 50 },
+      overlay: { clip: pipClip, corner: "tl", sizePercent: 50, start: "0" },
     });
     expect(topLeft.trimOperations.find((op) => op.trackId === "v2")!.overlayX).toBe("16");
     expect(topLeft.trimOperations.find((op) => op.trackId === "v2")!.overlayY).toBe("16");
     // The overlay cannot outlast the program it sits on (2.0 + 1.6 = 3.6 s).
     const longOverlay = buildSequenceDraft(project, twoClips, "超长", {
-      overlay: { clip: { ...pipClip, range: readTrimRange("0", "9") }, corner: "br", sizePercent: 25 },
+      overlay: { clip: { ...pipClip, range: readTrimRange("0", "9") }, corner: "br", sizePercent: 25, start: "0" },
     });
     expect(longOverlay.trimOperations.find((op) => op.trackId === "v2")!.recordRange.duration).toEqual({
       num: "18",
       den: "5",
     });
+    // The overlay can appear part-way through the program (FilmCraft's
+    // `TrackItem.start` on the upper track): floored to the grid, backed off so
+    // the clip still fits inside the dissolved program.
+    const lateOverlay = buildSequenceDraft(project, twoClips, "延后", {
+      overlay: { clip: pipClip, corner: "br", sizePercent: 33, start: "0.55" },
+    });
+    // 0.55 s floors to 13 frames, not 0.55 s.
+    expect(lateOverlay.trimOperations.find((op) => op.trackId === "v2")!.recordRange.start).toEqual({
+      num: "13",
+      den: "25",
+    });
+    const tooLate = buildSequenceDraft(project, twoClips, "太晚", {
+      overlay: { clip: pipClip, corner: "br", sizePercent: 33, start: "5" },
+    });
+    const tooLateRange = tooLate.trimOperations.find((op) => op.trackId === "v2")!.recordRange;
+    // 3.6 s of program − 1 s of overlay = 2.6 s is the latest legal start.
+    expect(tooLateRange.start).toEqual({ num: "13", den: "5" });
+    // The overlay window is bounded by what the transitions leave: 2.0 + 1.6
+    // with a 0.4 s dissolve is 3.2 s of program, so the same 1 s overlay can
+    // start no later than 2.2 s.
+    const dissolved = buildSequenceDraft(project, twoClips, "转场后延后", {
+      transition: { kind: "crossfade", duration: { num: "2", den: "5" } },
+      overlay: { clip: pipClip, corner: "br", sizePercent: 33, start: "5" },
+    });
+    expect(dissolved.trimOperations.find((op) => op.trackId === "v2")!.recordRange).toEqual({
+      start: { num: "11", den: "5" },
+      duration: { num: "1", den: "1" },
+    });
+
     // No overlay means no v2 operations at all: the field is authored, not default.
     expect(buildSequenceDraft(project, twoClips, "无叠加").trimOperations).toHaveLength(2);
     expect(nextOverlayCorner("tl")).toBe("tr");

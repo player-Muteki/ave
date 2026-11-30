@@ -1122,8 +1122,20 @@ export class FfmpegBackend implements DeterministicBackend {
       filters.push(`${trackOut[0]}null[vcat]`);
     } else {
       const v2op = ops.find((op) => op.trackId === "v2")!;
+      // A v2 track may start later than the program (FilmCraft's overlay item
+      // has its own `start`). `overlay` cannot wait for a late second input, so
+      // pad the front of the overlay with transparent frames and let alpha do
+      // the compositing; the offsets then mean the same thing at any start.
+      const v2Start = Number(rationalSecondsPrecise(v2op.recordRange.start));
+      let overlayIn = trackOut[1]!;
+      if (v2Start > 0) {
+        filters.push(
+          `${overlayIn}tpad=start_duration=${v2Start.toFixed(6)}:start_mode=add:color=black@0.0,format=yuva420p[vshift]`,
+        );
+        overlayIn = "[vshift]";
+      }
       filters.push(
-        `${trackOut[0]}${trackOut[1]}overlay=${v2op.overlayX ?? "0"}:${v2op.overlayY ?? "0"}:eof_action=pass[vcat]`,
+        `${trackOut[0]}${overlayIn}overlay=${v2op.overlayX ?? "0"}:${v2op.overlayY ?? "0"}:eof_action=pass:format=auto[vcat]`,
       );
     }
 

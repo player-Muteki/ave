@@ -385,7 +385,11 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByRole("button", { name: "循环画中画位置" }).click();
     await summary.filter({ hasText: "画中画 左上 33%" }).waitFor();
     await page.getByRole("button", { name: "循环画中画尺寸" }).click();
-    await summary.filter({ hasText: "画中画 左上 50%" }).waitFor();
+    await summary.filter({ hasText: "画中画 左上 50% @0s" }).waitFor();
+    // The overlay can appear mid-program; the band reports the applied start.
+    await page.getByLabel("画中画起点").fill("0.55");
+    await summary.filter({ hasText: "画中画 左上 50% @0.52s" }).waitFor();
+    await page.getByLabel("画中画起点").fill("0");
 
     // Submission goes through the same approval gate as a single trim.
     await page.getByRole("button", { name: "提交序列 (2 段)" }).click();

@@ -332,6 +332,15 @@ describe("@ave/domain", () => {
       },
     ];
     expect(() => validateEditPlanSemantics(draftOf(overlayPair()), assets, cfr)).not.toThrow();
+    // The overlay may appear part-way through the program (FilmCraft's upper
+    // track has its own `start`), as long as it still fits inside it.
+    expect(() =>
+      validateEditPlanSemantics(draftOf(overlayPair({ recordRange: { start: { num: "1", den: "1" }, duration: { num: "1", den: "1" } } })), assets, cfr),
+    ).not.toThrow();
+    // 1.0 s start + 1.0 s overlay runs past the 2.0 s program.
+    expect(() =>
+      validateEditPlanSemantics(draftOf(overlayPair({ recordRange: { start: { num: "3", den: "2" }, duration: { num: "1", den: "1" } } })), assets, cfr),
+    ).toThrow(/fit inside the program/);
     expect(() => validateEditPlanSemantics(draftOf(overlayPair({ overlayY: undefined })), assets, cfr)).toThrow(
       /both overlayX and overlayY/,
     );

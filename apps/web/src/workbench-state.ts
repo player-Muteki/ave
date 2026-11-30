@@ -603,6 +603,19 @@ export interface SequenceOverlay {
   clip: SequenceClip;
   corner: OverlayCorner;
   sizePercent: OverlaySizePercent;
+  /** Program time the overlay appears, in seconds as typed (0 = from the top). */
+  start: string;
+}
+
+/**
+ * Floor a program time to the sequence grid: the band shows the time the
+ * renderer will actually use, not the keystroke that produced it.
+ */
+export function floorToSequenceFrames(seconds: number, rate: Rational | null): number {
+  if (!rate) return seconds;
+  const fps = Number(rate.num) / Number(rate.den);
+  if (!Number.isFinite(fps) || fps <= 0 || !Number.isFinite(seconds)) return seconds;
+  return Math.floor(seconds * fps) / fps;
 }
 
 const OVERLAY_CORNERS = Object.keys(OVERLAY_CORNER_LABEL) as OverlayCorner[];
@@ -969,6 +982,7 @@ function sequenceOverlayOperations(
   project: ProjectSnapshot,
   view: SequenceView,
   overlay: SequenceOverlay,
+  programDuration: Rational,
 ): { trim: EditPlanDraftV1["trimOperations"][number]; transform: EditPlanDraftV1["transformOperations"][number] } {
   const asset = requireSequenceAsset(project, overlay.clip);
   const video = asset.streams.find((stream) => stream.kind === "video")!;
@@ -988,9 +1002,15 @@ function sequenceOverlayOperations(
   }
   // The overlay cannot outlast the program it sits on; `overlay=...:eof_action=pass`
   // would stop it at the main track's end anyway, so state that in the plan.
-  const programFrames = framesOnGrid(view.totalDuration, rate);
+  const programFrames = framesOnGrid(programDuration, rate);
   const frames = requestedFrames > programFrames ? programFrames : requestedFrames;
   const duration = durationOfFrames(frames, rate);
+  // When the overlay appears (FilmCraft's `TrackItem.start` for the upper
+  // track): floored to the grid, then backed off so the clip still fits.
+  const requestedStart = framesOnGrid(parseSeconds(overlay.start || "0"), rate);
+  const latestStart = programFrames > frames ? programFrames - frames : 0n;
+  const startFrames = requestedStart > latestStart ? latestStart : requestedStart;
+  const start = durationOfFrames(startFrames, rate);
 
   const width = Math.max(2, evenFloor((frame.width * overlay.sizePercent) / 100));
   const height = Math.max(2, evenFloor((width * sourceHeight) / sourceWidth));
@@ -1009,7 +1029,7 @@ function sequenceOverlayOperations(
     probeRevision: "1",
   };
   const sourceRange = { start: overlay.clip.range.start, duration };
-  const recordRange = { start: { num: "0", den: "1" }, duration };
+  const recordRange = { start, duration };
   return {
     trim: {
       opId: "trim-overlay-1",
@@ -1245,7 +1265,15 @@ export function buildSequenceDraft(
     ? sequenceTransitions(project, view, transition.kind, transition.duration)
     : [];
   const audioTrackOperations = sequenceAudioTrackOperations(options.audioTrack) ?? [];
-  const overlay = options.overlay ? sequenceOverlayOperations(project, view, options.overlay) : null;
+  // The overlay sits on the dissolved program, so its window is bounded by what
+  // the transitions leave behind, not by the sum of the record ranges.
+  const programDuration = transitionOperations.reduce(
+    (acc, operation) => subRationally(acc, operation.duration),
+    view.totalDuration,
+  );
+  const overlay = options.overlay
+    ? sequenceOverlayOperations(project, view, options.overlay, programDuration)
+    : null;
   return {
     schemaVersion: "video.edit-plan/v1",
     projectId: project.projectId,

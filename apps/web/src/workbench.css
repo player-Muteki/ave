@@ -1087,6 +1087,26 @@ textarea:focus {
   overflow: hidden;
 }
 
+/* PiP start: a compact field so the overlay can appear mid-program. */
+.ave-seq-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.ave-seq-start input {
+  width: 42px;
+  padding: 1px 3px;
+  font-size: 10px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  color: var(--text-primary);
+}
+
 /* PiP chip: the overlay track shares the strip but is not a main-track cut. */
 .ave-seq-block.pip {
   flex-grow: 0;
