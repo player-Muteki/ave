@@ -556,6 +556,23 @@ export function validateEditPlanSemantics(
   // the renderer conforms each segment to it with `fps`. Without one the grid
   // comes from the first segment that brings it (a still brings none), and a
   // still-only sequence uses the shared still grid.
+  // "No sound" and "only sound" cannot both be the answer to what the file is.
+  if (draft.outputMedia === "audio" && draft.includeAudio === false) {
+    editorFailure(
+      "CAPABILITY_UNAVAILABLE",
+      "An audio-only delivery cannot also be delivered without sound",
+    );
+  }
+  // A cue either rides in the container as a sidecar track or is burned into the
+  // picture; a file with no picture has neither place, so the plan is refused
+  // instead of promising something the renderer will drop.
+  if (draft.outputMedia === "audio" && draft.subtitleOperations.length > 0) {
+    editorFailure(
+      "CAPABILITY_UNAVAILABLE",
+      "An audio-only delivery cannot carry subtitles: there is no picture to burn them into",
+    );
+  }
+  // The delivery rate is a separate decision from the editing grid: it only says
   // The delivery rate is a separate decision from the editing grid: it only says
   // what rate the finished file is encoded at, so it is validated on its own.
   if (

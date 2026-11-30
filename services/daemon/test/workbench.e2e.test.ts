@@ -307,6 +307,13 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByLabel("成片尺寸").selectOption("source");
     expect(await page.getByLabel("铺满").isDisabled()).toBe(true);
 
+    // What the file *is* is another delivery decision (FilmCraft's
+    // `Format::is_audio_only`): 纯音频 writes sound only, and the band says so.
+    await page.getByLabel("交付介质").selectOption("audio");
+    await summary.filter({ hasText: "纯音频交付" }).waitFor();
+    await page.getByLabel("交付介质").selectOption("video");
+    await summary.filter({ hasText: "纯音频交付" }).waitFor({ state: "hidden" });
+
     // The delivery rate is the file's, not the edit's: picking 30p re-times what is
     // written while the band keeps the 25/1 grid it is cutting on.
     await page.getByLabel("交付速率").selectOption("30");

@@ -340,6 +340,14 @@ export const EditPlanDraftV1Schema = z
      */
     outputRate: RationalSchema.optional(),
     /**
+     * What the delivered file *is*: a video file (absent, the default) or an
+     * audio-only one — FilmCraft's `Format::is_audio_only()` family (`Format::Aac`
+     * writes an `.m4a`-style MPEG-4 with one audio stream). The preview keeps its
+     * picture either way, because the cut is what a human approves; only the file
+     * written out changes.
+     */
+    outputMedia: z.enum(["video", "audio"]).optional(),
+    /**
      * The frame grid this sequence is authored and delivered on, when the
      * operator picked one instead of following the clips. FilmCraft keeps the
      * same number in `SequenceSettings.frame_rate` (the working grid its ticks,

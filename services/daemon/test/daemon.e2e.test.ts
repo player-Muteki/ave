@@ -2565,6 +2565,225 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("delivers an audio-only file end to end, with a video proxy still reviewed", async () => {
+    const mediaDir = await makeTempDir("ave-audioonly-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "ao-proj-1", title: "Audio only" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "ao-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "ao-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "只要声音",
+      outputMedia: "audio",
+      trimOperations: [
+        {
+          opId: "trim-ao-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-ao-1",
+          source: {
+            assetId: asset.assetId,
+            assetContentHash: asset.original.sha256,
+            streamUid: video.streamUid,
+            probeRevision: "1",
+          },
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    // Two knobs that would contradict the file: no sound at all, and a sidecar
+    // subtitle track with nowhere to live.
+    await expect(
+      client.submitPlan({
+        requestId: "ao-plan-nosound",
+        runId: "ao-run-nosound",
+        toolCallId: "ao-tc-nosound",
+        draft: { ...draft, includeAudio: false },
+      }),
+    ).rejects.toThrow(/audio-only delivery cannot also/i);
+    await expect(
+      client.submitPlan({
+        requestId: "ao-plan-subs",
+        runId: "ao-run-subs",
+        toolCallId: "ao-tc-subs",
+        draft: {
+          ...draft,
+          subtitleOperations: [
+            {
+              opId: "cue-ao-1",
+              order: "1",
+              trackId: "s1",
+              clipId: "clip-ao-1",
+              cueId: "cue-ao-1",
+              mode: "metadata",
+              text: "旁白",
+              range: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+            },
+          ],
+        },
+      }),
+    ).rejects.toThrow(/cannot carry subtitles/i);
+
+    // The preview is still a picture: that is the cut a human reviews.
+    const { approval: previewApproval } = await client.submitPlan({
+      requestId: "ao-plan-1",
+      runId: "ao-run-1",
+      toolCallId: "ao-tc-1",
+      draft,
+    });
+    const previewDecided = await client.decideApproval({
+      requestId: "ao-dec-prev",
+      approvalId: previewApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const previewJob = await client.createJob({
+      requestId: "ao-job-prev",
+      projectId: project.projectId,
+      approvalId: previewApproval.approvalId,
+      grantId: previewDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const previewDone = await waitForJobTerminal(client, project.projectId, previewJob.job.jobId, [
+      "awaiting_review",
+    ]);
+    const previewCandidate = previewDone.artifacts.find((a) => a.kind === "candidate")!;
+    const previewBytes = await downloadArtifactBytes(
+      client,
+      {
+        projectId: project.projectId,
+        assetId: previewCandidate.artifactId,
+        revision: previewCandidate.revision,
+      },
+      sha256HexBrowserSafe,
+    );
+    const previewPath = path.join(mediaDir, "audio-only-preview.mp4");
+    await writeFile(previewPath, previewBytes.bytes);
+    const previewKinds = JSON.parse(
+      (
+        await execFileAsync("ffprobe", [
+          "-v", "error", "-show_entries", "stream=codec_type", "-of", "json", previewPath,
+        ])
+      ).stdout,
+    ).streams.map((stream: { codec_type: string }) => stream.codec_type);
+    expect(previewKinds.sort()).toEqual(["audio", "video"]);
+
+    // The final has no picture, so it has no review proxy either.
+    const afterPreview = await client.getProject(project.projectId);
+    const finalApproval = afterPreview.approvals.find(
+      (a) => a.purpose === "final" && a.status === "pending",
+    )!;
+    const finalDecided = await client.decideApproval({
+      requestId: "ao-dec-final",
+      approvalId: finalApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const finalJob = await client.createJob({
+      requestId: "ao-job-final",
+      projectId: project.projectId,
+      approvalId: finalApproval.approvalId,
+      grantId: finalDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const finalDone = await waitForJobTerminal(client, project.projectId, finalJob.job.jobId, [
+      "awaiting_delivery_approval",
+    ]);
+    expect(finalDone.artifacts.some((a) => a.kind === "review")).toBe(false);
+
+    const afterFinal = await client.getProject(project.projectId);
+    const exportApproval = afterFinal.approvals.find(
+      (a) => a.purpose === "export" && a.status === "pending",
+    )!;
+    const exportDecided = await client.decideApproval({
+      requestId: "ao-dec-export",
+      approvalId: exportApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const exportJob = await client.createJob({
+      requestId: "ao-job-export",
+      projectId: project.projectId,
+      approvalId: exportApproval.approvalId,
+      grantId: exportDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const exportDone = await waitForJobTerminal(client, project.projectId, exportJob.job.jobId, [
+      "completed",
+    ]);
+    const verified = await client.verifyExport("ao-verify-1", project.projectId, exportDone.jobId);
+    expect(verified.verified).toBe(true);
+    const delivered = exportDone.artifacts.find((artifact) => artifact.kind === "export")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: delivered.artifactId, revision: delivered.revision },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "audio-only.m4a");
+    await writeFile(outPath, downloaded.bytes);
+    const probed = JSON.parse(
+      (
+        await execFileAsync("ffprobe", [
+          "-v", "error", "-show_entries", "stream=codec_type,codec_name",
+          "-show_entries", "format=duration,format_name", "-of", "json", outPath,
+        ])
+      ).stdout,
+    ) as {
+      format: { duration: string; format_name: string };
+      streams: Array<{ codec_type: string; codec_name: string }>;
+    };
+    // One AAC stream and no picture: the file is the mix, not the program.
+    expect(probed.streams.map((s) => s.codec_type)).toEqual(["audio"]);
+    expect(probed.streams[0]!.codec_name).toBe("aac");
+    expect(probed.format.format_name).toContain("mp4");
+    expect(Number(probed.format.duration)).toBeCloseTo(2, 2);
+    client.close();
+  }, 120_000);
+
   it("encodes the file at the authored delivery rate without moving a cut", async () => {
     const mediaDir = await makeTempDir("ave-deliverate-");
     // Red / lime / blue, one second each at 25 fps: the colour boundary at 1.0 s is

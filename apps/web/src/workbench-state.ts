@@ -674,6 +674,28 @@ export const SEQUENCE_DELIVERY_RATES: readonly SequenceDeliveryRate[] = [
   { key: "60", label: "60p", rate: { num: "60", den: "1" } },
 ];
 
+/**
+ * What the delivered file *is* — FilmCraft's `Format::is_audio_only()`: a video
+ * file (the default) or sound only. The band's key `video` means "leave the field
+ * out", which is what every earlier plan did.
+ */
+export interface SequenceOutputMedia {
+  key: "video" | "audio";
+  label: string;
+}
+
+export const SEQUENCE_OUTPUT_MEDIA: readonly SequenceOutputMedia[] = [
+  { key: "video", label: "视频" },
+  { key: "audio", label: "纯音频" },
+];
+
+/** The plan value for a band key; `undefined` keeps the file a video file. */
+export function outputMediaFor(key: string): "audio" | undefined {
+  if (key === "video") return undefined;
+  if (key === "audio") return "audio";
+  throw new Error(`未知的交付介质：${key}。`);
+}
+
 /** The plan value for a band key; `null` keeps the program's own rate. */
 export function outputRateFor(key: string): Rational | undefined {
   if (key === "grid") return undefined;
@@ -1063,6 +1085,8 @@ export interface SequenceDraftOptions {
   audio?: boolean | null;
   /** The rate the file is encoded at; absent keeps the program's own rate. */
   deliveryRate?: Rational | null;
+  /** `"audio"` writes a sound-only file; absent writes a video file. */
+  media?: "audio" | null;
   overlay?: SequenceOverlay | null;
   quality?: "high" | "standard" | "light" | null;
 }
@@ -2072,6 +2096,8 @@ export function buildSequenceDraft(
     // FilmCraft keeps the delivery rate next to the export range: it describes the
     // file, not the edit, so it only rides along when the operator picked one.
     ...(options.deliveryRate ? { outputRate: options.deliveryRate } : {}),
+    // FilmCraft's `Format::is_audio_only()`: the delivered file is sound only.
+    ...(options.media === "audio" ? { outputMedia: "audio" as const } : {}),
     // Carried only when the operator pinned one: the daemon then holds the program
     // to that grid instead of deriving it from the first clip.
     ...(options.rate ? { sequenceRate: options.rate } : {}),

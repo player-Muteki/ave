@@ -113,6 +113,10 @@
 - **交付帧率证据**：`daemon.e2e` 用红/绿/蓝各一秒的 25 fps 素材剪出 2 秒节目、`outputRate=30/1` 交付：`avg_frame_rate` 为 `30/1`、`nb_read_frames` 为 **60**、时长仍 2.0 秒；像素上 0.9 秒仍是红（`YAVG` < 110）、1.1 秒是绿（110–190），说明剪辑点没有滑动，只是文件被重采样；`outputRate={num:"0"}` 在 `submit_plan` 被拒。`web` 单测钉住 grid 不写、30/24 映射与未知档位拒绝；Chromium 用例选 30p 后摘要出现「交付 30p」且仍显示「25/1 fps 栅格」。
 - **门禁（交付帧率迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 138 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
 
+- **纯音频交付（outputMedia）**：FilmCraft 用**格式**回答"交付什么"——`Format::Aac` 的 `is_audio_only()` 为真、`has_video()` 为假，`summary()` 直接写 "No video"；`include_audio` 与它正交（一个管有没有声音，一个管是不是只有声音），所以 `Aac + include_audio=false` 必须拒绝（详见 [`findings.md` §44](findings.md)）。AVE 此前只能删声音，交付文件永远是 `.mp4` 视频。契约新增可选 `outputMedia: "video" | "audio"`（缺省 video）；领域拒绝 `audio + includeAudio=false` 与 `audio + 任何字幕`；渲染器在有声无画时**不构造整条画面图**（FFmpeg 对未连接输出直接 exit 234，实测踩坑），只留混音进 MPEG-4；QA 增加 `audioOnly` 分支（恰好一条 AAC、无视频流），final 也不再生成审片代理；工作台交付行新增「介质」下拉与摘要「· 纯音频交付」，保存导出按 `mediaType` 用 `.m4a`；提示词与漂移守护同步。
+- **纯音频证据**：`daemon.e2e` 跑完整审批链——预览候选仍是 `["audio","video"]`（剪辑照常审）；final 的 `artifacts` 里没有 review 代理；导出过 `verify_export` 的文件 `ffprobe` 为单条 `aac` 流、容器 `mp4`、时长 2.0 秒；`includeAudio=false` 与"带字幕"两种组合都在 `submit_plan` 被拒。`web` 单测钉住 video 不写、audio 写 `"audio"`、未知档位拒绝；Chromium 用例选「纯音频」后摘要出现「纯音频交付」。
+- **门禁（纯音频迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 139 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。

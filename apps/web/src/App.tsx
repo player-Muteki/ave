@@ -61,6 +61,7 @@ import {
   outputQualityFor,
   outputScalingFor,
   outputRateFor,
+  outputMediaFor,
   nextFadeSeconds,
   razorSequence,
   nextOverlayCorner,
@@ -237,6 +238,9 @@ export function App() {
   // The rate the file is encoded at (FilmCraft's `ExportSettings.frame_rate`).
   // "grid" keeps the program's own rate, which is what every earlier plan did.
   const [sequenceDeliveryRate, setSequenceDeliveryRate] = useState("grid");
+  // What the file is (FilmCraft's `Format::is_audio_only()`): "video" writes a
+  // picture, "audio" writes sound only.
+  const [sequenceOutputMedia, setSequenceOutputMedia] = useState("video");
   // Delivered slice of the program, as typed: empty means "the whole program"
   // (FilmCraft's `ExportSettings.range` defaults the same way).
   const [sequenceRangeStart, setSequenceRangeStart] = useState("");
@@ -1189,6 +1193,7 @@ export function App() {
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
+          media: outputMediaFor(sequenceOutputMedia),
           rate: authoredSequenceRate,
           range: sequenceRange,
           overlay: sequenceOverlay,
@@ -1245,6 +1250,7 @@ export function App() {
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
+          media: outputMediaFor(sequenceOutputMedia),
           rate: authoredSequenceRate,
           range: sequenceRange,
           overlay: sequenceOverlay,
@@ -1467,7 +1473,11 @@ export function App() {
       if (save) {
         const link = document.createElement("a");
         link.href = url;
-        link.download = `AVE-${job.jobId.slice(0, 8)}.mp4`;
+        // What the file is decides the extension a person expects: an audio-only
+        // delivery is an .m4a (the same MPEG-4 with one track).
+        link.download = `AVE-${job.jobId.slice(0, 8)}.${
+          artifact.blob.mediaType.startsWith("audio/") ? "m4a" : "mp4"
+        }`;
         document.body.append(link);
         link.click();
         link.remove();
@@ -2098,6 +2108,8 @@ export function App() {
                 onSequenceAudioChange={setSequenceAudio}
                 sequenceDeliveryRate={sequenceDeliveryRate}
                 onSequenceDeliveryRateChange={setSequenceDeliveryRate}
+                sequenceOutputMedia={sequenceOutputMedia}
+                onSequenceOutputMediaChange={setSequenceOutputMedia}
                 sequenceRangeStart={sequenceRangeStart}
                 sequenceRangeLength={sequenceRangeLength}
                 onSequenceRangeStartChange={setSequenceRangeStart}

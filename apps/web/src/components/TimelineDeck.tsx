@@ -14,6 +14,7 @@ import {
   SEQUENCE_OUTPUT_FRAMES,
   SEQUENCE_OUTPUT_SCALINGS,
   SEQUENCE_DELIVERY_RATES,
+  SEQUENCE_OUTPUT_MEDIA,
   SEQUENCE_FRAME_RATES,
   SEQUENCE_OUTPUT_QUALITIES,
   SEQUENCE_TRANSITION_LABEL,
@@ -119,6 +120,9 @@ interface TimelineDeckProps {
   /** The rate the file is encoded at; "grid" keeps the program's own rate. */
   sequenceDeliveryRate: string;
   onSequenceDeliveryRateChange: (key: string) => void;
+  /** What the delivered file is: a video file ("video") or sound only ("audio"). */
+  sequenceOutputMedia: string;
+  onSequenceOutputMediaChange: (key: string) => void;
   /** Delivered slice of the program, as typed; empty means the whole program. */
   sequenceRangeStart: string;
   sequenceRangeLength: string;
@@ -407,6 +411,8 @@ export function TimelineDeck({
   onSequenceAudioChange,
   sequenceDeliveryRate,
   onSequenceDeliveryRateChange,
+  sequenceOutputMedia,
+  onSequenceOutputMediaChange,
   onSequenceQualityChange,
   sequenceRangeStart,
   sequenceRangeLength,
@@ -535,6 +541,7 @@ export function TimelineDeck({
   )?.label;
   const deliveryRateSummary =
     sequenceDeliveryRate !== "grid" && deliveryRateLabel ? ` · 交付 ${deliveryRateLabel}` : "";
+  const mediaSummary = sequenceOutputMedia === "audio" ? " · 纯音频交付" : "";
   // The overlay is bounded by the dissolved program: its own length shrinks to
   // whatever the transitions leave, and its start is backed off so it still fits.
   const programSec = dissolvedProgramSeconds(sequenceTotalSec, cuts);
@@ -888,6 +895,7 @@ export function TimelineDeck({
                 : ""}
               {audioSummary}
               {deliveryRateSummary}
+              {mediaSummary}
               {sequenceRangeSummary
                 ? ` · 区间 ${sequenceRangeSummary}${sequenceRangeSource ? `（${sequenceRangeSource}）` : ""}`
                 : ""}
@@ -1148,6 +1156,21 @@ export function TimelineDeck({
                 onChange={(e) => onSequenceAudioChange(e.target.checked)}
               />
               声音
+            </label>
+            <label className="ave-seq-output">
+              介质
+              <select
+                aria-label="交付介质"
+                value={sequenceOutputMedia}
+                title="交付介质（FilmCraft 的 Format::is_audio_only）：纯音频只写出一条音轨（.m4a），预览仍是有画面的代理，供审片"
+                onChange={(e) => onSequenceOutputMediaChange(e.target.value)}
+              >
+                {SEQUENCE_OUTPUT_MEDIA.map((choice) => (
+                  <option key={choice.key} value={choice.key}>
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="ave-seq-output">
               交付

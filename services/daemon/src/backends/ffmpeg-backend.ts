@@ -313,10 +313,13 @@ export class FfmpegBackend implements DeterministicBackend {
       plan,
       job.kind,
       plan.includeAudio === false ? undefined : audioProfile,
+      plan.outputMedia === "audio" && job.kind === "final",
     );
 
+    // A file with no picture has nothing to show: the proxy is cut from the video
+    // stream, so an audio-only delivery reviews through its QA (duration, loudness).
     const reviewProxy =
-      job.kind === "final"
+      job.kind === "final" && plan.outputMedia !== "audio"
         ? await this.createFinalReviewProxy(
             outputBlob,
             probe.document,
@@ -1034,6 +1037,13 @@ export class FfmpegBackend implements DeterministicBackend {
     // audio stream at all. That is not the same decision as muting — a muted track
     // still costs bytes and still shows up in players as a silent track.
     const withAudio = plan.includeAudio !== false;
+    // FilmCraft's `Format::is_audio_only()` (its `Format::Aac`): the *delivered*
+    // file is sound only. The preview keeps its picture — the cut is what a human
+    // approves, and a preview without one could not be reviewed at all.
+    const audioOnly = plan.outputMedia === "audio" && kind === "final";
+    if (audioOnly && !audioProfile) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "An audio-only delivery needs an audio stream");
+    }
 
     ops.forEach((op) => {
       const source = cas.pathFor(assets.get(op.source.assetId)!.original);
@@ -1131,7 +1141,9 @@ export class FfmpegBackend implements DeterministicBackend {
         vchain += `,scale=${tt.width}:${tt.height}:force_original_aspect_ratio=decrease,pad=${tt.width}:${tt.height}:(ow-iw)/2:(oh-ih)/2`;
       }
       vchain += `,setsar=1,settb=${sourceTimeBase}[vs${i}]`;
-      filters.push(vchain);
+      // An audio-only file has no picture: FFmpeg refuses a filtergraph whose video
+      // output is unconnected, so the branch is not built at all.
+      if (!audioOnly) filters.push(vchain);
 
       if (op.trackId !== "v1" || !withAudio) return;
       const audioOp = audioOps.get(op.clipId);
@@ -1189,7 +1201,9 @@ export class FfmpegBackend implements DeterministicBackend {
     );
     const trackOut: string[] = [];
 
-    for (const trackId of trackOrder) {
+    // The whole picture graph (segment concat, transitions, overlay) is skipped for
+    // an audio-only delivery; only the sound mix below is built.
+    for (const trackId of audioOnly ? [] : trackOrder) {
       const indices = ops
         .map((op, i) => [op, i] as const)
         .filter(([op]) => op.trackId === trackId)
@@ -1256,7 +1270,9 @@ export class FfmpegBackend implements DeterministicBackend {
       trackOut.push(`[vcat_${tag}]`);
     }
 
-    if (trackOut.length === 1) {
+    if (audioOnly) {
+      // nothing to join: the mix is the program
+    } else if (trackOut.length === 1) {
       filters.push(`${trackOut[0]}null[vcat]`);
     } else {
       const v2op = ops.find((op) => op.trackId === "v2")!;
@@ -1379,11 +1395,13 @@ export class FfmpegBackend implements DeterministicBackend {
       );
       programIn = "[vrange]";
     }
-    filters.push(
-      delivery
-        ? `${programIn}${deliveryScalingFilter(delivery, plan.outputScaling)}[vout]`
-        : `${programIn}null[vout]`,
-    );
+    if (!audioOnly) {
+      filters.push(
+        delivery
+          ? `${programIn}${deliveryScalingFilter(delivery, plan.outputScaling)}[vout]`
+          : `${programIn}null[vout]`,
+      );
+    }
 
     let vOut = "[vout]";
     let subDir: string | undefined;
@@ -1437,7 +1455,7 @@ export class FfmpegBackend implements DeterministicBackend {
         })
         .join("\n");
 
-    if (burnCues.length) {
+    if (burnCues.length && !audioOnly) {
       // One ASS script with a style per (anchor, size) pair: `force_style` is
       // per filter instance, so per-cue placement needs the script itself.
       subDir = await mkdtemp(path.join(tmpdir(), "ave-subs-"));
@@ -1454,6 +1472,7 @@ export class FfmpegBackend implements DeterministicBackend {
     // `-r:v`/`-enc_time_base` describe the stream that is actually written.
     const deliveryRate = plan.outputRate ?? gridRate;
     if (
+      !audioOnly &&
       plan.outputRate &&
       (!gridRate ||
         plan.outputRate.num !== gridRate.num ||
@@ -1478,24 +1497,25 @@ export class FfmpegBackend implements DeterministicBackend {
     // against it), while the final render uses the tier the plan authored.
     // FilmCraft keeps the same decision as an `ExportSettings` bitrate mode.
     const crf = kind === "preview" ? 23 : QUALITY_CRF[plan.outputQuality ?? "standard"];
-    args.push(
-      "-filter_complex",
-      filters.join(";"),
-      "-map",
-      vOut,
-      ...(await ffmpegOutputTimingArgs(this.tools.ffmpeg, deliveryRate ? "cfr" : "vfr")),
-      ...(deliveryRate
-        ? ["-r:v", deliveryRate.num + "/" + deliveryRate.den, "-enc_time_base:v", deliveryRate.den + "/" + deliveryRate.num]
-        : kind === "preview" ? ["-enc_time_base:v", previewClock] : []),
-      "-c:v",
-      "libx264",
-      "-preset",
-      "medium",
-      "-crf",
-      String(crf),
-      "-pix_fmt",
-      "yuv420p",
-    );
+    args.push("-filter_complex", filters.join(";"));
+    if (!audioOnly) {
+      args.push(
+        "-map",
+        vOut,
+        ...(await ffmpegOutputTimingArgs(this.tools.ffmpeg, deliveryRate ? "cfr" : "vfr")),
+        ...(deliveryRate
+          ? ["-r:v", deliveryRate.num + "/" + deliveryRate.den, "-enc_time_base:v", deliveryRate.den + "/" + deliveryRate.num]
+          : kind === "preview" ? ["-enc_time_base:v", previewClock] : []),
+        "-c:v",
+        "libx264",
+        "-preset",
+        "medium",
+        "-crf",
+        String(crf),
+        "-pix_fmt",
+        "yuv420p",
+      );
+    }
     if (withAudio && audioSegments.length) {
       args.push("-map", audioOut, "-c:a", "aac", "-ar", "48000");
     }
@@ -1960,6 +1980,7 @@ function checkCandidate(
   plan: AcceptedEditPlan,
   kind: "preview" | "final",
   audioProfile: StreamDescriptor | undefined,
+  audioOnly = false,
 ): void {
   const video = doc.streams.find((s) => s.codec_type === "video");
   const source = asset.streams.find((s) => s.kind === "video");
@@ -1969,13 +1990,23 @@ function checkCandidate(
   const width = kind === "final" ? plan.outputFrame?.width ?? (outGeo.width || source?.width) : 640;
   const height = kind === "final" ? plan.outputFrame?.height ?? (outGeo.height || source?.height) : 360;
   const metaSubs = plan.subtitleOperations.some((op) => op.mode === "metadata") ? 1 : 0;
+  if (audioOnly) {
+    // FilmCraft's audio-only formats carry exactly one stream: the sound. A picture
+    // that showed up here would mean the render wrote the wrong file.
+    const only = doc.streams.length === 1 ? doc.streams[0] : undefined;
+    if (!only || only.codec_type !== "audio" || only.codec_name !== "aac") {
+      editorFailure("QA_FAILED", "An audio-only candidate must carry one AAC audio stream");
+    }
+    if (!audioProfile) editorFailure("QA_FAILED", "An audio-only candidate needs an audio profile");
+  }
   const expectedStreams = 1 + (audioProfile ? 1 : 0) + metaSubs;
   if (
-    !video ||
-    video.codec_name !== "h264" ||
-    video.width !== width ||
-    video.height !== height ||
-    doc.streams.length !== expectedStreams
+    !audioOnly &&
+    (!video ||
+      video.codec_name !== "h264" ||
+      video.width !== width ||
+      video.height !== height ||
+      doc.streams.length !== expectedStreams)
   ) {
     editorFailure("QA_FAILED", "Unexpected candidate streams or dimensions");
   }

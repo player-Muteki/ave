@@ -663,3 +663,19 @@
   - **提示词**：planner 的可选字段补 `outputRate` 并写明"只重采样文件"，漂移守护同时断言线格式 key 与提示词。
 - 未采用：把交付帧率并进 `sequenceRate`（那正是现状的毛病）、支持变速交付（FilmCraft 用 `pixel_aspect` 之外的场景表达变速，AVE 没有对应语义）、按交付率重算字幕时间戳（`fps` 只改采样密度，时间轴不变，重算反而会漂）。
 - 实测：`daemon.e2e` 用红/绿/蓝各一秒的 25 fps 素材剪出 2 秒节目、`outputRate=30/1` 交付：`ffprobe` 的 `avg_frame_rate` 为 `30/1`、`nb_read_frames` 为 **60**、时长仍 2.0 秒；像素上 0.9 秒仍是红（`YAVG` < 110）、1.1 秒是绿（110–190）——**剪辑点没有滑动**，只是文件被重采样；`outputRate={num:"0"}` 在 `submit_plan` 阶段被领域层拒绝。`web` 单测钉住 `grid` 不写、`30`/`24` 映射与未知档位拒绝；Chromium 用例选 30p 后摘要出现「交付 30p」且同时仍显示「25/1 fps 栅格」，切回跟随栅格后消失。
+
+## 44. FilmCraft 的纯音频格式 → AVE 的 `outputMedia: "audio"`（2026-12-02）
+
+源码对象：`filmcraft/crates/export/src/format.rs`（`Format::Aac | Mp3 | Wav | Aiff | Flac` 的 `is_audio_only()`；`has_video()` 是它的补集，`summary()` 里直接写 "No video"；`extension()` 决定 `.m4a`/`.mp3`/…）、`crates/export/src/settings.rs::has_audio()`（`include_audio && !is_image_sequence() && format != Gif`）。
+
+- 读出来的语义：在 FilmCraft 里"交付什么"由**格式**回答，而不是两个布尔量。`Format::Aac` 意味着：容器是 MPEG-4、只有一条 AAC 音轨、没有画面。`include_audio` 与它是**正交**的两件事（前者管"有没有声音"，后者管"是不是只有声音"），所以 `Aac + include_audio=false` 是无意义组合，必须拒绝。
+- AVE 现状与差异：`includeAudio` 只能删掉声音，`outputFrame`/`outputQuality`/`outputRate` 都假定有画面；交付文件永远是 `.mp4` 视频。于是"只要一段音频"（播客片段、配音素材、配乐导出）在 AVE 里做不到——只能先导出视频再用别的工具抽轨。
+- 收敛方式：
+  - **契约**：`outputMedia?: "video" | "audio"`（缺省 video，旧方案逐字节不变）；
+  - **领域**：`audio + includeAudio=false` 拒绝（无意义组合）；`audio` 带任何字幕也拒绝——字幕要么烧进画面、要么作为 sidecar 轨放进容器，没有画面就两处都放不进去；
+  - **渲染**：`audioOnly` 只对 **final** 生效，预览仍是有画面的代理（人要审的是剪辑，不是空画面）。整条画面图（逐段 concat、转场、叠加、成片缩放、烧录、交付帧率）在有声无画时**根本不构造**——FFmpeg 对"有输出未连接"的滤镜图直接 exit 234，这是实测踩到的坑；只保留混音，`-map [aprogram] -c:a aac -ar 48000` 进同一个 MPEG-4 容器；
+  - **QA**：`checkCandidate` 增加 `audioOnly` 分支——必须**恰好一条** AAC 音轨、没有任何视频流，期望流数不再是 `1 + audio`；`createFinalReviewProxy` 在有声无画时跳过（代理是从视频流剪的），审片靠 QA 的时长与响度数字，导出后仍可在播放器里听；
+  - **工作台**：交付行新增「介质」下拉（视频 / 纯音频），摘要追加「· 纯音频交付」；保存导出文件时按 `mediaType` 选扩展名（`audio/*` → `.m4a`）；
+  - **提示词**：planner 的可选字段补 `outputMedia` 与两条互斥规则，漂移守护同时断言线格式 key 与提示词。
+- 未采用：把 `outputMedia` 做成完整 `Format` 枚举（MP3/FLAC/WAV/ProRes… 每个都要自己的编码器、容器与 QA 规则，AVE 的确定性后端只有 libx264 + AAC；`audio` 这一档已经覆盖真实需求）、纯音频也做"波形审片代理"（要另画一张图，收益只是好看）、纯音频交付时仍写 `.mp4` 扩展名（内容一样但用户预期是 `.m4a`）。
+- 实测：`daemon.e2e` 用它跑完整条审批链——预览候选 `ffprobe` 仍是 `["audio","video"]`（剪辑照常审）；final 完成后 `artifacts` 里**没有** review 代理；导出并经 `verify_export` 校验的文件 `ffprobe` 为单条 `aac` 流、`format_name` 含 `mp4`、时长 2.0 秒。同一计划改成 `includeAudio=false` 或加一条字幕，都在 `submit_plan` 阶段被领域层拒绝（两条拒绝文案分别断言）。`web` 单测钉住 `video` 不写字段、`audio` 写 `"audio"`、未知档位拒绝；Chromium 用例选「纯音频」后摘要出现「纯音频交付」，切回视频后消失。

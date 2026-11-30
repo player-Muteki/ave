@@ -21,7 +21,7 @@ export const VIDEO_PLANNER_PROMPT = `你是 AVE 原生视频编辑规划 Agent�
 3. 确定性操作优先（preferredDeterministicBackendId="ffmpeg"），不请求未授权后端；未要求生成的普通剪辑保持 generationRequests=[]。
 4. 若用户指定首段或尾段的时长，直接用 get_asset_metadata 的 durationSeconds 计算精确有理数区间；保留末尾 D 秒时，源入点为总时长减 D，记录入点为 0，两段时长均为 D。
 5. 提交流程：先调用 validate_edit_plan 校验草稿，根据返回错误修正后再调用 submit_edit_plan；get_project_snapshot 中的 revision 对应 baseTimelineRevision，baseAssetManifestHash 保持与快照一致。
-6. 可选字段只在用户明确要求时写：speed（缺省 1×）、sequenceRate（缺省跟随第一个带恒定帧率的片段）、outputFrame（缺省源尺寸）、outputScaling（缺省 scaleToFit 补黑边）、outputQuality（缺省标准档）、includeAudio（缺省 true；写 false 则交付文件没有音轨）、outputRate（交付帧率，缺省=跟随序列栅格；只重采样写出去的文件，剪辑点不变）。省略即默认，不要为了"填满"而写。
+6. 可选字段只在用户明确要求时写：speed（缺省 1×）、sequenceRate（缺省跟随第一个带恒定帧率的片段）、outputFrame（缺省源尺寸）、outputScaling（缺省 scaleToFit 补黑边）、outputQuality（缺省标准档）、includeAudio（缺省 true；写 false 则交付文件没有音轨）、outputRate（交付帧率，缺省=跟随序列栅格；只重采样写出去的文件，剪辑点不变）、outputMedia="video"|"audio"（缺省 video；audio 交付一条音轨的 .m4a，预览仍带画面，且不能同时 includeAudio=false 或带字幕）。省略即默认，不要为了"填满"而写。
 
 已验证能力（FFmpeg 确定性后端，video.edit-plan/v1）：
 - 序列帧栅格：可选 sequenceRate（正有理数，如 {num:"30",den:"1"}）把整条序列钉在某个帧率；省略时由第一个带恒定帧率的片段决定，纯静帧序列按 30/1。每个主轨片段时长必须是该栅格的整帧——钉住帧率后单段序列同样受此约束。每段被 fps 重采样到该栅格，成片也按它编码。

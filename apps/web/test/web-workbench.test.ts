@@ -18,6 +18,7 @@ import {
   outputQualityFor,
   outputScalingFor,
   outputRateFor,
+  outputMediaFor,
   razorSequence,
   splitSequenceAt,
   nextOverlayCorner,
@@ -1265,6 +1266,16 @@ describe("@ave/web workbench", () => {
     ).toBeUndefined();
     // Without an authored frame there is nothing to fill, so the band's choice
     // stays out of the plan instead of describing a frame that is not there.
+    // …and what the file *is* is a fourth (FilmCraft's `Format::is_audio_only()`):
+    // the default stays a video file, only 纯音频 writes the field.
+    expect(outputMediaFor("video")).toBeUndefined();
+    expect(outputMediaFor("audio")).toBe("audio");
+    expect(() => outputMediaFor("gif")).toThrow(/未知的交付介质/);
+    expect(
+      buildSequenceDraft(project, twoClips, "只要声音", { media: outputMediaFor("audio") })
+        .outputMedia,
+    ).toBe("audio");
+    expect(buildSequenceDraft(project, twoClips, "视频").outputMedia).toBeUndefined();
     // The delivery rate is a third one (FilmCraft's `ExportSettings.frame_rate`,
     // "None = Match Source"): the file is re-timed, the program is not.
     expect(outputRateFor("grid")).toBeUndefined();
