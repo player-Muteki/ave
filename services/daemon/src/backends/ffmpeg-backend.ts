@@ -1458,10 +1458,15 @@ export class FfmpegBackend implements DeterministicBackend {
       programIn = "[vrange]";
     }
     if (!audioOnly) {
+      // An authored pixel aspect is a property of the file, like the keyframe
+      // grid: the preview keeps square pixels so the review proxy is unchanged.
+      const sar = kind === "preview" ? undefined : plan.outputPixelAspect;
       filters.push(
         delivery
-          ? `${programIn}${deliveryScalingFilter(delivery, plan.outputScaling)}[vout]`
-          : `${programIn}null[vout]`,
+          ? `${programIn}${deliveryScalingFilter(delivery, plan.outputScaling, sar)}[vout]`
+          : sar
+            ? `${programIn}setsar=${sar.num}/${sar.den}[vout]`
+            : `${programIn}null[vout]`,
       );
     }
 
@@ -2132,15 +2137,20 @@ function freezeChain(
 function deliveryScalingFilter(
   delivery: { width: number; height: number },
   scaling: AcceptedEditPlan["outputScaling"],
+  sar: AcceptedEditPlan["outputPixelAspect"] = undefined,
 ): string {
   const { width, height } = delivery;
+  // FilmCraft signals the delivered pixel aspect in the H.264 VUI; here the last
+  // scale of the final render is where the samples are already in their delivery
+  // size, so `setsar` decides only what shape the player is told to draw them.
+  const aspect = sar ? `${sar.num}/${sar.den}` : "1";
   if (scaling === "scaleToFill") {
-    return `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1`;
+    return `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=${aspect}`;
   }
   if (scaling === "stretchToFill") {
-    return `scale=${width}:${height},setsar=1`;
+    return `scale=${width}:${height},setsar=${aspect}`;
   }
-  return `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
+  return `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=${aspect}`;
 }
 
 function transformFilterChain(

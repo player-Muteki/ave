@@ -61,6 +61,7 @@ import {
   captionSidecarFor,
   keyframeSecondsFor,
   audioCurveFor,
+  pixelAspectFor,
   bitrateCapFor,
   outputLoudnessFor,
   outputQualityFor,
@@ -246,6 +247,7 @@ export function App() {
   const [sequenceBitrateCap, setSequenceBitrateCap] = useState("auto");
   const [sequenceIntraOnly, setSequenceIntraOnly] = useState(false);
   const [sequenceTransitionAudio, setSequenceTransitionAudio] = useState("constantGain");
+  const [sequencePixelAspect, setSequencePixelAspect] = useState("auto");
   // How the picture fills the authored delivery frame; "fit" is the daemon default.
   const [sequenceOutputScaling, setSequenceOutputScaling] = useState("fit");
   // Whether the delivery carries sound (FilmCraft's `include_audio`). On by default:
@@ -1255,6 +1257,7 @@ export function App() {
           keyframeSeconds: keyframeSecondsFor(sequenceKeyframe),
           maxBitrateKbps: bitrateCapFor(sequenceBitrateCap),
           intraOnly: sequenceIntraOnly,
+          pixelAspect: pixelAspectFor(sequencePixelAspect),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
@@ -1318,6 +1321,7 @@ export function App() {
           keyframeSeconds: keyframeSecondsFor(sequenceKeyframe),
           maxBitrateKbps: bitrateCapFor(sequenceBitrateCap),
           intraOnly: sequenceIntraOnly,
+          pixelAspect: pixelAspectFor(sequencePixelAspect),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
@@ -2222,6 +2226,7 @@ export function App() {
                     setSequenceKeyframe("auto");
                     setSequenceBitrateCap("auto");
                     setSequenceIntraOnly(false);
+                    setSequencePixelAspect("auto");
                   }
                 }}
                 sequenceRangeStart={sequenceRangeStart}
@@ -2248,6 +2253,8 @@ export function App() {
                 sequenceBitrateCap={sequenceBitrateCap}
                 onSequenceBitrateCapChange={setSequenceBitrateCap}
                 sequenceIntraOnly={sequenceIntraOnly}
+                sequencePixelAspect={sequencePixelAspect}
+                onSequencePixelAspectChange={setSequencePixelAspect}
                 onSequenceIntraOnlyChange={(on) => {
                   setSequenceIntraOnly(on);
                   // Every frame stays a keyframe, so an authored interval has

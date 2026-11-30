@@ -11,6 +11,7 @@ import {
   keyframeSecondsFor,
   bitrateCapFor,
   audioCurveFor,
+  pixelAspectFor,
   centeredAspectCrop,
   describeDelivery,
   rangeSeconds,
@@ -1909,6 +1910,23 @@ describe("@ave/web workbench", () => {
       buildSequenceDraft(project, twoClips, "全帧内+间隔", { intraOnly: true, keyframeSeconds: 1 }),
     ).toThrow(/全帧内交付每帧都是关键帧/);
     expect(buildSequenceDraft(project, twoClips, "长 GOP").outputIntraOnly).toBeUndefined();
+
+    // The delivered pixel aspect is signalled, never used to resize the frame:
+    // a rational pair, dropped for a sound-only delivery.
+    expect(pixelAspectFor("auto")).toBeNull();
+    expect(pixelAspectFor("4:3")).toEqual({ num: "4", den: "3" });
+    expect(() => pixelAspectFor("16:9")).toThrow(/未知的像素比档位/);
+    expect(
+      buildSequenceDraft(project, twoClips, "变形母版", { pixelAspect: { num: "4", den: "3" } })
+        .outputPixelAspect,
+    ).toEqual({ num: "4", den: "3" });
+    expect(
+      buildSequenceDraft(project, twoClips, "纯音频像素比", {
+        pixelAspect: { num: "4", den: "3" },
+        media: "audio",
+      }).outputPixelAspect,
+    ).toBeUndefined();
+    expect(buildSequenceDraft(project, twoClips, "方形像素").outputPixelAspect).toBeUndefined();
 
     // A cut with less than one frame of room is refused, not silently skipped.
     expect(() =>

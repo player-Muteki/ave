@@ -400,6 +400,16 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     expect(await page.getByLabel("交付码率上限").inputValue()).toBe("auto");
     await page.getByLabel("交付介质").selectOption("video");
 
+    // The delivered pixel aspect is a signal on the file (FilmCraft's
+    // `pixel_aspect`, written into the H.264 VUI), not a resize of the picture.
+    await page.getByLabel("交付像素比").selectOption("4:3");
+    await summary.filter({ hasText: "像素比 4:3" }).waitFor();
+    await page.getByLabel("交付像素比").selectOption("auto");
+    await summary.filter({ hasText: "像素比 4:3" }).waitFor({ state: "hidden" });
+    await page.getByLabel("交付介质").selectOption("audio");
+    expect(await page.getByLabel("交付像素比").isDisabled()).toBe(true);
+    await page.getByLabel("交付介质").selectOption("video");
+
     // The encoder tier is authored next to the delivery size; "默认" leaves the
     // plan without a tier, so the daemon's own default stands.
     await page.getByLabel("画质").selectOption("high");

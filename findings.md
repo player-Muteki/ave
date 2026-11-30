@@ -803,3 +803,18 @@
   - **提示词**：planner 说明两条曲线的听感差别与「不写 = 等增益」。
 - **未采用 `exponential_fade`**：这不是省略，是量出来的结论。FFmpeg 的 `acrossfade` 虽有一个叫 `exp` 的曲线，但在两段互不相关素材的窗口中点实测 **−65.0 dBFS**（单段是 −21.1 dBFS），等于把声音掐断，与 Premiere 的指数淡出（缓起、快收）不是同一件事。AVE 宁可只开两个名实相符的档，也不提供一个名不副实的选项；其余曲线（`qua`/`cub`/`par`/`esin` 等）同理没有对应的语义名，暂不暴露。
 - 实测：`daemon.e2e` 造两段 1 秒素材（红底 440 Hz、蓝底 660 Hz，互不相关），各取 1 秒、0.4 s 交叉淡化，走完预览 → 成片 → 导出 → `verify_export`；用 `astats` 量交付文件的两个窗口（0.2 s 单段参考、0.8 s 交叉中点）：`constantPower` 的中点与参考差 < 0.7 dB，`constantGain` 比参考低 2 dB 以上，两者相差 > 2 dB —— 线性交叉掉 3 dB、等功率守住电平都被观测到；两份文件全片 `-xerror` 解码无错。`web-workbench.test.ts` 钉住 `audioCurveFor` 与「只写等功率、等增益不写」；Chromium 用例选等功率后摘要出现 `音频等功率`、切回等增益消失、转场设为「无」时下拉 `isDisabled()`。
+
+## 53. FilmCraft 的 `pixel_aspect` → AVE 的交付像素比（2026-12-01）
+
+源码对象：`filmcraft/crates/export/src/format.rs`（`pixel_aspect: Option<(u32, u32)>`，"Pixel aspect ratio (None = square pixels). Signalled in the H.264 VUI."）、`encoders.rs`（`if let Some((n, d)) = s.pixel_aspect { cfg.sar = (n.clamp(1, 65535) as u16, d.clamp(1, 65535) as u16) }`）、`project/src/sequence.rs`（`MAX_PIXEL_ASPECT = 8.0`；`checked_par` 把零项当「未标记」、把越界比值当损坏文件、其余约到最简；`sane_par`/`par_ratio`/`conformed_size` 是围绕它的几何）、`project/src/item.rs`（`MediaClip::pixel_aspect()`：Interpret Footage 覆盖 > 文件值 > 方形）、`settings.rs`（摘要里印成两位小数的像素宽高比）。
+
+- 读出来的语义：像素比（PAR）是**文件对播放器的承诺**——采样网格多宽多高不变，像素本身是方的还是拉长的由这个数字决定；4:3 像素的 1440x1080 与方形像素的 1920x1080 是同一幅画。它在 H.264 里落在 VUI 的 SAR，写成容器/流里的 `sample_aspect_ratio`。FilmCraft 的校验很克制：零项与 >8:1 一律当「不可信」而不是报错，因为比例来自不可信的媒体/工程/交换文件。
+- AVE 现状与差异：所有渲染都在最后一层 `scale` 后硬写 `setsar=1`（方形像素），没有任何字段能表达「这是变形母版」；广播/HDV/变形宽银幕的交付要么被播放器当成方形（画面被压扁），要么得在外部再转一次码。
+- 收敛方式：
+  - **契约**：`outputPixelAspect?: { num, den }`（有理数对）。
+  - **域校验**：照 `checked_par` 的边界但**选择报错而不是静默回落**——两段都必须为正、比值落在 1:8–8:1，否则 `PLAN_SEMANTIC_INVALID`；`outputMedia="audio"` → `CAPABILITY_UNAVAILABLE`（"An audio-only delivery has no picture to signal a pixel aspect for"）。理由：媒体文件的 PAR 来自外部、只能回落，而**方案里的字段是作者写的**，写错了就该被看见。
+  - **后端**：成片最后一层缩放把 `setsar=1` 换成 `setsar=<num>/<den>`（三种铺满方式共用同一个收尾）；没写 `outputFrame` 时退化成单独的 `setsar` 滤镜。像素一个都不动，只改信号。预览始终方形：审片代理不该被变形，也保住既有像素判据。
+  - **工作台**：交付行新增「像素比」下拉（方形 / 4:3 / 2:1），摘要写 `· 像素比 4:3`；纯音频交付时禁用并复位。
+  - **提示词**：planner 说明「信号不是尺寸」、1:8–8:1 的边界与纯音频不能写。
+- 未采用：按 `checked_par` 静默回落方形（作者写下的字段被悄悄丢掉，正是本项目反复避免的「方案说谎」）、按 PAR 自动改 `outputFrame` 宽度（那会把「信号」变成「重采样」，与 FilmCraft 的 `pixel_aspect` 语义相反；真要做重采样是另一个字段）、把 PAR 也应用到预览（会让审片代理与既有像素判据一起变）、开放任意有理数输入（工作台的交付行控件已经不少，三个真实形状够用，且 daemon 仍接受任意合法比值）。
+- 实测：`daemon.e2e` 用黄金样片取 2 秒、`outputFrame=320x180` + `outputPixelAspect=4/3` 走完预览 → 成片 → 导出 → `verify_export`：交付文件 `ffprobe` 仍是 `width=320,height=180`，但 `sample_aspect_ratio=4:3`、`display_aspect_ratio=64:27`；不写该字段的同一方案对照为 `sample_aspect_ratio=1:1`（所以变化来自字段而不是尺寸），两份都全片 `-xerror` 解码无错。`9:1`、`1:9` 与「纯音频 + 像素比」三例在 `submit_plan` 被拒。`web-workbench.test.ts` 钉住 `pixelAspectFor`（方形 → `null`、`4:3` → `{4,3}`、未知档位抛错）与字段落地（纯音频/缺省不写）。Chromium 用例选 4:3 后摘要出现 `像素比 4:3`、切回方形消失、纯音频时下拉 `isDisabled()`。

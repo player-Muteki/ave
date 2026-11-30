@@ -141,6 +141,10 @@
 - **音频曲线证据（含一次否证）**：两份 1 秒素材（红底 440 Hz / 蓝底 660 Hz，互不相关）各取 1 秒、0.4 s 交叉淡化走完整条交付链，`astats` 实测交叉中点：`constantPower` 与单段参考差 < 0.7 dB、`constantGain` 比参考低 2 dB 以上（线性交叉的 3 dB 坑），两者相差 > 2 dB；两份文件全片 `-xerror` 解码无错。**`exponential_fade` 明确不落地**：FFmpeg 的 `exp` 曲线在同一点实测 −65.0 dBFS（近乎静音），与 Premiere 的指数淡出不是同一件事，因此只开两个名实相符的档（记入 findings §52）。
 - **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 153 用例全绿；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）全部 PASS。
 
+- **交付像素比**：参照 FilmCraft `ExportSettings.pixel_aspect`（"Signalled in the H.264 VUI"）与 `project/src/sequence.rs` 的 `checked_par`/`MAX_PIXEL_ASPECT = 8`（零项=未标记、越界=损坏文件、其余约到最简），契约新增可选 `outputPixelAspect`（有理数对）。落地为成片最后一层缩放的 `setsar=<num>/<den>`：**采样尺寸不变**，只改播放器被告知该把每个像素画成什么形状；三种铺满方式共用同一收尾，没写 `outputFrame` 时退化成单独的 `setsar`。域校验刻意**报错而不是静默回落**（两段为正、1:8–8:1、纯音频不能写）。工作台交付行新增「像素比」（方形 / 4:3 / 2:1），摘要写 `· 像素比 4:3`，纯音频时禁用并复位；planner 提示词补该字段。
+- **像素比证据**：`daemon.e2e` 用黄金样片取 2 秒、`outputFrame=320x180` + `outputPixelAspect=4/3` 走完整条交付链，交付文件仍是 `320x180` 但 `sample_aspect_ratio=4:3`、`display_aspect_ratio=64:27`；不写该字段的对照为 `1:1`（变化来自字段而非尺寸），两份全片 `-xerror` 解码无错。`9:1`、`1:9`、纯音频 + 像素比三例在 `submit_plan` 被拒。`web-workbench.test.ts` 钉住 `pixelAspectFor` 与字段落地；Chromium 用例选 4:3 后摘要出现、切回方形消失、纯音频时禁用。
+- **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 154 用例全绿；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）全部 PASS。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。

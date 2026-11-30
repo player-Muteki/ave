@@ -15,6 +15,13 @@ export const MIN_DELIVERY_KEYFRAMES = 1;
 /** Longest keyframe interval worth authoring (20 s of 30 fps). */
 export const MAX_DELIVERY_KEYFRAMES = 600;
 
+/**
+ * Most a delivered pixel may stretch either way — FilmCraft's `MAX_PIXEL_ASPECT`
+ * (8:1 or 1:8). Real footage stays well inside it (2:1 for 2x anamorphic, 4:3 for
+ * HDV, 10:11 for NTSC DV); a ratio beyond it is a damaged file, not a choice.
+ */
+export const MAX_DELIVERY_PIXEL_ASPECT = 8;
+
 /** Lowest video bitrate cap worth writing (below this the picture has nothing). */
 export const MIN_DELIVERY_KBPS = 100;
 /** Highest video bitrate cap worth writing (an 8K intermediate stream). */
@@ -650,6 +657,32 @@ export function validateEditPlanSemantics(
       editorFailure(
         "CAPABILITY_UNAVAILABLE",
         "An audio-only delivery has no keyframes to space",
+      );
+    }
+  }
+  // FilmCraft's `checked_par`: a zero term means "not signalled" and a ratio past
+  // 8:1 either way is garbage from a damaged file, not an anamorphic master.
+  if (draft.outputPixelAspect) {
+    const { num, den } = draft.outputPixelAspect;
+    const n = Number(num);
+    const d = Number(den);
+    const ratio = n / d;
+    if (
+      !Number.isFinite(ratio) ||
+      n <= 0 ||
+      d <= 0 ||
+      ratio < 1 / MAX_DELIVERY_PIXEL_ASPECT ||
+      ratio > MAX_DELIVERY_PIXEL_ASPECT
+    ) {
+      editorFailure(
+        "PLAN_SEMANTIC_INVALID",
+        `The pixel aspect ratio must stay within 1:${MAX_DELIVERY_PIXEL_ASPECT}–${MAX_DELIVERY_PIXEL_ASPECT}:1`,
+      );
+    }
+    if (draft.outputMedia === "audio") {
+      editorFailure(
+        "CAPABILITY_UNAVAILABLE",
+        "An audio-only delivery has no picture to signal a pixel aspect for",
       );
     }
   }

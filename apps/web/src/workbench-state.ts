@@ -1152,6 +1152,31 @@ export const SEQUENCE_BITRATE_CAPS: readonly SequenceBitrateCap[] = [
 ];
 
 /**
+ * Pixel aspects the band can signal on the delivered file. FilmCraft keeps the
+ * same number in `ExportSettings.pixel_aspect` ("None = square pixels", written
+ * into the H.264 VUI) and reduces it to lowest terms before use; the band offers
+ * the shapes an anamorphic master actually needs, square being the default.
+ */
+export interface SequencePixelAspect {
+  key: string;
+  label: string;
+  /** Pixel width over height; `null` keeps square pixels. */
+  par: Rational | null;
+}
+
+export const SEQUENCE_PIXEL_ASPECTS: readonly SequencePixelAspect[] = [
+  { key: "auto", label: "方形", par: null },
+  { key: "4:3", label: "4:3", par: { num: "4", den: "3" } },
+  { key: "2:1", label: "2:1", par: { num: "2", den: "1" } },
+];
+
+export function pixelAspectFor(key: string): Rational | null {
+  const choice = SEQUENCE_PIXEL_ASPECTS.find((candidate) => candidate.key === key);
+  if (!choice) throw new Error(`未知的像素比档位：${key}。`);
+  return choice.par;
+}
+
+/**
  * Gain curves of the sound across a transition. FilmCraft keeps them as audio
  * transition effects (`constant_gain`, `constant_power`, `exponential_fade`);
  * AVE offers the two that map faithfully onto FFmpeg's `acrossfade` curves, and
@@ -1265,6 +1290,8 @@ export interface SequenceDraftOptions {
   maxBitrateKbps?: number | null;
   /** Key every frame of the delivery (an edit-friendly intermediate). */
   intraOnly?: boolean | null;
+  /** Pixel aspect the delivered file signals; absent keeps square pixels. */
+  pixelAspect?: Rational | null;
 }
 
 /**
@@ -2445,6 +2472,11 @@ export function buildSequenceDraft(
     // FilmCraft's `keyframe_distance` is counted in frames of the delivered stream,
     // so the authored seconds are converted at the delivery rate (not the grid).
     ...(keyframeFrames ? { outputKeyframeDistance: String(keyframeFrames) } : {}),
+    // FilmCraft's `pixel_aspect`: what shape the player is told to draw the
+    // delivered samples in; absent means square, which is every earlier plan.
+    ...(options.pixelAspect && options.media !== "audio"
+      ? { outputPixelAspect: options.pixelAspect }
+      : {}),
     // FilmCraft's `h264_intra_only`: every frame an IDR, for a file that can be
     // cut anywhere; a sound-only delivery has no frames to key.
     ...(options.intraOnly && options.media !== "audio" ? { outputIntraOnly: true } : {}),

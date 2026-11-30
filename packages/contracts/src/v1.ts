@@ -332,6 +332,16 @@ export const EditPlanDraftV1Schema = z
     // plan did before the knob existed.
     outputScaling: OutputScalingSchema.optional(),
     /**
+     * Pixel aspect ratio the delivered file *signals* — FilmCraft's
+     * `ExportSettings.pixel_aspect` ("Pixel aspect ratio (None = square pixels).
+     * Signalled in the H.264 VUI"), which its `checked_par` keeps in lowest terms
+     * and refuses beyond 8:1 either way. AVE writes it as `setsar` on the last
+     * scale of the final render, so the frame size stays the one authored and the
+     * display shape is what changes. Absent keeps square pixels, which is what
+     * every earlier plan wrote.
+     */
+    outputPixelAspect: RationalSchema.optional(),
+    /**
      * Whether the delivered file carries sound at all — FilmCraft's
      * `ExportSettings.include_audio`. Absent means yes, so every earlier plan
      * keeps its stream. `false` drops the audio stream instead of muting it: the

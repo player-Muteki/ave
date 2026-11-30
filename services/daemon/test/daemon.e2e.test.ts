@@ -3720,6 +3720,88 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 180_000);
 
+  it("signals the authored pixel aspect without touching a pixel of the frame", async () => {
+    const mediaDir = await makeTempDir("ave-par-");
+    const aveHome = await makeTempDir("ave-par-home-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "par-proj", title: "Pixel aspect" });
+    const asset = await importGolden(client, project.projectId, mediaDir, "par");
+    const snapshot = await client.getProject(project.projectId);
+    const draft: EditPlanDraftV1 = {
+      ...clipDraft(snapshot, asset, { tag: "par", intent: "变形宽银幕母版" }),
+      outputFrame: { width: 320, height: 180 },
+      outputPixelAspect: { num: "4", den: "3" },
+    };
+    // FilmCraft's `checked_par`: a ratio past 8:1 either way is a damaged file,
+    // and a delivery without a picture has nothing to signal.
+    for (const [tag, patch, expected] of [
+      ["wide", { outputPixelAspect: { num: "9", den: "1" } }, /must stay within/i],
+      ["tall", { outputPixelAspect: { num: "1", den: "9" } }, /must stay within/i],
+      ["audio", { outputMedia: "audio" }, /no picture to signal a pixel aspect/i],
+    ] as const) {
+      await expect(
+        client.submitPlan({
+          requestId: `par-plan-${tag}`,
+          runId: `par-run-${tag}`,
+          toolCallId: `par-tc-${tag}`,
+          draft: { ...draft, ...patch },
+        }),
+      ).rejects.toThrow(expected);
+    }
+
+    const file = await deliver(client, draft, mediaDir, "par");
+    const probe = JSON.parse(
+      (
+        await execFileAsync("ffprobe", [
+          "-v", "error", "-select_streams", "v:0",
+          "-show_entries", "stream=width,height,sample_aspect_ratio,display_aspect_ratio",
+          "-of", "json", file,
+        ])
+      ).stdout,
+    ) as { streams: Array<{ width: number; height: number; sample_aspect_ratio: string; display_aspect_ratio: string }> };
+    // The samples are still 320 wide — only the shape the player is told to draw
+    // them in changed (320 * 4/3 : 180 = 64:27).
+    expect(probe.streams[0]!.width).toBe(320);
+    expect(probe.streams[0]!.height).toBe(180);
+    expect(probe.streams[0]!.sample_aspect_ratio).toBe("4:3");
+    expect(probe.streams[0]!.display_aspect_ratio).toBe("64:27");
+
+    // The same plan without the field keeps square pixels, so the knob is what
+    // moved the signal and not the delivery size.
+    const square = await client.createProject({ requestId: "sq-proj", title: "Square" });
+    const squareAsset = await importGolden(client, square.projectId, mediaDir, "sq");
+    const squareSnapshot = await client.getProject(square.projectId);
+    const squareFile = await deliver(
+      client,
+      {
+        ...clipDraft(squareSnapshot, squareAsset, { tag: "sq", intent: "方形像素" }),
+        outputFrame: { width: 320, height: 180 },
+      },
+      mediaDir,
+      "sq",
+    );
+    const { stdout: squareProbe } = await execFileAsync("ffprobe", [
+      "-v", "error", "-select_streams", "v:0",
+      "-show_entries", "stream=sample_aspect_ratio", "-of", "csv=p=0", squareFile,
+    ]);
+    expect(squareProbe.trim().replace(/,$/, "")).toBe("1:1");
+    for (const rendered of [file, squareFile]) {
+      await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", rendered, "-f", "null", "-"]);
+    }
+    client.close();
+  }, 240_000);
+
   it("holds the sound level through a crossfade when the curve is equal-power", async () => {
     const { mediaDir, client } = await openWorkbench("ave-acurve-");
     // Two uncorrelated tones, so the curves have something to disagree about: a

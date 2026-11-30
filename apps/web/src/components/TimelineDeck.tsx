@@ -20,6 +20,7 @@ import {
   SEQUENCE_KEYFRAME_CHOICES,
   SEQUENCE_BITRATE_CAPS,
   SEQUENCE_AUDIO_CURVES,
+  SEQUENCE_PIXEL_ASPECTS,
   SEQUENCE_OUTPUT_LOUDNESS,
   SEQUENCE_OUTPUT_QUALITIES,
   SEQUENCE_TRANSITION_LABEL,
@@ -125,6 +126,7 @@ interface TimelineDeckProps {
   sequenceKeyframe: string;
   sequenceBitrateCap: string;
   sequenceIntraOnly: boolean;
+  sequencePixelAspect: string;
   onSequenceQualityChange: (key: string) => void;
   /** Target integrated loudness of the delivery (`off` leaves the mix alone). */
   onSequenceOutputLoudnessChange: (key: string) => void;
@@ -136,6 +138,8 @@ interface TimelineDeckProps {
   onSequenceBitrateCapChange: (key: string) => void;
   /** Key every frame of the delivery instead of spacing them. */
   onSequenceIntraOnlyChange: (on: boolean) => void;
+  /** Pixel aspect the delivered file signals (`auto` keeps square pixels). */
+  onSequencePixelAspectChange: (key: string) => void;
   /** How the picture fills the delivery frame ("fit" letterboxes, the default). */
   sequenceOutputScaling: string;
   onSequenceOutputScalingChange: (key: string) => void;
@@ -456,6 +460,8 @@ export function TimelineDeck({
   onSequenceBitrateCapChange,
   sequenceIntraOnly,
   onSequenceIntraOnlyChange,
+  sequencePixelAspect,
+  onSequencePixelAspectChange,
   sequenceRangeStart,
   sequenceRangeLength,
   onSequenceRangeStartChange,
@@ -591,6 +597,9 @@ export function TimelineDeck({
   )?.label;
   const bitrateCapLabel = SEQUENCE_BITRATE_CAPS.find(
     (choice) => choice.key === sequenceBitrateCap,
+  )?.label;
+  const pixelAspectLabel = SEQUENCE_PIXEL_ASPECTS.find(
+    (choice) => choice.key === sequencePixelAspect,
   )?.label;
   const scalingLabel = SEQUENCE_OUTPUT_SCALINGS.find(
     (choice) => choice.key === sequenceOutputScaling,
@@ -979,6 +988,9 @@ export function TimelineDeck({
               {sequenceOutputFrame !== "source" && sequenceOutputScaling !== "fit" && scalingLabel
                 ? ` · 铺满 ${scalingLabel}`
                 : ""}
+              {sequencePixelAspect !== "auto" && pixelAspectLabel && sequenceOutputMedia !== "audio"
+                ? ` · 像素比 ${pixelAspectLabel}`
+                : ""}
               {audioSummary}
               {deliveryRateSummary}
               {mediaSummary}
@@ -1243,6 +1255,24 @@ export function TimelineDeck({
                 onChange={(e) => onSequenceOutputScalingChange(e.target.value)}
               >
                 {SEQUENCE_OUTPUT_SCALINGS.map((choice) => (
+                  <option key={choice.key} value={choice.key}>
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label
+              className="ave-seq-output"
+              title="交付像素比（FilmCraft 的 ExportSettings.pixel_aspect，写进 H.264 VUI）：画面尺寸不变，只改变播放器该把每个像素画成什么形状；方形以外是变形宽银幕/HDV 母版的做法，预览始终方形"
+            >
+              像素比
+              <select
+                aria-label="交付像素比"
+                value={sequencePixelAspect}
+                disabled={sequenceOutputMedia === "audio"}
+                onChange={(e) => onSequencePixelAspectChange(e.target.value)}
+              >
+                {SEQUENCE_PIXEL_ASPECTS.map((choice) => (
                   <option key={choice.key} value={choice.key}>
                     {choice.label}
                   </option>
