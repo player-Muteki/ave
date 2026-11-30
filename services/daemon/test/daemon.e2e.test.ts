@@ -2784,6 +2784,232 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("normalizes the delivery to the authored loudness and leaves the preview alone", async () => {
+    const mediaDir = await makeTempDir("ave-loudness-");
+    const aveHome = await makeTempDir("ave-loudness-home-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "ln-proj", title: "Loudness" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "ln-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "ln-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    /** EBU R128 integrated loudness and true peak of a rendered file. */
+    const measure = async (file: string) => {
+      const { stderr } = await execFileAsync("ffmpeg", [
+        "-hide_banner", "-nostats", "-i", file, "-af", "ebur128=peak=true", "-f", "null", "-",
+      ]);
+      // Only the closing summary counts: the filter logs a running `I:` per frame
+      // that starts at silence.
+      const summary = stderr.slice(stderr.lastIndexOf("Summary:"));
+      const integrated = /I:\s*(-?[0-9.]+) LUFS/.exec(summary)?.[1];
+      const peak = /Peak:\s*(-?[0-9.]+) dBFS/.exec(summary)?.[1];
+      expect(integrated).toBeDefined();
+      return { lufs: Number(integrated), truePeak: Number(peak) };
+    };
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "Two quiet seconds delivered at -14 LUFS",
+      outputLufs: { num: "-14", den: "1" },
+      trimOperations: [
+        {
+          opId: "trim-ln-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-ln-1",
+          source: {
+            assetId: asset.assetId,
+            assetContentHash: asset.original.sha256,
+            streamUid: video.streamUid,
+            probeRevision: "1",
+          },
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    // A positive target, an absurd one, and one asked for a silent delivery are
+    // all refused before anything renders.
+    for (const [tag, patch, expected] of [
+      ["positive", { outputLufs: { num: "14", den: "1" } }, /must be a negative LUFS value/i],
+      ["loud", { outputLufs: { num: "-3", den: "1" } }, /between -36 and -9 LUFS/i],
+      ["silent", { includeAudio: false }, /nothing to normalize/i],
+    ] as const) {
+      await expect(
+        client.submitPlan({
+          requestId: `ln-plan-${tag}`,
+          runId: `ln-run-${tag}`,
+          toolCallId: `ln-tc-${tag}`,
+          draft: { ...draft, ...patch },
+        }),
+      ).rejects.toThrow(expected);
+    }
+
+    const { approval } = await client.submitPlan({
+      requestId: "ln-plan-1",
+      runId: "ln-run-1",
+      toolCallId: "ln-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "ln-dec-prev",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const previewJob = await client.createJob({
+      requestId: "ln-job-prev",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const previewDone = await waitForJobTerminal(client, project.projectId, previewJob.job.jobId, [
+      "awaiting_review",
+    ]);
+    const previewCandidate = previewDone.artifacts.find((a) => a.kind === "candidate")!;
+    const previewBytes = await downloadArtifactBytes(
+      client,
+      {
+        projectId: project.projectId,
+        assetId: previewCandidate.artifactId,
+        revision: previewCandidate.revision,
+      },
+      sha256HexBrowserSafe,
+    );
+    const previewPath = path.join(mediaDir, "loudness-preview.mp4");
+    await writeFile(previewPath, previewBytes.bytes);
+    // The preview is the mix as edited: normalizing it would hide a quiet cut from
+    // the person approving it, so the proxy keeps the source loudness.
+    const previewLoudness = await measure(previewPath);
+    expect(previewLoudness.lufs).toBeLessThan(-15);
+
+    const afterPreview = await client.getProject(project.projectId);
+    const finalApproval = afterPreview.approvals.find(
+      (a) => a.purpose === "final" && a.status === "pending",
+    )!;
+    const finalDecided = await client.decideApproval({
+      requestId: "ln-dec-final",
+      approvalId: finalApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const finalJob = await client.createJob({
+      requestId: "ln-job-final",
+      projectId: project.projectId,
+      approvalId: finalApproval.approvalId,
+      grantId: finalDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const finalDone = await waitForJobTerminal(client, project.projectId, finalJob.job.jobId, [
+      "awaiting_delivery_approval",
+    ]);
+    // A video final is reviewed as a proxy and then packaged for delivery, so the
+    // normalized bytes are measured on the exported file the operator keeps.
+    const afterFinal = await client.getProject(project.projectId);
+    const exportApproval = afterFinal.approvals.find(
+      (a) => a.purpose === "export" && a.status === "pending",
+    )!;
+    const exportDecided = await client.decideApproval({
+      requestId: "ln-dec-export",
+      approvalId: exportApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const exportJob = await client.createJob({
+      requestId: "ln-job-export",
+      projectId: project.projectId,
+      approvalId: exportApproval.approvalId,
+      grantId: exportDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const exportDone = await waitForJobTerminal(client, project.projectId, exportJob.job.jobId, [
+      "completed",
+    ]);
+    expect((await client.verifyExport("ln-verify-1", project.projectId, exportDone.jobId)).verified).toBe(
+      true,
+    );
+    const delivered = exportDone.artifacts.find((artifact) => artifact.kind === "export")!;
+    const finalBytes = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: delivered.artifactId, revision: delivered.revision },
+      sha256HexBrowserSafe,
+    );
+    const finalPath = path.join(mediaDir, "loudness-final.mp4");
+    await writeFile(finalPath, finalBytes.bytes);
+    const finalLoudness = await measure(finalPath);
+    // The delivered file lands on the authored target, and the pass is a real
+    // gain: the same mix was several LU below it.
+    expect(finalLoudness.lufs).toBeGreaterThan(-14.5);
+    expect(finalLoudness.lufs).toBeLessThan(-13.5);
+    // The mix measured −18.8 LUFS, so this is a +4.8 dB pass and not a coincidence.
+    expect(finalLoudness.lufs - previewLoudness.lufs).toBeGreaterThan(4);
+    // Nothing clips: the peak stays under the −1 dBTP ceiling the pass enforces.
+    expect(finalLoudness.truePeak).toBeLessThan(-0.9);
+    // Only the sound was re-encoded; the picture and the length are untouched.
+    const probed = JSON.parse(
+      (
+        await execFileAsync("ffprobe", [
+          "-v", "error", "-count_frames",
+          "-show_entries", "stream=codec_type,codec_name,nb_read_frames",
+          "-show_entries", "format=duration", "-of", "json", finalPath,
+        ])
+      ).stdout,
+    ) as {
+      format: { duration: string };
+      streams: Array<{ codec_type: string; codec_name: string; nb_read_frames?: string }>;
+    };
+    expect(probed.streams.find((stream) => stream.codec_type === "video")?.nb_read_frames).toBe("50");
+    expect(probed.streams.find((stream) => stream.codec_type === "audio")?.codec_name).toBe("aac");
+    expect(Number(probed.format.duration)).toBeCloseTo(2, 2);
+    // The final job keeps its QA report, which now says what the pass measured and
+    // did (FilmCraft's `LoudnessReport`) instead of only the rendered recipe.
+    expect(finalDone.artifacts.some((artifact) => artifact.kind === "qa")).toBe(true);
+    await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", finalPath, "-f", "null", "-"]);
+    client.close();
+  }, 120_000);
+
   it("encodes the file at the authored delivery rate without moving a cut", async () => {
     const mediaDir = await makeTempDir("ave-deliverate-");
     // Red / lime / blue, one second each at 25 fps: the colour boundary at 1.0 s is

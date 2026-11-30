@@ -223,6 +223,7 @@ export class FfmpegBackend implements DeterministicBackend {
     let outputBlob: BlobRef;
     let recipeSha256: string;
     let shot: GeneratedShot | undefined;
+    let loudness: LoudnessReport | undefined;
     let repair: { blob: BlobRef; width: number; height: number; patch: NonNullable<GeneratedShot["patch"]> } | undefined;
     const rate = plan.generationRequests[0]?.sampleFps ?? input.constantRate;
     try {
@@ -276,7 +277,20 @@ export class FfmpegBackend implements DeterministicBackend {
         }
       }
       this.throwIfCancelled(signal);
-      outputBlob = await cas.importFile(output, "video/mp4");
+      // Loudness normalization runs on the delivery only: the preview is the mix
+      // the operator is judging, and re-gaining it would hide a quiet edit.
+      let delivered = output;
+      if (job.kind === "final" && plan.outputLufs) {
+        const pass = await this.normalizeDeliveryLoudness(
+          output,
+          path.join(directory, "normalized.mp4"),
+          plan.outputLufs,
+          signal,
+        );
+        delivered = pass.path;
+        loudness = pass.report;
+      }
+      outputBlob = await cas.importFile(delivered, "video/mp4");
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
@@ -345,6 +359,7 @@ export class FfmpegBackend implements DeterministicBackend {
       renderRecipeHash: recipeSha256,
       ...(shot ? { generation: shot.trace } : {}),
       ...(repair ? { repair } : {}),
+      ...(loudness ? { loudness } : {}),
       planHash: plan.planHash,
       reportId: job.jobId,
       subjectHash: outputBlob.sha256,
@@ -1535,6 +1550,133 @@ export class FfmpegBackend implements DeterministicBackend {
     return recipeSha256;
   }
 
+  /**
+   * Bring a finished file to an authored integrated loudness. FilmCraft's
+   * `LoudnessNormalization` measures the export range and then applies a gain
+   * (`filmcraft_audio_dsp::normalize_gain_db`), so the delivered mix keeps its
+   * dynamics instead of being re-compressed by a dynamic normalizer. The gain is
+   * capped by a −1 dBTP ceiling so nothing clips; when the ceiling binds, the
+   * report says so instead of pretending the target was reached.
+   *
+   * Only the audio stream is re-encoded — the picture is copied, so the delivery
+   * is not re-timed or re-compressed by this pass.
+   */
+  private async normalizeDeliveryLoudness(
+    input: string,
+    output: string,
+    target: Rational,
+    signal: AbortSignal,
+  ): Promise<{ path: string; report: LoudnessReport }> {
+    const targetLufs = Number(target.num) / Number(target.den);
+    const measure = async (file: string) => {
+      const det = await this.run(this.tools.ffmpeg, [
+        "-nostdin",
+        "-v",
+        "info",
+        "-i",
+        file,
+        "-map",
+        "0:a:0",
+        "-af",
+        "ebur128=peak=true",
+        "-f",
+        "null",
+        "-",
+      ]);
+      // `ebur128` also logs a running line per frame (`I: -70.0 LUFS` before the
+      // window fills), so only the closing summary is read — matching the first
+      // `I:` in the log would measure silence and ask for a +56 dB gain.
+      const cut = det.stderr.lastIndexOf("Summary:");
+      const summary = cut < 0 ? det.stderr : det.stderr.slice(cut);
+      const integrated = /I:\s*(-?[0-9.]+) LUFS/.exec(summary)?.[1];
+      const peak = /Peak:\s*(-?[0-9.]+) dBFS/.exec(summary)?.[1];
+      return {
+        measuredLufs: integrated === undefined ? undefined : Number(integrated),
+        truePeakDb: peak === undefined ? undefined : Number(peak),
+      };
+    };
+    const round = (value: number) => Number(value.toFixed(1));
+    const before = await measure(input);
+    // A file with no sound has nothing to normalize; the QA of an audio-free
+    // delivery already says so, and refusing here would only hide that message.
+    if (before.measuredLufs === undefined || !Number.isFinite(before.measuredLufs)) {
+      return {
+        path: input,
+        report: { targetLufs: round(targetLufs), measuredLufs: null, gainDb: 0, achievedLufs: null,
+          cappedByPeak: false },
+      };
+    }
+    const ceilingDb = -1;
+    let gainDb = targetLufs - before.measuredLufs;
+    let cappedByPeak = false;
+    if (before.truePeakDb !== undefined && before.truePeakDb + gainDb > ceilingDb) {
+      gainDb = ceilingDb - before.truePeakDb;
+      cappedByPeak = true;
+    }
+    // A gain nobody meant (a target 30 dB away from the mix) is a mistake, not a
+    // delivery: clamp the pass to something a limiter could still call sane.
+    gainDb = Math.max(-30, Math.min(30, gainDb));
+    if (Math.abs(gainDb) < 0.05) {
+      return {
+        path: input,
+        report: { targetLufs: round(targetLufs), measuredLufs: round(before.measuredLufs), gainDb: 0,
+          achievedLufs: round(before.measuredLufs), cappedByPeak },
+      };
+    }
+    // Re-encoding AAC adds priming frames, which would leave the delivered sound
+    // a few milliseconds longer than the approved trim and fail the candidate
+    // duration check; the sample count the render produced is therefore pinned
+    // back onto the pass.
+    let samples: number | undefined;
+    try {
+      const probed = JSON.parse(
+        (
+          await this.run(this.tools.ffprobe, [
+            "-v", "error", "-select_streams", "a:0",
+            "-show_entries", "stream=duration_ts,time_base",
+            "-of", "json", input,
+          ])
+        ).stdout,
+      ) as { streams?: Array<{ duration_ts?: number; time_base?: string }> };
+      const stream = probed.streams?.[0];
+      if (stream?.duration_ts !== undefined && stream.time_base) {
+        const [n, d] = stream.time_base.split("/").map(Number);
+        if (n && d) samples = Math.round((stream.duration_ts * n * 48000) / d);
+      }
+    } catch {
+      // A file whose audio cannot be measured is normalized without the pin: the
+      // gain is what the operator asked for, the exact sample count is a QA nicety.
+      samples = undefined;
+    }
+    await this.spawnChecked(
+      this.tools.ffmpeg,
+      [
+        "-v", "error", "-nostdin", "-y", "-i", input,
+        // Everything is copied except the sound: picture, sidecar captions and
+        // container timing stay exactly as they were rendered.
+        "-map", "0", "-c", "copy", "-c:a", "aac", "-ar", "48000",
+        "-af", [
+          `volume=${gainDb.toFixed(2)}dB`,
+          ...(samples ? ["apad", `atrim=end_sample=${samples}`] : []),
+        ].join(","),
+        "-movie_timescale", "48000", "-movflags", "+faststart",
+        output,
+      ],
+      signal,
+    );
+    const after = await measure(output);
+    return {
+      path: output,
+      report: {
+        targetLufs: round(targetLufs),
+        measuredLufs: round(before.measuredLufs),
+        gainDb: round(gainDb),
+        achievedLufs: after.measuredLufs === undefined ? null : round(after.measuredLufs),
+        cappedByPeak,
+      },
+    };
+  }
+
   private async verifyCandidateDecode(candidatePath: string, signal: AbortSignal): Promise<void> {
     await this.spawnChecked(
       this.tools.ffmpeg,
@@ -1857,6 +1999,15 @@ function assertCandidateAudio(
   ) {
     editorFailure("QA_FAILED", "Candidate audio tracks differ from the approved render profile");
   }
+}
+
+/** What the measure-then-gain delivery pass measured and did (FilmCraft's `LoudnessReport`). */
+interface LoudnessReport {
+  targetLufs: number;
+  measuredLufs: number | null;
+  gainDb: number;
+  achievedLufs: number | null;
+  cappedByPeak: boolean;
 }
 
 /** CRF per authored quality tier: lower is better looking and bigger. */

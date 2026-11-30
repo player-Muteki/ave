@@ -10,6 +10,10 @@ import {
 } from "@ave/contracts";
 import { assertPositiveRange, rationalAdd, rationalCompare, rationalEquals, rationalSeconds, rationalSub } from "./rational.js";
 
+/** Quietest delivery target a programme could need (a very dynamic film trailer). */
+export const MIN_DELIVERY_LUFS = -36;
+/** Loudest delivery target worth writing (anything above −9 pins the mix to 0 dBFS). */
+export const MAX_DELIVERY_LUFS = -9;
 /** Style used by a burned-in cue that does not state one: centred, bottom band, medium tier. */
 export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
   anchor: "bottom",
@@ -583,6 +587,30 @@ export function validateEditPlanSemantics(
       draft.outputRate.den.startsWith("-"))
   ) {
     editorFailure("PLAN_SEMANTIC_INVALID", "The delivery frame rate must be a positive rational");
+  }
+  // Loudness normalization is a delivery decision like the rate: the target is
+  // negative by definition (−14 LUFS for the web, −23 for EBU R128) and has to sit
+  // in a range a programme could plausibly need, otherwise it is a typo.
+  if (draft.outputLufs) {
+    const lufs = Number(draft.outputLufs.num) / Number(draft.outputLufs.den);
+    if (!draft.outputLufs.num.startsWith("-")) {
+      editorFailure(
+        "PLAN_SEMANTIC_INVALID",
+        "The delivery loudness target must be a negative LUFS value",
+      );
+    }
+    if (!Number.isFinite(lufs) || lufs < MIN_DELIVERY_LUFS || lufs > MAX_DELIVERY_LUFS) {
+      editorFailure(
+        "PLAN_SEMANTIC_INVALID",
+        `The delivery loudness target must be between ${MIN_DELIVERY_LUFS} and ${MAX_DELIVERY_LUFS} LUFS`,
+      );
+    }
+    if (draft.includeAudio === false) {
+      editorFailure(
+        "CAPABILITY_UNAVAILABLE",
+        "A delivery without sound has nothing to normalize",
+      );
+    }
   }
   const authoredRate = draft.sequenceRate;
   if (

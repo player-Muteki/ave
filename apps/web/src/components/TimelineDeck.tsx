@@ -16,6 +16,7 @@ import {
   SEQUENCE_DELIVERY_RATES,
   SEQUENCE_OUTPUT_MEDIA,
   SEQUENCE_FRAME_RATES,
+  SEQUENCE_OUTPUT_LOUDNESS,
   SEQUENCE_OUTPUT_QUALITIES,
   SEQUENCE_TRANSITION_LABEL,
   clampTrimWindow,
@@ -112,7 +113,10 @@ interface TimelineDeckProps {
   onSequenceOutputFrameChange: (key: string) => void;
   /** Encoder tier for the final render ("default" keeps the daemon's own). */
   sequenceQuality: string;
+  sequenceOutputLoudness: string;
   onSequenceQualityChange: (key: string) => void;
+  /** Target integrated loudness of the delivery (`off` leaves the mix alone). */
+  onSequenceOutputLoudnessChange: (key: string) => void;
   /** How the picture fills the delivery frame ("fit" letterboxes, the default). */
   sequenceOutputScaling: string;
   onSequenceOutputScalingChange: (key: string) => void;
@@ -410,6 +414,7 @@ export function TimelineDeck({
   sequenceOutputFrame,
   onSequenceOutputFrameChange,
   sequenceQuality,
+  sequenceOutputLoudness,
   sequenceOutputScaling,
   onSequenceOutputScalingChange,
   sequenceAudio,
@@ -419,6 +424,7 @@ export function TimelineDeck({
   sequenceOutputMedia,
   onSequenceOutputMediaChange,
   onSequenceQualityChange,
+  onSequenceOutputLoudnessChange,
   sequenceRangeStart,
   sequenceRangeLength,
   onSequenceRangeStartChange,
@@ -538,6 +544,9 @@ export function TimelineDeck({
   )?.label;
   const qualityLabel = SEQUENCE_OUTPUT_QUALITIES.find(
     (tier) => tier.key === sequenceQuality,
+  )?.label;
+  const loudnessLabel = SEQUENCE_OUTPUT_LOUDNESS.find(
+    (choice) => choice.key === sequenceOutputLoudness,
   )?.label;
   const scalingLabel = SEQUENCE_OUTPUT_SCALINGS.find(
     (choice) => choice.key === sequenceOutputScaling,
@@ -897,6 +906,9 @@ export function TimelineDeck({
                 ? ` · 成片 ${outputFrameLabel}`
                 : ""}
               {sequenceQuality !== "default" && qualityLabel ? ` · 画质 ${qualityLabel}` : ""}
+              {sequenceOutputLoudness !== "off" && loudnessLabel
+                ? ` · 响度 ${loudnessLabel}`
+                : ""}
               {sequenceOutputFrame !== "source" && sequenceOutputScaling !== "fit" && scalingLabel
                 ? ` · 铺满 ${scalingLabel}`
                 : ""}
@@ -1148,6 +1160,27 @@ export function TimelineDeck({
                 {SEQUENCE_OUTPUT_QUALITIES.map((tier) => (
                   <option key={tier.key} value={tier.key}>
                     {tier.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label
+              className="ave-seq-output"
+              title="交付响度（FilmCraft 的 ExportSettings.audio.loudness）：成片渲染完后测一次整体响度（EBU R128），再按差值线性增益到目标值，峰值压到 −1 dBTP 以下；预览始终是原始混音，不参与归一"
+            >
+              响度
+              <select
+                aria-label="交付响度"
+                value={sequenceOutputLoudness}
+                onChange={(e) => onSequenceOutputLoudnessChange(e.target.value)}
+              >
+                {SEQUENCE_OUTPUT_LOUDNESS.map((choice) => (
+                  <option
+                    key={choice.key}
+                    value={choice.key}
+                    disabled={!sequenceAudio && choice.key !== "off"}
+                  >
+                    {choice.label}
                   </option>
                 ))}
               </select>

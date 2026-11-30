@@ -696,3 +696,20 @@
   - **提示词**：planner 的 `subtitleOperations` 条目补上"同一 clipId 可有多条 cue、cue 区间不必落在该 trim 的 recordRange 内"。
 - 未采用：给工作台加一条独立的"字幕轨"（要新的轨道渲染、命中测试与拖动交互，收益是把"归属"从片段搬到时间轴，而 cue 的语义已经由句列表拿到了）、做成全局 cue 列表（重排/删片段时 cue 会失去锚点，只能悬空）、把 `fromSec`/`toSec` 写成绝对成片时间（片段一重排就全错位，而且和 FilmCraft"cue 属于时间轴"的直觉相反——那里的时间轴是序列，不是镜头）。
 - 实测：`daemon.e2e` 新用例提交"首段两句（0–0.8 s / 0.8–1.4 s）＋次段一句从 1.4 s 画到 2.6 s（剪辑点在 2.0 s）"的方案，真机 FFmpeg 渲染后 `ffmpeg -f srt` 抽出的侧车逐条断言 `00:00:00,000 --> 00:00:00,800`、`00:00:00,800 --> 00:00:01,400`、`00:00:01,400 --> 00:00:02,600` 且三条按顺序出现，`ffprobe` 时长 3.6 秒、全片解码无错；`web` 单测钉住同镜头两句的区间、缺省边界、跨切点 cue（2.6 s）、cue 编号按成片顺序、以及四类拒绝文案（起点超段、终点不晚于起点、越过片尾、句数超限）；剃刀用例断言 `divideCaptionLines` 把右半的句子重算到 `0.28/0.98`、左半保留跨切缝的句子。Chromium 用例填两句、改第二句的起止秒、删掉一句，摘要从「字幕 1 条」→「字幕 3 条」→「字幕 2 条」。
+
+## 46. FilmCraft 的 `LoudnessNormalization` → AVE 的交付响度（2026-12-01）
+
+源码对象：`filmcraft/crates/export/src/settings.rs`（`LoudnessNormalization { enabled, target_lufs, true_peak_dbtp }`，缺省 `enabled: false, target −23 LUFS, TP −2 dBTP`）、`crates/export/src/audio_out.rs`（`LoudnessReport { measured_lufs, gain_db }`：先测导出区间，再用 `filmcraft_audio_dsp::normalize_gain_db(measured, target)` 算**一个固定增益**，事后用实测值校验误差）、`crates/export/src/presets.rs`（短视频预设统一 `SHORT_FORM_LUFS = −14`）。
+
+- 读出来的语义：响度归一不是「把波形压扁」，而是**先量后乘**：量出这段节目的整体响度（EBU R128 / ITU-R BS.1770），再给它一个恒定的 dB 增益，混音的动态关系原样保留。FilmCraft 还带一个真峰值上限，用来保证加了增益之后不削顶，并把量到的值与增益写进报告。
+- AVE 现状与差异：交付文件从来没被量过响度。混音是编辑时的音量（片段增益、A1 推子、淡变）叠加的结果，于是同一条序列常常 −18 LUFS 就出门了，而平台要求 −14、播客要求 −16、广播 EBU R128 要求 −23——用户只能导出去别处跑一遍。
+- 收敛方式：
+  - **契约**：`EditPlanDraftV1.outputLufs?: Rational`（负值；缺省 = 不动混音，旧方案逐字节不变）；
+  - **领域**：只允许负值、−36…−9 LUFS；`includeAudio === false` 时拒绝（没有声音就没有可归一的混音）；
+  - **渲染**：只对 **final** 生效。渲染完成后 `ebur128=peak=true` 读一次 `Summary:` 里的 `I:` 与 `Peak:`，增益 = 目标 − 实测，按 −1 dBTP 上限压住（`cappedByPeak` 如实记录），然后跑第二趟 `-map 0 -c copy -c:a aac -ar 48000 -af volume=<g>dB,apad,atrim=end_sample=<n>`——只重编音频，画面与字幕流原样复制；
+  - **QA 报告**：写入 `loudness: { targetLufs, measuredLufs, gainDb, achievedLufs, cappedByPeak }`（FilmCraft `LoudnessReport` 的对应物）；
+  - **工作台**：交付行新增「响度」下拉（原样 / −14 网络 / −16 播客 / −18 手机 / −23 广播），摘要追加「· 响度 −14 LUFS（网络）」，关掉「声音」时非「原样」选项禁用；
+  - **提示词**：planner 的交付规格补上 `outputLufs` 与三条规则（负值范围、预览不受影响、不能与 `includeAudio=false` 同时写）。
+- 未采用：单趟 `loudnorm` 滤镜（它是动态归一，会把混音重新压一遍，与 FilmCraft 的「固定增益」语义相反，短素材上尤其明显）、真正的峰值限幅器（`alimiter` 会改变动态，且引入一个 FilmCraft 也没硬性要求的强约束——本轮只做「压不住就如实说」）、把响度写进预览（预览是审片人用来判**剪辑与混音**的，归一化会把「这一段是不是本来就很轻」这件事藏起来）。
+- 实测：`daemon.e2e` 用 3 秒黄金样片剪 2 秒、`outputLufs = {num:"-14",den:"1"}` 走完预览 → 成片 → 导出 → `verify_export`。预览实测 **−18.8 LUFS / 真峰 −17.6 dBFS**（没有被归一），交付文件实测 **−14.0 LUFS / 真峰 −12.7 dBFS**——+4.8 dB 的固定增益，落在 −1 dBTP 上限之下；`ffprobe -count_frames` 仍是 50 帧、AAC、2.0 秒，全片 `-xerror` 解码无错。`outputLufs=+14`（正值）、`−3`（越界）、`includeAudio=false` 三例都在 `submit_plan` 阶段被拒。`web` 单测钉住「原样不写字段、−14/−23 映射、未知档位拒绝」。
+- 两个踩过的坑（写进 `demo/04`）：`ebur128` 每帧都打一行进度 `I:`，取第一处会把静音当 −70 LUFS（要 +56 dB 增益），必须只认 `Summary:` 之后的值；AAC 重编码补 priming 帧（96000 → 96256 采样）会让候选时长检查直接失败，必须把渲染时的采样数用 `atrim=end_sample` 钉回去。

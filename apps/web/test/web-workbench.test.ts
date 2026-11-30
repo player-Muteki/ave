@@ -15,6 +15,7 @@ import {
   parseTransitionSeconds,
   planSequenceCuts,
   outputFrameFor,
+  outputLoudnessFor,
   outputQualityFor,
   outputScalingFor,
   outputRateFor,
@@ -1777,6 +1778,19 @@ describe("@ave/web workbench", () => {
         .outputQuality,
     ).toBe("high");
     expect(buildSequenceDraft(project, twoClips, "默认画质").outputQuality).toBeUndefined();
+
+    // Delivery loudness is authored the same way: `原样` writes nothing, a target
+    // rides along as the negative rational the contract carries.
+    expect(outputLoudnessFor("off")).toBeNull();
+    expect(outputLoudnessFor("-14")).toEqual({ num: "-14", den: "1" });
+    expect(outputLoudnessFor("-23")).toEqual({ num: "-23", den: "1" });
+    expect(() => outputLoudnessFor("-9")).toThrow(/未知的响度档位/);
+    expect(
+      buildSequenceDraft(project, twoClips, "网络响度", {
+        loudness: outputLoudnessFor("-14"),
+      }).outputLufs,
+    ).toEqual({ num: "-14", den: "1" });
+    expect(buildSequenceDraft(project, twoClips, "原样响度").outputLufs).toBeUndefined();
 
     // A cut with less than one frame of room is refused, not silently skipped.
     expect(() =>

@@ -331,6 +331,13 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await audioToggle.check();
     await summary.filter({ hasText: "静音交付" }).waitFor({ state: "hidden" });
 
+    // Loudness is the third delivery decision (FilmCraft's
+    // `LoudnessNormalization`): the band authors a target, and 原样 writes nothing.
+    await page.getByLabel("交付响度").selectOption("-14");
+    await summary.filter({ hasText: "响度 −14 LUFS（网络）" }).waitFor();
+    await page.getByLabel("交付响度").selectOption("off");
+    await summary.filter({ hasText: "响度 −14 LUFS" }).waitFor({ state: "hidden" });
+
     // The encoder tier is authored next to the delivery size; "默认" leaves the
     // plan without a tier, so the daemon's own default stands.
     await page.getByLabel("画质").selectOption("high");

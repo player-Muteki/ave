@@ -58,6 +58,7 @@ import {
   sequenceSourceRequest,
   parseTransitionSeconds,
   outputFrameFor,
+  outputLoudnessFor,
   outputQualityFor,
   outputScalingFor,
   outputRateFor,
@@ -232,6 +233,8 @@ export function App() {
   const [sequenceOutputFrame, setSequenceOutputFrame] = useState("source");
   // Encoder tier for the final render; "default" keeps the daemon's own default.
   const [sequenceQuality, setSequenceQuality] = useState("default");
+  // FilmCraft's `LoudnessNormalization`: `off` keeps the mix as edited.
+  const [sequenceOutputLoudness, setSequenceOutputLoudness] = useState("off");
   // How the picture fills the authored delivery frame; "fit" is the daemon default.
   const [sequenceOutputScaling, setSequenceOutputScaling] = useState("fit");
   // Whether the delivery carries sound (FilmCraft's `include_audio`). On by default:
@@ -1235,6 +1238,7 @@ export function App() {
             : null,
           outputFrame: outputFrameFor(sequenceOutputFrame),
           quality: outputQualityFor(sequenceQuality),
+          loudness: outputLoudnessFor(sequenceOutputLoudness),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
@@ -1292,6 +1296,7 @@ export function App() {
             : null,
           outputFrame: outputFrameFor(sequenceOutputFrame),
           quality: outputQualityFor(sequenceQuality),
+          loudness: outputLoudnessFor(sequenceOutputLoudness),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
@@ -2170,6 +2175,8 @@ export function App() {
                 sequenceFrameRate={sequenceFrameRate}
                 onSequenceFrameRateChange={setSequenceFrameRate}
                 onSequenceQualityChange={setSequenceQuality}
+                sequenceOutputLoudness={sequenceOutputLoudness}
+                onSequenceOutputLoudnessChange={setSequenceOutputLoudness}
                 sequenceOverlay={sequenceOverlay}
                 onAddSequenceOverlay={addSequenceOverlay}
                 onRemoveSequenceOverlay={removeSequenceOverlay}

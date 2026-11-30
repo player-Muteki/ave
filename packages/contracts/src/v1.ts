@@ -348,6 +348,15 @@ export const EditPlanDraftV1Schema = z
      */
     outputMedia: z.enum(["video", "audio"]).optional(),
     /**
+     * Target integrated loudness of the delivered file in LUFS — FilmCraft's
+     * `LoudnessNormalization { enabled, target_lufs }` (`ExportSettings.audio`).
+     * Absent means "leave the mix alone", which is what every earlier plan did.
+     * The number is negative by definition (−14 for the web, −23 for EBU R128), and
+     * the measure-then-gain pass runs on the *delivery* only: the preview is the
+     * mix as the operator edited it, which is the thing being approved.
+     */
+    outputLufs: RationalSchema.optional(),
+    /**
      * The frame grid this sequence is authored and delivered on, when the
      * operator picked one instead of following the clips. FilmCraft keeps the
      * same number in `SequenceSettings.frame_rate` (the working grid its ticks,

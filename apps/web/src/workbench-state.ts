@@ -1052,6 +1052,32 @@ export const SEQUENCE_OUTPUT_QUALITIES: readonly SequenceOutputQuality[] = [
   { key: "light", label: "轻（CRF 28）", crf: 28 },
 ];
 
+/**
+ * Delivery loudness targets the band offers. FilmCraft ships the same numbers as
+ * `LoudnessNormalization.target_lufs` (its short-form presets normalize to −14
+ * LUFS); `off` leaves the mix exactly as it was edited.
+ */
+export interface SequenceOutputLoudness {
+  key: string;
+  label: string;
+  /** LUFS; `null` means "do not touch the mix". */
+  lufs: Rational | null;
+}
+
+export const SEQUENCE_OUTPUT_LOUDNESS: readonly SequenceOutputLoudness[] = [
+  { key: "off", label: "原样", lufs: null },
+  { key: "-14", label: "−14 LUFS（网络）", lufs: { num: "-14", den: "1" } },
+  { key: "-16", label: "−16 LUFS（播客）", lufs: { num: "-16", den: "1" } },
+  { key: "-18", label: "−18 LUFS（手机）", lufs: { num: "-18", den: "1" } },
+  { key: "-23", label: "−23 LUFS（广播）", lufs: { num: "-23", den: "1" } },
+];
+
+export function outputLoudnessFor(key: string): Rational | null {
+  const tier = SEQUENCE_OUTPUT_LOUDNESS.find((candidate) => candidate.key === key);
+  if (!tier) throw new Error(`未知的响度档位：${key}。`);
+  return tier.lufs;
+}
+
 export function outputQualityFor(key: string): "high" | "standard" | "light" | null {
   if (key === "default") return null;
   const tier = SEQUENCE_OUTPUT_QUALITIES.find((candidate) => candidate.key === key);
@@ -1107,6 +1133,8 @@ export interface SequenceDraftOptions {
   media?: "audio" | null;
   overlay?: SequenceOverlay | null;
   quality?: "high" | "standard" | "light" | null;
+  /** Target integrated loudness of the delivery; absent leaves the mix alone. */
+  loudness?: Rational | null;
 }
 
 /**
@@ -2233,6 +2261,9 @@ export function buildSequenceDraft(
       ? { outputScaling: options.scaling }
       : {}),
     ...(options.quality ? { outputQuality: options.quality } : {}),
+    // FilmCraft's `LoudnessNormalization.target_lufs`: the deliverable is brought to
+    // this integrated loudness after it is rendered, never the preview.
+    ...(options.loudness ? { outputLufs: options.loudness } : {}),
     // FilmCraft's `include_audio`: only a silent delivery writes the field, so every
     // earlier plan keeps the stream it always had.
     ...(options.audio === false ? { includeAudio: false } : {}),
