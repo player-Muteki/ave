@@ -422,6 +422,41 @@ export interface SequenceClip {
   muted?: boolean;
   /** One caption spanning this clip's program slot; empty means no cue. */
   caption?: string;
+  /** Delivery framing: a centred aspect crop plus a quarter-turn rotation. */
+  framing?: SequenceFraming;
+}
+
+/**
+ * Delivery framing for one clip. FilmCraft's Motion effect is the general form
+ * (`scale` as a percentage, a continuous `rotation` around an anchor); this
+ * profile guarantees only what `crop` and `transpose` express exactly: a centred
+ * crop to a social aspect and quarter-turn rotations.
+ */
+export interface SequenceFraming {
+  aspect: SequenceFrameAspect;
+  rotation: SequenceRotation;
+}
+
+export type SequenceFrameAspect = "source" | "9:16" | "1:1" | "4:5";
+export type SequenceRotation = "0" | "90" | "180" | "270";
+
+export const SEQUENCE_ASPECT_LABEL: Record<SequenceFrameAspect, string> = {
+  source: "原画",
+  "9:16": "9:16",
+  "1:1": "1:1",
+  "4:5": "4:5",
+};
+
+const ASPECT_RATIO: Record<Exclude<SequenceFrameAspect, "source">, number> = {
+  "9:16": 9 / 16,
+  "1:1": 1,
+  "4:5": 4 / 5,
+};
+
+/** Quarter turns in click order, so one button cycles through all four. */
+export function nextSequenceRotation(current: SequenceRotation | undefined): SequenceRotation {
+  const order: SequenceRotation[] = ["0", "90", "180", "270"];
+  return order[(order.indexOf(current ?? "0") + 1) % order.length]!;
 }
 
 /** Sidecar (`mov_text`) or burned-in subtitles, mirroring the plan's cue mode. */
@@ -764,6 +799,94 @@ function sequenceTransitions(
   return transitions;
 }
 
+const evenFloor = (value: number): number => Math.floor(value / 2) * 2;
+
+/**
+ * The widest centred box with the requested aspect inside the source frame,
+ * floored to even pixels: the 4:2:0 encoder needs even dimensions and the daemon
+ * refuses odd crops outright.
+ */
+export function centeredAspectCrop(
+  aspect: Exclude<SequenceFrameAspect, "source">,
+  frame: { width: number; height: number },
+): { x: number; y: number; width: number; height: number } {
+  const ratio = ASPECT_RATIO[aspect];
+  const width = evenFloor(frame.width);
+  const height = evenFloor(frame.height);
+  let cropW: number;
+  let cropH: number;
+  if (width / height > ratio) {
+    cropH = height;
+    cropW = evenFloor(cropH * ratio);
+  } else {
+    cropW = width;
+    cropH = evenFloor(cropW / ratio);
+  }
+  cropW = Math.min(cropW, width);
+  cropH = Math.min(cropH, height);
+  return {
+    x: Math.floor((frame.width - cropW) / 2),
+    y: Math.floor((frame.height - cropH) / 2),
+    width: cropW,
+    height: cropH,
+  };
+}
+
+/**
+ * One transform per framed clip. The renderer crops, then scales, then rotates,
+ * so the box is expressed in source pixels of this clip.
+ */
+function sequenceTransformOperations(
+  project: ProjectSnapshot,
+  view: SequenceView,
+): EditPlanDraftV1["transformOperations"] {
+  const operations: EditPlanDraftV1["transformOperations"] = [];
+  view.clips.forEach((entry, index) => {
+    const aspect = entry.clip.framing?.aspect ?? "source";
+    const rotation = entry.clip.framing?.rotation ?? "0";
+    if (aspect === "source" && rotation === "0") return;
+    const asset = requireSequenceAsset(project, entry.clip);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const width = video.width ?? 0;
+    const height = video.height ?? 0;
+    if (!width || !height) {
+      throw new Error(`片段「${entry.clip.assetName}」缺少画面尺寸，无法套用画幅。`);
+    }
+    const box =
+      aspect === "source" ? null : centeredAspectCrop(aspect, { width, height });
+    // A source that already has the requested aspect needs no crop at all; the
+    // rotation alone is the whole transform.
+    const crop =
+      box && (box.width !== width || box.height !== height || box.x !== 0 || box.y !== 0)
+        ? box
+        : { x: 0, y: 0, width: 0, height: 0 };
+    operations.push({
+      opId: `transform-seq-${index + 1}`,
+      order: String(index + 1),
+      trackId: "v1",
+      clipId: `clip-seq-${index + 1}`,
+      source: {
+        assetId: asset.assetId,
+        assetContentHash: asset.original.sha256,
+        streamUid: video.streamUid,
+        probeRevision: "1",
+      },
+      sourceRange: entry.sourceRange,
+      recordRange: entry.recordRange,
+      crop: {
+        x: String(crop.x),
+        y: String(crop.y),
+        width: String(crop.width),
+        height: String(crop.height),
+      },
+      // `0` on both sides is the "no scale" sentinel the daemon accepts.
+      scale: { width: "0", height: "0" },
+      rotationDegrees: rotation,
+    });
+  });
+  return operations;
+}
+
 /**
  * One audio operation per clip that changes the program audio: clip gain in dB
  * (FilmCraft `TrackItem.gain_db`) or mute. Ranges must equal the clip's own
@@ -909,7 +1032,7 @@ export function buildSequenceDraft(
         recordRange: entry.recordRange,
       };
     }),
-    transformOperations: [],
+    transformOperations: sequenceTransformOperations(project, view),
     audioOperations: sequenceAudioOperations(project, view),
     ...(audioTrackOperations?.length ? { audioTrackOperations } : {}),
     transitionOperations,

@@ -25,7 +25,7 @@ export const VIDEO_PLANNER_PROMPT = `你是 AVE 原生视频编辑规划 Agent�
 已验证能力（FFmpeg 确定性后端，video.edit-plan/v1）：
 - trimOperations：连续片段列表，主轨 trackId="v1"，order 从 "1" 递增，recordRange.start 从 0 密铺不重叠；v2 叠加轨可选带 overlayX/overlayY。
 - transitionOperations：crossfade（两段画面互相混合）或 fade（先压到全黑再进入下一段），连接相邻片段，时长不超过任一侧片段。
-- transformOperations：每片段至多一个 crop/scale/rotation，宽高为正偶数。
+- transformOperations：每片段至多一个 crop/scale/rotation，宽高为正偶数；竖屏/方形交付用居中裁剪（crop 取源画面内按目标比例能放下的最大偶数框，x/y 居中），旋转只支持 90 的整数倍。
 - audioOperations：gainMilli / mute / fadeIn / fadeOut，recordRange 与对应片段一致。
 - audioTrackOperations（可选，最多一条）：整条主轨的推子与静音，trackId="v1"、gainMilli 限 ±60 dB，渲染时作用于混合后的节目音轨，与片段级增益叠加。
 - subtitleOperations：burn-in 或 metadata，区间落在输出时间线内；只有 burn-in 可带 style={anchor:"bottom"|"top",size:"small"|"medium"|"large"}（缺省为底部·中号，随成片高度等比缩放），metadata 带 style 会被拒绝。

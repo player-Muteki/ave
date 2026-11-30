@@ -1159,6 +1159,30 @@ textarea:focus {
   background: var(--danger-soft);
 }
 
+.ave-seq-framing,
+.ave-seq-rotate {
+  flex-shrink: 0;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1;
+  padding: 1px 3px;
+  cursor: pointer;
+}
+
+.ave-seq-framing {
+  padding: 1px 1px;
+}
+
+.ave-seq-rotate.on {
+  border-color: #d8a24a;
+  color: #f3c983;
+  background: rgba(216, 162, 74, 0.14);
+}
+
 .ave-seq-remove {
   margin-left: auto;
   flex-shrink: 0;

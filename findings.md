@@ -294,3 +294,13 @@
 - 关键设计点：**层级不能折叠**。如果把「音轨静音」编译成「每个片段都 mute」，那么之后单独解除某个片段的静音就会把音轨刻意压掉的音频放回来；反过来把片段增益折叠进音轨推子也会丢掉逐片段的变化。因此 AVE 让 `audioTrackOperations` 成为独立的、混合后施加的一层（渲染上就是 `[acat]` 之后一个 `volume=<dB>`）。
 - `solo` 的语义是「有 solo 时非 solo 轨静音」。AVE 目前只有一条音频轨，solo 与不 solo 的听感完全相同，因此工作台把 `S` 显式置灰并给出原因，而不是让它看起来生效但无效果。
 - 未采用：`pan`、sends、automation 曲线、master 推子、`soloSafe`。它们都需要多轨或自动化时间线，超出当前「单主轨串联」模型；扩展路径是把 `audioTrackOperations[].trackId` 放宽到多轨并引入 master。
+
+## 18. FilmCraft Motion 到 AVE 逐段画幅的收敛（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/effect.rs`（`motion` 效果：`position`（NaN = 居中）、`scale` 百分比 0–10000、`scale_width` + `uniform_scale`、连续 `rotation` 角度、`anchor`、`anti_flicker`）。
+
+- FilmCraft 的 `Motion` 是内建效果（`intrinsic: true`、`accelerated: true`），参数是连续量：百分比缩放 + 任意角度旋转 + 锚点 + 位置。这要求渲染器支持任意角度的重采样与任意位移。
+- AVE 的预览档用 FFmpeg 的 `crop`/`scale`/`transpose`，只有 90° 整数倍旋转是无损精确的，任意角度会引入重采样与边缘插值，属于「做不到就别承诺」的范畴。因此把用户模型收敛为两个离散量：目标画幅比例（原画 / 9:16 / 1:1 / 4:5，居中最大偶数框）与画面旋转（0/90/180/270）。这与 FilmCraft 的 `scale` 百分比 + `anchor` 在「居中」这一默认设置下等价，只是不支持任意角度与位置偏移。
+- 偶数约束来自 4:2:0：`crop` 宽高为奇会让编码器拒绝（daemon 早已在领域层拒绝奇数 crop）；居中偏移允许为奇，因为只有采样数必须为偶。源画面已是目标比例时不发 `crop`（避免哈希漂移），只保留旋转。
+- 预览的「画幅可见性」来自现有 `scale=...:force_original_aspect_ratio=decrease,pad=640:360` 链路：裁剪后的竖屏段被等比放进 640x360 并补黑边，因此无需额外渲染逻辑即可肉眼验证；交片尺寸由首段的 `segmentGeometry` 决定。
+- 未采用：任意角度旋转、`position`/`anchor` 偏移、`uniform_scale` 与 `scale_width` 分离、关键帧动画。扩展路径是给 `transformOperations` 增加归一化偏移与浮点旋转（需引入重采样，QA 需放宽几何等值检查）。

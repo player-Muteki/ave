@@ -42,6 +42,7 @@ import {
   buildSequenceDraft,
   moveSequenceClip,
   nextSequenceGain,
+  nextSequenceRotation,
   buildSingleTrimDraft,
   clampTrimWindow,
   deriveRenderBarStatus,
@@ -1587,6 +1588,36 @@ export function App() {
                 sequenceCaptionStyle={sequenceCaptionStyle}
                 onSequenceCaptionStyleChange={setSequenceCaptionStyle}
                 onSequenceCaptionChange={setSequenceCaption}
+                onSequenceFramingChange={(id, aspect) =>
+                  setSequence((current) =>
+                    current.map((clip) =>
+                      clip.id === id
+                        ? {
+                            ...clip,
+                            framing: {
+                              aspect,
+                              rotation: clip.framing?.rotation ?? "0",
+                            },
+                          }
+                        : clip,
+                    ),
+                  )
+                }
+                onCycleSequenceRotation={(id) =>
+                  setSequence((current) =>
+                    current.map((clip) =>
+                      clip.id === id
+                        ? {
+                            ...clip,
+                            framing: {
+                              aspect: clip.framing?.aspect ?? "source",
+                              rotation: nextSequenceRotation(clip.framing?.rotation),
+                            },
+                          }
+                        : clip,
+                    ),
+                  )
+                }
                 burnInSubtitles={Boolean(
                   capabilities?.features.includes("burn-in-subtitles"),
                 )}

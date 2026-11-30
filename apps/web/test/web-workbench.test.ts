@@ -7,6 +7,8 @@ import {
 import {
   alignDurationToGrid,
   buildSequenceDraft,
+  centeredAspectCrop,
+  nextSequenceRotation,
   buildSingleTrimDraft,
   clampTrimWindow,
   deriveProjectHealth,
@@ -619,6 +621,71 @@ describe("@ave/web workbench", () => {
         audioTrack: { gainMilli: "60001", mute: false },
       }),
     ).toThrow(/60 dB/);
+
+    // Framing is a centred crop plus quarter turns: 640x360 → 9:16 keeps the full
+    // height and floors the width to an even 200, centred at x=220.
+    // 360 * 9/16 = 202.5 → an even 202 wide box; only the size must be even, so
+    // the centred offset can land on an odd pixel.
+    expect(centeredAspectCrop("9:16", { width: 640, height: 360 })).toEqual({
+      x: 219,
+      y: 0,
+      width: 202,
+      height: 360,
+    });
+    expect(centeredAspectCrop("1:1", { width: 640, height: 360 })).toEqual({
+      x: 140,
+      y: 0,
+      width: 360,
+      height: 360,
+    });
+    expect(centeredAspectCrop("4:5", { width: 640, height: 360 })).toEqual({
+      x: 176,
+      y: 0,
+      width: 288,
+      height: 360,
+    });
+    // A portrait source is already 9:16: the box is the whole frame, and the
+    // builder emits no crop at all in that case.
+    expect(centeredAspectCrop("9:16", { width: 360, height: 640 })).toEqual({
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 640,
+    });
+    expect(nextSequenceRotation("0")).toBe("90");
+    expect(nextSequenceRotation("270")).toBe("0");
+
+    const framed = buildSequenceDraft(
+      project,
+      [
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+        {
+          id: "s2",
+          assetId: "a-25",
+          assetName: "a.mp4",
+          range: readTrimRange("0", "1.6"),
+          framing: { aspect: "9:16", rotation: "90" },
+        },
+      ],
+      "竖屏第二段",
+    );
+    // Only the framed clip gets a transform, and its ranges copy the trim ones.
+    expect(framed.transformOperations).toHaveLength(1);
+    expect(framed.transformOperations[0]).toMatchObject({
+      opId: "transform-seq-2",
+      order: "2",
+      trackId: "v1",
+      clipId: "clip-seq-2",
+      crop: { x: "219", y: "0", width: "202", height: "360" },
+      scale: { width: "0", height: "0" },
+      rotationDegrees: "90",
+      sourceRange: { start: { num: "0", den: "1" }, duration: { num: "8", den: "5" } },
+      recordRange: { start: { num: "2", den: "1" }, duration: { num: "8", den: "5" } },
+    });
+    // An untouched clip contributes nothing, so unframed plans keep their hash.
+    expect(
+      buildSequenceDraft(project, twoClips, "原样画幅").transformOperations,
+    ).toEqual([]);
     expect(
       buildSequenceDraft(
         project,

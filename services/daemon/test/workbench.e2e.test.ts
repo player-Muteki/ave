@@ -240,6 +240,17 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     expect(await a1Mute.getAttribute("aria-pressed")).toBe("true");
     await a1Mute.click();
 
+    // Framing is authored per clip: a centred aspect crop plus quarter turns, and
+    // the band summary counts the clips it will change.
+    await page.getByLabel("第 2 段画幅").selectOption("9:16");
+    expect(await page.getByLabel("第 2 段画幅").inputValue()).toBe("9:16");
+    const rotate = page.getByRole("button", { name: "旋转序列第 2 段" });
+    expect(await rotate.innerText()).toBe("0°");
+    await rotate.click();
+    expect(await rotate.innerText()).toBe("90°");
+    await summary.filter({ hasText: "1 段改画幅" }).waitFor();
+    expect(await page.getByTestId("sequence-clip").nth(1).getAttribute("title")).toContain("9:16 90°");
+
     // Captions are authored per clip on the program clock (sidecar by default).
     await page.getByRole("button", { name: "字幕", exact: true }).click();
     await page.getByLabel("字幕模式").selectOption("metadata");

@@ -8,6 +8,7 @@ import type {
 } from "@ave/contracts";
 import { snapToTargets } from "../keyboard-scope.js";
 import {
+  SEQUENCE_ASPECT_LABEL,
   SEQUENCE_TRANSITION_LABEL,
   clampTrimWindow,
   describeAssetMeta,
@@ -19,7 +20,9 @@ import {
   type RenderBarState,
   type SequenceCaptionMode,
   type SequenceCaptionStyle,
+  type SequenceClip,
   type SequenceClipView,
+  type SequenceFrameAspect,
   type SequenceTransitionKind,
 } from "../workbench-state.js";
 
@@ -90,11 +93,21 @@ interface TimelineDeckProps {
   sequenceCaptionStyle: SequenceCaptionStyle;
   onSequenceCaptionStyleChange: (style: SequenceCaptionStyle) => void;
   onSequenceCaptionChange: (id: string, caption: string) => void;
+  onSequenceFramingChange: (id: string, aspect: SequenceFrameAspect) => void;
+  onCycleSequenceRotation: (id: string) => void;
   /** burn-in needs fontconfig fonts; metadata mode always works. */
   burnInSubtitles: boolean;
 }
 
 const EMPTY_CUTS: SceneCuts["cuts"] = [];
+
+/** ` · 9:16` / ` · 90°` suffix for the clip tooltip, empty when untouched. */
+function framingNote(clip: SequenceClip): string {
+  const parts: string[] = [];
+  if (clip.framing?.aspect && clip.framing.aspect !== "source") parts.push(clip.framing.aspect);
+  if (clip.framing?.rotation && clip.framing.rotation !== "0") parts.push(`${clip.framing.rotation}°`);
+  return parts.length ? ` · ${parts.join(" ")}` : "";
+}
 
 /** Extra panel height the sequence band needs so the lanes keep their space. */
 const SEQUENCE_BAND_PX = 38;
@@ -292,12 +305,21 @@ export function TimelineDeck({
   sequenceCaptionStyle,
   onSequenceCaptionStyleChange,
   onSequenceCaptionChange,
+  onSequenceFramingChange,
+  onCycleSequenceRotation,
   burnInSubtitles,
 }: TimelineDeckProps) {
   const trackAreaRef = useRef<HTMLDivElement>(null);
   // What the band will actually submit: cue count plus the destination (sidecar
   // or burned-in) and, for burn-in, the placement the renderer will draw.
   const captionCount = sequence.filter((entry) => (entry.clip.caption ?? "").trim()).length;
+  // Framing is per clip, so the summary only counts how many clips will be
+  // cropped or rotated — the popover on each clip names the exact box.
+  const framedCount = sequence.filter((entry) => {
+    const framing = entry.clip.framing;
+    return Boolean(framing && (framing.aspect !== "source" || framing.rotation !== "0"));
+  }).length;
+  const framingSummary = framedCount ? ` · ${framedCount} 段改画幅` : "";
   const captionSummary = !sequenceCaptionsOpen
     ? ""
     : sequenceCaptionMode === "burn-in"
@@ -557,6 +579,7 @@ export function TimelineDeck({
               {sequenceTransition !== "none" && sequence.length > 1
                 ? ` · ${sequence.length - 1} 个 0.4s ${SEQUENCE_TRANSITION_LABEL[sequenceTransition]}`
                 : ""}
+              {framingSummary}
               {captionSummary ? ` · ${captionSummary}` : ""}
             </span>
           </div>
@@ -572,7 +595,7 @@ export function TimelineDeck({
                   style={{ flexGrow: Math.max(1, seconds) }}
                   title={`#${index + 1} ${entry.clip.assetName} · ${secondsToCleanString(seconds, 2)}s${
                     entry.aligned ? "（已对齐到序列帧栅格）" : ""
-                  }`}
+                  }${framingNote(entry.clip)}`}
                 >
                   <span className="ave-seq-index">{index + 1}</span>
                   <button
@@ -616,6 +639,29 @@ export function TimelineDeck({
                     onClick={() => onToggleSequenceMute(entry.clip.id)}
                   >
                     M
+                  </button>
+                  <select
+                    className="ave-seq-framing"
+                    aria-label={`第 ${index + 1} 段画幅`}
+                    value={entry.clip.framing?.aspect ?? "source"}
+                    title="画幅：居中裁到目标比例（crop），交片时以裁剪后的尺寸输出"
+                    onChange={(e) =>
+                      onSequenceFramingChange(entry.clip.id, e.target.value as SequenceFrameAspect)
+                    }
+                  >
+                    <option value="source">{SEQUENCE_ASPECT_LABEL.source}</option>
+                    <option value="9:16">{SEQUENCE_ASPECT_LABEL["9:16"]}</option>
+                    <option value="1:1">{SEQUENCE_ASPECT_LABEL["1:1"]}</option>
+                    <option value="4:5">{SEQUENCE_ASPECT_LABEL["4:5"]}</option>
+                  </select>
+                  <button
+                    type="button"
+                    className={`ave-seq-rotate ${(entry.clip.framing?.rotation ?? "0") !== "0" ? "on" : ""}`}
+                    aria-label={`旋转序列第 ${index + 1} 段`}
+                    title="顺时针旋转 90°（transpose，无损；再点继续 180°/270°/0°）"
+                    onClick={() => onCycleSequenceRotation(entry.clip.id)}
+                  >
+                    {`${entry.clip.framing?.rotation ?? "0"}°`}
                   </button>
                   {entry.aligned && <span className="ave-badge warn">对齐</span>}
                   <button

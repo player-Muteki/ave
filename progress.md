@@ -31,6 +31,8 @@
 - **转场像素证据**：`daemon.e2e` 用同一 2.0s + 1.6s + 0.4s 双段方案分别渲染 `crossfade` 与 `fade`，转场窗口 [1.6,2.0) 内 `YAVG` 最低值分别为 >90 与 <20（黑场压到全黑），窗口外两者最亮帧一致——`kind` 只改剪辑点画面、不改时间线。Chromium 用例改为操作「转场」下拉并断言摘要 `1 个 0.4s 黑场过渡`。
 - **音轨推子/静音**：契约新增可选 `audioTrackOperations`（`trackId`、`gainMilli`、`mute`），领域限主轨、每轨至多一条、±60 dB；渲染器在 `[acat]` 之后施加一次 `volume`，对应 FilmCraft `Track.volume_db`/`Track.muted` 与 `TrackItem.gain_db` 的分工。工作台 A1 头新增推子档位与 `M`，`S` 因只有一条音轨而显式禁用（附原因）。
 - **音轨证据**：`daemon.e2e` 同一 2.0s + 1.4s 方案渲染三次（原样 / 音轨 −12 dB / 音轨静音），`volumedetect` 实测 `mean_volume` 差 10.5–13.5 dB、静音版 `max_volume` < −60 dB，帧数仍 85 帧 / 3.4s；`web` 单测覆盖「统一增益不产生操作」「静音时 gainMilli 归零」与超限拒绝；`domain` 单测覆盖非主轨、重复轨道与超限拒绝；Chromium 用例验证推子循环与 `S` 禁用。
+- **逐段画幅**：`SequenceClip.framing = { aspect: 原画/9:16/1:1/4:5, rotation: 0/90/180/270 }` 编译为每段一条 `transformOperations`（居中最大偶数裁剪框 + transpose，源比例已匹配时不发 crop，`scale` 用 `0/0` 哨兵）；工作台每段新增「画幅」下拉与旋转按钮，序列摘要显示「N 段改画幅」。
+- **画幅证据**：`daemon.e2e` 把 320x180 素材的第二段裁成 9:16（100x180，x=110）后真实渲染，`signalstats` 逐条带实测首段左三分之一 `YMAX` > 100、次段左右 < 30 / 中间 > 100（黑边只出现在被裁段），成片仍 640x360 / 85 帧 / 3.4s；`web` 单测固定 `centeredAspectCrop` 的三档数值与「源比例已匹配不出 crop」；Chromium 用例操作画幅下拉与旋转按钮并断言摘要 `1 段改画幅`。
 - **门禁**：`npm test`（22 文件 / 95 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`、`check_native_rpc_surface.py`、`verify_r0_baseline.py`、`check_project.py` 全通过。`vitest.config.ts` 将 `maxWorkers` 固定为 2：在默认 fan-out 下本机（14GB，另有桌面进程占用）会让 FFmpeg 的 `pthread_create` 返回 EAGAIN，改动前的同一份代码同样复现，属宿主资源上限而非本轮功能回归。
 
 ## 明确未验证项（诚实边界）
