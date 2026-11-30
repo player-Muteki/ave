@@ -371,3 +371,15 @@
 - 未采用：`opacity` 关键帧曲线、画面与声音分别设长度、把淡变编译成单侧 `Transition`（本档的 `xfade` 需要两段且以剪辑点为锚，表达不了「段落内部的淡变」）。扩展路径是给 `audioOperations` 增加独立时长字段，再由界面暴露两个旋钮。
 - 实测：2.0s 样片 + 淡入 1.0s + 淡出 0.5s，预览首帧 `YAVG` 比中段低 30 以上、1.9s 处低 10 以上、前 0.2s 平均电平比中段低 6 dB 以上，成片仍 50 帧 / 2.0s —— 淡变只改像素与采样，不改时间线。
 
+## 25. FilmCraft 按剪辑点的 `Transition` 到 AVE 可逐点关闭的转场（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/track.rs`（`Track.transitions: Vec<Transition>`，每个 `Transition` 有自己的 `start`/`duration`/`from`/`to`）、`filmcraft/crates/engine/src/commands.rs` 的 `add_transition`（一次只作用于一个剪辑点）。
+
+- FilmCraft 的转场是**剪辑点上的资产**：`Track.transitions` 是一个列表，每个元素自带区间与两侧 clip；因此同一条序列里可以一处化开、一处硬切，甚至同一剪辑点叠多个转场（组合）。AVE 早先只有一个全局开关（`sequenceTransition`），把所有剪辑点同进同出——对「开场化开后硬切进入旁白」这种基本节奏就无能为力了。
+- 收敛方式：把「关掉某处转场」表达成 `SequenceClip.transitionIn = false`，构建时该剪辑点不产生 `transitionOperations` 条目。好处是所有下游（成片时长 = Σ段 − Σ实际转场、字幕时钟、转场条数摘要、`estimate_timeline` 的 `transitionCount`）自动一致，不需要在别处再记一份「哪些剪辑点有转场」。
+- 顺手修掉的两个真实缺陷（都是写下混合用例才暴露的）：
+  - **timebase 不匹配**：`concat` 输出被重新基准到 `1/1000000`，而下一段的 `setpts` 保留源时基，`xfade` 直接报 `First input link main timebase (1/1000000) do not match ... (1/12800)` 并让整次渲染失败（exit 234）。修法是每段结尾 `settb=<序列时基>`，转场轨内部的成对 `concat` 也补 `settb`。此前「所有剪辑点都有转场」时第一个 `xfade` 的左输入是裸段（源时基），恰好躲过了这个坑。
+  - **混音短两个采样**：硬切 `concat` 后接 `acrossfade`，编码出来的音频时长是 124798 而不是 124800（AAC priming 与滤镜内部分配的舍入）。QA 逐流比对「时长 × 时基 = 方案时长」，因此必须在混合节目末尾 `apad,atrim=duration=<成片时长>`，把长度钉回方案里的数字，而不是接受滤镜图的近似。
+- 未采用：同一剪辑点叠加多个转场、`align` 三选一、以及「转场种类按剪辑点不同」（界面只区分有/无，种类仍由序列带统一设置）。扩展路径是让 `transitionIn` 从布尔升级成 `{ kind, duration } | false`。
+- 实测：三段各 1s、只在第二处放 0.4s 交叉淡化 → 65 帧 / 2.6s（1+1+1−0.4），全片解码通过；修复前同一方案在 FFmpeg 配置阶段失败。
+

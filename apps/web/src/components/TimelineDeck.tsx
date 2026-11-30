@@ -116,6 +116,8 @@ interface TimelineDeckProps {
   sequenceFadesOpen: boolean;
   onToggleSequenceFades: () => void;
   onCycleSequenceFade: (id: string, which: "in" | "out") => void;
+  /** Hard-cut / dissolve for the join before a clip (index > 0 only). */
+  onToggleSequenceTransitionIn: (id: string) => void;
   sequenceCaptionsOpen: boolean;
   onToggleSequenceCaptions: () => void;
   sequenceCaptionMode: SequenceCaptionMode;
@@ -350,6 +352,7 @@ export function TimelineDeck({
   sequenceFadesOpen,
   onToggleSequenceFades,
   onCycleSequenceFade,
+  onToggleSequenceTransitionIn,
   sequenceCaptionsOpen,
   onToggleSequenceCaptions,
   sequenceCaptionMode,
@@ -395,6 +398,11 @@ export function TimelineDeck({
     : MAX_TRANSITION_SECONDS;
   const transitionApplied = Math.min(requestedTransition, transitionMaxSeconds);
   const transitionLabelSeconds = Number(transitionApplied.toFixed(2));
+  // Only the joins that were left enabled actually get a transition.
+  const transitionCount =
+    sequenceTransition === "none"
+      ? 0
+      : sequence.filter((entry, index) => index > 0 && entry.clip.transitionIn !== false).length;
   const outputFrameLabel = SEQUENCE_OUTPUT_FRAMES.find(
     (frame) => frame.key === sequenceOutputFrame,
   )?.label;
@@ -673,8 +681,8 @@ export function TimelineDeck({
             <span className="ave-seq-summary" data-testid="sequence-summary">
               {sequence.length} 段 · 总时长 {secondsToCleanString(sequenceTotalSec, 2)}s
               {sequenceRate ? ` · ${sequenceRate.num}/${sequenceRate.den} fps 栅格` : " · 帧栅格未知"}
-              {sequenceTransition !== "none" && sequence.length > 1
-                ? ` · ${sequence.length - 1} 个 ${transitionLabelSeconds}s ${SEQUENCE_TRANSITION_LABEL[sequenceTransition]}`
+              {transitionCount > 0
+                ? ` · ${transitionCount} 个 ${transitionLabelSeconds}s ${SEQUENCE_TRANSITION_LABEL[sequenceTransition as SequenceTransitionKind]}`
                 : ""}
               {sequenceOutputFrame !== "source" && outputFrameLabel
                 ? ` · 成片 ${outputFrameLabel}`
@@ -994,6 +1002,18 @@ export function TimelineDeck({
                 >
                   {`${entry.clip.framing?.rotation ?? "0"}°`}
                 </button>
+                {index > 0 && (
+                  <button
+                    type="button"
+                    className={`ave-seq-gain ${entry.clip.transitionIn === false ? "" : "on"}`}
+                    aria-label={`第 ${index + 1} 段前转场`}
+                    aria-pressed={entry.clip.transitionIn !== false}
+                    title="本段与前一段之间是否放转场（关闭 = 硬切；转场种类/时长仍由序列带统一设置）"
+                    onClick={() => onToggleSequenceTransitionIn(entry.clip.id)}
+                  >
+                    {entry.clip.transitionIn === false ? "转场 ✕" : "转场 ✓"}
+                  </button>
+                )}
               </label>
             ))}
           </div>

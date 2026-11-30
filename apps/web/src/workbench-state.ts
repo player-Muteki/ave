@@ -432,6 +432,12 @@ export interface SequenceClip {
    */
   fadeIn?: string;
   fadeOut?: string;
+  /**
+   * `false` turns the cut before this clip into a hard cut even when the band
+   * has a transition kind selected. FilmCraft keeps transitions per cut, so a
+   * sequence can dissolve at one join and cut at the next.
+   */
+  transitionIn?: boolean;
 }
 
 /**
@@ -972,6 +978,9 @@ function sequenceTransitions(
   for (let index = 1; index < view.clips.length; index += 1) {
     const left = view.clips[index - 1]!;
     const right = view.clips[index]!;
+    // A cut the operator switched off stays a hard cut, even though the same
+    // kind and length apply to every other join.
+    if (right.clip.transitionIn === false) continue;
     // Half of each neighbour, so the transition can never exceed a segment.
     const limit = framesOnGrid(left.recordRange.duration, rate) / 2n;
     const rightLimit = framesOnGrid(right.recordRange.duration, rate) / 2n;

@@ -711,6 +711,17 @@ export function App() {
     setSequenceError("");
   };
 
+  const toggleSequenceTransitionIn = (id: string) => {
+    setSequence((prev) =>
+      prev.map((clip) =>
+        clip.id === id
+          ? { ...clip, transitionIn: clip.transitionIn === false ? true : false }
+          : clip,
+      ),
+    );
+    setSequenceError("");
+  };
+
   const removeSequenceClip = (id: string) => {
     setSequence((prev) => prev.filter((clip) => clip.id !== id));
     setSequenceError("");
@@ -1690,6 +1701,7 @@ export function App() {
                 sequenceFadesOpen={sequenceFadesOpen}
                 onToggleSequenceFades={() => setSequenceFadesOpen((v) => !v)}
                 onCycleSequenceFade={cycleSequenceFade}
+                onToggleSequenceTransitionIn={toggleSequenceTransitionIn}
                 sequenceCaptionsOpen={sequenceCaptionsOpen}
                 onToggleSequenceCaptions={() => setSequenceCaptionsOpen((v) => !v)}
                 sequenceCaptionMode={sequenceCaptionMode}

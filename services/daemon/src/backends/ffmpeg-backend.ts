@@ -940,6 +940,12 @@ export class FfmpegBackend implements DeterministicBackend {
       if (!trackTarget.has(op.trackId)) trackTarget.set(op.trackId, segGeo[ops.indexOf(op)]!);
     }
 
+    // Every segment is put on one time base before it can meet `concat` or
+    // `xfade`: `setpts` keeps the source time base and `concat` re-bases its
+    // output, so a mixed hard-cut/dissolve track would otherwise hand `xfade`
+    // two different time bases and FFmpeg refuses to configure it.
+    const sourceTimeBase = `${firstVideo.timeBase.num}/${firstVideo.timeBase.den}`;
+
     const args = ["-v", "error", "-xerror", "-nostdin"];
     const filters: string[] = [];
     const audioOps = new Map(plan.audioOperations.map((op) => [op.clipId, op]));
@@ -1002,7 +1008,7 @@ export class FfmpegBackend implements DeterministicBackend {
       if (tt.width && tt.height && (geo.width !== tt.width || geo.height !== tt.height)) {
         vchain += `,scale=${tt.width}:${tt.height}:force_original_aspect_ratio=decrease,pad=${tt.width}:${tt.height}:(ow-iw)/2:(oh-ih)/2`;
       }
-      vchain += `,setsar=1[vs${i}]`;
+      vchain += `,setsar=1,settb=${sourceTimeBase}[vs${i}]`;
       filters.push(vchain);
 
       if (op.trackId !== "v1") return;
@@ -1054,7 +1060,6 @@ export class FfmpegBackend implements DeterministicBackend {
     const trackOrder = [...new Set(ops.map((op) => op.trackId))].sort((a, b) =>
       a === "v1" ? -1 : b === "v1" ? 1 : a.localeCompare(b),
     );
-    const sourceTimeBase = `${firstVideo.timeBase.num}/${firstVideo.timeBase.den}`;
     const trackOut: string[] = [];
 
     for (const trackId of trackOrder) {
@@ -1083,7 +1088,9 @@ export class FfmpegBackend implements DeterministicBackend {
         const prev = indices[k - 1]!;
         const tr = transitions.get(ops[prev]!.clipId);
         if (!tr) {
-          filters.push(`[${vAcc}][vs${i}]concat=n=2:v=1:a=0[vacc_${tag}_${k}]`);
+          filters.push(
+            `[${vAcc}][vs${i}]concat=n=2:v=1:a=0,settb=${sourceTimeBase}[vacc_${tag}_${k}]`,
+          );
           vAcc = `vacc_${tag}_${k}`;
           vAccDur += segDur(i);
           continue;
@@ -1139,6 +1146,24 @@ export class FfmpegBackend implements DeterministicBackend {
       );
     }
 
+    // What the approved program lasts: v1 segments minus the transitions that
+    // sit on their cuts (the same arithmetic `checkCandidate` verifies).
+    const programDuration = (() => {
+      const step = (a: Rational, b: Rational, sign: 1n | -1n): Rational => ({
+        num: String(BigInt(a.num) * BigInt(b.den) + sign * BigInt(b.num) * BigInt(a.den)),
+        den: String(BigInt(a.den) * BigInt(b.den)),
+      });
+      let total: Rational = { num: "0", den: "1" };
+      for (const op of ops) {
+        if (op.trackId === "v1") total = step(total, op.recordRange.duration, 1n);
+      }
+      for (const tr of plan.transitionOperations) {
+        const left = ops.find((op) => op.clipId === tr.leftClipId);
+        if (left?.trackId === "v1") total = step(total, tr.duration, -1n);
+      }
+      return total;
+    })();
+
     if (audioSegments.length) {
       const v1Count = ops.filter((op) => op.trackId === "v1").length;
       if (plan.transitionOperations.length && audioSegments.length !== v1Count) {
@@ -1180,9 +1205,18 @@ export class FfmpegBackend implements DeterministicBackend {
       const trackAudio = plan.audioTrackOperations?.[0];
       if (trackAudio) {
         const gainDb = trackAudio.mute ? "-inf" : (Number(trackAudio.gainMilli) / 1000).toFixed(3);
-        filters.push(`[acat]volume=${gainDb}dB[atrack]`);
+        filters.push(`${audioOut}volume=${gainDb}dB[atrack]`);
         audioOut = "[atrack]";
       }
+      // A hard cut concatenated with a dissolve loses a couple of samples to
+      // the filter's own rounding (probed: 124798 instead of 124800), and QA
+      // compares the encoded stream against the approved duration exactly. Pad
+      // and trim the mixed program to that duration so the number is the plan's,
+      // not the filter graph's.
+      filters.push(
+        `${audioOut}apad,atrim=duration=${rationalSecondsPrecise(programDuration)}[aprogram]`,
+      );
+      audioOut = "[aprogram]";
     }
 
     // Preview is a fixed 640x360 proxy; the final render is delivered at the

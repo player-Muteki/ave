@@ -343,6 +343,14 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     expect(await summary.innerText()).not.toBe(summaryBefore);
     expect(await page.getByLabel("第 1 段入点").inputValue()).toBe("0.5");
 
+    // Transitions are per cut: the ranges row switches one join to a hard cut
+    // without touching the kind or length the band keeps for the others.
+    await page.getByRole("button", { name: "第 2 段前转场" }).click();
+    expect(await page.getByRole("button", { name: "第 2 段前转场" }).getAttribute("aria-pressed")).toBe("false");
+    await summary.filter({ hasText: "交叉淡化" }).waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "第 2 段前转场" }).click();
+    await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
+
     // Framing is authored per clip: a centred aspect crop plus quarter turns, and
     // the band summary counts the clips it will change.
     await page.getByLabel("第 2 段画幅").selectOption("9:16");

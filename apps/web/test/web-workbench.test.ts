@@ -819,6 +819,36 @@ describe("@ave/web workbench", () => {
     expect(nextOverlaySize(50)).toBe(25);
     expect(nextOverlaySize(25)).toBe(33);
 
+    // Transitions are per cut: switching one join off leaves the others alone.
+    const three = [
+      { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+      { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), transitionIn: false },
+      { id: "s3", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+    ];
+    const perCut = buildSequenceDraft(project, three, "逐切点", {
+      transition: { kind: "crossfade", duration: { num: "2", den: "5" } },
+    });
+    expect(perCut.transitionOperations.map((op) => op.opId)).toEqual(["tr-seq-2"]);
+    expect(perCut.transitionOperations[0]!.leftClipId).toBe("clip-seq-2");
+    // The dissolved program is 6.0 − 0.4 = 5.6 s, and cues follow that clock.
+    const perCutCues = buildSequenceDraft(
+      project,
+      three.map((clip, index) => ({ ...clip, caption: `第${index + 1}句` })),
+      "逐切点字幕",
+      {
+      transition: { kind: "crossfade", duration: { num: "2", den: "5" } },
+        captions: { mode: "metadata" },
+      },
+    );
+    // Cue 2 ends where clip 3 starts on the program clock (3.6 s), so the
+    // dissolve shortens it — the cue after the dissolved cut still gets its
+    // full two seconds.
+    expect(perCutCues.subtitleOperations.map((cue) => cue.range)).toEqual([
+      { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+      { start: { num: "2", den: "1" }, duration: { num: "8", den: "5" } },
+      { start: { num: "18", den: "5" }, duration: { num: "2", den: "1" } },
+    ]);
+
     // Fades are authored per clip: the picture and its sound get the same pair,
     // floored to the grid, and the two never overlap.
     const fadeClip = (fadeIn?: string, fadeOut?: string) => [

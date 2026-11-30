@@ -964,6 +964,138 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("mixes a dissolve at one cut with a hard cut at the next", async () => {
+    const mediaDir = await makeTempDir("ave-mixcut-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "mix-proj-1", title: "Mixed cuts" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "mix-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "mix-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const source = {
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    const one = { num: "1", den: "1" };
+    // Three one-second shots tiled from zero; only the second cut dissolves.
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "一处转场一处硬切",
+      trimOperations: [1, 2, 3].map((index) => ({
+        opId: `trim-mix-${index}`,
+        order: String(index),
+        trackId: "v1" as const,
+        clipId: `clip-mix-${index}`,
+        source,
+        sourceRange: { start: { num: String(index - 1), den: "1" }, duration: one },
+        recordRange: { start: { num: String(index - 1), den: "1" }, duration: one },
+      })),
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [
+        {
+          opId: "tr-mix-2",
+          order: "2",
+          trackId: "v1",
+          clipId: "clip-mix-3",
+          leftClipId: "clip-mix-2",
+          rightClipId: "clip-mix-3",
+          kind: "crossfade",
+          duration: { num: "2", den: "5" },
+        },
+      ],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    const { approval } = await client.submitPlan({
+      requestId: "mix-plan-1",
+      runId: "mix-run-1",
+      toolCallId: "mix-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "mix-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "mix-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "mixed-cuts.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    // 1 + 1 + 1 − 0.4 = 2.6 s of program: one dissolve shortens the timeline,
+    // the hard cut before it does not.
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    expect(probed.streams[0]!.avg_frame_rate).toBe("25/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("65");
+    expect(Number(probed.format.duration)).toBeCloseTo(2.6, 2);
+    // The whole program still decodes: the hard cut concatenates while the
+    // dissolve crossfades its own pair.
+    await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", outPath, "-f", "null", "-"]);
+    client.close();
+  }, 120_000);
+
   it("fades one clip's picture and sound in and out on the approved lengths", async () => {
     const mediaDir = await makeTempDir("ave-fade-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
