@@ -258,6 +258,15 @@ describe("@ave/domain", () => {
       segment("c2", rightAsset, "2", "2", { num: "7", den: "5" }),
     ];
     expect(() => validateEditPlanSemantics(withTransition(pair("a25")), assets, cfr)).not.toThrow();
+    // Both rendered kinds share the same geometric constraints: only the pixels
+    // at the cut differ (blend vs dip through black).
+    expect(() =>
+      validateEditPlanSemantics(
+        { ...withTransition(pair("a25")), transitionOperations: [{ ...withTransition(pair("a25")).transitionOperations[0]!, kind: "fade" as const }] },
+        assets,
+        cfr,
+      ),
+    ).not.toThrow();
     // xfade/acrossfade need one rate on both sides of the cut.
     expect(() => validateEditPlanSemantics(withTransition(pair("b30")), assets, cfr)).toThrow(
       /same constant frame rate/,

@@ -1208,6 +1208,176 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("renders a dip through black for kind=fade and a blend for kind=crossfade", async () => {
+    const mediaDir = await makeTempDir("ave-dip-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "dip-proj-1", title: "Transitions" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "dip-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "dip-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const source = {
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    const segment = (index: number, duration: Rational) => ({
+      opId: `trim-dip-${index}`,
+      order: String(index),
+      trackId: "v1" as const,
+      clipId: `clip-dip-${index}`,
+      source,
+      sourceRange: { start: { num: "0", den: "1" }, duration },
+      recordRange: {
+        start: { num: index === 1 ? "0" : "2", den: "1" },
+        duration,
+      },
+    });
+
+    const render = async (kind: "crossfade" | "fade") => {
+      const snapshot = await client.getProject(project.projectId);
+      const draft: EditPlanDraftV1 = {
+        schemaVersion: "video.edit-plan/v1",
+        projectId: project.projectId,
+        baseTimelineRevision: snapshot.revision,
+        baseAssetManifestHash: snapshot.baseAssetManifestHash,
+        preferredDeterministicBackendId: "ffmpeg",
+        intent: `Two clips joined by ${kind}`,
+        trimOperations: [
+          segment(1, { num: "2", den: "1" }),
+          segment(2, { num: "8", den: "5" }),
+        ],
+        transformOperations: [],
+        audioOperations: [],
+        transitionOperations: [
+          {
+            opId: "tr-dip-1",
+            order: "1",
+            trackId: "v1",
+            clipId: "clip-dip-2",
+            leftClipId: "clip-dip-1",
+            rightClipId: "clip-dip-2",
+            kind,
+            duration: { num: "2", den: "5" },
+          },
+        ],
+        subtitleOperations: [],
+        generationRequests: [],
+        qaRequirements: [],
+        externalDestinations: [],
+        maxCostMicros: "0",
+      };
+      const { approval } = await client.submitPlan({
+        requestId: `dip-plan-${kind}`,
+        runId: `dip-run-${kind}`,
+        toolCallId: `dip-tc-${kind}`,
+        draft,
+      });
+      const decided = await client.decideApproval({
+        requestId: `dip-dec-${kind}`,
+        approvalId: approval.approvalId,
+        expectedRevision: snapshot.revision,
+        decision: "approve",
+      });
+      const jobRes = await client.createJob({
+        requestId: `dip-job-${kind}`,
+        projectId: project.projectId,
+        approvalId: approval.approvalId,
+        grantId: decided.grant!.grantId,
+        expectedRevision: snapshot.revision,
+      });
+      const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+        "awaiting_review",
+      ]);
+      const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+      const downloaded = await downloadArtifactBytes(
+        client,
+        {
+          projectId: project.projectId,
+          assetId: candidate.artifactId,
+          revision: candidate.revision,
+        },
+        sha256HexBrowserSafe,
+      );
+      const outPath = path.join(mediaDir, `dip-${kind}.mp4`);
+      await writeFile(outPath, downloaded.bytes);
+      return outPath;
+    };
+
+    /** Decode one window and report the darkest and brightest frame mean luma. */
+    const windowLuma = async (file: string, from: number, to: number) => {
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-v",
+        "info",
+        "-nostdin",
+        "-y",
+        "-i",
+        file,
+        "-vf",
+        `select='between(t,${from},${to})',signalstats,metadata=mode=print:file=-`,
+        "-an",
+        "-f",
+        "null",
+        "-",
+      ]);
+      const values = [...stdout.matchAll(/lavfi\.signalstats\.YAVG=([0-9.]+)/g)].map((match) =>
+        Number(match[1]),
+      );
+      expect(values.length).toBeGreaterThan(5);
+      return { min: Math.min(...values), max: Math.max(...values) };
+    };
+
+    const crossfadePath = await render("crossfade");
+    const fadePath = await render("fade");
+
+    // Program time: 2.0 s + 1.6 s − 0.4 s transition = 3.2 s, so the transition
+    // occupies [1.6, 2.0) and t=1.2 is plain first-clip footage in both plans.
+    const outside = { from: 1.0, to: 1.4 };
+    const cut = { from: 1.6, to: 2.0 };
+    const crossOutside = await windowLuma(crossfadePath, outside.from, outside.to);
+    const fadeOutside = await windowLuma(fadePath, outside.from, outside.to);
+    // Outside the transition the two plans are the same timeline …
+    expect(Math.abs(crossOutside.max - fadeOutside.max)).toBeLessThan(1);
+
+    // … but the kind decides what happens at the cut: fadeblack reaches black,
+    // xfade=fade keeps both shots on screen.
+    const crossCut = await windowLuma(crossfadePath, cut.from, cut.to);
+    const fadeCut = await windowLuma(fadePath, cut.from, cut.to);
+    expect(fadeCut.min).toBeLessThan(20);
+    expect(crossCut.min).toBeGreaterThan(90);
+    expect(crossCut.min).toBeGreaterThan(fadeCut.min * 5);
+    client.close();
+  }, 120_000);
+
   it("enforces device pairing, RBAC, and immediate WebSocket disconnection on device revocation", async () => {
     const aveHome = await makeTempDir("ave-r2-rbac-");
     const daemon = await AveDaemon.create({ aveHome });

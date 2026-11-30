@@ -370,7 +370,7 @@ describe("@ave/web workbench", () => {
         { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("1", "1.4") },
       ],
       "淡化串联",
-      { num: "2", den: "5" },
+      { transition: { kind: "crossfade", duration: { num: "2", den: "5" } } },
     );
     expect(crossfaded.transitionOperations).toEqual([
       {
@@ -392,9 +392,34 @@ describe("@ave/web workbench", () => {
         { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "0.4") },
       ],
       "短片段淡化",
-      { num: "2", den: "5" },
+      { transition: { kind: "crossfade", duration: { num: "2", den: "5" } } },
     );
     expect(clamped.transitionOperations[0]!.duration).toEqual({ num: "1", den: "5" });
+    // The kind is carried to every cut unchanged: same clamp, different pixels.
+    const dipToBlack = buildSequenceDraft(
+      project,
+      [
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("1", "1.4") },
+      ],
+      "黑场串联",
+      { transition: { kind: "fade", duration: { num: "2", den: "5" } } },
+    );
+    expect(dipToBlack.transitionOperations).toEqual([
+      { ...crossfaded.transitionOperations[0]!, kind: "fade" },
+    ]);
+    // No transition is an explicit choice, not an empty duration.
+    expect(
+      buildSequenceDraft(
+        project,
+        [
+          { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+          { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1") },
+        ],
+        "硬切",
+        { transition: null },
+      ).transitionOperations,
+    ).toEqual([]);
 
     // Crossfades need one rate and one audio stream on every segment.
     expect(() =>
@@ -405,7 +430,7 @@ describe("@ave/web workbench", () => {
           { id: "s2", assetId: "b-30", assetName: "b.mp4", range: readTrimRange("0", "1.4") },
         ],
         "混帧率淡化",
-        { num: "2", den: "5" },
+        { transition: { kind: "crossfade", duration: { num: "2", den: "5" } } },
       ),
     ).toThrow(/同帧率/);
     expect(() =>
@@ -416,7 +441,7 @@ describe("@ave/web workbench", () => {
           { id: "s2", assetId: "silent", assetName: "silent.mp4", range: readTrimRange("0", "1") },
         ],
         "无声淡化",
-        { num: "2", den: "5" },
+        { transition: { kind: "crossfade", duration: { num: "2", den: "5" } } },
       ),
     ).toThrow(/音频流/);
 
@@ -496,8 +521,10 @@ describe("@ave/web workbench", () => {
         { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1.6"), caption: "  第二句  " },
       ],
       "字幕串联",
-      { num: "2", den: "5" },
-      { mode: "metadata" },
+      {
+        transition: { kind: "crossfade", duration: { num: "2", den: "5" } },
+        captions: { mode: "metadata" },
+      },
     );
     expect(captioned.transitionOperations).toHaveLength(1);
     expect(captioned.subtitleOperations.map((cue) => cue.text)).toEqual(["开场白", "第二句"]);
@@ -510,8 +537,7 @@ describe("@ave/web workbench", () => {
         { id: "s3", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1"), caption: "收尾" },
       ],
       "部分字幕",
-      undefined,
-      { mode: "metadata" },
+      { captions: { mode: "metadata" } },
     );
     expect(partiallyCaptioned.subtitleOperations.map((cue) => cue.text)).toEqual(["开场白", "收尾"]);
     expect(partiallyCaptioned.subtitleOperations.map((cue) => cue.clipId)).toEqual([
@@ -543,8 +569,7 @@ describe("@ave/web workbench", () => {
         { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1"), caption: "二" },
       ],
       "无转场字幕",
-      undefined,
-      { mode: "burn-in" },
+      { captions: { mode: "burn-in" } },
     );
     expect(plainCues.subtitleOperations.map((cue) => cue.range)).toEqual([
       { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
@@ -560,8 +585,7 @@ describe("@ave/web workbench", () => {
         { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), caption: "一" },
       ],
       "烧录样式",
-      undefined,
-      { mode: "burn-in", style: { anchor: "top", size: "large" } },
+      { captions: { mode: "burn-in", style: { anchor: "top", size: "large" } } },
     );
     expect(styledCues.subtitleOperations[0]!.style).toEqual({ anchor: "top", size: "large" });
     expect(captioned.subtitleOperations[0]!.style).toBeUndefined();
@@ -570,8 +594,7 @@ describe("@ave/web workbench", () => {
         project,
         [{ id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") }],
         "无字幕",
-        undefined,
-        { mode: "metadata" },
+        { captions: { mode: "metadata" } },
       ).subtitleOperations,
     ).toEqual([]);
   });

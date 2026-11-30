@@ -448,6 +448,25 @@ export interface SequenceCaptionSettings {
   style?: SequenceCaptionStyle;
 }
 
+/**
+ * Transition kinds the preview profile renders at a cut. `crossfade` blends the
+ * two shots (`xfade=transition=fade`); `fade` dips through black
+ * (`xfade=transition=fadeblack`), the FilmCraft `Transition` effect slot
+ * restricted to the two looks this profile can guarantee.
+ */
+export type SequenceTransitionKind = "crossfade" | "fade";
+
+export const SEQUENCE_TRANSITION_LABEL: Record<SequenceTransitionKind, string> = {
+  crossfade: "交叉淡化",
+  fade: "黑场过渡",
+};
+
+/** What the band hands to the plan builder. */
+export interface SequenceDraftOptions {
+  transition?: { kind: SequenceTransitionKind; duration: Rational } | null;
+  captions?: SequenceCaptionSettings | null;
+}
+
 export interface SequenceClipView {
   clip: SequenceClip;
   sourceRange: TimeRange;
@@ -653,33 +672,36 @@ function durationOfFrames(frames: bigint, rate: Rational): Rational {
 }
 
 /**
- * The crossfades the preview profile can author at the sequence cuts: the
+ * The transitions the preview profile can author at the sequence cuts: the
  * transition ends on the cut (xfade offset = left length − duration), so the
- * program duration shrinks by one transition length per cut.
+ * program duration shrinks by one transition length per cut, and the kind only
+ * changes the pixels (blend vs dip through black).
  */
-function sequenceCrossfades(
+function sequenceTransitions(
   project: ProjectSnapshot,
   view: SequenceView,
+  kind: SequenceTransitionKind,
   crossfade: Rational,
 ): EditPlanDraftV1["transitionOperations"] {
-  if (!view.rate) throw new Error("序列帧栅格未建立，无法放置交叉淡化。");
-  if (!isPositiveRational(crossfade)) throw new Error("交叉淡化时长必须是正有理数。");
+  const label = SEQUENCE_TRANSITION_LABEL[kind];
+  if (!view.rate) throw new Error(`序列帧栅格未建立，无法放置${label}。`);
+  if (!isPositiveRational(crossfade)) throw new Error(`${label}时长必须是正有理数。`);
   const rate = view.rate;
   const audioChannels = new Set<number>();
   for (const entry of view.clips) {
     const asset = project.assets.find((candidate) => candidate.assetId === entry.clip.assetId)!;
     const video = asset.streams.find((stream) => stream.kind === "video");
     if (!video?.averageRate || video.averageRate.num !== rate.num || video.averageRate.den !== rate.den) {
-      throw new Error("交叉淡化要求所有片段同帧率：序列中的混合帧率素材只能硬切。");
+      throw new Error(`${label}要求所有片段同帧率：序列中的混合帧率素材只能硬切。`);
     }
     const audio = asset.streams.filter((stream) => stream.kind === "audio");
     if (audio.length !== 1) {
-      throw new Error(`交叉淡化要求每段恰好一条音频流：「${entry.clip.assetName}」不满足。`);
+      throw new Error(`${label}要求每段恰好一条音频流：「${entry.clip.assetName}」不满足。`);
     }
     audioChannels.add(audio[0]!.channels ?? 0);
   }
   if (audioChannels.size > 1) {
-    throw new Error("交叉淡化要求所有片段声道数一致，请统一素材后再试。");
+    throw new Error(`${label}要求所有片段声道数一致，请统一素材后再试。`);
   }
   const fadeFrames = framesOnGrid(crossfade, rate);
   const transitions: EditPlanDraftV1["transitionOperations"] = [];
@@ -698,7 +720,7 @@ function sequenceCrossfades(
       clipId: `clip-seq-${index + 1}`,
       leftClipId: `clip-seq-${index}`,
       rightClipId: `clip-seq-${index + 1}`,
-      kind: "crossfade",
+      kind,
       duration: durationOfFrames(frames, rate),
     });
   }
@@ -807,21 +829,23 @@ function sequenceCaptionOperations(
 /**
  * Build the multi-clip concatenation plan the workbench submits. Segments are
  * ordered, frame-aligned on the sequence grid and tiled from zero so the
- * approved record ranges equal the rendered timeline; an optional crossfade is
- * placed at every cut, clamped to half of each neighbour, and clip gain/mute
- * rides along as one audio operation per changed clip.
+ * approved record ranges equal the rendered timeline; an optional transition is
+ * placed at every cut (clamped to half of each neighbour), captions follow the
+ * dissolved program clock, and clip gain/mute rides along as one audio operation
+ * per changed clip.
  */
 export function buildSequenceDraft(
   project: ProjectSnapshot,
   clips: readonly SequenceClip[],
   intent: string,
-  crossfade?: Rational,
-  captions?: SequenceCaptionSettings | null,
+  options: SequenceDraftOptions = {},
 ): EditPlanDraftV1 {
   if (clips.length === 0) throw new Error("序列至少需要一个片段。");
   const view = describeSequence(project, clips);
-  const transitionOperations =
-    crossfade !== undefined ? sequenceCrossfades(project, view, crossfade) : [];
+  const transition = options.transition ?? null;
+  const transitionOperations = transition
+    ? sequenceTransitions(project, view, transition.kind, transition.duration)
+    : [];
   return {
     schemaVersion: "video.edit-plan/v1",
     projectId: project.projectId,
@@ -850,8 +874,8 @@ export function buildSequenceDraft(
     transformOperations: [],
     audioOperations: sequenceAudioOperations(project, view),
     transitionOperations,
-    subtitleOperations: captions
-      ? sequenceCaptionOperations(view, transitionOperations, captions)
+    subtitleOperations: options.captions
+      ? sequenceCaptionOperations(view, transitionOperations, options.captions)
       : [],
     generationRequests: [],
     qaRequirements: [],

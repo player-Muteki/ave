@@ -54,6 +54,7 @@ import {
   DEFAULT_SEQUENCE_CAPTION_STYLE,
   type SequenceCaptionMode,
   type SequenceCaptionStyle,
+  type SequenceTransitionKind,
   type SequenceClip,
 } from "./workbench-state.js";
 
@@ -70,6 +71,8 @@ declare global {
 
 /** Duration of the crossfade the workbench places at every sequence cut. */
 const CROSSFADE_SECONDS = { num: "2", den: "5" };
+/** The band's three-way choice: no transition, or one of the two rendered kinds. */
+type SequenceTransitionChoice = SequenceTransitionKind | "none";
 
 function nextReqId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -128,7 +131,7 @@ export function App() {
   const [sequenceError, setSequenceError] = useState("");
   const [sequenceBusy, setSequenceBusy] = useState(false);
   // 0.4 s is a whole frame count on 25/30 fps and stays inside any 0.8 s+ clip.
-  const [sequenceCrossfade, setSequenceCrossfade] = useState(true);
+  const [sequenceTransition, setSequenceTransition] = useState<SequenceTransitionChoice>("crossfade");
   const [sequenceCaptionsOpen, setSequenceCaptionsOpen] = useState(false);
   const [sequenceCaptionMode, setSequenceCaptionMode] = useState<SequenceCaptionMode>("metadata");
   const [sequenceCaptionStyle, setSequenceCaptionStyle] = useState<SequenceCaptionStyle>(
@@ -262,7 +265,7 @@ export function App() {
         setSequence([]);
         setSequenceError("");
         setSequenceBusy(false);
-        setSequenceCrossfade(true);
+        setSequenceTransition("crossfade");
         setSequenceCaptionsOpen(false);
         setSequenceCaptionMode("metadata");
         setSequenceCaptionStyle(DEFAULT_SEQUENCE_CAPTION_STYLE);
@@ -710,10 +713,15 @@ export function App() {
         snapshot,
         resolved,
         `多片段串联序列（${resolved.length} 段）`,
-        sequenceCrossfade ? CROSSFADE_SECONDS : undefined,
-        sequenceCaptionsOpen
-          ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
-          : null,
+        {
+          transition:
+            sequenceTransition === "none"
+              ? null
+              : { kind: sequenceTransition, duration: CROSSFADE_SECONDS },
+          captions: sequenceCaptionsOpen
+            ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
+            : null,
+        },
       );
       const view = describeSequence(snapshot, resolved);
       const est = await client.call<EstimateTimelineResult>("video.v1.estimate_timeline", {
@@ -743,10 +751,15 @@ export function App() {
         snapshot,
         resolved,
         trimIntent.trim() || `多片段串联序列（${resolved.length} 段）`,
-        sequenceCrossfade ? CROSSFADE_SECONDS : undefined,
-        sequenceCaptionsOpen
-          ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
-          : null,
+        {
+          transition:
+            sequenceTransition === "none"
+              ? null
+              : { kind: sequenceTransition, duration: CROSSFADE_SECONDS },
+          captions: sequenceCaptionsOpen
+            ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
+            : null,
+        },
       );
       const view = describeSequence(snapshot, resolved);
       await client.submitPlan({
@@ -1554,8 +1567,8 @@ export function App() {
                 onClearSequence={clearSequence}
                 onSubmitSequence={() => void handleSubmitSequence()}
                 onEstimateSequence={() => void handleEstimateSequence()}
-                sequenceCrossfade={sequenceCrossfade}
-                onToggleSequenceCrossfade={() => setSequenceCrossfade((v) => !v)}
+                sequenceTransition={sequenceTransition}
+                onSequenceTransitionChange={setSequenceTransition}
                 onToggleSequenceMute={toggleSequenceMute}
                 onCycleSequenceGain={cycleSequenceGain}
                 onMoveSequenceClip={moveSequenceClipSlot}

@@ -274,3 +274,13 @@
 - `subtitles` filter 的 `force_style` 是 filter 实例级参数，无法表达逐 cue 不同位置/字号；因此 AVE 的烧录路径改为生成 ASS（每条 (anchor,size) 一条 `Style:`，逐 cue 引用），这也是 FilmCraft「轨道级样式 + 逐块覆盖」模型的最小可行子集：AVE 先只提供 anchor/size 两档，不做字体、颜色、描边、行距。
 - 侧车（`metadata`）模式对应 FilmCraft 的 Subtitle 格式输出：文本与时间进容器，样式交给播放器。因此 AVE 在领域层拒绝「metadata + style」，避免承诺一个渲染器永远不会画的样式。
 - 未迁移项：CEA-608/708/Teletext 格式、逐块 speaker / WebVTT settings 回写、字幕轨与视频轨解耦（AVE 仍是每段一个 cue，挂在 trim clip 上）。
+
+## 16. FilmCraft 转场模型到 AVE 两种转场的收敛（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/track.rs`（`Transition` / `TransitionAlign` / `Track.transitions`）。
+
+- FilmCraft 的 `Transition` 不是枚举，而是「`EffectInstance` + 覆盖区间 `start/duration` + `from`/`to`（可为 `None`，表示从/到空淡入淡出）+ `align` + `reverse`」。转场可作为效果参数任意组合，因此种类理论上无上限。
+- `TransitionAlign` 有三档：`CenterAtCut`（默认，围绕剪辑点各占一半）、`StartAtCut`、`EndAtCut`。AVE 之前选的 `EndAtCut` 语义（转场整体落在左段尾部、下段仍从剪辑点开始）对 `xfade` 是最自然的一档：`offset = 左段累计时长 − 转场时长`。
+- 关键观察：`align` 与覆盖区间决定**时长与音频对齐**，与「看起来是什么」正交。也就是说同一套几何/时长不变量可以支撑多种外观——AVE 据此把 `kind` 定义为纯像素差异：`crossfade` → `xfade=transition=fade`，`fade` → `xfade=transition=fadeblack`，两者的 clamp、同帧率、每段一条音频、成片时长公式完全一致。
+- 未采用的部分：`from`/`to` 可为空的单侧转场（AVE 已有片段级 `fadeIn`/`fadeOut` 覆盖「从黑开场/淡到黑收尾」）、`reverse`、以及由效果注册表驱动的任意转场种类。扩展路径是给 `kind` 增加枚举值并映射到 `xfade=transition=*`，几何不变。
+- 实测：同一方案两种 `kind`，转场窗口 `[1.6, 2.0)` 内 `fadeblack` 的 `YAVG` 最低约 2.6（全黑），`fade` 最低约 98（两段混合），窗口外两者逐帧一致——证明 `kind` 没有影响时间线，只影响剪辑点画面。

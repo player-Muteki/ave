@@ -199,9 +199,12 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     // The crossfade toggle rewrites the band summary and the submitted plan.
     const summary = page.getByTestId("sequence-summary");
     await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
-    await page.getByRole("button", { name: "交叉淡化" }).click();
+    // The kind is authored, not implied: none / blend / dip through black.
+    await page.getByLabel("转场").selectOption("none");
     await summary.filter({ hasText: "交叉淡化" }).waitFor({ state: "hidden" });
-    await page.getByRole("button", { name: "交叉淡化" }).click();
+    await page.getByLabel("转场").selectOption("fade");
+    await summary.filter({ hasText: "1 个 0.4s 黑场过渡" }).waitFor();
+    await page.getByLabel("转场").selectOption("crossfade");
     await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
 
     // Reordering swaps the two clips and the band relabels them in record order.

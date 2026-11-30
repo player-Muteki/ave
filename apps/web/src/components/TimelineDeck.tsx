@@ -8,6 +8,7 @@ import type {
 } from "@ave/contracts";
 import { snapToTargets } from "../keyboard-scope.js";
 import {
+  SEQUENCE_TRANSITION_LABEL,
   clampTrimWindow,
   describeAssetMeta,
   formatGainDb,
@@ -19,6 +20,7 @@ import {
   type SequenceCaptionMode,
   type SequenceCaptionStyle,
   type SequenceClipView,
+  type SequenceTransitionKind,
 } from "../workbench-state.js";
 
 export interface TimelineMarker {
@@ -73,8 +75,8 @@ interface TimelineDeckProps {
   onSubmitSequence: () => void;
   onEstimateSequence: () => void;
   /** Places a 0.4 s crossfade at every sequence cut when enabled. */
-  sequenceCrossfade: boolean;
-  onToggleSequenceCrossfade: () => void;
+  sequenceTransition: SequenceTransitionKind | "none";
+  onSequenceTransitionChange: (choice: SequenceTransitionKind | "none") => void;
   onToggleSequenceMute: (id: string) => void;
   onCycleSequenceGain: (id: string) => void;
   onMoveSequenceClip: (id: string, delta: -1 | 1) => void;
@@ -273,8 +275,8 @@ export function TimelineDeck({
   onClearSequence,
   onSubmitSequence,
   onEstimateSequence,
-  sequenceCrossfade,
-  onToggleSequenceCrossfade,
+  sequenceTransition,
+  onSequenceTransitionChange,
   onToggleSequenceMute,
   onCycleSequenceGain,
   onMoveSequenceClip,
@@ -547,7 +549,9 @@ export function TimelineDeck({
             <span className="ave-seq-summary" data-testid="sequence-summary">
               {sequence.length} 段 · 总时长 {secondsToCleanString(sequenceTotalSec, 2)}s
               {sequenceRate ? ` · ${sequenceRate.num}/${sequenceRate.den} fps 栅格` : " · 帧栅格未知"}
-              {sequenceCrossfade && sequence.length > 1 ? ` · ${sequence.length - 1} 个 0.4s 交叉淡化` : ""}
+              {sequenceTransition !== "none" && sequence.length > 1
+                ? ` · ${sequence.length - 1} 个 0.4s ${SEQUENCE_TRANSITION_LABEL[sequenceTransition]}`
+                : ""}
               {captionSummary ? ` · ${captionSummary}` : ""}
             </span>
           </div>
@@ -622,16 +626,24 @@ export function TimelineDeck({
             })}
           </div>
           <div className="ave-seq-actions">
-            <button
-              type="button"
-              className={`secondary sm ${sequenceCrossfade ? "active" : ""}`}
-              aria-pressed={sequenceCrossfade}
-              disabled={sequence.length < 2}
-              onClick={onToggleSequenceCrossfade}
-              title="在每个剪辑点放置 0.4s 交叉淡化（视频 xfade + 音频 acrossfade，成片时长按下段起点回收）"
-            >
-              交叉淡化
-            </button>
+            <label className="ave-seq-transition">
+              转场
+              <select
+                aria-label="转场"
+                value={sequenceTransition}
+                disabled={sequence.length < 2}
+                title="每个剪辑点 0.4s 转场：交叉淡化混合两段画面，黑场过渡先压到全黑再进入下一段（视频 xfade + 音频 acrossfade，成片时长按转场段落回收）"
+                onChange={(e) =>
+                  onSequenceTransitionChange(
+                    e.target.value as SequenceTransitionKind | "none",
+                  )
+                }
+              >
+                <option value="none">无</option>
+                <option value="crossfade">{SEQUENCE_TRANSITION_LABEL.crossfade}</option>
+                <option value="fade">{SEQUENCE_TRANSITION_LABEL.fade}</option>
+              </select>
+            </label>
             <button
               type="button"
               className={`secondary sm ${sequenceCaptionsOpen ? "active" : ""}`}
