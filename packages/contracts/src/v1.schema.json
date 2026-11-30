@@ -38,6 +38,9 @@
         "outputFrame": {
           "$ref": "urn:video-editor:v1:OutputFrame"
         },
+        "outputQuality": {
+          "$ref": "urn:video-editor:v1:OutputQuality"
+        },
         "trimOperations": {
           "maxItems": 1024,
           "type": "array",
@@ -1821,6 +1824,9 @@
         "outputFrame": {
           "$ref": "urn:video-editor:v1:OutputFrame"
         },
+        "outputQuality": {
+          "$ref": "urn:video-editor:v1:OutputQuality"
+        },
         "trimOperations": {
           "maxItems": 1024,
           "type": "array",
@@ -3531,6 +3537,9 @@
         },
         "outputFrame": {
           "$ref": "urn:video-editor:v1:OutputFrame"
+        },
+        "outputQuality": {
+          "$ref": "urn:video-editor:v1:OutputQuality"
         },
         "trimOperations": {
           "maxItems": 1024,
@@ -6175,6 +6184,16 @@
         "height"
       ],
       "additionalProperties": false
+    },
+    "OutputQuality": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:OutputQuality",
+      "type": "string",
+      "enum": [
+        "high",
+        "standard",
+        "light"
+      ]
     },
     "PersonRisk": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

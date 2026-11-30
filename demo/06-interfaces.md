@@ -146,6 +146,7 @@ type EditPlanDraftV1 = {
   preferredDeterministicBackendId?: string; // 仅限 capabilities 注册表；daemon 可拒绝/另选
   intent: string;
   outputFrame?: { width: number; height: number }; // 成片画幅（偶数、64–3840），缺省沿用主轨片段几何
+  outputQuality?: "high" | "standard" | "light"; // 成片编码档位（CRF 18/23/28），缺省 23
   trimOperations: TrimOperation[];
   transformOperations: TransformOperation[];
   audioOperations: AudioOperation[];

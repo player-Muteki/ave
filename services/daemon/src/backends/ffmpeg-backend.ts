@@ -1284,6 +1284,12 @@ export class FfmpegBackend implements DeterministicBackend {
     }
 
     const previewClock = trackOrder.length === 1 && !transitions.size ? sourceTimeBase : "filter";
+    // Constant quality, not a bitrate target: the preview keeps the fidelity it
+    // has always had (CRF 23, the previous libx264 default — the review proxy is
+    // what people approve, and every pixel oracle in the suite is calibrated
+    // against it), while the final render uses the tier the plan authored.
+    // FilmCraft keeps the same decision as an `ExportSettings` bitrate mode.
+    const crf = kind === "preview" ? 23 : QUALITY_CRF[plan.outputQuality ?? "standard"];
     args.push(
       "-filter_complex",
       filters.join(";"),
@@ -1294,6 +1300,10 @@ export class FfmpegBackend implements DeterministicBackend {
         : kind === "preview" ? ["-enc_time_base:v", previewClock] : []),
       "-c:v",
       "libx264",
+      "-preset",
+      "medium",
+      "-crf",
+      String(crf),
       "-pix_fmt",
       "yuv420p",
     );
@@ -1637,6 +1647,13 @@ function assertCandidateAudio(
     editorFailure("QA_FAILED", "Candidate audio tracks differ from the approved render profile");
   }
 }
+
+/** CRF per authored quality tier: lower is better looking and bigger. */
+const QUALITY_CRF: Record<"high" | "standard" | "light", number> = {
+  high: 18,
+  standard: 23,
+  light: 28,
+};
 
 type TransformOp = AcceptedEditPlan["transformOperations"][number];
 

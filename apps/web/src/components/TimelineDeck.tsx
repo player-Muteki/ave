@@ -12,6 +12,7 @@ import {
   OVERLAY_CORNER_LABEL,
   SEQUENCE_ASPECT_LABEL,
   SEQUENCE_OUTPUT_FRAMES,
+  SEQUENCE_OUTPUT_QUALITIES,
   SEQUENCE_TRANSITION_LABEL,
   clampTrimWindow,
   describeAssetMeta,
@@ -98,6 +99,9 @@ interface TimelineDeckProps {
   /** Delivery frame key (see `SEQUENCE_OUTPUT_FRAMES`); "source" = no override. */
   sequenceOutputFrame: string;
   onSequenceOutputFrameChange: (key: string) => void;
+  /** Encoder tier for the final render ("default" keeps the daemon's own). */
+  sequenceQuality: string;
+  onSequenceQualityChange: (key: string) => void;
   /** One picture-in-picture clip on the overlay track, or null when there is none. */
   sequenceOverlay: SequenceOverlay | null;
   onAddSequenceOverlay: () => void;
@@ -338,6 +342,8 @@ export function TimelineDeck({
   onSequenceTransitionSecondsChange,
   sequenceOutputFrame,
   onSequenceOutputFrameChange,
+  sequenceQuality,
+  onSequenceQualityChange,
   sequenceOverlay,
   onAddSequenceOverlay,
   onRemoveSequenceOverlay,
@@ -405,6 +411,9 @@ export function TimelineDeck({
       : sequence.filter((entry, index) => index > 0 && entry.clip.transitionIn !== false).length;
   const outputFrameLabel = SEQUENCE_OUTPUT_FRAMES.find(
     (frame) => frame.key === sequenceOutputFrame,
+  )?.label;
+  const qualityLabel = SEQUENCE_OUTPUT_QUALITIES.find(
+    (tier) => tier.key === sequenceQuality,
   )?.label;
   // The overlay is bounded by the dissolved program: its own length shrinks to
   // whatever the transitions leave, and its start is backed off so it still fits.
@@ -687,6 +696,7 @@ export function TimelineDeck({
               {sequenceOutputFrame !== "source" && outputFrameLabel
                 ? ` · 成片 ${outputFrameLabel}`
                 : ""}
+              {sequenceQuality !== "default" && qualityLabel ? ` · 画质 ${qualityLabel}` : ""}
               {sequenceOverlay
                 ? ` · 画中画 ${OVERLAY_CORNER_LABEL[sequenceOverlay.corner]} ${sequenceOverlay.sizePercent}% @${Number(overlayStartSec.toFixed(2))}s`
                 : ""}
@@ -864,6 +874,22 @@ export function TimelineDeck({
                 {SEQUENCE_OUTPUT_FRAMES.map((frame) => (
                   <option key={frame.key} value={frame.key}>
                     {frame.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="ave-seq-output">
+              画质
+              <select
+                aria-label="画质"
+                value={sequenceQuality}
+                title="成片编码档位（libx264 恒定质量：CRF 越小越清晰、文件越大；预览始终是廉价代理）"
+                onChange={(e) => onSequenceQualityChange(e.target.value)}
+              >
+                <option value="default">默认</option>
+                {SEQUENCE_OUTPUT_QUALITIES.map((tier) => (
+                  <option key={tier.key} value={tier.key}>
+                    {tier.label}
                   </option>
                 ))}
               </select>

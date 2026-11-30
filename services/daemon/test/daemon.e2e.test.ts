@@ -964,6 +964,140 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("encodes the final render at the authored quality tier", async () => {
+    const mediaDir = await makeTempDir("ave-quality-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "q-proj-1", title: "Quality" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "q-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "q-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const range = (start: string, duration: string) => ({
+      start: { num: start, den: "1" },
+      duration: { num: duration, den: "1" },
+    });
+    /** Run one plan all the way to a reviewed final render and report its bytes. */
+    const finalize = async (quality: "high" | "light", tag: string) => {
+      const draft: EditPlanDraftV1 = {
+        schemaVersion: "video.edit-plan/v1",
+        projectId: project.projectId,
+        baseTimelineRevision: snapshot.revision,
+        baseAssetManifestHash: snapshot.baseAssetManifestHash,
+        preferredDeterministicBackendId: "ffmpeg",
+        intent: `画质 ${quality}`,
+        outputQuality: quality,
+        trimOperations: [
+          {
+            opId: "trim-q-1",
+            order: "1",
+            trackId: "v1",
+            clipId: "clip-q-1",
+            source: {
+              assetId: asset.assetId,
+              assetContentHash: asset.original.sha256,
+              streamUid: video.streamUid,
+              probeRevision: "1",
+            },
+            sourceRange: range("0", "2"),
+            recordRange: range("0", "2"),
+          },
+        ],
+        transformOperations: [],
+        audioOperations: [],
+        transitionOperations: [],
+        subtitleOperations: [],
+        generationRequests: [],
+        qaRequirements: [],
+        externalDestinations: [],
+        maxCostMicros: "0",
+      };
+      const { approval } = await client.submitPlan({
+        requestId: `q-plan-${tag}`,
+        runId: `q-run-${tag}`,
+        toolCallId: `q-tc-${tag}`,
+        draft,
+      });
+      const decided = await client.decideApproval({
+        requestId: `q-dec-${tag}`,
+        approvalId: approval.approvalId,
+        expectedRevision: snapshot.revision,
+        decision: "approve",
+      });
+      const previewJob = await client.createJob({
+        requestId: `q-job-prev-${tag}`,
+        projectId: project.projectId,
+        approvalId: approval.approvalId,
+        grantId: decided.grant!.grantId,
+        expectedRevision: snapshot.revision,
+      });
+      await waitForJobTerminal(client, project.projectId, previewJob.job.jobId, ["awaiting_review"]);
+
+      const afterPreview = await client.getProject(project.projectId);
+      const finalApproval = afterPreview.approvals.find(
+        (a) => a.purpose === "final" && a.status === "pending",
+      )!;
+      const finalDecided = await client.decideApproval({
+        requestId: `q-dec-final-${tag}`,
+        approvalId: finalApproval.approvalId,
+        expectedRevision: snapshot.revision,
+        decision: "approve",
+      });
+      const finalJob = await client.createJob({
+        requestId: `q-job-final-${tag}`,
+        projectId: project.projectId,
+        approvalId: finalApproval.approvalId,
+        grantId: finalDecided.grant!.grantId,
+        expectedRevision: snapshot.revision,
+      });
+      const done = await waitForJobTerminal(client, project.projectId, finalJob.job.jobId, [
+        "awaiting_delivery_approval",
+      ]);
+      return done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    };
+
+    const high = await finalize("high", "high");
+    const light = await finalize("light", "light");
+    // Same frames, same duration — the tier only spends bits.
+    const highBytes = Number(high.blob.bytes);
+    const lightBytes = Number(light.blob.bytes);
+    expect(highBytes).toBeGreaterThan(0);
+    expect(lightBytes).toBeGreaterThan(0);
+    // CRF 18 against CRF 28 on two seconds of noise-like test footage: the
+    // light tier has to come out meaningfully smaller, or the tier is not
+    // reaching the encoder at all.
+    expect(lightBytes).toBeLessThan(highBytes * 0.8);
+    client.close();
+  }, 180_000);
+
   it("mixes a dissolve at one cut with a hard cut at the next", async () => {
     const mediaDir = await makeTempDir("ave-mixcut-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);

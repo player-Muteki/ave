@@ -14,6 +14,7 @@ import {
   nextSequenceRotation,
   parseTransitionSeconds,
   outputFrameFor,
+  outputQualityFor,
   nextOverlayCorner,
   nextOverlaySize,
   nextFadeSeconds,
@@ -877,6 +878,17 @@ describe("@ave/web workbench", () => {
     expect(nextFadeSeconds(undefined)).toBe("0.2");
     expect(nextFadeSeconds("0.5")).toBe("1");
     expect(nextFadeSeconds("1")).toBe("0");
+
+    // The encoder tier is authored, not a hidden default: "默认" leaves the field
+    // out so the daemon's own default stands.
+    expect(outputQualityFor("default")).toBeNull();
+    expect(outputQualityFor("high")).toBe("high");
+    expect(() => outputQualityFor("lossless")).toThrow(/未知的画质档位/);
+    expect(
+      buildSequenceDraft(project, twoClips, "高画质", { quality: outputQualityFor("high") })
+        .outputQuality,
+    ).toBe("high");
+    expect(buildSequenceDraft(project, twoClips, "默认画质").outputQuality).toBeUndefined();
 
     // A cut with less than one frame of room is refused, not silently skipped.
     expect(() =>

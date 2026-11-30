@@ -661,6 +661,30 @@ export function nextOverlaySize(percent: OverlaySizePercent): OverlaySizePercent
   return OVERLAY_SIZE_PERCENTS[(index + 1) % OVERLAY_SIZE_PERCENTS.length]!;
 }
 
+/**
+ * Encoder tiers the band offers for the final render. FilmCraft puts the same
+ * choice in `ExportSettings` (bitrate mode + kbps, with named presets); this
+ * profile authors a CRF tier because the encoder is constant-quality anyway.
+ */
+export interface SequenceOutputQuality {
+  key: "high" | "standard" | "light";
+  label: string;
+  crf: number;
+}
+
+export const SEQUENCE_OUTPUT_QUALITIES: readonly SequenceOutputQuality[] = [
+  { key: "high", label: "高（CRF 18）", crf: 18 },
+  { key: "standard", label: "标准（CRF 23）", crf: 23 },
+  { key: "light", label: "轻（CRF 28）", crf: 28 },
+];
+
+export function outputQualityFor(key: string): "high" | "standard" | "light" | null {
+  if (key === "default") return null;
+  const tier = SEQUENCE_OUTPUT_QUALITIES.find((candidate) => candidate.key === key);
+  if (!tier) throw new Error(`未知的画质档位：${key}。`);
+  return tier.key;
+}
+
 /** What the band hands to the plan builder. */
 export interface SequenceDraftOptions {
   transition?: { kind: SequenceTransitionKind; duration: Rational } | null;
@@ -668,6 +692,7 @@ export interface SequenceDraftOptions {
   audioTrack?: SequenceAudioTrackSetting | null;
   outputFrame?: { width: number; height: number } | null;
   overlay?: SequenceOverlay | null;
+  quality?: "high" | "standard" | "light" | null;
 }
 
 /**
@@ -1359,6 +1384,7 @@ export function buildSequenceDraft(
     preferredDeterministicBackendId: "ffmpeg",
     intent: intent.trim() || "工作台多片段串联序列",
     ...(options.outputFrame ? { outputFrame: options.outputFrame } : {}),
+    ...(options.quality ? { outputQuality: options.quality } : {}),
     trimOperations: [
       ...view.clips.map((entry, index) => {
       const asset = requireSequenceAsset(project, entry.clip);

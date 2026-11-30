@@ -46,6 +46,7 @@ import {
   nextSequenceGain,
   parseTransitionSeconds,
   outputFrameFor,
+  outputQualityFor,
   nextFadeSeconds,
   nextOverlayCorner,
   nextOverlaySize,
@@ -143,6 +144,8 @@ export function App() {
   const [sequenceTransitionSeconds, setSequenceTransitionSeconds] = useState("0.4");
   // Delivery frame: "source" keeps the daemon default (the main-track geometry).
   const [sequenceOutputFrame, setSequenceOutputFrame] = useState("source");
+  // Encoder tier for the final render; "default" keeps the daemon's own default.
+  const [sequenceQuality, setSequenceQuality] = useState("default");
   // Picture-in-picture lives on the overlay track (v2): one clip, one corner.
   const [sequenceOverlay, setSequenceOverlay] = useState<SequenceOverlay | null>(null);
   const [sequenceRangesOpen, setSequenceRangesOpen] = useState(false);
@@ -285,6 +288,7 @@ export function App() {
         setSequenceTransition("crossfade");
         setSequenceTransitionSeconds("0.4");
         setSequenceOutputFrame("source");
+        setSequenceQuality("default");
         setSequenceOverlay(null);
         setSequenceRangesOpen(false);
         setSequenceFadesOpen(false);
@@ -815,6 +819,7 @@ export function App() {
             ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
             : null,
           outputFrame: outputFrameFor(sequenceOutputFrame),
+          quality: outputQualityFor(sequenceQuality),
           overlay: sequenceOverlay,
           audioTrack: { gainMilli: a1GainMilli, mute: a1Muted },
         },
@@ -859,6 +864,7 @@ export function App() {
             ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
             : null,
           outputFrame: outputFrameFor(sequenceOutputFrame),
+          quality: outputQualityFor(sequenceQuality),
           overlay: sequenceOverlay,
           audioTrack: { gainMilli: a1GainMilli, mute: a1Muted },
         },
@@ -1678,6 +1684,8 @@ export function App() {
                 onSequenceTransitionSecondsChange={setSequenceTransitionSeconds}
                 sequenceOutputFrame={sequenceOutputFrame}
                 onSequenceOutputFrameChange={setSequenceOutputFrame}
+                sequenceQuality={sequenceQuality}
+                onSequenceQualityChange={setSequenceQuality}
                 sequenceOverlay={sequenceOverlay}
                 onAddSequenceOverlay={addSequenceOverlay}
                 onRemoveSequenceOverlay={removeSequenceOverlay}

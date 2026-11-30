@@ -383,3 +383,14 @@
 - 未采用：同一剪辑点叠加多个转场、`align` 三选一、以及「转场种类按剪辑点不同」（界面只区分有/无，种类仍由序列带统一设置）。扩展路径是让 `transitionIn` 从布尔升级成 `{ kind, duration } | false`。
 - 实测：三段各 1s、只在第二处放 0.4s 交叉淡化 → 65 帧 / 2.6s（1+1+1−0.4），全片解码通过；修复前同一方案在 FFmpeg 配置阶段失败。
 
+## 26. FilmCraft `ExportSettings` 码率模式到 AVE 成片画质档位的收敛（2026-12-01）
+
+源码对象：`filmcraft/crates/export/src/settings.rs`（`ExportSettings` 的 `bitrate_kbps` / `max_bitrate_kbps` / `bitrate_mode` / `H264Profile` / `Scaling` / `LoudnessNormalization`）、`filmcraft/crates/export/src/presets.rs`（`DEFAULT_PRESET = "Match Source – Adaptive High Bitrate"` 与按平台分的 short-form 预设、`SHORT_FORM_LUFS = -14`）、`filmcraft/crates/export/src/determinism_tests.rs`。
+
+- FilmCraft 把交付规格集中成一份 `ExportSettings`：**画幅与缩放策略**（`Scaling::ScaleToFit | ScaleToFill | StretchToFill`）、**码率**（`bitrate_kbps` + 上限 + `BitrateMode`）、**档次**（H.264 profile，含 High 10 的 10-bit）、音频码率与响度归一（short-form 预设固定 −14 LUFS / −1 dBTP），再配一堆命名预设覆盖常见投放目标。
+- 关键设计判断：FilmCraft 明确追求**逐次、逐机的字节一致**（`determinism_tests.rs`，硬件编码默认关闭，因为 NVENC/VideoToolbox 会产出不同码流）。AVE 的整套审批链也都建立在「同一方案 → 同一字节」上（`renderRecipeHash`、QA 里比对 blob 哈希），所以画质必须**进方案**而不是存在某个全局偏好里。
+- AVE 的收敛：`outputQuality` 三档（`high`/`standard`/`light` → CRF 18/23/28，`-preset medium` 固定）。选择恒定质量而不是码率，是因为渲染器只跑一遍 libx264、没有二次码率控制；CRF 让「花的比特」由内容决定，也让档位差异可以在测试里用文件大小直接量出来。预览档固定在 CRF 23（它永远只是代理，且审片人批准的就是这一版像素，所以不随档位波动），导出作业不重编码——`deliverExport` 打包的就是审阅过的成片字节。
+- 一个刻意不做的事：`Scaling::ScaleToFill` 没有跟着进来。AVE 的画幅适配目前只有「等比装入 + 补黑边」，而「填满裁切」已经可以通过逐段画幅（居中裁到目标比例）再套 `outputFrame` 得到；同一件事给两个入口正是本仓反复避免的重复事实源。真要支持时，正确做法是给 `outputFrame` 增加 `scaling` 枚举，并让逐段画幅与它互斥/优先级明确。
+- 未采用：码率模式与 kbps 目标、H.264 profile/10-bit、响度归一（`loudnorm` 是双pass 滤镜，会破坏单遍确定性）、命名预设簿。
+- 实测：同一 2 秒方案以 `high` 与 `light` 各渲染一遍，已审阅成片的字节数后者小于前者的 80%，帧数与时长的 QA 断言不变。
+

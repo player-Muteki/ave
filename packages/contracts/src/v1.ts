@@ -41,6 +41,16 @@ export const OutputFrameSchema = z
   .strict();
 export type OutputFrame = z.infer<typeof OutputFrameSchema>;
 
+/**
+ * How hard the final render leans on the encoder. FilmCraft keeps the same
+ * decision in `ExportSettings` as a bitrate mode + kbps pair with named
+ * presets; the deterministic profile exposes three CRF tiers instead, because a
+ * constant-quality encode is what libx264 already does and the number stays in
+ * the plan (and in the recipe hash) rather than in a hidden default.
+ */
+export const OutputQualitySchema = z.enum(["high", "standard", "light"]);
+export type OutputQuality = z.infer<typeof OutputQualitySchema>;
+
 export const BlobRefSchema = z
   .object({ sha256, bytes: uint, mediaType: z.string().min(1).max(128) })
   .strict();
@@ -226,6 +236,8 @@ export const EditPlanDraftV1Schema = z
     intent: z.string().min(1).max(16_384),
     // Optional so every plan written before delivery sizes existed stays valid.
     outputFrame: OutputFrameSchema.optional(),
+    // Optional so existing plans keep the previous encoder defaults.
+    outputQuality: OutputQualitySchema.optional(),
     trimOperations: z.array(TrimOperationSchema).max(1024),
     transformOperations: z.array(TransformOperationSchema).max(1024),
     audioOperations: z.array(AudioOperationSchema).max(1024),
