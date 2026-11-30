@@ -196,6 +196,14 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByRole("button", { name: "+序列" }).click();
     await page.getByTestId("sequence-summary").filter({ hasText: "2 段" }).waitFor();
 
+    // The crossfade toggle rewrites the band summary and the submitted plan.
+    const summary = page.getByTestId("sequence-summary");
+    await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
+    await page.getByRole("button", { name: "交叉淡化" }).click();
+    await summary.filter({ hasText: "交叉淡化" }).waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "交叉淡化" }).click();
+    await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
+
     // Submission goes through the same approval gate as a single trim.
     await page.getByRole("button", { name: "提交序列 (2 段)" }).click();
     await page.getByText(/序列方案已提交 · 2 段 \/ 3 秒/).first().waitFor();

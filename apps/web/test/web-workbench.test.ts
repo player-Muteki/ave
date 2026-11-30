@@ -248,11 +248,28 @@ describe("@ave/web workbench", () => {
       timeBase: { num: "1", den: rate.num },
       disposition: {},
     });
-    const asset = (assetId: string, name: string, rate: { num: string; den: string } | null) => ({
+    const audio = {
+      streamUid: "a0",
+      streamIndex: 1,
+      kind: "audio" as const,
+      codec: "aac",
+      channels: 2,
+      timeBase: { num: "1", den: "48000" },
+      disposition: {},
+    };
+    const asset = (
+      assetId: string,
+      name: string,
+      rate: { num: string; den: string } | null,
+      withAudio = true,
+    ) => ({
       assetId,
       original: { sha256: hash, bytes: "100", mediaType: "video/mp4" },
       displayName: name,
-      streams: rate ? [video("v0", rate)] : [{ ...video("v0", { num: "1", den: "25" }), averageRate: undefined }],
+      streams: [
+        ...(rate ? [video("v0", rate)] : [{ ...video("v0", { num: "1", den: "25" }), averageRate: undefined }]),
+        ...(withAudio ? [audio] : []),
+      ],
       presentationIndex: { sha256: hash, bytes: "10", mediaType: "application/json" },
       probe: { sha256: hash, bytes: "10", mediaType: "application/json" },
       sourceNeverWritable: true,
@@ -341,5 +358,63 @@ describe("@ave/web workbench", () => {
         { id: "s1", assetId: "missing", assetName: "gone.mp4", range: readTrimRange("0", "1") },
       ], "丢失素材"),
     ).toThrow(/不在项目中/);
+
+    // A 0.4 s crossfade lands on each cut and is clamped to half of a short neighbour.
+    const crossfaded = buildSequenceDraft(
+      project,
+      [
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("1", "1.4") },
+      ],
+      "淡化串联",
+      { num: "2", den: "5" },
+    );
+    expect(crossfaded.transitionOperations).toEqual([
+      {
+        opId: "tr-seq-1",
+        order: "1",
+        trackId: "v1",
+        clipId: "clip-seq-2",
+        leftClipId: "clip-seq-1",
+        rightClipId: "clip-seq-2",
+        kind: "crossfade",
+        duration: { num: "2", den: "5" },
+      },
+    ]);
+    // Half of the shorter side wins: a 0.4 s clip only allows a 0.2 s crossfade.
+    const clamped = buildSequenceDraft(
+      project,
+      [
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "0.4") },
+      ],
+      "短片段淡化",
+      { num: "2", den: "5" },
+    );
+    expect(clamped.transitionOperations[0]!.duration).toEqual({ num: "1", den: "5" });
+
+    // Crossfades need one rate and one audio stream on every segment.
+    expect(() =>
+      buildSequenceDraft(
+        project,
+        [
+          { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+          { id: "s2", assetId: "b-30", assetName: "b.mp4", range: readTrimRange("0", "1.4") },
+        ],
+        "混帧率淡化",
+        { num: "2", den: "5" },
+      ),
+    ).toThrow(/同帧率/);
+    expect(() =>
+      buildSequenceDraft(
+        { ...project, assets: [asset("a-25", "a.mp4", { num: "25", den: "1" }), asset("silent", "silent.mp4", { num: "25", den: "1" }, false)] },
+        [
+          { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+          { id: "s2", assetId: "silent", assetName: "silent.mp4", range: readTrimRange("0", "1") },
+        ],
+        "无声淡化",
+        { num: "2", den: "5" },
+      ),
+    ).toThrow(/音频流/);
   });
 });

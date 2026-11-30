@@ -559,15 +559,78 @@ export function describeSequence(
   };
 }
 
+function framesOnGrid(duration: Rational, rate: Rational): bigint {
+  return (BigInt(duration.num) * BigInt(rate.num)) / (BigInt(duration.den) * BigInt(rate.den));
+}
+
+function durationOfFrames(frames: bigint, rate: Rational): Rational {
+  return reduceRational(frames * BigInt(rate.den), BigInt(rate.num));
+}
+
+/**
+ * The crossfades the preview profile can author at the sequence cuts: the
+ * transition ends on the cut (xfade offset = left length − duration), so the
+ * program duration shrinks by one transition length per cut.
+ */
+function sequenceCrossfades(
+  project: ProjectSnapshot,
+  view: SequenceView,
+  crossfade: Rational,
+): EditPlanDraftV1["transitionOperations"] {
+  if (!view.rate) throw new Error("序列帧栅格未建立，无法放置交叉淡化。");
+  if (!isPositiveRational(crossfade)) throw new Error("交叉淡化时长必须是正有理数。");
+  const rate = view.rate;
+  const audioChannels = new Set<number>();
+  for (const entry of view.clips) {
+    const asset = project.assets.find((candidate) => candidate.assetId === entry.clip.assetId)!;
+    const video = asset.streams.find((stream) => stream.kind === "video");
+    if (!video?.averageRate || video.averageRate.num !== rate.num || video.averageRate.den !== rate.den) {
+      throw new Error("交叉淡化要求所有片段同帧率：序列中的混合帧率素材只能硬切。");
+    }
+    const audio = asset.streams.filter((stream) => stream.kind === "audio");
+    if (audio.length !== 1) {
+      throw new Error(`交叉淡化要求每段恰好一条音频流：「${entry.clip.assetName}」不满足。`);
+    }
+    audioChannels.add(audio[0]!.channels ?? 0);
+  }
+  if (audioChannels.size > 1) {
+    throw new Error("交叉淡化要求所有片段声道数一致，请统一素材后再试。");
+  }
+  const fadeFrames = framesOnGrid(crossfade, rate);
+  const transitions: EditPlanDraftV1["transitionOperations"] = [];
+  for (let index = 1; index < view.clips.length; index += 1) {
+    const left = view.clips[index - 1]!;
+    const right = view.clips[index]!;
+    // Half of each neighbour, so the transition can never exceed a segment.
+    const limit = framesOnGrid(left.recordRange.duration, rate) / 2n;
+    const rightLimit = framesOnGrid(right.recordRange.duration, rate) / 2n;
+    const frames = [fadeFrames, limit, rightLimit].reduce((a, b) => (a < b ? a : b));
+    if (frames <= 0n) continue;
+    transitions.push({
+      opId: `tr-seq-${index}`,
+      order: String(index),
+      trackId: "v1",
+      clipId: `clip-seq-${index + 1}`,
+      leftClipId: `clip-seq-${index}`,
+      rightClipId: `clip-seq-${index + 1}`,
+      kind: "crossfade",
+      duration: durationOfFrames(frames, rate),
+    });
+  }
+  return transitions;
+}
+
 /**
  * Build the multi-clip concatenation plan the workbench submits. Segments are
  * ordered, frame-aligned on the sequence grid and tiled from zero so the
- * approved record ranges equal the rendered timeline.
+ * approved record ranges equal the rendered timeline; an optional crossfade is
+ * placed at every cut, clamped to half of each neighbour.
  */
 export function buildSequenceDraft(
   project: ProjectSnapshot,
   clips: readonly SequenceClip[],
   intent: string,
+  crossfade?: Rational,
 ): EditPlanDraftV1 {
   if (clips.length === 0) throw new Error("序列至少需要一个片段。");
   const view = describeSequence(project, clips);
@@ -598,7 +661,8 @@ export function buildSequenceDraft(
     }),
     transformOperations: [],
     audioOperations: [],
-    transitionOperations: [],
+    transitionOperations:
+      crossfade !== undefined ? sequenceCrossfades(project, view, crossfade) : [],
     subtitleOperations: [],
     generationRequests: [],
     qaRequirements: [],

@@ -63,6 +63,9 @@ declare global {
   }
 }
 
+/** Duration of the crossfade the workbench places at every sequence cut. */
+const CROSSFADE_SECONDS = { num: "2", den: "5" };
+
 function nextReqId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -119,6 +122,8 @@ export function App() {
   const [sequence, setSequence] = useState<SequenceClip[]>([]);
   const [sequenceError, setSequenceError] = useState("");
   const [sequenceBusy, setSequenceBusy] = useState(false);
+  // 0.4 s is a whole frame count on 25/30 fps and stays inside any 0.8 s+ clip.
+  const [sequenceCrossfade, setSequenceCrossfade] = useState(true);
   const [a1Muted, setA1Muted] = useState(false);
   const [a1Solo, setA1Solo] = useState(false);
 
@@ -247,6 +252,7 @@ export function App() {
         setSequence([]);
         setSequenceError("");
         setSequenceBusy(false);
+        setSequenceCrossfade(true);
         setDirtyTrim(false);
         setActiveRunId("");
         setActiveRunState("");
@@ -659,7 +665,12 @@ export function App() {
     setSequenceError("");
     try {
       const resolved = await resolveSequence(client, snapshot);
-      const draft = buildSequenceDraft(snapshot, resolved, `多片段串联序列（${resolved.length} 段）`);
+      const draft = buildSequenceDraft(
+        snapshot,
+        resolved,
+        `多片段串联序列（${resolved.length} 段）`,
+        sequenceCrossfade ? CROSSFADE_SECONDS : undefined,
+      );
       const view = describeSequence(snapshot, resolved);
       const est = await client.call<EstimateTimelineResult>("video.v1.estimate_timeline", {
         requestId: nextReqId("est-seq"),
@@ -688,6 +699,7 @@ export function App() {
         snapshot,
         resolved,
         trimIntent.trim() || `多片段串联序列（${resolved.length} 段）`,
+        sequenceCrossfade ? CROSSFADE_SECONDS : undefined,
       );
       const view = describeSequence(snapshot, resolved);
       await client.submitPlan({
@@ -1495,6 +1507,8 @@ export function App() {
                 onClearSequence={clearSequence}
                 onSubmitSequence={() => void handleSubmitSequence()}
                 onEstimateSequence={() => void handleEstimateSequence()}
+                sequenceCrossfade={sequenceCrossfade}
+                onToggleSequenceCrossfade={() => setSequenceCrossfade((v) => !v)}
               />
             </>
           )}

@@ -69,6 +69,9 @@ interface TimelineDeckProps {
   onClearSequence: () => void;
   onSubmitSequence: () => void;
   onEstimateSequence: () => void;
+  /** Places a 0.4 s crossfade at every sequence cut when enabled. */
+  sequenceCrossfade: boolean;
+  onToggleSequenceCrossfade: () => void;
 }
 
 const EMPTY_CUTS: SceneCuts["cuts"] = [];
@@ -252,6 +255,8 @@ export function TimelineDeck({
   onClearSequence,
   onSubmitSequence,
   onEstimateSequence,
+  sequenceCrossfade,
+  onToggleSequenceCrossfade,
 }: TimelineDeckProps) {
   const trackAreaRef = useRef<HTMLDivElement>(null);
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
@@ -499,6 +504,7 @@ export function TimelineDeck({
             <span className="ave-seq-summary" data-testid="sequence-summary">
               {sequence.length} 段 · 总时长 {secondsToCleanString(sequenceTotalSec, 2)}s
               {sequenceRate ? ` · ${sequenceRate.num}/${sequenceRate.den} fps 栅格` : " · 帧栅格未知"}
+              {sequenceCrossfade && sequence.length > 1 ? ` · ${sequence.length - 1} 个 0.4s 交叉淡化` : ""}
             </span>
           </div>
           <div className="ave-seq-strip" role="list" aria-label="序列片段">
@@ -532,6 +538,16 @@ export function TimelineDeck({
             })}
           </div>
           <div className="ave-seq-actions">
+            <button
+              type="button"
+              className={`secondary sm ${sequenceCrossfade ? "active" : ""}`}
+              aria-pressed={sequenceCrossfade}
+              disabled={sequence.length < 2}
+              onClick={onToggleSequenceCrossfade}
+              title="在每个剪辑点放置 0.4s 交叉淡化（视频 xfade + 音频 acrossfade，成片时长按下段起点回收）"
+            >
+              交叉淡化
+            </button>
             <button
               type="button"
               className="secondary sm"

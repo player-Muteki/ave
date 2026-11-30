@@ -350,17 +350,62 @@ export function validateEditPlanSemantics(
   const trimByClip = new Map(draft.trimOperations.map((op) => [op.clipId, op]));
   for (const tr of draft.transitionOperations) {
     const left = trimByClip.get(tr.leftClipId);
+    const right = trimByClip.get(tr.rightClipId);
     const asset = left && assets.get(left.source.assetId);
+    const rightAsset = right && assets.get(right.source.assetId);
     const videoStream =
       asset && left
         ? asset.streams.find(
             (stream) => stream.streamUid === left.source.streamUid && stream.kind === "video",
           )
         : undefined;
+    const rightVideo =
+      rightAsset && right
+        ? rightAsset.streams.find(
+            (stream) => stream.streamUid === right.source.streamUid && stream.kind === "video",
+          )
+        : undefined;
     if (videoStream?.averageRate) {
       const rate = videoStream.averageRate;
       if ((BigInt(tr.duration.num) * BigInt(rate.num)) % (BigInt(tr.duration.den) * BigInt(rate.den)) !== 0n) {
         editorFailure("PLAN_SEMANTIC_INVALID", "Transition duration must align to whole frames");
+      }
+    }
+    // The preview profile crossfades with xfade/acrossfade, which need one rate on
+    // both sides; a mixed-rate cut has to stay a hard cut.
+    const leftRate = videoStream?.averageRate;
+    const rightRate = rightVideo?.averageRate;
+    const bothConstantRate =
+      Boolean(leftRate) &&
+      Boolean(rightRate) &&
+      Boolean(asset) &&
+      Boolean(rightAsset) &&
+      hasConstantRate(asset!.presentationIndex.sha256, videoStream!.streamUid) &&
+      hasConstantRate(rightAsset!.presentationIndex.sha256, rightVideo!.streamUid);
+    if (bothConstantRate && JSON.stringify(leftRate) !== JSON.stringify(rightRate)) {
+      editorFailure(
+        "PLAN_SEMANTIC_INVALID",
+        "A crossfade needs the same constant frame rate on both sides",
+      );
+    }
+  }
+
+  if (draft.transitionOperations.length && mainTrims.length) {
+    // The renderer programs audio across the whole main track during a crossfade, so
+    // every main-track segment has to carry an audio stream, not just the two cut sides.
+    for (const op of mainTrims) {
+      const asset = assets.get(op.source.assetId);
+      if (!asset?.streams.some((stream) => stream.kind === "audio")) {
+        editorFailure(
+          "PLAN_SEMANTIC_INVALID",
+          "A crossfade needs an audio stream on every main-track segment",
+        );
+      }
+      if (asset.streams.filter((stream) => stream.kind === "audio").length > 1) {
+        editorFailure(
+          "PLAN_SEMANTIC_INVALID",
+          "A crossfade needs at most one audio stream per main-track segment",
+        );
       }
     }
   }

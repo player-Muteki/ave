@@ -21,7 +21,8 @@
 - **渲染**：`job-supervisor` 由首段主轨片段（不再限单段）决定 `constantRate`；`ffmpeg-backend` 对与栅格不同的片段插入 `fps=<序列帧率>` 后再 `concat`，输出固定 `-r`/`-enc_time_base`。移除这两处任一处，真实双段渲染都会以 `QA_FAILED · Candidate stream duration differs from the approved trim` 失败（已实测）。
 - **工作台**：`workbench-state` 新增 `describeSequence` / `buildSequenceDraft`（连续 `recordRange`、整帧对齐、`order`/`clipId` 稳定），`TimelineDeck` 新增序列带（追加 / 移除 / 清空 / 预估 / 提交）与序列帧栅格摘要。
 - **验证**：`daemon.e2e` 新增 2.0s@25fps + 1.4s@30fps 真实 FFmpeg 串联（85 帧、3.4s、全片解码、非整帧方案被拒）；`workbench.e2e` 新增 Chromium 序列带链路（2 段 → 移除 → 重新追加 → 提交 → 审批 → `awaiting_review`）；`domain` 与 `web` 单测覆盖栅格拒绝与草稿构建。
-- **门禁**：`npm test`（22 文件 / 94 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`、`check_native_rpc_surface.py`、`verify_r0_baseline.py`、`check_project.py` 全通过。`vitest.config.ts` 将 `maxWorkers` 固定为 2：在默认 fan-out 下本机（14GB，另有桌面进程占用）会让 FFmpeg 的 `pthread_create` 返回 EAGAIN，改动前的同一份代码同样复现，属宿主资源上限而非本轮功能回归。
+- **转场**：`buildSequenceDraft` 增加可选交叉淡化（每剪辑点夹到两侧一半并整帧取整），`domain` 校验同帧率与每段音频流，工作台序列带提供总开关；daemon E2E 用 2.0s + 1.6s 加 0.4s 交叉淡化验证 80 帧 / 3.2s。
+- **门禁**：`npm test`（22 文件 / 95 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`、`check_native_rpc_surface.py`、`verify_r0_baseline.py`、`check_project.py` 全通过。`vitest.config.ts` 将 `maxWorkers` 固定为 2：在默认 fan-out 下本机（14GB，另有桌面进程占用）会让 FFmpeg 的 `pthread_create` 返回 EAGAIN，改动前的同一份代码同样复现，属宿主资源上限而非本轮功能回归。
 
 ## 明确未验证项（诚实边界）
 

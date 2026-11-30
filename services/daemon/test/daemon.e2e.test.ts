@@ -479,6 +479,142 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 60_000);
 
+  it("renders a crossfade that ends on the cut and keeps the program duration exact", async () => {
+    const mediaDir = await makeTempDir("ave-fade-media-");
+    const aveHome = await makeTempDir("ave-fade-home-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "fade-proj-1", title: "Crossfade" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "fade-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "fade-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snap = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const segment = (
+      index: number,
+      sourceStart: string,
+      duration: { num: string; den: string },
+      recordStart: string,
+    ) => ({
+      opId: `trim-fade-${index}`,
+      order: String(index),
+      trackId: "v1" as const,
+      clipId: `clip-fade-${index}`,
+      source: {
+        assetId: asset.assetId,
+        assetContentHash: asset.original.sha256,
+        streamUid: video.streamUid,
+        probeRevision: "1",
+      },
+      sourceRange: { start: { num: sourceStart, den: "1" }, duration },
+      recordRange: { start: { num: recordStart, den: "1" }, duration },
+    });
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snap.revision,
+      baseAssetManifestHash: snap.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "Two segments, 0.4 s crossfade",
+      trimOperations: [
+        segment(1, "0", { num: "2", den: "1" }, "0"),
+        segment(2, "1", { num: "8", den: "5" }, "2"),
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [
+        {
+          opId: "tr-fade-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-fade-2",
+          leftClipId: "clip-fade-1",
+          rightClipId: "clip-fade-2",
+          kind: "crossfade",
+          duration: { num: "2", den: "5" },
+        },
+      ],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+
+    const { approval } = await client.submitPlan({
+      requestId: "fade-plan-1",
+      runId: "fade-run-1",
+      toolCallId: "fade-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "fade-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snap.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "fade-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snap.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "crossfade-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    // 2.0 s + 1.6 s − 0.4 s = 3.2 s, i.e. 80 frames on the 25 fps grid.
+    expect(probed.streams[0]!.avg_frame_rate).toBe("25/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("80");
+    expect(Number(probed.format.duration)).toBeCloseTo(3.2, 3);
+    await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", outPath, "-f", "null", "-"]);
+    client.close();
+  }, 60_000);
+
   it("enforces device pairing, RBAC, and immediate WebSocket disconnection on device revocation", async () => {
     const aveHome = await makeTempDir("ave-r2-rbac-");
     const daemon = await AveDaemon.create({ aveHome });

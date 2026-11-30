@@ -137,11 +137,24 @@ describe("@ave/domain", () => {
       timeBase: { num: "1", den: "90000" },
       disposition: {},
     });
-    const asset = (assetId: string, rate?: { num: string; den: string }): SourceAsset => ({
+    const audio = {
+      streamUid: "stream:1",
+      streamIndex: 1,
+      kind: "audio" as const,
+      codec: "aac",
+      channels: 2,
+      timeBase: { num: "1", den: "48000" },
+      disposition: {},
+    };
+    const asset = (
+      assetId: string,
+      rate?: { num: string; den: string },
+      withAudio = true,
+    ): SourceAsset => ({
       assetId,
       original: { sha256: hash, bytes: "100", mediaType: "video/mp4" },
       displayName: `${assetId}.mp4`,
-      streams: [video(rate)],
+      streams: [...(rate ? [video(rate)] : [video()]), ...(withAudio ? [audio] : [])],
       presentationIndex: { sha256: hash, bytes: "10", mediaType: "application/json" },
       probe: { sha256: hash, bytes: "10", mediaType: "application/json" },
       sourceNeverWritable: true,
@@ -150,6 +163,7 @@ describe("@ave/domain", () => {
       ["a25", asset("a25", { num: "25", den: "1" })],
       ["b30", asset("b30", { num: "30", den: "1" })],
       ["vfr", asset("vfr")],
+      ["silent", asset("silent", { num: "25", den: "1" }, false)],
     ]);
     const cfr = (indexSha: string, streamUid: string) =>
       streamUid === "stream:0" && indexSha === hash;
@@ -224,6 +238,34 @@ describe("@ave/domain", () => {
         () => false,
       ),
     ).not.toThrow();
+
+    const crossfade = {
+      opId: "tr-1",
+      order: "1",
+      trackId: "v1" as const,
+      clipId: "c2",
+      leftClipId: "c1",
+      rightClipId: "c2",
+      kind: "crossfade" as const,
+      duration: { num: "2", den: "5" },
+    };
+    const withTransition = (trims: EditPlanDraftV1["trimOperations"]) => ({
+      ...draftOf(trims),
+      transitionOperations: [crossfade],
+    });
+    const pair = (rightAsset: string) => [
+      segment("c1", "a25", "1", "0", { num: "2", den: "1" }),
+      segment("c2", rightAsset, "2", "2", { num: "7", den: "5" }),
+    ];
+    expect(() => validateEditPlanSemantics(withTransition(pair("a25")), assets, cfr)).not.toThrow();
+    // xfade/acrossfade need one rate on both sides of the cut.
+    expect(() => validateEditPlanSemantics(withTransition(pair("b30")), assets, cfr)).toThrow(
+      /same constant frame rate/,
+    );
+    // The renderer crossfades program audio across the whole main track.
+    expect(() => validateEditPlanSemantics(withTransition(pair("silent")), assets, cfr)).toThrow(
+      /audio stream on every main-track segment/,
+    );
   });
 
   it("enforces R0 authorization matrix for viewer, operator, owner and unauthenticated", () => {
