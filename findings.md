@@ -730,3 +730,17 @@
 - 未采用：把侧车塞进成片容器（那是 `metadata` 模式已经做的事，用户要的是**文件**）、导出成 ZIP（多一个容器/解压步骤，只为省一次点击）、侧车与 `metadata` 互斥（两者语义正交：容器里的轨给播放器，文件给平台；FilmCraft 也不互斥）、`ass`/`ttml` 等更多格式（FilmCraft 自己只写 `srt`/`vtt`，两种已经覆盖上传与网页）。
 - 顺带修掉的真 bug：**任何带 `metadata` 字幕的成片都过不了审片代理的 QA**——`createFinalReviewProxy` 只 map `0:v:0` 与 `0:a:0?`（代理本来就不该带字幕轨），但 `checkCandidate` 用计划里的 cue 数去期望流数，于是「代理少了字幕流」被判成 `QA_FAILED · Unexpected candidate streams or dimensions`。该路径此前没有用例走过（字幕用例都是预览作业），本轮的新用例第一次撞上；现在 `checkCandidate` 多一个 `expectSubtitles` 参数，代理检查显式传 `false`。
 - 实测：`daemon.e2e` 用黄金样片、`outputRange=[1,2)` 与两条 cue（0.4–1.6、1.6–2.0）走完预览 → 成片 → 导出 → `verify_export`：`captions` artifact 的 `mediaType` 为 `application/x-subrip`，内容逐字节为 `1\n00:00:00,000 --> 00:00:00,600\n被切掉前半\n\n2\n00:00:00,600 --> 00:00:01,000\n剩下的半句\n`（平移 + 裁剪都生效），清单里的 `captionSidecar.blob.sha256` 与该 artifact 相同，成片仍是 audio+subtitle+video；同一计划改 `outputMedia="audio"` 与 `outputCaptionSidecar="vtt"` 后导出文件只有一条 AAC 流，`text/vtt` 以 `WEBVTT` 开头且时间为 `00:00:00.400 --> 00:00:01.600` / `00:00:01.600 --> 00:00:02.000`；「有侧车但没 cue」在 `submit_plan` 被拒。`caption-text.test.ts` 单测钉住两种格式、整点取整（1.9996 s → `00:00:02,000`）、多行/空行处理与 `deliveredCue` 的平移裁剪；Chromium 用例在序列带写一句字幕 + SRT，走完整条交付链后点「保存字幕文件」拿到 `AVE-xxxx.srt`，内容为 `1\n00:00:00,000 --> 00:00:01,600\n旁白一句\n`。
+
+## 48. FilmCraft 的叠加片段不透明度 → AVE 画中画的 alpha 淡入淡出（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/track.rs`（`has_opacity_masks`：`effect("opacity")` 的 `masks` 里任一 `mode != MaskMode::None` 才算有遮罩透明度；opacity 是**效果**，由 `effects.setParam` 写值、可带关键帧）、`filmcraft/crates/engine/src/clip_ops.rs`（`edit.pasteAttributes` / `edit.removeAttributes` 都把 `opacity` 当作一个可勾选的属性一起搬运或重置）。
+
+- 读出来的语义：上层轨的「不透明度」是片段的**属性/效果**，不是「亮度」；一个角标淡入时透明度从 0 走到 100，画面里应该看到角标一点点浮现，而**不是**一块越来越亮的黑方块。FilmCraft 把它做成带关键帧的效果参数，所以中间值可以是任意曲线。
+- AVE 现状与差异：`trimOperations` 的 `fadeIn`/`fadeOut` 已经在主轨上工作（`fade=t=in|out`，画面压黑），但同一个字段落到 v2 叠加轨上时，渲染器仍然走同一条亮度链——角标淡入会变成「黑框变白框」，语义是错的；而且 v2 片段此前根本没有 `fadeIn` 的入口（工作台只给主轨片段淡化）。
+- 收敛方式：
+  - **语义**：同一对字段按**轨道**解释——v1 是亮度淡化，v2 是 alpha 渐变。渲染器对非 v1 片段先 `format=yuva420p`，再把淡入淡出写成 `fade=...:alpha=1`；主轨那一支保持原样，所以已有像素判据不变；
+  - **工作台**：`SequenceOverlay` 增加 `fadeIn`/`fadeOut`（秒），V2 块上两个循环按钮（入 / 出：0 → 0.2 → 0.5 → 1 秒，和主轨「淡化」行同一把阶梯），摘要写成 `画中画 左上 50% @0s 入0.2s 出0.2s`；
+  - **对齐与夹紧**：长度按序列栅格向下取整，并被夹进叠加片段自身（淡入先占，淡出拿剩下的），避免比角标还长的渐变把首帧或末帧冻住；
+  - **提示词**：planner 明确「trim 的 fade 在 v1 是压黑、在 v2 是透明度」，防止模型把角标的淡入写成亮度变化。
+- 未采用：把不透明度做成连续参数或关键帧（FilmCraft 那套需要效果栈 + 关键帧求值器，AVE 目前的方案里没有效果图；两级离散的入/出已经覆盖「角标浮现/消失」这个真实用法）、用 `geq`/`lut` 手工算 alpha（`fade=alpha=1` 就是这件事的内建实现，手写只会更慢更易错）、给主轨也换成 alpha（主轨淡出必须压黑，观众的预期就是黑场）。
+- 实测：`daemon.e2e` 用纯白卡片（160x90）叠在黄金样片上，卡片区间 0.6–1.6 s、`fadeIn=0.4s`、`fadeOut=0.2s`：右下象限 `YAVG` 在 0.2 s（未出现）< 160，0.7 s 已高于背景、0.9 s 比 0.7 s 高 20 以上且 > 180，1.2 s（全程不透明）> 200，1.5 s（淡出中途）比 1.2 s 低 20 以上又仍高于背景，1.8 s 回到背景 < 160，另外三个象限在 1.2 s 始终 < 160（只有角标在变）；成片仍是 640x360 / 50 帧 / 2.0s。`web` 单测把 0.5 s/0.25 s 夹成 12/25 与 6/25（25 fps 栅格），并断言「淡入 1s + 淡出 1s」在 0.48 s 的角标上被夹成 12/25 + 无淡出，未写淡化时两个字段都不出现（旧方案逐字节不变）。Chromium 用例点两个循环按钮后摘要变 `画中画 左上 50% @0s 入0.2s 出0.2s`，随后该方案走完审批并真实渲染到 `awaiting_review`。

@@ -625,6 +625,12 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByLabel("画中画起点").fill("0.55");
     await summary.filter({ hasText: "画中画 左上 50% @0.52s" }).waitFor();
     await page.getByLabel("画中画起点").fill("0");
+    // The card's edges are alpha ramps, not dim-to-black: the chips cycle
+    // 0 → 0.2 → 0.5 → 1 s and the summary reads them back.
+    await page.getByRole("button", { name: "画中画淡入" }).click();
+    await summary.filter({ hasText: "画中画 左上 50% @0s 入0.2s" }).waitFor();
+    await page.getByRole("button", { name: "画中画淡出" }).click();
+    await summary.filter({ hasText: "入0.2s 出0.2s" }).waitFor();
 
     // Submission goes through the same approval gate as a single trim.
     await page.getByRole("button", { name: "提交序列 (3 段)" }).click();

@@ -159,6 +159,8 @@ interface TimelineDeckProps {
   onRemoveSequenceOverlay: () => void;
   onCycleSequenceOverlayCorner: () => void;
   onCycleSequenceOverlaySize: () => void;
+  /** Cycle the card's alpha fade in/out: 0 → 0.2 → 0.5 → 1 s. */
+  onCycleSequenceOverlayFade: (side: "in" | "out") => void;
   /** Program second the overlay appears at, as typed. */
   onSequenceOverlayStartChange: (value: string) => void;
   onToggleSequenceMute: (id: string) => void;
@@ -450,6 +452,7 @@ export function TimelineDeck({
   onRemoveSequenceOverlay,
   onCycleSequenceOverlayCorner,
   onCycleSequenceOverlaySize,
+  onCycleSequenceOverlayFade,
   onSequenceOverlayStartChange,
   onToggleSequenceMute,
   onCycleSequenceGain,
@@ -585,6 +588,13 @@ export function TimelineDeck({
     ? Math.min(rationalToSeconds(sequenceOverlay.clip.range.duration), programSec)
     : 0;
   const overlayMaxStart = Math.max(0, Number((programSec - overlayDurationSec).toFixed(2)));
+  // A card fade is an alpha ramp, so it reads next to the corner and size rather
+  // than in the main-track 「淡化」 row: " 入0.2s 出0.5s".
+  const overlayFadeSummary = sequenceOverlay
+    ? `${Number(sequenceOverlay.fadeIn ?? "0") > 0 ? ` 入${sequenceOverlay.fadeIn}s` : ""}${
+        Number(sequenceOverlay.fadeOut ?? "0") > 0 ? ` 出${sequenceOverlay.fadeOut}s` : ""
+      }`
+    : "";
   const overlayStartSec = floorToSequenceFrames(
     Math.min(Math.max(0, Number(sequenceOverlay?.start ?? "0") || 0), overlayMaxStart),
     sequenceRate,
@@ -931,7 +941,7 @@ export function TimelineDeck({
                 ? ` · 区间 ${sequenceRangeSummary}${sequenceRangeSource ? `（${sequenceRangeSource}）` : ""}`
                 : ""}
               {sequenceOverlay
-                ? ` · 画中画 ${OVERLAY_CORNER_LABEL[sequenceOverlay.corner]} ${sequenceOverlay.sizePercent}% @${Number(overlayStartSec.toFixed(2))}s`
+                ? ` · 画中画 ${OVERLAY_CORNER_LABEL[sequenceOverlay.corner]} ${sequenceOverlay.sizePercent}% @${Number(overlayStartSec.toFixed(2))}s${overlayFadeSummary}`
                 : ""}
               {framingSummary}
               {fadeSummary}
@@ -1080,6 +1090,24 @@ export function TimelineDeck({
                   onClick={onCycleSequenceOverlaySize}
                 >
                   {sequenceOverlay.sizePercent}%
+                </button>
+                <button
+                  type="button"
+                  className="ave-seq-gain"
+                  aria-label="画中画淡入"
+                  title="画中画淡入：透明度从 0 抬到 1（0 → 0.2 → 0.5 → 1 秒），不是压黑"
+                  onClick={() => onCycleSequenceOverlayFade("in")}
+                >
+                  入 {sequenceOverlay.fadeIn ?? "0"}s
+                </button>
+                <button
+                  type="button"
+                  className="ave-seq-gain"
+                  aria-label="画中画淡出"
+                  title="画中画淡出：透明度从 1 落到 0（0 → 0.2 → 0.5 → 1 秒）"
+                  onClick={() => onCycleSequenceOverlayFade("out")}
+                >
+                  出 {sequenceOverlay.fadeOut ?? "0"}s
                 </button>
                 <button
                   type="button"

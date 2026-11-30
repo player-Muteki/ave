@@ -2230,6 +2230,17 @@ export function App() {
                     prev ? { ...prev, sizePercent: nextOverlaySize(prev.sizePercent) } : prev,
                   )
                 }
+                // A fade on the card is an alpha ramp: 0 → 0.2 → 0.5 → 1 s, the same
+                // ladder the main-track fade row uses.
+                onCycleSequenceOverlayFade={(side) =>
+                  setSequenceOverlay((prev) =>
+                    prev
+                      ? side === "in"
+                        ? { ...prev, fadeIn: nextFadeSeconds(prev.fadeIn) }
+                        : { ...prev, fadeOut: nextFadeSeconds(prev.fadeOut) }
+                      : prev,
+                  )
+                }
                 onSequenceTransitionChange={setSequenceTransition}
                 onToggleSequenceMute={toggleSequenceMute}
                 onCycleSequenceGain={cycleSequenceGain}

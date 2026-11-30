@@ -1405,7 +1405,7 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
-  it("composites a v2 overlay at its corner offsets for exactly its own duration", async () => {
+  it("composites a v2 overlay at its corner offsets and ramps its alpha at the edges", async () => {
     const mediaDir = await makeTempDir("ave-overlay-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
     // A flat white card: any pixel of it reads far above the golden sample's
@@ -1498,6 +1498,10 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
           recordRange: { start: { num: "3", den: "5" }, duration: range("0", "1").duration },
           overlayX: "160",
           overlayY: "90",
+          // FilmCraft's opacity effect on an overlay clip: the card ramps its alpha
+          // in (0.4 s) and out (0.2 s) instead of popping on and off.
+          fadeIn: { num: "2", den: "5" },
+          fadeOut: { num: "1", den: "5" },
         },
       ],
       transformOperations: [
@@ -1567,14 +1571,26 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     };
 
     // 0.2 s is before the overlay starts: the quadrant is still base picture.
-    expect(await quadrantAvg(0.2, "right", "bottom")).toBeLessThan(160);
-    // 1.0 s is inside [0.6, 1.6): the bottom-right quadrant is the white card,
-    // the other three quadrants are untouched base picture.
-    const overlayOn = await quadrantAvg(1.0, "right", "bottom");
+    const before = await quadrantAvg(0.2, "right", "bottom");
+    expect(before).toBeLessThan(160);
+    // The card runs 0.6–1.6 s with a 0.4 s alpha ramp in and a 0.2 s ramp out, so
+    // the quadrant climbs: barely started, half way, then fully white.
+    const rampingIn = await quadrantAvg(0.7, "right", "bottom");
+    const nearlyIn = await quadrantAvg(0.9, "right", "bottom");
+    const overlayOn = await quadrantAvg(1.2, "right", "bottom");
+    expect(rampingIn).toBeGreaterThan(before);
+    expect(nearlyIn).toBeGreaterThan(rampingIn + 20);
+    expect(nearlyIn).toBeGreaterThan(180);
     expect(overlayOn).toBeGreaterThan(200);
-    expect(await quadrantAvg(1.0, "left", "top")).toBeLessThan(160);
-    expect(await quadrantAvg(1.0, "right", "top")).toBeLessThan(160);
-    expect(await quadrantAvg(1.0, "left", "bottom")).toBeLessThan(160);
+    // While the card is fully on, the other three quadrants are untouched base.
+    expect(await quadrantAvg(1.2, "left", "top")).toBeLessThan(160);
+    expect(await quadrantAvg(1.2, "right", "top")).toBeLessThan(160);
+    expect(await quadrantAvg(1.2, "left", "bottom")).toBeLessThan(160);
+    // Half way through the out-ramp the card is translucent again — an alpha fade
+    // dims the *card*, it does not throw a black rectangle over the picture.
+    const rampingOut = await quadrantAvg(1.5, "right", "bottom");
+    expect(rampingOut).toBeLessThan(overlayOn - 20);
+    expect(rampingOut).toBeGreaterThan(before);
     // 1.8 s is past the overlay's end: the same quadrant is base again, and the
     // main track was never cut short by the overlay.
     const overlayOff = await quadrantAvg(1.8, "right", "bottom");

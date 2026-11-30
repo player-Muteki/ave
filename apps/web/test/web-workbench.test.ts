@@ -1516,6 +1516,34 @@ describe("@ave/web workbench", () => {
     });
     expect(topLeft.trimOperations.find((op) => op.trackId === "v2")!.overlayX).toBe("16");
     expect(topLeft.trimOperations.find((op) => op.trackId === "v2")!.overlayY).toBe("16");
+    // A card fade is an alpha ramp on the v2 segment, snapped to the grid and kept
+    // inside the overlay: 0.5 s in on a 1 s card leaves 0.5 s for the out ramp.
+    const fadedPip = buildSequenceDraft(project, twoClips, "画中画淡入", {
+      overlay: { clip: pipClip, corner: "br", sizePercent: 33, start: "0", fadeIn: "0.5", fadeOut: "0.25" },
+    });
+    const fadedTrim = fadedPip.trimOperations.find((op) => op.trackId === "v2")!;
+    // 0.5 s floors to 12 frames (0.48 s) and 0.25 s to 6 (0.24 s) on a 25 fps grid.
+    expect(fadedTrim.fadeIn).toEqual({ num: "12", den: "25" });
+    expect(fadedTrim.fadeOut).toEqual({ num: "6", den: "25" });
+    // Authored fades that cannot both fit are clamped: the in-ramp wins the card's
+    // length (12 frames on a 0.48 s overlay) and the out-ramp gets what is left.
+    const tightPip = buildSequenceDraft(project, twoClips, "画中画淡入过长", {
+      overlay: {
+        clip: { ...pipClip, range: readTrimRange("0", "0.48") },
+        corner: "br",
+        sizePercent: 33,
+        start: "0",
+        fadeIn: "1",
+        fadeOut: "1",
+      },
+    });
+    const tightTrim = tightPip.trimOperations.find((op) => op.trackId === "v2")!;
+    expect(tightTrim.fadeIn).toEqual({ num: "12", den: "25" });
+    expect(tightTrim.fadeOut).toBeUndefined();
+    // No authored fade means no field at all, so earlier plans stay byte-identical.
+    expect(overlayTrim.fadeIn).toBeUndefined();
+    expect(overlayTrim.fadeOut).toBeUndefined();
+
     // The overlay cannot outlast the program it sits on (2.0 + 1.6 = 3.6 s).
     const longOverlay = buildSequenceDraft(project, twoClips, "超长", {
       overlay: { clip: { ...pipClip, range: readTrimRange("0", "9") }, corner: "br", sizePercent: 25, start: "0" },

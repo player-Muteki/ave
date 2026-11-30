@@ -1179,13 +1179,18 @@ export class FfmpegBackend implements DeterministicBackend {
       }
       vchain += transformFilterChain(video, transformOps.get(op.clipId));
       const vDurSec = Number(rationalSecondsPrecise(op.recordRange.duration));
+      // A fade on the main track dims its picture to black; a fade on an upper
+      // track has to *disappear*, so it ramps alpha instead (FilmCraft's opacity
+      // effect on an overlay clip). Alpha ramps need an alpha format first.
+      const overlayFade = op.trackId !== "v1";
+      if (overlayFade) vchain += ",format=yuva420p";
       if (op.fadeIn) {
         const d = Number(rationalSecondsPrecise(op.fadeIn));
-        vchain += `,fade=t=in:st=0:d=${d.toFixed(6)}`;
+        vchain += `,fade=t=in:st=0:d=${d.toFixed(6)}${overlayFade ? ":alpha=1" : ""}`;
       }
       if (op.fadeOut) {
         const d = Number(rationalSecondsPrecise(op.fadeOut));
-        vchain += `,fade=t=out:st=${Math.max(0, vDurSec - d).toFixed(6)}:d=${d.toFixed(6)}`;
+        vchain += `,fade=t=out:st=${Math.max(0, vDurSec - d).toFixed(6)}:d=${d.toFixed(6)}${overlayFade ? ":alpha=1" : ""}`;
       }
       const geo = segGeo[i]!;
       const tt = trackTarget.get(op.trackId)!;

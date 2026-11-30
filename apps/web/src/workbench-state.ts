@@ -756,6 +756,14 @@ export interface SequenceOverlay {
   sizePercent: OverlaySizePercent;
   /** Program time the overlay appears, in seconds as typed (0 = from the top). */
   start: string;
+  /**
+   * Fade in/out length in seconds, as typed. On an upper track a fade is an
+   * *alpha* ramp (FilmCraft's opacity effect on an overlay clip), not the
+   * main-track dim-to-black: the card appears and disappears instead of turning
+   * into a black rectangle over the picture.
+   */
+  fadeIn?: string;
+  fadeOut?: string;
 }
 
 /**
@@ -1927,6 +1935,20 @@ function sequenceOverlayOperations(
   };
   const sourceRange = { start: overlay.clip.range.start, duration };
   const recordRange = { start, duration };
+  // Fades are snapped to the grid and made to fit the overlay itself: an alpha
+  // ramp longer than the card would freeze the first or last frame of the fade.
+  const inFrames = Math.min(
+    Number(frames),
+    Math.max(0, Number(framesOnGrid(parseSeconds(overlay.fadeIn || "0"), rate))),
+  );
+  const outFrames = Math.min(
+    Number(frames) - inFrames,
+    Math.max(0, Number(framesOnGrid(parseSeconds(overlay.fadeOut || "0"), rate))),
+  );
+  const overlayFade = {
+    ...(inFrames > 0 ? { fadeIn: durationOfFrames(BigInt(inFrames), rate) } : {}),
+    ...(outFrames > 0 ? { fadeOut: durationOfFrames(BigInt(outFrames), rate) } : {}),
+  };
   return {
     trim: {
       opId: "trim-overlay-1",
@@ -1938,6 +1960,7 @@ function sequenceOverlayOperations(
       recordRange,
       overlayX: String(x),
       overlayY: String(y),
+      ...overlayFade,
     },
     transform: {
       opId: "transform-overlay-1",
