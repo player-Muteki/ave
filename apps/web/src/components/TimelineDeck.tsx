@@ -112,6 +112,9 @@ interface TimelineDeckProps {
   /** How the picture fills the delivery frame ("fit" letterboxes, the default). */
   sequenceOutputScaling: string;
   onSequenceOutputScalingChange: (key: string) => void;
+  /** Whether the delivered file carries sound at all (FilmCraft's `include_audio`). */
+  sequenceAudio: boolean;
+  onSequenceAudioChange: (on: boolean) => void;
   /** Delivered slice of the program, as typed; empty means the whole program. */
   sequenceRangeStart: string;
   sequenceRangeLength: string;
@@ -396,6 +399,8 @@ export function TimelineDeck({
   sequenceQuality,
   sequenceOutputScaling,
   onSequenceOutputScalingChange,
+  sequenceAudio,
+  onSequenceAudioChange,
   onSequenceQualityChange,
   sequenceRangeStart,
   sequenceRangeLength,
@@ -518,6 +523,7 @@ export function TimelineDeck({
   const scalingLabel = SEQUENCE_OUTPUT_SCALINGS.find(
     (choice) => choice.key === sequenceOutputScaling,
   )?.label;
+  const audioSummary = sequenceAudio ? "" : " · 静音交付";
   // The overlay is bounded by the dissolved program: its own length shrinks to
   // whatever the transitions leave, and its start is backed off so it still fits.
   const programSec = dissolvedProgramSeconds(sequenceTotalSec, cuts);
@@ -869,6 +875,7 @@ export function TimelineDeck({
               {sequenceOutputFrame !== "source" && sequenceOutputScaling !== "fit" && scalingLabel
                 ? ` · 铺满 ${scalingLabel}`
                 : ""}
+              {audioSummary}
               {sequenceRangeSummary
                 ? ` · 区间 ${sequenceRangeSummary}${sequenceRangeSource ? `（${sequenceRangeSource}）` : ""}`
                 : ""}
@@ -1117,6 +1124,18 @@ export function TimelineDeck({
                   </option>
                 ))}
               </select>
+            </label>
+            <label
+              className="ave-seq-output"
+              title="交付带声音（FilmCraft 的 ExportSettings.include_audio）：关掉后文件里没有音轨，不是静音的音轨；推子/静音/淡变都无处可听"
+            >
+              <input
+                type="checkbox"
+                aria-label="交付带声音"
+                checked={sequenceAudio}
+                onChange={(e) => onSequenceAudioChange(e.target.checked)}
+              />
+              声音
             </label>
             <label
               className="ave-seq-start"

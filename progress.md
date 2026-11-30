@@ -105,6 +105,10 @@
 - **定格证据**：`daemon.e2e` 用红/绿/蓝各一秒素材 + 2 秒槽位（读 [0,2) = 红+绿）渲染两次预览：`frameHold=1/5` 时 0.2 / 1.0 / 1.9 秒 `YAVG` 全 < 110（尾帧仍红，不动画面会读到绿）；`frameHold=6/5` 时首帧即绿（110–190），说明颜色跟着定格时刻而不是时钟；同一预览仍 25/1、50 帧、2.0 秒，`volumedetect` 的 `mean_volume` > −40 dB。越界定格与"定格+倒放"在 `submit_plan` 阶段被拒。`web` 单测断言派生写法与三种拒绝；`domain` 单测覆盖窗口内/外/负数、+reverse、+speed、静帧、audio 操作；Chromium 用例点「❄ 定格」后摘要出现「1 段定格」、再点反向报「定格的片段不能倒放」且定格仍在。
 - **门禁（定格迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 136 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
 
+- **无声交付（includeAudio）**：FilmCraft 的 `ExportSettings.include_audio` 与 `has_audio()` 说明"没有音轨"和"音轨静音"是两件事——静音轨仍占字节、仍在播放器里出现，无音轨则连解码路径都没有（详见 [`findings.md` §42](findings.md)）。AVE 的片段静音与整轨静音都只把音量压到 `-inf`，交付文件永远带 AAC 音轨。契约新增可选 `includeAudio`（缺省不写 = 有声，旧方案逐字节不变，只有 `false` 才进方案）；渲染器用一个 `withAudio` 贯穿：不加音频专用输入、不建逐段音频链/混音/区间裁剪、不 `-map` 音轨也不编码 AAC，`checkCandidate` 期望的流数随之变成只有视频；工作台交付行新增「声音」勾选框（`交付带声音`，默认勾选），关掉后摘要追加「· 静音交付」；planner 提示词与漂移守护补上该字段。
+- **无声交付证据**：`daemon.e2e` 用同一份 2 秒 A/V 样片提交两次预览——默认方案 `ffprobe` 流类型 `["audio","video"]`，`includeAudio=false` 的方案为 `["video"]`，时长同为 2.0 秒（同节目、同剪辑，只是文件里没有音轨）；`web` 单测钉住"缺省不写 / `audio:true` 不写 / `audio:false` 写 false"；Chromium 用例取消勾选后摘要出现「静音交付」、重新勾选后消失。
+- **门禁（无声交付迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 137 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。

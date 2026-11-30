@@ -325,6 +325,13 @@ export const EditPlanDraftV1Schema = z
     // plan did before the knob existed.
     outputScaling: OutputScalingSchema.optional(),
     /**
+     * Whether the delivered file carries sound at all — FilmCraft's
+     * `ExportSettings.include_audio`. Absent means yes, so every earlier plan
+     * keeps its stream. `false` drops the audio stream instead of muting it: the
+     * mix is not built, so `audioOperations` describe a mix nobody hears.
+     */
+    includeAudio: z.boolean().optional(),
+    /**
      * The frame grid this sequence is authored and delivered on, when the
      * operator picked one instead of following the clips. FilmCraft keeps the
      * same number in `SequenceSettings.frame_rate` (the working grid its ticks,

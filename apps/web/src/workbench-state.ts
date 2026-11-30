@@ -1030,6 +1030,8 @@ export interface SequenceDraftOptions {
   outputFrame?: { width: number; height: number } | null;
   /** How the picture fills the authored frame; absent letterboxes (the default). */
   scaling?: "scaleToFit" | "scaleToFill" | "stretchToFill" | null;
+  /** Whether the delivery carries sound at all; absent keeps the audio stream. */
+  audio?: boolean | null;
   overlay?: SequenceOverlay | null;
   quality?: "high" | "standard" | "light" | null;
 }
@@ -2033,6 +2035,9 @@ export function buildSequenceDraft(
       ? { outputScaling: options.scaling }
       : {}),
     ...(options.quality ? { outputQuality: options.quality } : {}),
+    // FilmCraft's `include_audio`: only a silent delivery writes the field, so every
+    // earlier plan keeps the stream it always had.
+    ...(options.audio === false ? { includeAudio: false } : {}),
     // Carried only when the operator pinned one: the daemon then holds the program
     // to that grid instead of deriving it from the first clip.
     ...(options.rate ? { sequenceRate: options.rate } : {}),

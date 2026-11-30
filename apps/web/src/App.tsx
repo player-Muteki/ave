@@ -230,6 +230,9 @@ export function App() {
   const [sequenceQuality, setSequenceQuality] = useState("default");
   // How the picture fills the authored delivery frame; "fit" is the daemon default.
   const [sequenceOutputScaling, setSequenceOutputScaling] = useState("fit");
+  // Whether the delivery carries sound (FilmCraft's `include_audio`). On by default:
+  // a silent file is a choice, not an accident of an empty audio track.
+  const [sequenceAudio, setSequenceAudio] = useState(true);
   // Delivered slice of the program, as typed: empty means "the whole program"
   // (FilmCraft's `ExportSettings.range` defaults the same way).
   const [sequenceRangeStart, setSequenceRangeStart] = useState("");
@@ -1180,6 +1183,7 @@ export function App() {
           outputFrame: outputFrameFor(sequenceOutputFrame),
           quality: outputQualityFor(sequenceQuality),
           scaling: outputScalingFor(sequenceOutputScaling),
+          audio: sequenceAudio,
           rate: authoredSequenceRate,
           range: sequenceRange,
           overlay: sequenceOverlay,
@@ -1234,6 +1238,7 @@ export function App() {
           outputFrame: outputFrameFor(sequenceOutputFrame),
           quality: outputQualityFor(sequenceQuality),
           scaling: outputScalingFor(sequenceOutputScaling),
+          audio: sequenceAudio,
           rate: authoredSequenceRate,
           range: sequenceRange,
           overlay: sequenceOverlay,
@@ -2083,6 +2088,8 @@ export function App() {
                 sequenceQuality={sequenceQuality}
                 sequenceOutputScaling={sequenceOutputScaling}
                 onSequenceOutputScalingChange={setSequenceOutputScaling}
+                sequenceAudio={sequenceAudio}
+                onSequenceAudioChange={setSequenceAudio}
                 sequenceRangeStart={sequenceRangeStart}
                 sequenceRangeLength={sequenceRangeLength}
                 onSequenceRangeStartChange={setSequenceRangeStart}

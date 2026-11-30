@@ -633,3 +633,18 @@
   - **提示词**：planner 的能力清单补上 `trimOperations[].frameHold` 与三条互斥规则，漂移守护同时断言线格式 key 与提示词文本。
 - 未采用：`hold_filters`（效果跟随定格冻结；AVE 的片段级效果只有 fade，定格期间 fade 仍按时间线走，正是 FilmCraft 默认的 `hold_filters=false` 语义）、`holdOn: playhead|sequenceTime|sourceTimecode` 的多入口（工作台一个「定格」= `holdOn: in`，其余入口等真有需求再加）、把定格写进 `sourceRange`（那会改变"读了多长素材"这个契约事实，音轨会跟着错）。
 - 实测：`daemon.e2e` 用红/绿/蓝各一秒的素材 + 2 秒槽位（读 [0,2) = 红+绿）渲染两次预览：`frameHold=1/5`（0.2s 红）时 0.2 / 1.0 / 1.9 秒的 `YAVG` 全 < 110（尾帧仍红，而"不动画面"会读到绿）；`frameHold=6/5`（1.2s 绿）时首帧就是绿（110–190）——颜色跟着 `frameHold` 走而不是跟着时钟；同一预览 `ffprobe` 仍是 25/1、50 帧、2.0 秒，`volumedetect` 的 `mean_volume` > −40 dB（声音照常播完）。越界定格（5s）与"定格+倒放"都在 `submit_plan` 阶段被拒。`web` 单测断言 `frameHold = sourceRange.start` 的派生写法、三种拒绝文案；`domain` 单测覆盖窗口内/窗口外/负数、+reverse、+speed、静帧、以及写在 audio 操作上的拒绝。
+
+## 42. FilmCraft `ExportSettings.include_audio` → AVE 的无声交付（2026-12-02）
+
+源码对象：`filmcraft/crates/export/src/format.rs`（`include_audio: bool`，默认 `true`）与 `crates/export/src/settings.rs::has_audio()`（`include_audio && !is_image_sequence() && format != Gif`：**声音是格式与开关共同决定的**，不是"静音"）。
+
+- 读出来的语义：`include_audio=false` 是**没有音轨**，而不是"有一轨静音"。两件事在文件层面完全不同：静音轨仍占字节、仍出现在播放器的音轨列表里、仍会被平台当作有声内容处理；没有音轨则连解码路径都没有。
+- AVE 现状与差异：片段静音（`audioOperations.mute`）与整轨静音（`audioTrackOperations.mute`）都只把音量压到 `-inf`，交付文件里**永远有 AAC 音轨**。于是"交付一个无声的循环片"在 AVE 里表达不出来——用户只能自己在别的工具里剥轨。
+- 收敛方式：
+  - **契约**：`EditPlanDraftV1.includeAudio?: boolean`，缺省不写 = 有声（所有旧方案逐字节不变），只有 `false` 才写进方案；
+  - **渲染**：`withAudio` 一个标志贯穿——不加音频专用输入、不建逐段音频链、不建混音/区间裁剪、不 `-map` 音轨也不编码 AAC；于是"静音片段要求单声道/立体声"这类音频约束在有声交付之外根本不会被触发；
+  - **QA**：`checkCandidate` 期望的流数随之变成"只有视频"（`expectedStreams = 1 + 0`），`assertCandidateAudio` 不再要求音频流的时长，`volumedetect` 那一步本来就有"没有音频流就跳过"的判断；
+  - **工作台**：交付行新增「声音」勾选框（`交付带声音`，默认勾选），关掉后摘要追加「· 静音交付」；
+  - **提示词**：planner 的可选字段补 `includeAudio`，漂移守护同时断言线格式 key 与提示词。
+- 未采用：把 `includeAudio=false` 与 `audioOperations` 判冲突（FilmCraft 直接忽略；关掉声音时"混音长什么样"确实无关，硬报错只会逼用户先清空一堆操作）、纯音频导出（`Format::Aac/Mp3` 那条路要新的输出容器与 QA 规则，留作独立一轮）、"静音轨 vs 无音轨"两档开关（多一个几乎没人要的中间态，`mute` 已经能表达静音）。
+- 实测：`daemon.e2e` 用同一份 2 秒 A/V 样片提交两次预览：默认方案 `ffprobe` 流类型为 `["audio","video"]`；`includeAudio=false` 的方案为 `["video"]`，时长与有声版一致（2.0 秒）——同一个节目、同一段剪辑，只是文件里没有音轨。`web` 单测钉住"缺省不写字段、`audio: true` 不写、`audio: false` 写 `false`"；Chromium 用例取消勾选后摘要出现「静音交付」、重新勾选后消失。

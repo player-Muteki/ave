@@ -1264,6 +1264,15 @@ describe("@ave/web workbench", () => {
     ).toBeUndefined();
     // Without an authored frame there is nothing to fill, so the band's choice
     // stays out of the plan instead of describing a frame that is not there.
+    // Sound is a delivery decision too (FilmCraft's `include_audio`): the default
+    // keeps the stream, only a silent delivery writes the field.
+    expect(buildSequenceDraft(project, twoClips, "有声").includeAudio).toBeUndefined();
+    expect(
+      buildSequenceDraft(project, twoClips, "有声", { audio: true }).includeAudio,
+    ).toBeUndefined();
+    expect(
+      buildSequenceDraft(project, twoClips, "静音", { audio: false }).includeAudio,
+    ).toBe(false);
     expect(
       buildSequenceDraft(project, twoClips, "原素材+裁满", {
         outputFrame: outputFrameFor("source"),

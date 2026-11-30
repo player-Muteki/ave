@@ -2565,6 +2565,134 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("delivers a file without a sound track when the plan asks for one", async () => {
+    const mediaDir = await makeTempDir("ave-noaudio-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "na-proj-1", title: "No audio" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "na-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "na-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const draftFor = (audio: boolean): EditPlanDraftV1 => ({
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: audio ? "带声音交付" : "无声交付",
+      ...(audio ? {} : { includeAudio: false }),
+      trimOperations: [
+        {
+          opId: "trim-na-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-na-1",
+          source: {
+            assetId: asset.assetId,
+            assetContentHash: asset.original.sha256,
+            streamUid: video.streamUid,
+            probeRevision: "1",
+          },
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    });
+
+    const previewStreams = async (tag: string, audio: boolean) => {
+      const { approval } = await client.submitPlan({
+        requestId: `na-plan-${tag}`,
+        runId: `na-run-${tag}`,
+        toolCallId: `na-tc-${tag}`,
+        draft: draftFor(audio),
+      });
+      const decided = await client.decideApproval({
+        requestId: `na-dec-${tag}`,
+        approvalId: approval.approvalId,
+        expectedRevision: snapshot.revision,
+        decision: "approve",
+      });
+      const job = await client.createJob({
+        requestId: `na-job-${tag}`,
+        projectId: project.projectId,
+        approvalId: approval.approvalId,
+        grantId: decided.grant!.grantId,
+        expectedRevision: snapshot.revision,
+      });
+      const done = await waitForJobTerminal(client, project.projectId, job.job.jobId, [
+        "awaiting_review",
+      ]);
+      const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+      const downloaded = await downloadArtifactBytes(
+        client,
+        { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+        sha256HexBrowserSafe,
+      );
+      const file = path.join(mediaDir, `${tag}-preview.mp4`);
+      await writeFile(file, downloaded.bytes);
+      const { stdout } = await execFileAsync("ffprobe", [
+        "-v", "error", "-show_entries", "stream=codec_type",
+        "-show_entries", "format=duration", "-of", "json", file,
+      ]);
+      const probed = JSON.parse(stdout) as {
+        format: { duration: string };
+        streams: Array<{ codec_type: string }>;
+      };
+      return {
+        kinds: probed.streams.map((stream) => stream.codec_type).sort(),
+        duration: Number(probed.format.duration),
+      };
+    };
+
+    // The same plan with sound keeps both streams…
+    const withSound = await previewStreams("audio", true);
+    expect(withSound.kinds).toEqual(["audio", "video"]);
+    // …and `includeAudio: false` drops the audio stream instead of muting it: one
+    // stream, the same picture and the same length.
+    const silent = await previewStreams("silent", false);
+    expect(silent.kinds).toEqual(["video"]);
+    expect(silent.duration).toBeCloseTo(withSound.duration, 2);
+    expect(silent.duration).toBeCloseTo(2, 2);
+    client.close();
+  }, 120_000);
+
   it("freezes a segment on the frame the plan holds, while its sound plays on", async () => {
     const mediaDir = await makeTempDir("ave-hold-");
     // Red / lime / blue, one second each, with a tone: the held frame is the only

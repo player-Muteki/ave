@@ -306,7 +306,14 @@ export class FfmpegBackend implements DeterministicBackend {
     }
 
     const audioProfile = [...assets.values()].flatMap((a) => a.streams).find((s) => s.kind === "audio");
-    checkCandidate(probe.document, firstAsset, plan, job.kind, audioProfile);
+    // A delivery without sound is checked against the one stream it should have.
+    checkCandidate(
+      probe.document,
+      firstAsset,
+      plan,
+      job.kind,
+      plan.includeAudio === false ? undefined : audioProfile,
+    );
 
     const reviewProxy =
       job.kind === "final"
@@ -1017,6 +1024,10 @@ export class FfmpegBackend implements DeterministicBackend {
     // Default: the mixed program goes to the encoder untouched.
     let audioOut = "[acat]";
     const audioProfile = [...assets.values()].flatMap((a) => a.streams).find((s) => s.kind === "audio");
+    // FilmCraft's `ExportSettings.include_audio`: a delivery without sound has no
+    // audio stream at all. That is not the same decision as muting — a muted track
+    // still costs bytes and still shows up in players as a silent track.
+    const withAudio = plan.includeAudio !== false;
 
     ops.forEach((op) => {
       const source = cas.pathFor(assets.get(op.source.assetId)!.original);
@@ -1035,7 +1046,7 @@ export class FfmpegBackend implements DeterministicBackend {
       args.push("-i", source);
     });
     const audioInput = new Map<string, number>();
-    for (const op of ops) {
+    for (const op of withAudio ? ops : []) {
       const audioOp = op.trackId === "v1" ? audioOps.get(op.clipId) : undefined;
       if (
         audioOp &&
@@ -1116,7 +1127,7 @@ export class FfmpegBackend implements DeterministicBackend {
       vchain += `,setsar=1,settb=${sourceTimeBase}[vs${i}]`;
       filters.push(vchain);
 
-      if (op.trackId !== "v1") return;
+      if (op.trackId !== "v1" || !withAudio) return;
       const audioOp = audioOps.get(op.clipId);
       const audioAsset = audioOp ? assets.get(audioOp.source.assetId)! : asset;
       const audioIdx =
@@ -1278,7 +1289,7 @@ export class FfmpegBackend implements DeterministicBackend {
       return total;
     })();
 
-    if (audioSegments.length) {
+    if (withAudio && audioSegments.length) {
       const v1Count = ops.filter((op) => op.trackId === "v1").length;
       if (plan.transitionOperations.length && audioSegments.length !== v1Count) {
         editorFailure("CAPABILITY_UNAVAILABLE", "Crossfade requires audio on every main-track segment");
@@ -1463,7 +1474,9 @@ export class FfmpegBackend implements DeterministicBackend {
       "-pix_fmt",
       "yuv420p",
     );
-    if (audioSegments.length) args.push("-map", audioOut, "-c:a", "aac", "-ar", "48000");
+    if (withAudio && audioSegments.length) {
+      args.push("-map", audioOut, "-c:a", "aac", "-ar", "48000");
+    }
     if (metaSrtIndex >= 0) args.push("-map", `${metaSrtIndex}:0`, "-c:s", "mov_text");
     // Keep the AAC edit list on the output sample clock, including sub-millisecond endpoints.
     args.push("-movie_timescale", "48000", "-movflags", "+faststart", output);

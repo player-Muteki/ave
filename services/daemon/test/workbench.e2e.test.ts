@@ -307,6 +307,15 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByLabel("成片尺寸").selectOption("source");
     expect(await page.getByLabel("铺满").isDisabled()).toBe(true);
 
+    // Sound is a delivery decision too (FilmCraft's `include_audio`): unchecking it
+    // says the file will have no track at all, not a quiet one.
+    const audioToggle = page.getByLabel("交付带声音");
+    expect(await audioToggle.isChecked()).toBe(true);
+    await audioToggle.uncheck();
+    await summary.filter({ hasText: "静音交付" }).waitFor();
+    await audioToggle.check();
+    await summary.filter({ hasText: "静音交付" }).waitFor({ state: "hidden" });
+
     // The encoder tier is authored next to the delivery size; "默认" leaves the
     // plan without a tier, so the daemon's own default stands.
     await page.getByLabel("画质").selectOption("high");
