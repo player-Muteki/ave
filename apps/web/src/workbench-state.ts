@@ -454,6 +454,30 @@ const ASPECT_RATIO: Record<Exclude<SequenceFrameAspect, "source">, number> = {
   "4:5": 4 / 5,
 };
 
+/**
+ * Re-time one sequence clip's source window. Only the fields passed are
+ * replaced, so an operator can retype the in-point without losing a duration.
+ * The daemon still owns the real bounds (`get_asset_metadata` resolves the
+ * window against the asset), so an impossible window is refused there instead of
+ * being silently clamped here.
+ */
+export function updateSequenceRange(
+  clip: SequenceClip,
+  patch: { start?: string; duration?: string },
+): SequenceClip {
+  const start = patch.start === undefined ? clip.range.start : parseSeconds(patch.start);
+  const duration =
+    patch.duration === undefined ? clip.range.duration : parseSeconds(patch.duration);
+  if (duration.num === "0") throw new Error("片段时长必须大于零。");
+  if (start.num.startsWith("-")) throw new Error("片段入点不能为负。");
+  return { ...clip, range: { start, duration } };
+}
+
+/** `0.50` — the editable form of a rational source window. */
+export function rangeSeconds(value: Rational): string {
+  return (Number(value.num) / Number(value.den)).toFixed(2);
+}
+
 /** Quarter turns in click order, so one button cycles through all four. */
 export function nextSequenceRotation(current: SequenceRotation | undefined): SequenceRotation {
   const order: SequenceRotation[] = ["0", "90", "180", "270"];

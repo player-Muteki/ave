@@ -1043,8 +1043,13 @@ textarea:focus {
 .ave-seq-band {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 38px;
+  flex-wrap: wrap;
+  align-content: center;
+  column-gap: 8px;
+  row-gap: 3px;
+  /* Always two rows: the action row keeps its own line instead of being pushed
+     over the clip blocks when the summary grows. */
+  height: 74px;
   flex-shrink: 0;
   padding: 0 9px;
   border-bottom: 1px solid var(--border-subtle);
@@ -1056,13 +1061,20 @@ textarea:focus {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 .ave-seq-summary {
   font-size: 10.5px;
   color: var(--text-muted);
   white-space: nowrap;
+  /* The summary grows with every authoring feature; let it ellipsize instead of
+     pushing the action row out of the band, where it would sit on top of the
+     clip blocks and swallow their clicks. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: clamp(120px, 42vw, 560px);
 }
 
 .ave-seq-strip {
@@ -1072,13 +1084,14 @@ textarea:focus {
   align-items: stretch;
   gap: 4px;
   height: 26px;
+  overflow: hidden;
 }
 
 .ave-seq-block {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-width: 42px;
+  min-width: 96px;
   flex-shrink: 1;
   flex-basis: 0;
   padding: 0 5px;
@@ -1157,6 +1170,19 @@ textarea:focus {
   border-color: var(--danger);
   color: var(--danger);
   background: var(--danger-soft);
+}
+
+.ave-seq-range {
+  flex-shrink: 0;
+  width: 32px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 2px;
+  background: rgba(15, 16, 20, 0.6);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1;
+  padding: 1px 3px;
 }
 
 .ave-seq-framing,

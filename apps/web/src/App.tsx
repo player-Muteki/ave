@@ -42,6 +42,7 @@ import {
   buildSequenceDraft,
   moveSequenceClip,
   describeDelivery,
+  updateSequenceRange as changeSequenceRange,
   nextSequenceGain,
   nextSequenceRotation,
   buildSingleTrimDraft,
@@ -134,6 +135,7 @@ export function App() {
   const [sequenceBusy, setSequenceBusy] = useState(false);
   // 0.4 s is a whole frame count on 25/30 fps and stays inside any 0.8 s+ clip.
   const [sequenceTransition, setSequenceTransition] = useState<SequenceTransitionChoice>("crossfade");
+  const [sequenceRangesOpen, setSequenceRangesOpen] = useState(false);
   const [sequenceCaptionsOpen, setSequenceCaptionsOpen] = useState(false);
   const [sequenceCaptionMode, setSequenceCaptionMode] = useState<SequenceCaptionMode>("metadata");
   const [sequenceCaptionStyle, setSequenceCaptionStyle] = useState<SequenceCaptionStyle>(
@@ -270,6 +272,7 @@ export function App() {
         setSequenceError("");
         setSequenceBusy(false);
         setSequenceTransition("crossfade");
+        setSequenceRangesOpen(false);
         setSequenceCaptionsOpen(false);
         setSequenceCaptionMode("metadata");
         setSequenceCaptionStyle(DEFAULT_SEQUENCE_CAPTION_STYLE);
@@ -668,6 +671,17 @@ export function App() {
       prev.map((clip) => (clip.id === id ? { ...clip, muted: !clip.muted } : clip)),
     );
     setSequenceError("");
+  };
+
+  const updateSequenceRange = (id: string, patch: { start?: string; duration?: string }) => {
+    try {
+      setSequence((prev) =>
+        prev.map((clip) => (clip.id === id ? changeSequenceRange(clip, patch) : clip)),
+      );
+      setSequenceError("");
+    } catch (err) {
+      setSequenceError(formatError(err));
+    }
   };
 
   const setSequenceCaption = (id: string, caption: string) => {
@@ -1582,6 +1596,8 @@ export function App() {
                 onToggleSequenceMute={toggleSequenceMute}
                 onCycleSequenceGain={cycleSequenceGain}
                 onMoveSequenceClip={moveSequenceClipSlot}
+                sequenceRangesOpen={sequenceRangesOpen}
+                onToggleSequenceRanges={() => setSequenceRangesOpen((v) => !v)}
                 sequenceCaptionsOpen={sequenceCaptionsOpen}
                 onToggleSequenceCaptions={() => setSequenceCaptionsOpen((v) => !v)}
                 sequenceCaptionMode={sequenceCaptionMode}
@@ -1589,6 +1605,7 @@ export function App() {
                 sequenceCaptionStyle={sequenceCaptionStyle}
                 onSequenceCaptionStyleChange={setSequenceCaptionStyle}
                 onSequenceCaptionChange={setSequenceCaption}
+                onSequenceRangeChange={updateSequenceRange}
                 onSequenceFramingChange={(id, aspect) =>
                   setSequence((current) =>
                     current.map((clip) =>

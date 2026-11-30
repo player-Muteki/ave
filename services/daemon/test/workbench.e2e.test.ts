@@ -308,6 +308,23 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     expect(await a1Mute.getAttribute("aria-pressed")).toBe("true");
     await a1Mute.click();
 
+    // The band authors each clip's source window: retyping the in-point and the
+    // duration re-times the sequence without touching the main timeline.
+    const summaryBefore = await summary.innerText();
+    await page.getByRole("button", { name: "逐段", exact: true }).click();
+    await page.getByTestId("sequence-ranges").waitFor();
+    await page.getByLabel("第 1 段入点").fill("0.5");
+    await page.getByLabel("第 1 段入点").blur();
+    await page.getByLabel("第 1 段时长").fill("1");
+    await page.getByLabel("第 1 段时长").blur();
+    await page.getByLabel("第 2 段入点").fill("1");
+    await page.getByLabel("第 2 段入点").blur();
+    await page.getByLabel("第 2 段时长").fill("1.4");
+    await page.getByLabel("第 2 段时长").blur();
+    await summary.filter({ hasText: "总时长 2.4s" }).waitFor();
+    expect(await summary.innerText()).not.toBe(summaryBefore);
+    expect(await page.getByLabel("第 1 段入点").inputValue()).toBe("0.5");
+
     // Framing is authored per clip: a centred aspect crop plus quarter turns, and
     // the band summary counts the clips it will change.
     await page.getByLabel("第 2 段画幅").selectOption("9:16");
@@ -344,7 +361,8 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
 
     // Submission goes through the same approval gate as a single trim.
     await page.getByRole("button", { name: "提交序列 (2 段)" }).click();
-    await page.getByText(/序列方案已提交 · 2 段 \/ 3 秒/).first().waitFor();
+    // 1.0 s + 1.4 s of the two source windows, exactly as retyped above.
+    await page.getByText(/序列方案已提交 · 2 段 \/ 2\.4 秒/).first().waitFor();
     await page.getByText(/^preview · pending ·/).waitFor();
     await page.getByRole("button", { name: "批准并执行" }).click();
     await page.getByText(/awaiting_review/).waitFor();

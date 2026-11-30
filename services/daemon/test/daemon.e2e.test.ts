@@ -1152,6 +1152,176 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("renders each clip from its own source in-point, proven against the source frames", async () => {
+    const mediaDir = await makeTempDir("ave-inpoint-");
+    // One second each of red / lime / blue: an in-point mistake changes the colour,
+    // which no re-encode can hide (the golden sample is too static to tell 0.7 s
+    // from 1.2 s apart — measured YMAX 3).
+    const stripes = path.join(mediaDir, "stripes.mp4");
+    await execFileAsync("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "color=c=red:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "color=c=lime:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:d=3",
+      "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+      "-map", "[v]", "-map", "3:a",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", stripes,
+    ]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "in-proj-1", title: "In points" });
+    const bytes = await readFile(stripes);
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "stripes.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "in-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "in-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const source = {
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    // Two windows of the same asset, retyped the way the band's 逐段 row does:
+    // clip 1 = source [0.5, 1.5), clip 2 = source [1.0, 2.4). Program = 2.4 s.
+    const segment = (index: number, start: Rational, duration: Rational) => ({
+      opId: `trim-in-${index}`,
+      order: String(index),
+      trackId: "v1" as const,
+      clipId: `clip-in-${index}`,
+      source,
+      sourceRange: { start, duration },
+      recordRange: {
+        start: { num: index === 1 ? "0" : "1", den: "1" },
+        duration,
+      },
+    });
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "两个不同入点的片段",
+      trimOperations: [
+        segment(1, { num: "1", den: "2" }, { num: "1", den: "1" }),
+        segment(2, { num: "1", den: "1" }, { num: "7", den: "5" }),
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    const { approval } = await client.submitPlan({
+      requestId: "in-plan-1",
+      runId: "in-run-1",
+      toolCallId: "in-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "in-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "in-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "inpoints-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    /** Decode one frame from each input and report the brightest pixel difference. */
+    const frameDiff = async (left: string, leftSec: number, right: string, rightSec: number) => {
+      const grab = async (file: string, seconds: number, tag: string) => {
+        const frame = path.join(mediaDir, `${tag}.png`);
+        await execFileAsync("ffmpeg", [
+          "-v", "error", "-y", "-ss", String(seconds), "-i", file, "-frames:v", "1", frame,
+        ]);
+        return frame;
+      };
+      const a = await grab(left, leftSec, `l-${leftSec}`);
+      const b = await grab(right, rightSec, `r-${rightSec}`);
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-v", "info", "-nostdin", "-y", "-i", a, "-i", b,
+        "-filter_complex",
+        // The candidate is the 640x360 preview, the reference is the 320x180 source,
+        // so both sides are conformed before the difference.
+        "[0:v]scale=320:180[a];[1:v]scale=320:180[b];[a][b]blend=all_mode=difference,format=gray,signalstats,metadata=mode=print:file=-",
+        "-frames:v", "1", "-f", "null", "-",
+      ]);
+      const match = /lavfi\.signalstats\.YMAX=([0-9.]+)/.exec(stdout);
+      return Number(match?.[1]);
+    };
+
+    // Program 0.2 s is source 0.7 s of clip 1 (in-point 0.5 + 0.2) …
+    const firstInPoint = await frameDiff(outPath, 0.2, stripes, 0.7);
+    // … and program 1.2 s is source 1.2 s of clip 2 (in-point 1.0 + 0.2).
+    const secondInPoint = await frameDiff(outPath, 1.2, stripes, 1.2);
+    // The wrong in-point would land on different content: use that as the control.
+    const wrongContent = await frameDiff(outPath, 0.2, stripes, 1.2);
+    expect(firstInPoint).toBeLessThan(20);
+    expect(secondInPoint).toBeLessThan(20);
+    expect(wrongContent).toBeGreaterThan(firstInPoint * 3);
+
+    // 1.0 s + 1.4 s = 2.4 s of program at 25 fps, whatever the in-points were.
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    expect(probed.streams[0]!.avg_frame_rate).toBe("25/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("60");
+    expect(Number(probed.format.duration)).toBeCloseTo(2.4, 3);
+    client.close();
+  }, 120_000);
+
   it("carries per-clip captions as a mov_text sidecar timed in program order", async () => {
     const mediaDir = await makeTempDir("ave-caption-media-");
     const aveHome = await makeTempDir("ave-caption-home-");

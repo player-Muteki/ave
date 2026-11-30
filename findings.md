@@ -313,3 +313,12 @@
 - AVE 的三级审批（preview → final → export）是产品边界而非实现细节：每级由 daemon 生成 `ApprovalRequest`，批准后以 `startJob` 启动对应 `JobSnapshot`，`JobSnapshot.approvalId` 把「审批」与「执行」精确配对。因此界面不需要维护自己的交付状态机——它可以把两者连成一条只读的链路条。
 - 实测发现一个容易写错的语义：预览作业终态是 `awaiting_review`（永不 `completed`），若按「本作业是否完成」判定，界面会永远催人审片。正确判据是「下一级审批已被批准」——那正是 daemon 认为预览关卡已通过的证据。
 - 端到端证据：真实 Chromium 走完三级审批并下载文件，`ffprobe` 复核 320x180 / 25fps / 50 帧 / 2.0s，说明「保存导出文件」拿到的确实是批准过的成片，而不是预览代理。
+
+## 20. FilmCraft `TrackItem` 的时间二分到 AVE 逐段源区间（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/item.rs`（`TrackItem.start`、`duration`、`source_in`、`speed`、`in_point`/`out_point`）。
+
+- FilmCraft 每个 clip 同时保存**记录时间**（`start` + `duration`，时间线上的位置）与**源时间**（`source_in` + `in_point`/`out_point`，取素材哪一段）。`speed` 让两者比例可变，所以它不能只存一份。
+- AVE 的 `trimOperations` 早就是同一二分（`recordRange` vs `sourceRange`），但工作台只能整体重排：序列片段的 `sourceRange` 在追加时就固定为素材默认窗口。因此「同一个素材取不同入点」在界面上根本无法表达，虽然不是协议限制。
+- 决定：序列带增加「逐段」行，逐段编辑源入点与时长；`recordRange` 继续由列表顺序密铺派生（这是 AVE 的简化：不支持 gap 与变速），所以编辑源区间不会移动任何片段的位置，只改它们取素材的哪一段。界面只做形状校验，真实边界交给 daemon 的 `get_asset_metadata(requestedTrimRange)`——这保持了「事实源只有一个」。
+- 顺带修掉的界面缺陷：单行 38px 序列带在摘要变长后会把动作行挤到片段块上（Playwright 点不到被覆盖的按钮）。改为固定两行 + 摘要省略 + 作者化控件下移到独立行。

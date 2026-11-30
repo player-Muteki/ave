@@ -9,6 +9,8 @@ import {
   buildSequenceDraft,
   centeredAspectCrop,
   describeDelivery,
+  rangeSeconds,
+  updateSequenceRange,
   nextSequenceRotation,
   buildSingleTrimDraft,
   clampTrimWindow,
@@ -702,6 +704,22 @@ describe("@ave/web workbench", () => {
         audioTrack: { gainMilli: "60001", mute: false },
       }),
     ).toThrow(/60 dB/);
+
+    // A clip's source window is editable field by field; the daemon still owns the
+    // real bounds, so only shape errors are refused here.
+    const source = { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") };
+    const retimed = updateSequenceRange(source, { start: "0.5" });
+    expect(retimed.range).toEqual({
+      start: { num: "5", den: "10" },
+      duration: { num: "2", den: "1" },
+    });
+    expect(updateSequenceRange(retimed, { duration: "1.2" }).range.duration).toEqual({
+      num: "12",
+      den: "10",
+    });
+    expect(() => updateSequenceRange(source, { duration: "0" })).toThrow(/大于零/);
+    expect(() => updateSequenceRange(source, { start: "-1" })).toThrow(/非负|负数|不能为负/);
+    expect(rangeSeconds({ num: "7", den: "5" })).toBe("1.40");
 
     // Framing is a centred crop plus quarter turns: 640x360 → 9:16 keeps the full
     // height and floors the width to an even 200, centred at x=220.

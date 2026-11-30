@@ -14,6 +14,7 @@ import {
   describeAssetMeta,
   formatGainDb,
   formatTimecode,
+  rangeSeconds,
   rationalToSeconds,
   secondsToCleanString,
   slideTrimWindow,
@@ -86,6 +87,9 @@ interface TimelineDeckProps {
   onToggleSequenceMute: (id: string) => void;
   onCycleSequenceGain: (id: string) => void;
   onMoveSequenceClip: (id: string, delta: -1 | 1) => void;
+  /** Whether the per-clip source-window row is open. */
+  sequenceRangesOpen: boolean;
+  onToggleSequenceRanges: () => void;
   sequenceCaptionsOpen: boolean;
   onToggleSequenceCaptions: () => void;
   sequenceCaptionMode: SequenceCaptionMode;
@@ -93,6 +97,7 @@ interface TimelineDeckProps {
   sequenceCaptionStyle: SequenceCaptionStyle;
   onSequenceCaptionStyleChange: (style: SequenceCaptionStyle) => void;
   onSequenceCaptionChange: (id: string, caption: string) => void;
+  onSequenceRangeChange: (id: string, patch: { start?: string; duration?: string }) => void;
   onSequenceFramingChange: (id: string, aspect: SequenceFrameAspect) => void;
   onCycleSequenceRotation: (id: string) => void;
   /** burn-in needs fontconfig fonts; metadata mode always works. */
@@ -110,7 +115,13 @@ function framingNote(clip: SequenceClip): string {
 }
 
 /** Extra panel height the sequence band needs so the lanes keep their space. */
-const SEQUENCE_BAND_PX = 38;
+/**
+ * The band wraps onto a second line once the clip strip, the summary and the
+ * actions no longer fit side by side (1280 px with two clips already wraps), so
+ * it always reserves two rows. A single fixed line made the action row overlap
+ * the clip blocks and swallow their clicks.
+ */
+const SEQUENCE_BAND_PX = 74;
 
 /** Height of the per-clip caption row that opens under the sequence band. */
 const SEQUENCE_CAPTION_PX = 34;
@@ -298,6 +309,8 @@ export function TimelineDeck({
   onToggleSequenceMute,
   onCycleSequenceGain,
   onMoveSequenceClip,
+  sequenceRangesOpen,
+  onToggleSequenceRanges,
   sequenceCaptionsOpen,
   onToggleSequenceCaptions,
   sequenceCaptionMode,
@@ -305,6 +318,7 @@ export function TimelineDeck({
   sequenceCaptionStyle,
   onSequenceCaptionStyleChange,
   onSequenceCaptionChange,
+  onSequenceRangeChange,
   onSequenceFramingChange,
   onCycleSequenceRotation,
   burnInSubtitles,
@@ -469,7 +483,9 @@ export function TimelineDeck({
         height:
           height +
           (sequence.length > 0
-            ? SEQUENCE_BAND_PX + (sequenceCaptionsOpen ? SEQUENCE_CAPTION_PX : 0)
+            ? SEQUENCE_BAND_PX +
+              (sequenceRangesOpen ? SEQUENCE_CAPTION_PX : 0) +
+              (sequenceCaptionsOpen ? SEQUENCE_CAPTION_PX : 0)
             : 0),
       }}
       aria-label="多轨非线性时间线"
@@ -640,29 +656,6 @@ export function TimelineDeck({
                   >
                     M
                   </button>
-                  <select
-                    className="ave-seq-framing"
-                    aria-label={`第 ${index + 1} 段画幅`}
-                    value={entry.clip.framing?.aspect ?? "source"}
-                    title="画幅：居中裁到目标比例（crop），交片时以裁剪后的尺寸输出"
-                    onChange={(e) =>
-                      onSequenceFramingChange(entry.clip.id, e.target.value as SequenceFrameAspect)
-                    }
-                  >
-                    <option value="source">{SEQUENCE_ASPECT_LABEL.source}</option>
-                    <option value="9:16">{SEQUENCE_ASPECT_LABEL["9:16"]}</option>
-                    <option value="1:1">{SEQUENCE_ASPECT_LABEL["1:1"]}</option>
-                    <option value="4:5">{SEQUENCE_ASPECT_LABEL["4:5"]}</option>
-                  </select>
-                  <button
-                    type="button"
-                    className={`ave-seq-rotate ${(entry.clip.framing?.rotation ?? "0") !== "0" ? "on" : ""}`}
-                    aria-label={`旋转序列第 ${index + 1} 段`}
-                    title="顺时针旋转 90°（transpose，无损；再点继续 180°/270°/0°）"
-                    onClick={() => onCycleSequenceRotation(entry.clip.id)}
-                  >
-                    {`${entry.clip.framing?.rotation ?? "0"}°`}
-                  </button>
                   {entry.aligned && <span className="ave-badge warn">对齐</span>}
                   <button
                     type="button"
@@ -695,6 +688,15 @@ export function TimelineDeck({
                 <option value="fade">{SEQUENCE_TRANSITION_LABEL.fade}</option>
               </select>
             </label>
+            <button
+              type="button"
+              className={`secondary sm ${sequenceRangesOpen ? "active" : ""}`}
+              aria-pressed={sequenceRangesOpen}
+              onClick={onToggleSequenceRanges}
+              title="逐段编辑源素材入点/时长与画幅（提交时由 daemon 按素材校验；画幅是居中裁剪 + 四分之一转）"
+            >
+              逐段
+            </button>
             <button
               type="button"
               className={`secondary sm ${sequenceCaptionsOpen ? "active" : ""}`}
@@ -736,6 +738,74 @@ export function TimelineDeck({
               {sequenceError}
             </span>
           )}
+        </div>
+      )}
+
+      {sequence.length > 0 && sequenceRangesOpen && (
+        <div className="ave-seq-caption-row" aria-label="序列区间" data-testid="sequence-ranges">
+          <span className="ave-seq-caption-mode">区间</span>
+          <div className="ave-seq-caption-list">
+            {sequence.map((entry, index) => (
+              <label key={entry.clip.id} className="ave-seq-caption-item">
+                <span className="ave-seq-caption-index">{index + 1}</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  aria-label={`第 ${index + 1} 段入点`}
+                  key={`in-${entry.clip.id}-${rangeSeconds(entry.clip.range.start)}`}
+                  defaultValue={Number(rangeSeconds(entry.clip.range.start))}
+                  title="源素材入点（秒）"
+                  style={{ width: 64 }}
+                  onBlur={(e) => {
+                    const value = e.target.value;
+                    if (value && value !== rangeSeconds(entry.clip.range.start)) {
+                      onSequenceRangeChange(entry.clip.id, { start: value });
+                    }
+                  }}
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  aria-label={`第 ${index + 1} 段时长`}
+                  key={`dur-${entry.clip.id}-${rangeSeconds(entry.clip.range.duration)}`}
+                  defaultValue={Number(rangeSeconds(entry.clip.range.duration))}
+                  title="片段时长（秒）"
+                  style={{ width: 64 }}
+                  onBlur={(e) => {
+                    const value = e.target.value;
+                    if (value && value !== rangeSeconds(entry.clip.range.duration)) {
+                      onSequenceRangeChange(entry.clip.id, { duration: value });
+                    }
+                  }}
+                />
+                <select
+                  className="ave-seq-framing"
+                  aria-label={`第 ${index + 1} 段画幅`}
+                  value={entry.clip.framing?.aspect ?? "source"}
+                  title="画幅：居中裁到目标比例（crop），交片时以裁剪后的尺寸输出"
+                  onChange={(e) =>
+                    onSequenceFramingChange(entry.clip.id, e.target.value as SequenceFrameAspect)
+                  }
+                >
+                  <option value="source">{SEQUENCE_ASPECT_LABEL.source}</option>
+                  <option value="9:16">{SEQUENCE_ASPECT_LABEL["9:16"]}</option>
+                  <option value="1:1">{SEQUENCE_ASPECT_LABEL["1:1"]}</option>
+                  <option value="4:5">{SEQUENCE_ASPECT_LABEL["4:5"]}</option>
+                </select>
+                <button
+                  type="button"
+                  className={`ave-seq-rotate ${(entry.clip.framing?.rotation ?? "0") !== "0" ? "on" : ""}`}
+                  aria-label={`旋转序列第 ${index + 1} 段`}
+                  title="顺时针旋转 90°（transpose，无损；再点继续 180°/270°/0°）"
+                  onClick={() => onCycleSequenceRotation(entry.clip.id)}
+                >
+                  {`${entry.clip.framing?.rotation ?? "0"}°`}
+                </button>
+              </label>
+            ))}
+          </div>
         </div>
       )}
 

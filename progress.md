@@ -35,6 +35,8 @@
 - **画幅证据**：`daemon.e2e` 把 320x180 素材的第二段裁成 9:16（100x180，x=110）后真实渲染，`signalstats` 逐条带实测首段左三分之一 `YMAX` > 100、次段左右 < 30 / 中间 > 100（黑边只出现在被裁段），成片仍 640x360 / 85 帧 / 3.4s；`web` 单测固定 `centeredAspectCrop` 的三档数值与「源比例已匹配不出 crop」；Chromium 用例操作画幅下拉与旋转按钮并断言摘要 `1 段改画幅`。
 - **交付链路可见化**：新增 `describeDelivery(snapshot)`（纯函数，从审批 + `JobSnapshot.approvalId` 推导 预览/成片/导出 三态）与 AgentDock 的「交付链路」条：渲染中/待审片/待交付审批/已就绪/已拒绝/失败，只有 export 作业 `completed` 才出现「保存导出文件」。关键语义：预览作业永远停在 `awaiting_review`，因此以「下一级审批已批准」判定上一级已就绪。
 - **交付证据**：`workbench.e2e` 新增真实 Chromium 全链路用例（提交 2s 裁剪 → 批准预览 → 待审片 → 批准成片 → 待交付审批 → 批准导出 → 保存导出文件），下载文件经 `ffprobe` 复核为 320x180 / 25fps / 50 帧 / 2.0s，并逐段断言链路条状态；`web` 单测覆盖 idle/待审批/渲染中/待审片/待交付审批/已就绪/已拒绝/失败与 `exportJob` 的出现时机。
+- **逐段源区间**：`updateSequenceRange` 按字段重设某段的源入点/时长（只做形状校验，边界交给 `get_asset_metadata`），序列带新增「逐段」行（入点/时长/画幅/旋转），片段块回归紧凑；序列带改为固定两行布局（`SEQUENCE_BAND_PX = 74`）并让摘要省略，修掉「摘要变长把动作行挤到片段块上、点击被覆盖」的真实缺陷。
+- **入点证据**：`daemon.e2e` 用红/绿/蓝各一秒的素材，两段取源 [0.5,1.5) 与 [1.0,2.4)，成片 0.2s/1.2s 分别与源 0.7s/1.2s 帧差 ≤ 20，与「错入点」的源 1.2s 帧差 73，成片 60 帧 / 2.4s；Chromium 用例在「逐段」行把两段改成 1.0s + 1.4s，断言摘要 `总时长 2.4s` 与提交状态 `2 段 / 2.4 秒`。
 - **门禁**：`npm test`（22 文件 / 95 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`、`check_native_rpc_surface.py`、`verify_r0_baseline.py`、`check_project.py` 全通过。`vitest.config.ts` 将 `maxWorkers` 固定为 2：在默认 fan-out 下本机（14GB，另有桌面进程占用）会让 FFmpeg 的 `pthread_create` 返回 EAGAIN，改动前的同一份代码同样复现，属宿主资源上限而非本轮功能回归。
 
 ## 明确未验证项（诚实边界）
