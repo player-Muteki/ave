@@ -12,6 +12,7 @@ import {
   bitrateCapFor,
   audioCurveFor,
   pixelAspectFor,
+  h264LevelFor,
   centeredAspectCrop,
   describeDelivery,
   rangeSeconds,
@@ -1927,6 +1928,20 @@ describe("@ave/web workbench", () => {
       }).outputPixelAspect,
     ).toBeUndefined();
     expect(buildSequenceDraft(project, twoClips, "方形像素").outputPixelAspect).toBeUndefined();
+
+    // The declared H.264 level is a level number, not a free integer, and it is
+    // dropped for a sound-only delivery (there is no video stream to declare on).
+    expect(h264LevelFor("auto")).toBeNull();
+    expect(h264LevelFor("41")).toBe(41);
+    expect(() => h264LevelFor("43")).toThrow(/未知的 H.264 级别档位/);
+    expect(
+      buildSequenceDraft(project, twoClips, "级别 4.1", { h264Level: 41 }).outputH264Level,
+    ).toBe("41");
+    expect(
+      buildSequenceDraft(project, twoClips, "纯音频级别", { h264Level: 41, media: "audio" })
+        .outputH264Level,
+    ).toBeUndefined();
+    expect(buildSequenceDraft(project, twoClips, "自动级别").outputH264Level).toBeUndefined();
 
     // A cut with less than one frame of room is refused, not silently skipped.
     expect(() =>

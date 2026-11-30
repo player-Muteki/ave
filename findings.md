@@ -818,3 +818,19 @@
   - **提示词**：planner 说明「信号不是尺寸」、1:8–8:1 的边界与纯音频不能写。
 - 未采用：按 `checked_par` 静默回落方形（作者写下的字段被悄悄丢掉，正是本项目反复避免的「方案说谎」）、按 PAR 自动改 `outputFrame` 宽度（那会把「信号」变成「重采样」，与 FilmCraft 的 `pixel_aspect` 语义相反；真要做重采样是另一个字段）、把 PAR 也应用到预览（会让审片代理与既有像素判据一起变）、开放任意有理数输入（工作台的交付行控件已经不少，三个真实形状够用，且 daemon 仍接受任意合法比值）。
 - 实测：`daemon.e2e` 用黄金样片取 2 秒、`outputFrame=320x180` + `outputPixelAspect=4/3` 走完预览 → 成片 → 导出 → `verify_export`：交付文件 `ffprobe` 仍是 `width=320,height=180`，但 `sample_aspect_ratio=4:3`、`display_aspect_ratio=64:27`；不写该字段的同一方案对照为 `sample_aspect_ratio=1:1`（所以变化来自字段而不是尺寸），两份都全片 `-xerror` 解码无错。`9:1`、`1:9` 与「纯音频 + 像素比」三例在 `submit_plan` 被拒。`web-workbench.test.ts` 钉住 `pixelAspectFor`（方形 → `null`、`4:3` → `{4,3}`、未知档位抛错）与字段落地（纯音频/缺省不写）。Chromium 用例选 4:3 后摘要出现 `像素比 4:3`、切回方形消失、纯音频时下拉 `isDisabled()`。
+
+## 54. FilmCraft 的 `h264_level` → AVE 的交付级别与「被抬高时如实记录」（2026-12-01）
+
+源码对象：`filmcraft/crates/export/src/format.rs`（`h264_level: Option<u8>`，level × 10，"None = the lowest level that fits. A level below what the stream needs is raised."）、`encoders.rs`（`cfg.level = s.h264_level;` 交给内置 H.264 编码器）、`settings.rs`（摘要里印 `L{}.{}`）、`settings_tests.rs`（导出 Main@L5.1 后用 ffprobe 断言 `profile == "Main"` 且 `level == 51`）。
+
+- 读出来的语义：H.264 级别是**文件对解码器的承诺**——它限制最大帧宏块数（MaxFS）与宏块速率（MaxMBPS），也限制参考帧缓存与码率。写低了不会让画面变小，只会让播放器照着一个装不下的规格去解；所以 FilmCraft 的规则是「低于需要的就抬高」。这不是可选的宽松，而是唯一正确的行为。
+- AVE 现状与差异：此前完全交 libx264 自选（我们的 320x180@25 素材实测自动落在 level 30），没有任何字段能声明「这是 4.1 母版」；平台按级别验收时只能事后探测。
+- 收敛方式：
+  - **契约**：`outputH264Level?: uint`（level × 10）。
+  - **域校验**：必须是标准级别之一（`10/11/12/13/20/21/22/30/31/32/40/41/42/50/51/52/60/61/62`），`43` 这种不存在的数直接 `PLAN_SEMANTIC_INVALID`；纯音频交付 → `CAPABILITY_UNAVAILABLE`（没有视频流可声明）。
+  - **可计算的「需要」**：`packages/domain` 新增 `H264_LEVELS` 表（每级的 `MaxFS`/`MaxMBPS`）、`H264_LEVEL_VALUES` 与 `minimumH264Level(width, height, fps)`（宏块数按 `ceil(w/16)*ceil(h/16)` 计）。后端在成片编码时取 `max(authored, minimumH264Level(...))` 写 `-level:v <major>.<minor>`；没写 `outputFrame` 时用首个 v1 段经过变换后的几何。
+  - **不静默**：`renderToFile` 把 `{ authored, signalled }` 带回 QA 报告（`h264Level` 段），于是「方案说 1.1、文件写 1.2」是可查的事实，而不是一个只有编码器知道的意外。这与本会话一贯的「方案与文件必须对得上」一致；FilmCraft 的抬升是纯内部的，AVE 让它留下证据。
+  - **工作台**：交付行新增「级别」下拉（自动 / 3.1 / 4.0 / 4.1 / 5.1），摘要写 `· 级别 4.1`，纯音频交付时禁用并复位。
+  - **提示词**：planner 说明单位（×10）、标准级别集合、抬升语义与纯音频不能写。
+- 未采用：把级别也应用到预览（代理固定 640x360，级别随几何自动够用；给预览写 `-level:v` 只会改变代理字节）、在契约里接受任意整数再在编码时夹紧（那会让 `43` 变成 `42`，作者永远不知道写错了）、按级别推导码率上限（`outputMaxBitrateKbps` 已经是显式字段，两个来源决定一件事会互相打架）、把 QA 的 `h264Level` 也塞进 `export_summary`（`ExportSummarySchema` 是 strict 的，改它要动契约与 196 个基线 fixture，收益小于风险；QA 产物本身已是项目事实）。
+- 实测：`daemon.e2e` 用黄金样片取 2 秒、`outputFrame=320x180`：写 `outputH264Level="41"` 时交付文件 `ffprobe` 的 `level=41`（自动编码时同一素材是 30）；写 `"11"`（1.1 的 396 宏块/帧够 240，但 3000 宏块/秒不够 6000）时文件被抬到 `level=12`，且成片 QA 报告里恰为 `h264Level={authored:11, signalled:12}` —— 抬升既发生了，也留下了记录；`"43"` 与「纯音频 + 级别」在 `submit_plan` 被拒；两份交付全片 `-xerror` 解码无错。`web-workbench.test.ts` 钉住 `h264LevelFor` 与字段落地（纯音频/缺省不写）。Chromium 用例选 4.1 后摘要出现 `级别 4.1`、切回自动消失、纯音频时下拉 `isDisabled()`。

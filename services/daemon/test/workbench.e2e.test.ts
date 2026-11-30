@@ -410,6 +410,17 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     expect(await page.getByLabel("交付像素比").isDisabled()).toBe(true);
     await page.getByLabel("交付介质").selectOption("video");
 
+    // The declared H.264 level is what the file promises a decoder (FilmCraft's
+    // `h264_level`): a choice shows in the band, and a sound-only delivery drops
+    // it because there is no video stream to declare it on.
+    await page.getByLabel("H.264 级别").selectOption("41");
+    await summary.filter({ hasText: "级别 4.1" }).waitFor();
+    await page.getByLabel("H.264 级别").selectOption("auto");
+    await summary.filter({ hasText: "级别 4.1" }).waitFor({ state: "hidden" });
+    await page.getByLabel("交付介质").selectOption("audio");
+    expect(await page.getByLabel("H.264 级别").isDisabled()).toBe(true);
+    await page.getByLabel("交付介质").selectOption("video");
+
     // The encoder tier is authored next to the delivery size; "默认" leaves the
     // plan without a tier, so the daemon's own default stands.
     await page.getByLabel("画质").selectOption("high");

@@ -1152,6 +1152,32 @@ export const SEQUENCE_BITRATE_CAPS: readonly SequenceBitrateCap[] = [
 ];
 
 /**
+ * H.264 levels the band can declare (level × 10). FilmCraft keeps the same
+ * number in `ExportSettings.h264_level` and raises a level below what the stream
+ * needs; the band offers the levels platforms quote, plus "auto" (libx264 picks).
+ */
+export interface SequenceH264Level {
+  key: string;
+  label: string;
+  /** Level × 10; `null` lets the encoder choose. */
+  level: number | null;
+}
+
+export const SEQUENCE_H264_LEVELS: readonly SequenceH264Level[] = [
+  { key: "auto", label: "自动", level: null },
+  { key: "31", label: "3.1", level: 31 },
+  { key: "40", label: "4.0", level: 40 },
+  { key: "41", label: "4.1", level: 41 },
+  { key: "51", label: "5.1", level: 51 },
+];
+
+export function h264LevelFor(key: string): number | null {
+  const choice = SEQUENCE_H264_LEVELS.find((candidate) => candidate.key === key);
+  if (!choice) throw new Error(`未知的 H.264 级别档位：${key}。`);
+  return choice.level;
+}
+
+/**
  * Pixel aspects the band can signal on the delivered file. FilmCraft keeps the
  * same number in `ExportSettings.pixel_aspect` ("None = square pixels", written
  * into the H.264 VUI) and reduces it to lowest terms before use; the band offers
@@ -1292,6 +1318,8 @@ export interface SequenceDraftOptions {
   intraOnly?: boolean | null;
   /** Pixel aspect the delivered file signals; absent keeps square pixels. */
   pixelAspect?: Rational | null;
+  /** H.264 level ×10 the delivered stream declares; absent lets x264 pick. */
+  h264Level?: number | null;
 }
 
 /**
@@ -2472,6 +2500,11 @@ export function buildSequenceDraft(
     // FilmCraft's `keyframe_distance` is counted in frames of the delivered stream,
     // so the authored seconds are converted at the delivery rate (not the grid).
     ...(keyframeFrames ? { outputKeyframeDistance: String(keyframeFrames) } : {}),
+    // FilmCraft's `h264_level`: what the file declares; a level below the
+    // delivery's own geometry is raised by the daemon and recorded as such.
+    ...(options.h264Level && options.media !== "audio"
+      ? { outputH264Level: String(options.h264Level) }
+      : {}),
     // FilmCraft's `pixel_aspect`: what shape the player is told to draw the
     // delivered samples in; absent means square, which is every earlier plan.
     ...(options.pixelAspect && options.media !== "audio"

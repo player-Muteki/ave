@@ -332,6 +332,15 @@ export const EditPlanDraftV1Schema = z
     // plan did before the knob existed.
     outputScaling: OutputScalingSchema.optional(),
     /**
+     * H.264 level × 10 (41 = 4.1) the delivered stream declares — FilmCraft's
+     * `ExportSettings.h264_level` ("None = the lowest level that fits. A level
+     * below what the stream needs is raised"). AVE raises the same way, but
+     * records both numbers in the QA report, so the plan and the file never
+     * disagree silently. Absent lets libx264 pick, which is what every earlier
+     * plan did.
+     */
+    outputH264Level: uint.optional(),
+    /**
      * Pixel aspect ratio the delivered file *signals* — FilmCraft's
      * `ExportSettings.pixel_aspect` ("Pixel aspect ratio (None = square pixels).
      * Signalled in the H.264 VUI"), which its `checked_par` keeps in lowest terms

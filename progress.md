@@ -145,6 +145,10 @@
 - **像素比证据**：`daemon.e2e` 用黄金样片取 2 秒、`outputFrame=320x180` + `outputPixelAspect=4/3` 走完整条交付链，交付文件仍是 `320x180` 但 `sample_aspect_ratio=4:3`、`display_aspect_ratio=64:27`；不写该字段的对照为 `1:1`（变化来自字段而非尺寸），两份全片 `-xerror` 解码无错。`9:1`、`1:9`、纯音频 + 像素比三例在 `submit_plan` 被拒。`web-workbench.test.ts` 钉住 `pixelAspectFor` 与字段落地；Chromium 用例选 4:3 后摘要出现、切回方形消失、纯音频时禁用。
 - **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 154 用例全绿；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）全部 PASS。
 
+- **交付 H.264 级别**：参照 FilmCraft `ExportSettings.h264_level: Option<u8>`（level × 10，"None = the lowest level that fits. A level below what the stream needs is raised."），契约新增可选 `outputH264Level`（只接受标准级别；`43` 这种不存在的数被拒，纯音频交付不能写）。`packages/domain` 新增 `H264_LEVELS` 表（MaxFS/MaxMBPS）、`H264_LEVEL_VALUES` 与 `minimumH264Level(width,height,fps)`；成片编码取 `max(写的, 最低可行)` 写 `-level:v`。**抬升不静默**：`renderToFile` 把 `{authored, signalled}` 带回 QA 报告的 `h264Level` 段。工作台交付行新增「级别」下拉（自动 / 3.1 / 4.0 / 4.1 / 5.1），摘要写 `· 级别 4.1`，纯音频时禁用并复位；planner 提示词补该字段。
+- **级别证据**：`daemon.e2e` 用黄金样片取 2 秒、`outputFrame=320x180`：写 `"41"` 时交付文件 `ffprobe` 的 `level=41`（自动编码同一素材是 30）；写 `"11"`（3000 宏块/秒不够 320x180@25 的 6000）时文件被抬到 `level=12`，成片 QA 报告恰为 `h264Level={authored:11, signalled:12}`；`"43"` 与「纯音频 + 级别」在 `submit_plan` 被拒；两份交付全片 `-xerror` 解码无错。`web-workbench.test.ts` 钉住 `h264LevelFor` 与字段落地；Chromium 用例选 4.1 后摘要出现、切回自动消失、纯音频时禁用。
+- **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 155 用例全绿；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）全部 PASS。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。

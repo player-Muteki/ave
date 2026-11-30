@@ -3720,6 +3720,88 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 180_000);
 
+  it("declares the authored H.264 level and raises one the picture outgrows", async () => {
+    const { mediaDir, client } = await openWorkbench("ave-level-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+    const project = await client.createProject({ requestId: "lv-proj", title: "Level" });
+    const asset = await importGolden(client, project.projectId, mediaDir, "lv");
+    const snapshot = await client.getProject(project.projectId);
+    const base: EditPlanDraftV1 = {
+      ...clipDraft(snapshot, asset, { tag: "lv", intent: "级别声明" }),
+      outputFrame: { width: 320, height: 180 },
+    };
+    // 43 is not a level at all, and a sound-only file has no video stream to
+    // declare one on.
+    for (const [tag, patch, expected] of [
+      ["bogus", { outputH264Level: "43" }, /must be one of the standard levels/i],
+      ["audio", { outputMedia: "audio", outputH264Level: "41" }, /no video level to declare/i],
+    ] as const) {
+      await expect(
+        client.submitPlan({
+          requestId: `lv-plan-${tag}`,
+          runId: `lv-run-${tag}`,
+          toolCallId: `lv-tc-${tag}`,
+          draft: { ...base, ...patch },
+        }),
+      ).rejects.toThrow(expected);
+    }
+
+    /** The level ffprobe reads off the delivered stream, and the QA pair behind it. */
+    const declared = async (draft: EditPlanDraftV1, tag: string) => {
+      const file = await deliver(client, draft, mediaDir, tag);
+      const { stdout } = await execFileAsync("ffprobe", [
+        "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=level", "-of", "csv=p=0", file,
+      ]);
+      return { level: Number(stdout.trim().replace(/,$/, "")), file };
+    };
+
+    // 4.1 is above what 320x180 at 25 fps needs (1.2), so the file says 4.1.
+    const high = await declared({ ...base, outputH264Level: "41" }, "lv-high");
+    expect(high.level).toBe(41);
+
+    // 1.1 cannot code 320x180 at 25 fps (240 macroblocks, 6000 MB/s), so 1.1 is
+    // raised to 1.2 instead of writing a level the stream does not fit. A fresh
+    // project keeps this delivery's final job the only one to inspect.
+    const raisedProject = await client.createProject({ requestId: "lv2-proj", title: "Raised" });
+    const raisedAsset = await importGolden(client, raisedProject.projectId, mediaDir, "lw");
+    const raisedSnapshot = await client.getProject(raisedProject.projectId);
+    const raised = await declared(
+      {
+        ...clipDraft(raisedSnapshot, raisedAsset, { tag: "lw", intent: "级别被抬高" }),
+        outputFrame: { width: 320, height: 180 },
+        outputH264Level: "11",
+      },
+      "lv-low",
+    );
+    expect(raised.level).toBe(12);
+
+    // Both numbers are kept in the QA report, so the plan and the file can be
+    // audited against each other instead of the raise happening invisibly.
+    const raisedDone = await client.getProject(raisedProject.projectId);
+    const qa = raisedDone.jobs
+      .filter((job) => job.kind === "final")
+      .flatMap((job) => job.artifacts)
+      .filter((artifact) => artifact.kind === "qa")
+      .pop()!;
+    const report = JSON.parse(
+      new TextDecoder().decode(
+        (
+          await downloadArtifactBytes(
+            client,
+            { projectId: raisedProject.projectId, assetId: qa.artifactId, revision: qa.revision },
+            sha256HexBrowserSafe,
+          )
+        ).bytes,
+      ),
+    ) as { h264Level?: { authored: number; signalled: number } };
+    expect(report.h264Level).toEqual({ authored: 11, signalled: 12 });
+    for (const file of [high.file, raised.file]) {
+      await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", file, "-f", "null", "-"]);
+    }
+    client.close();
+  }, 240_000);
+
   it("signals the authored pixel aspect without touching a pixel of the frame", async () => {
     const mediaDir = await makeTempDir("ave-par-");
     const aveHome = await makeTempDir("ave-par-home-");

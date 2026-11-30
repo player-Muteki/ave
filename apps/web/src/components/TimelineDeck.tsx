@@ -21,6 +21,7 @@ import {
   SEQUENCE_BITRATE_CAPS,
   SEQUENCE_AUDIO_CURVES,
   SEQUENCE_PIXEL_ASPECTS,
+  SEQUENCE_H264_LEVELS,
   SEQUENCE_OUTPUT_LOUDNESS,
   SEQUENCE_OUTPUT_QUALITIES,
   SEQUENCE_TRANSITION_LABEL,
@@ -127,6 +128,7 @@ interface TimelineDeckProps {
   sequenceBitrateCap: string;
   sequenceIntraOnly: boolean;
   sequencePixelAspect: string;
+  sequenceH264Level: string;
   onSequenceQualityChange: (key: string) => void;
   /** Target integrated loudness of the delivery (`off` leaves the mix alone). */
   onSequenceOutputLoudnessChange: (key: string) => void;
@@ -140,6 +142,8 @@ interface TimelineDeckProps {
   onSequenceIntraOnlyChange: (on: boolean) => void;
   /** Pixel aspect the delivered file signals (`auto` keeps square pixels). */
   onSequencePixelAspectChange: (key: string) => void;
+  /** H.264 level the file declares (`auto` lets the encoder pick). */
+  onSequenceH264LevelChange: (key: string) => void;
   /** How the picture fills the delivery frame ("fit" letterboxes, the default). */
   sequenceOutputScaling: string;
   onSequenceOutputScalingChange: (key: string) => void;
@@ -462,6 +466,8 @@ export function TimelineDeck({
   onSequenceIntraOnlyChange,
   sequencePixelAspect,
   onSequencePixelAspectChange,
+  sequenceH264Level,
+  onSequenceH264LevelChange,
   sequenceRangeStart,
   sequenceRangeLength,
   onSequenceRangeStartChange,
@@ -600,6 +606,9 @@ export function TimelineDeck({
   )?.label;
   const pixelAspectLabel = SEQUENCE_PIXEL_ASPECTS.find(
     (choice) => choice.key === sequencePixelAspect,
+  )?.label;
+  const h264LevelLabel = SEQUENCE_H264_LEVELS.find(
+    (choice) => choice.key === sequenceH264Level,
   )?.label;
   const scalingLabel = SEQUENCE_OUTPUT_SCALINGS.find(
     (choice) => choice.key === sequenceOutputScaling,
@@ -991,6 +1000,9 @@ export function TimelineDeck({
               {sequencePixelAspect !== "auto" && pixelAspectLabel && sequenceOutputMedia !== "audio"
                 ? ` · 像素比 ${pixelAspectLabel}`
                 : ""}
+              {sequenceH264Level !== "auto" && h264LevelLabel && sequenceOutputMedia !== "audio"
+                ? ` · 级别 ${h264LevelLabel}`
+                : ""}
               {audioSummary}
               {deliveryRateSummary}
               {mediaSummary}
@@ -1273,6 +1285,24 @@ export function TimelineDeck({
                 onChange={(e) => onSequencePixelAspectChange(e.target.value)}
               >
                 {SEQUENCE_PIXEL_ASPECTS.map((choice) => (
+                  <option key={choice.key} value={choice.key}>
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label
+              className="ave-seq-output"
+              title="交付声明的 H.264 级别（FilmCraft 的 ExportSettings.h264_level）：写进码流的 level 字段，给按级别验收的平台/播放器用；级别低于画面本身需要的会被抬到最低可行级别，QA 报告里同时记下写的和实际声明的"
+            >
+              级别
+              <select
+                aria-label="H.264 级别"
+                value={sequenceH264Level}
+                disabled={sequenceOutputMedia === "audio"}
+                onChange={(e) => onSequenceH264LevelChange(e.target.value)}
+              >
+                {SEQUENCE_H264_LEVELS.map((choice) => (
                   <option key={choice.key} value={choice.key}>
                     {choice.label}
                   </option>

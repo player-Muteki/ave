@@ -22,6 +22,50 @@ export const MAX_DELIVERY_KEYFRAMES = 600;
  */
 export const MAX_DELIVERY_PIXEL_ASPECT = 8;
 
+/**
+ * The H.264 levels worth signalling, with the two limits that decide whether a
+ * delivery fits: the largest frame in macroblocks (`MaxFS`) and the macroblocks
+ * per second the level can code (`MaxMBPS`). FilmCraft stores the level as
+ * `h264_level: Option<u8>` (×10) and documents that a level below what the
+ * stream needs is raised; this table is what makes "needs" computable.
+ */
+export const H264_LEVELS: readonly { level: number; maxFs: number; maxMbps: number }[] = [
+  { level: 10, maxFs: 99, maxMbps: 1485 },
+  { level: 11, maxFs: 396, maxMbps: 3000 },
+  { level: 12, maxFs: 396, maxMbps: 6000 },
+  { level: 13, maxFs: 396, maxMbps: 11880 },
+  { level: 20, maxFs: 396, maxMbps: 11880 },
+  { level: 21, maxFs: 792, maxMbps: 19800 },
+  { level: 22, maxFs: 1620, maxMbps: 20250 },
+  { level: 30, maxFs: 1620, maxMbps: 40500 },
+  { level: 31, maxFs: 3600, maxMbps: 108000 },
+  { level: 32, maxFs: 5120, maxMbps: 216000 },
+  { level: 40, maxFs: 8192, maxMbps: 245760 },
+  { level: 41, maxFs: 8192, maxMbps: 245760 },
+  { level: 42, maxFs: 8704, maxMbps: 522240 },
+  { level: 50, maxFs: 22080, maxMbps: 589824 },
+  { level: 51, maxFs: 36864, maxMbps: 983040 },
+  { level: 52, maxFs: 36864, maxMbps: 2073600 },
+  { level: 60, maxFs: 139264, maxMbps: 4177920 },
+  { level: 61, maxFs: 139264, maxMbps: 8355840 },
+  { level: 62, maxFs: 139264, maxMbps: 16711680 },
+];
+
+/** Level ×10 values the plan may author (a string in the contract). */
+export const H264_LEVEL_VALUES: readonly number[] = H264_LEVELS.map((entry) => entry.level);
+
+/**
+ * The lowest level that can carry a `width` x `height` picture at `fps` — the
+ * number a too-low authored level is raised to. A frame is counted in whole
+ * macroblocks, and the level has to code both the frame and the frame rate.
+ */
+export function minimumH264Level(width: number, height: number, fps: number): number {
+  const fs = Math.ceil(width / 16) * Math.ceil(height / 16);
+  const mbps = fs * fps;
+  const fit = H264_LEVELS.find((entry) => fs <= entry.maxFs && mbps <= entry.maxMbps);
+  return fit ? fit.level : H264_LEVELS[H264_LEVELS.length - 1]!.level;
+}
+
 /** Lowest video bitrate cap worth writing (below this the picture has nothing). */
 export const MIN_DELIVERY_KBPS = 100;
 /** Highest video bitrate cap worth writing (an 8K intermediate stream). */
@@ -657,6 +701,22 @@ export function validateEditPlanSemantics(
       editorFailure(
         "CAPABILITY_UNAVAILABLE",
         "An audio-only delivery has no keyframes to space",
+      );
+    }
+  }
+  // FilmCraft's `h264_level` is a level number (×10), not a free integer: 43 is
+  // not a level, and a sound-only delivery has no video stream to declare one on.
+  if (draft.outputH264Level !== undefined) {
+    if (!H264_LEVEL_VALUES.includes(Number(draft.outputH264Level))) {
+      editorFailure(
+        "PLAN_SEMANTIC_INVALID",
+        "The H.264 level must be one of the standard levels (10, 11, 12, 13, 20, 21, 22, 30, 31, 32, 40, 41, 42, 50, 51, 52, 60, 61, 62)",
+      );
+    }
+    if (draft.outputMedia === "audio") {
+      editorFailure(
+        "CAPABILITY_UNAVAILABLE",
+        "An audio-only delivery has no video level to declare",
       );
     }
   }

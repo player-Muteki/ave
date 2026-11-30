@@ -61,6 +61,7 @@ import {
   captionSidecarFor,
   keyframeSecondsFor,
   audioCurveFor,
+  h264LevelFor,
   pixelAspectFor,
   bitrateCapFor,
   outputLoudnessFor,
@@ -248,6 +249,7 @@ export function App() {
   const [sequenceIntraOnly, setSequenceIntraOnly] = useState(false);
   const [sequenceTransitionAudio, setSequenceTransitionAudio] = useState("constantGain");
   const [sequencePixelAspect, setSequencePixelAspect] = useState("auto");
+  const [sequenceH264Level, setSequenceH264Level] = useState("auto");
   // How the picture fills the authored delivery frame; "fit" is the daemon default.
   const [sequenceOutputScaling, setSequenceOutputScaling] = useState("fit");
   // Whether the delivery carries sound (FilmCraft's `include_audio`). On by default:
@@ -1258,6 +1260,7 @@ export function App() {
           maxBitrateKbps: bitrateCapFor(sequenceBitrateCap),
           intraOnly: sequenceIntraOnly,
           pixelAspect: pixelAspectFor(sequencePixelAspect),
+          h264Level: h264LevelFor(sequenceH264Level),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
@@ -1322,6 +1325,7 @@ export function App() {
           maxBitrateKbps: bitrateCapFor(sequenceBitrateCap),
           intraOnly: sequenceIntraOnly,
           pixelAspect: pixelAspectFor(sequencePixelAspect),
+          h264Level: h264LevelFor(sequenceH264Level),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
@@ -2227,6 +2231,7 @@ export function App() {
                     setSequenceBitrateCap("auto");
                     setSequenceIntraOnly(false);
                     setSequencePixelAspect("auto");
+                    setSequenceH264Level("auto");
                   }
                 }}
                 sequenceRangeStart={sequenceRangeStart}
@@ -2255,6 +2260,8 @@ export function App() {
                 sequenceIntraOnly={sequenceIntraOnly}
                 sequencePixelAspect={sequencePixelAspect}
                 onSequencePixelAspectChange={setSequencePixelAspect}
+                sequenceH264Level={sequenceH264Level}
+                onSequenceH264LevelChange={setSequenceH264Level}
                 onSequenceIntraOnlyChange={(on) => {
                   setSequenceIntraOnly(on);
                   // Every frame stays a keyframe, so an authored interval has

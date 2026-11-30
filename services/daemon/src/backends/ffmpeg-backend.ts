@@ -22,6 +22,7 @@ import {
 } from "@ave/contracts";
 import {
   assertRenderablePreview,
+  minimumH264Level,
   rationalAdd,
   rationalCompare,
   rationalSub,
@@ -225,6 +226,7 @@ export class FfmpegBackend implements DeterministicBackend {
     let recipeSha256: string;
     let shot: GeneratedShot | undefined;
     let loudness: LoudnessReport | undefined;
+    let h264Level: { authored: number; signalled: number } | undefined;
     let repair: { blob: BlobRef; width: number; height: number; patch: NonNullable<GeneratedShot["patch"]> } | undefined;
     const rate = plan.generationRequests[0]?.sampleFps ?? input.constantRate;
     try {
@@ -262,7 +264,9 @@ export class FfmpegBackend implements DeterministicBackend {
           }
         }
       }
-      recipeSha256 = await this.renderToFile(assets, firstAsset, plan, job.kind, output, cas, signal, rate, shot);
+      const rendered = await this.renderToFile(assets, firstAsset, plan, job.kind, output, cas, signal, rate, shot);
+      recipeSha256 = rendered.recipeSha256;
+      h264Level = rendered.h264Level;
       if (shot) {
         const control = path.join(directory, "trim-control.mp4");
         await this.renderToFile(assets, firstAsset, plan, job.kind, control, cas, signal, rate);
@@ -363,6 +367,7 @@ export class FfmpegBackend implements DeterministicBackend {
       ...(shot ? { generation: shot.trace } : {}),
       ...(repair ? { repair } : {}),
       ...(loudness ? { loudness } : {}),
+      ...(h264Level ? { h264Level } : {}),
       planHash: plan.planHash,
       reportId: job.jobId,
       subjectHash: outputBlob.sha256,
@@ -987,7 +992,7 @@ export class FfmpegBackend implements DeterministicBackend {
     signal: AbortSignal,
     rate?: Rational,
     shot?: GeneratedShot,
-  ): Promise<string> {
+  ): Promise<{ recipeSha256: string; h264Level?: { authored: number; signalled: number } }> {
     assertRenderablePreview(plan);
     if (plan.deterministicBackendId !== "ffmpeg") {
       editorFailure("CAPABILITY_UNAVAILABLE", "The approved backend is unavailable");
@@ -1056,6 +1061,9 @@ export class FfmpegBackend implements DeterministicBackend {
 
     const args = ["-v", "error", "-xerror", "-nostdin"];
     const filters: string[] = [];
+    // FilmCraft's `h264_level`, as the pair the QA report stores: what the plan
+    // authored and what the stream actually declares (a too-low level is raised).
+    let h264Level: { authored: number; signalled: number } | undefined;
     const audioOps = new Map(plan.audioOperations.map((op) => [op.clipId, op]));
     // FilmCraft's `TrackItem.speed`, per clip: the picture and its sound are both
     // played back in the timeline slot, so `sourceRange` is the media consumed.
@@ -1567,6 +1575,19 @@ export class FfmpegBackend implements DeterministicBackend {
             kind !== "preview" && plan.outputKeyframeDistance
             ? ["-g", plan.outputKeyframeDistance, "-keyint_min", plan.outputKeyframeDistance, "-sc_threshold", "0"]
             : []),
+        // FilmCraft's `h264_level`: the file may not claim less than its own
+        // geometry needs, so an authored level below the minimum is raised — and
+        // both numbers are kept for the QA report.
+        ...(() => {
+          if (kind === "preview" || !plan.outputH264Level) return [];
+          const authored = Number(plan.outputH264Level);
+          const firstV1 = ops.findIndex((op) => op.trackId === "v1");
+          const geo = delivery ?? segGeo[firstV1]!;
+          const fps = deliveryRate ? Number(deliveryRate.num) / Number(deliveryRate.den) : 25;
+          const signalled = Math.max(authored, minimumH264Level(geo.width, geo.height, fps));
+          h264Level = { authored, signalled };
+          return ["-level:v", `${Math.floor(signalled / 10)}.${signalled % 10}`];
+        })(),
         // FilmCraft's `max_bitrate_kbps` is a ceiling on the stream, not a target:
         // constant quality still decides what each frame costs, and a busy second
         // is not allowed to spend more than the operator's upload can take. The
@@ -1597,7 +1618,7 @@ export class FfmpegBackend implements DeterministicBackend {
     } finally {
       if (subDir) await rm(subDir, { recursive: true, force: true });
     }
-    return recipeSha256;
+    return h264Level ? { recipeSha256, h264Level } : { recipeSha256 };
   }
 
   /**
