@@ -39,6 +39,15 @@ const OUTLINE_UNITS: Record<NonNullable<CaptionStyle["outline"]>, number> = {
   thick: 3,
 };
 
+/**
+ * A caption box is FilmCraft's `background_color` at its default [0,0,0,191]:
+ * 75 % opaque black, which ASS spells as transparency 64 in `&HAABBGGRR`. The
+ * box needs a little padding to read as a bar instead of a tight outline, so a
+ * `none` edge still draws 2 units of border around it.
+ */
+const BOX_PADDING_UNITS = 2;
+const BOX_BACK_COLOUR = "&H40000000";
+
 /** ASS numpad alignment: 2 = bottom centre, 8 = top centre. */
 const ALIGNMENT: Record<CaptionStyle["anchor"], number> = { bottom: 2, top: 8 };
 
@@ -79,7 +88,8 @@ export function captionStyleName(style: CaptionStyle): string {
   const outline = style.outline && style.outline !== "thin"
     ? style.outline[0]!.toUpperCase() + style.outline.slice(1)
     : "";
-  return `Ave${anchor}${size}${colour}${outline}`;
+  const box = style.background === "box" ? "Box" : "";
+  return `Ave${anchor}${size}${colour}${outline}${box}`;
 }
 
 /**
@@ -114,10 +124,16 @@ export function captionAssScript(cues: readonly CaptionCue[]): string {
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
     // White text with a hairline black outline over a half-transparent black box,
     // matching the look the SRT + force_style path produced before styles existed.
-    ...[...styles].map(
-      ([name, style]) =>
-        `Style: ${name},Arial,${FONT_UNITS[style.size]},${PRIMARY_COLOUR[style.color ?? "white"]},&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,${OUTLINE_UNITS[style.outline ?? "thin"]},0,${ALIGNMENT[style.anchor]},${MARGIN_H},${MARGIN_H},${MARGIN_V},1`,
-    ),
+    ...[...styles].map(([name, style]) => {
+      // BorderStyle 1 outlines the glyphs, BorderStyle 3 fills a box behind them;
+      // a box takes the box padding as its outline width (a `no edge` caption still
+      // needs a readable bar), while an outlined cue keeps the authored tier.
+      const boxed = style.background === "box";
+      const border = boxed
+        ? Math.max(BOX_PADDING_UNITS, OUTLINE_UNITS[style.outline ?? "thin"])
+        : OUTLINE_UNITS[style.outline ?? "thin"];
+      return `Style: ${name},Arial,${FONT_UNITS[style.size]},${PRIMARY_COLOUR[style.color ?? "white"]},&H00FFFFFF,&H00000000,${boxed ? BOX_BACK_COLOUR : "&H80000000"},0,0,0,0,100,100,0,0,${boxed ? 3 : 1},${border},0,${ALIGNMENT[style.anchor]},${MARGIN_H},${MARGIN_H},${MARGIN_V},1`;
+    }),
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",

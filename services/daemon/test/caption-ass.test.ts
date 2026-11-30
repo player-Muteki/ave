@@ -90,6 +90,30 @@ describe("burn-in caption ASS script", () => {
     expect(dialogueLines(script)[0]).toContain("AveBottomMediumYellowThick");
   });
 
+  it("draws a 75 % black box behind the line when the style asks for one", () => {
+    const script = captionAssScript([
+      cue("0", "2", "黑底", { anchor: "bottom", size: "medium", background: "box" }),
+      cue("2", "2", "无色", { anchor: "bottom", size: "medium" }),
+    ]);
+    const styles = styleLines(script);
+    const boxed = styles.find((line) => line.startsWith("Style: AveBottomMediumBox,"))!.split(",");
+    // BackColour is field 6, BorderStyle 15 and Outline 16.
+    expect(boxed[6]).toBe("&H40000000");
+    expect(boxed[15]).toBe("3");
+    // A box needs padding to read as a bar, so `no edge` still draws 2 units.
+    expect(boxed[16]).toBe("2");
+    const plain = styles.find((line) => line.startsWith("Style: AveBottomMedium,"))!.split(",");
+    expect(plain[6]).toBe("&H80000000");
+    expect(plain[15]).toBe("1");
+    expect(plain[16]).toBe("1");
+    // The thick edge still widens the box's border instead of the glyphs.
+    const wide = captionAssScript([
+      cue("0", "2", "厚框", { anchor: "bottom", size: "medium", background: "box", outline: "thick" }),
+    ]);
+    const wideLine = styleLines(wide)[0]!.split(",");
+    expect(wideLine[16]).toBe("3");
+  });
+
   it("reuses one style when cues share a style, in cue order", () => {
     const script = captionAssScript([
       cue("2", "1", "第二句", { anchor: "top", size: "medium" }),

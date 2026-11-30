@@ -29,11 +29,12 @@ describe("Native AVE planner-worker core", () => {
     // wraps it in anyOf[style, null] like every other optional field.
     const style = caption.properties.style;
     const fields = style.anyOf ? style.anyOf[0].properties : style.properties;
-    expect(Object.keys(fields).sort()).toEqual(["anchor", "color", "outline", "size"]);
+    expect(Object.keys(fields).sort()).toEqual(["anchor", "background", "color", "outline", "size"]);
     // Optional fields arrive as `anyOf: [<enum>, null]` on the wire.
     const enumOf = (field: any): string[] | undefined => field.enum ?? field.anyOf?.[0]?.enum;
     expect(enumOf(fields.color)).toEqual(["white", "yellow", "black"]);
     expect(enumOf(fields.outline)).toEqual(["none", "thin", "thick"]);
+    expect(enumOf(fields.background)).toEqual(["none", "box"]);
     expect(fields.anchor.enum).toEqual(["bottom", "top"]);
     expect(fields.size.enum).toEqual(["small", "medium", "large"]);
   });
@@ -327,6 +328,7 @@ it("teaches every plan knob the wire schema carries, so the planner cannot silen
     // The caption style carries its colour and edge, not just where it sits.
     expect(VIDEO_PLANNER_PROMPT).toContain('color:"white"|"yellow"|"black"');
     expect(VIDEO_PLANNER_PROMPT).toContain('outline:"none"|"thin"|"thick"');
+    expect(VIDEO_PLANNER_PROMPT).toContain('background:"none"|"box"');
     // The prompt's signature is what the daemon checks before trusting the worker,
     // so it has to move with the text.
     expect(videoPlannerPromptSignature()).toMatch(/^[0-9a-f]{64}$/);

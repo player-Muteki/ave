@@ -555,3 +555,17 @@
   - **提示词**：`style` 的形状补全到四个字段，漂移守护断言 `color`/`outline` 的枚举确实出现在提示词与线格式里。
 - 未采用：`background` 底色（FilmCraft 默认开，但 AVE 的 ASS 行是 `BorderStyle 1`；底色要另开 `BorderStyle 3` 并重新校准所有像素用例，留作独立一轮）、任意 sRGB 颜色与任意描边像素（契约里只放 libass 能精确复现的档位）、`font`/`font_style`（AVE 目前只用内置 Arial，字体打包还没做）。
 - 实测：`daemon.e2e` 在柠檬底色上用三条同一位置、同一字号的 cue 各改一个旋钮——白字粗边 / 白字无描边 / 黑字粗边，只渲染一次，量下三分之一的 `YMIN`/`YMAX`：白字粗边 `{5, 240}`（白字顶到 240、黑边压到 5）、白字无描边 `{137, 240}`（最暗就是卡片本身，没有黑边）、黑字粗边 `{8, 153}`（没有白字，最亮仍是卡片）；成片仍 75 帧 / 3.0s 且不含字幕流。`caption-ass.test.ts` 断言 `PrimaryColour`、`Outline` 字段与样式名（含"只写位置"时回落到 `AveTopLarge`、白/1）；`planner-worker` 的线格式断言补上两个枚举；Chromium 用例在字幕行选中「黄 / 粗」后摘要变为「字幕 2 条 · 烧录顶部大·黄字·粗边」，侧车模式下两个下拉禁用。
+
+## 37. FilmCraft `CaptionStyle.background` 到 AVE 字幕底色的收敛（2026-12-02）
+
+源码对象：`filmcraft/crates/project/src/caption.rs`（`background: bool` 与 `background_color: [u8;4]`，默认 `true` + `[0,0,0,191]`；`outline: f32` 是另一件事）。
+
+- 读出来的语义：**底色与描边是两个开关**，FilmCraft 的默认组合是"75% 黑底 + 无描边"，而 AVE 此前连底色都没有——ASS 行一直是 `BorderStyle 1`（只描边），`BackColour` 写了也不生效。
+- ASS 的表达边界：libass 用同一个 `BorderStyle` 二选一——`1` 描字边、`3` 画字底框，且 `Outline` 在 `3` 下变成"框的边宽"。所以"文字描边 + 底色"这两件事在 ASS 里**不能同时存在**，不像 FilmCraft 那样可以叠加。
+- 收敛方式：
+  - **契约**：`CaptionStyle.background?: "none" | "box"`，缺省 `none`（旧方案与旧哈希不变）；文档写明"开了色块就不用文字描边"；
+  - **渲染器**：`box` → `BorderStyle 3`、`BackColour &H40000000`（FilmCraft 的 191/255 alpha → ASS 透明度 64）、框边宽取 `max(2, outline 档位)`——`none` 也要 2 单位才能在字周围留出可读的条；`none` → 保持 `BorderStyle 1`、`&H80000000`、`Outline` 按档位；
+  - **样式名**：`box` 以 `Box` 后缀进入名字（`AveBottomMediumBox`、`AveBottomMediumYellowThickBox`），默认仍无后缀——名字是去重 key，也是 trace 的名字；
+  - **工作台**：字幕行新增「底色」下拉（无色 / 黑底，仅烧录），摘要追加「·黑底」；提示词里的 `style` 形状补上第三个枚举，漂移守护同步断言。
+- 未采用：任意底色颜色与透明度（`background_color` 的 sRGB+alpha 全开需要再开一组 `BackColour` 档位，等有真实需求再做）、把底色与描边同时画出来（ASS 表达不了，硬凑要画图形层，收益不值）、`line_spacing`／`margin` 比例旋钮。
+- 实测：`daemon.e2e` 在柠檬底色的四秒节目上放四条同位置同字号的 cue（白字粗边 / 白字无描边 / 黑字粗边 / 白字黑底），一次渲染量下三分之一：`{5,240}`、`{137,240}`、`{8,153}`、**`{9,239}`**——黑底那条没有任何文字描边，却把带内最暗值从 137 压到 9，而白字仍顶到 239；成片 100 帧 / 4.0s 且不含字幕流。`caption-ass.test.ts` 断言 `BorderStyle`/`BackColour`/框边宽（`none` 仍 2、`thick` 变 3）与 `Box` 样式名；Chromium 用例选「黑底」后摘要出现「·黑底」，切回无色后消失。

@@ -16,6 +16,7 @@ export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
   size: "medium",
   color: "white",
   outline: "thin",
+  background: "none",
 };
 
 /** Playback speeds the preview profile can render; absent means 1×. */

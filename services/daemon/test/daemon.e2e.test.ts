@@ -3679,8 +3679,8 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     const lime = path.join(mediaDir, "lime.mp4");
     await execFileAsync("ffmpeg", [
       "-v", "error", "-y",
-      "-f", "lavfi", "-i", "color=c=lime:s=320x180:r=25:d=3",
-      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:d=3",
+      "-f", "lavfi", "-i", "color=c=lime:s=320x180:r=25:d=4",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:d=4",
       "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", lime,
     ]);
 
@@ -3729,7 +3729,11 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     // the card's own luma — one render, three readings.
     const cue = (
       index: number,
-      style: { color: "white" | "black"; outline: "none" | "thick" },
+      style: {
+        color?: "white" | "black";
+        outline?: "none" | "thick";
+        background?: "box";
+      },
       text: string,
     ) => ({
       opId: `caption-cstyle-${index}`,
@@ -3759,8 +3763,8 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
           trackId: "v1",
           clipId: "clip-cstyle-1",
           source,
-          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "3", den: "1" } },
-          recordRange: { start: { num: "0", den: "1" }, duration: { num: "3", den: "1" } },
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "4", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "4", den: "1" } },
         },
       ],
       transformOperations: [],
@@ -3770,6 +3774,7 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
         cue(1, { color: "white", outline: "thick" }, "白字粗边"),
         cue(2, { color: "white", outline: "none" }, "白字无描边"),
         cue(3, { color: "black", outline: "thick" }, "黑字粗边"),
+        cue(4, { background: "box" }, "白字黑底"),
       ],
       generationRequests: [],
       qaRequirements: [],
@@ -3837,8 +3842,13 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     const blackThick = await band(2.5);
     expect(blackThick.max).toBeLessThan(180);
     expect(blackThick.min).toBeLessThan(70);
+    // A box fills a 75 % black bar behind the line, so the band turns dark again
+    // although this cue draws no edge around its glyphs at all.
+    const boxed = await band(3.5);
+    expect(boxed.max).toBeGreaterThan(210);
+    expect(boxed.min).toBeLessThan(70);
 
-    // The programme is untouched by the styling: three seconds, 75 frames.
+    // The programme is untouched by the styling: four seconds, 100 frames.
     const { stdout: probed } = await execFileAsync("ffprobe", [
       "-v", "error", "-count_frames", "-select_streams", "v:0",
       "-show_entries", "stream=avg_frame_rate,nb_read_frames",
@@ -3848,8 +3858,8 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
       format: { duration: string };
       streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
     };
-    expect(probe.streams[0]!.nb_read_frames).toBe("75");
-    expect(Number(probe.format.duration)).toBeCloseTo(3, 2);
+    expect(probe.streams[0]!.nb_read_frames).toBe("100");
+    expect(Number(probe.format.duration)).toBeCloseTo(4, 2);
     // Burned-in cues leave no subtitle stream behind.
     await expect(
       execFileAsync("ffmpeg", ["-v", "error", "-i", outPath, "-map", "0:s:0", "-f", "null", "-"]),

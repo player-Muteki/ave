@@ -558,16 +558,20 @@ export interface SequenceCaptionStyle {
   color?: "white" | "yellow" | "black";
   /** Edge width; `thin` is the renderer's hairline default. */
   outline?: "none" | "thin" | "thick";
+  /** FilmCraft's `background`: a 75 % black box behind the line instead of an edge. */
+  background?: "none" | "box";
 }
 
 export const SEQUENCE_CAPTION_COLORS = ["white", "yellow", "black"] as const;
 export const SEQUENCE_CAPTION_OUTLINES = ["none", "thin", "thick"] as const;
+export const SEQUENCE_CAPTION_BACKGROUNDS = ["none", "box"] as const;
 
 export const DEFAULT_SEQUENCE_CAPTION_STYLE: SequenceCaptionStyle = {
   anchor: "bottom",
   size: "medium",
   color: "white",
   outline: "thin",
+  background: "none",
 };
 
 /** What the caption row hands to the plan builder. */

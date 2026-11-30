@@ -239,6 +239,13 @@ export const CaptionStyleSchema = z
     // plan written before them renders byte-identically.
     color: z.enum(["white", "yellow", "black"]).optional(),
     outline: z.enum(["none", "thin", "thick"]).optional(),
+    /**
+     * FilmCraft's `CaptionStyle.background` (its default is on, at 75 % black):
+     * a box behind the line instead of an edge around the glyphs. ASS expresses
+     * both with `BorderStyle`, so a cue picks one — a box replaces the text edge
+     * and the `outline` tier then sets the box's border.
+     */
+    background: z.enum(["none", "box"]).optional(),
   })
   .strict();
 export type CaptionStyle = z.infer<typeof CaptionStyleSchema>;

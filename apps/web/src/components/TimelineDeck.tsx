@@ -516,7 +516,7 @@ export function TimelineDeck({
           sequenceCaptionStyle.outline && sequenceCaptionStyle.outline !== "thin"
             ? `·${sequenceCaptionStyle.outline === "none" ? "无描边" : "粗边"}`
             : ""
-        }`
+        }${sequenceCaptionStyle.background === "box" ? "·黑底" : ""}`
       : `字幕 ${captionCount} 条 · 侧车`;
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
 
@@ -1432,6 +1432,24 @@ export function TimelineDeck({
               <option value="none">无</option>
               <option value="thin">细</option>
               <option value="thick">粗</option>
+            </select>
+          </label>
+          <label className="ave-seq-caption-mode">
+            底色
+            <select
+              aria-label="字幕底色"
+              value={sequenceCaptionStyle.background ?? "none"}
+              disabled={sequenceCaptionMode !== "burn-in"}
+              title="烧录字幕的底色：无色 / 75% 黑色色块（FilmCraft 的 background，对应 ASS 的 BorderStyle 3；开了色块就不再用文字描边）"
+              onChange={(e) =>
+                onSequenceCaptionStyleChange({
+                  ...sequenceCaptionStyle,
+                  background: e.target.value as SequenceCaptionStyle["background"],
+                })
+              }
+            >
+              <option value="none">无色</option>
+              <option value="box">黑底</option>
             </select>
           </label>
           <div className="ave-seq-caption-list">
