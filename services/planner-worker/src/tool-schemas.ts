@@ -37,11 +37,12 @@ export const PLANNER_TOOL_DESCRIPTIONS: Record<AllowedPlannerTool, string> = {
   list_artifacts: "List bounded artifact metadata for a job in this project.",
   get_object_edits:
     "Inspect copilot object-edit workflows, candidate targets, decisions, masks and QA state in this project.",
-  validate_edit_plan: "Validate a proposed EditPlan draft without saving or executing it.",
+  validate_edit_plan:
+    "Validate a proposed EditPlan draft without saving or executing it. The draft may carry the optional delivery knobs (outputFrame, outputQuality, sequenceRate) and per-clip speed; omit them to keep the defaults.",
   estimate_timeline:
     "Estimate duration and validation issues. Supply only planId for a saved plan, or all fields of an edit-plan draft without planId.",
   submit_edit_plan:
-    "Submit an edit proposal for human approval and terminate. Does NOT approve, render, or export.",
+    "Submit an edit proposal for human approval and terminate. Does NOT approve, render, or export. Accepts the full video.edit-plan/v1 draft, including per-clip speed (sourceRange = recordRange × speed), an authored sequenceRate, and an optional outputFrame/outputQuality.",
   get_contact_sheet:
     "Bounded contact-sheet metadata for one asset (streams, index hash). Never returns raw pixels.",
   get_qa_report:

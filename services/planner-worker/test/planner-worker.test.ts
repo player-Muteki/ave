@@ -11,6 +11,8 @@ import {
   type PlannerMessage,
   type PlannerProvider,
 } from "../src/index.js";
+import { VIDEO_PLANNER_PROMPT } from "../src/prompt.js";
+import { PLANNER_TOOL_DESCRIPTIONS } from "../src/tool-schemas.js";
 
 describe("Native AVE planner-worker core", () => {
   it("exposes exact 17 closed planner tools matching baseline", () => {
@@ -271,6 +273,53 @@ it("sends closed recursive schemas for every tool and restores both estimate sha
     expect(validateModelToolCall("estimate_timeline", "a", { ...nullable, planId: "saved" }).args).toEqual({ planId: "saved" });
     expect(() => validateModelToolCall("estimate_timeline", "b", { ...nullable, planId: "saved", projectId: "other" })).toThrow();
     expect(() => validateModelToolCall("get_object_edits", "c", { projectId: "p", unknown: null })).toThrow();
+  } finally { complete.mockRestore(); }
+});
+
+it("teaches every plan knob the wire schema carries, so the planner cannot silently fall behind", async () => {
+  const complete = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ choices: [{ message: { content: "ok" } }] }));
+  try {
+    await new OpenAiCompatibleProvider({ baseUrl: "https://provider.invalid/v1", model: "recorded" })
+      .complete([], PLANNER_OPENAI_TOOLS, new AbortController().signal);
+    const payload = JSON.parse(String(complete.mock.calls[0]![1]!.body));
+    const submit = payload.tools.find((t: any) => t.function.name === "submit_edit_plan").function.parameters;
+    // The wire schema comes straight from `EditPlanDraftV1Schema`, so these are in
+    // it as soon as the contract grows them; the prompt is the only place that says
+    // what they mean, and that is what this guards.
+    expect(Object.keys(submit.properties)).toEqual(
+      expect.arrayContaining([
+        "sequenceRate",
+        "outputFrame",
+        "outputQuality",
+        "audioTrackOperations",
+        "transitionOperations",
+      ]),
+    );
+    expect(Object.keys(submit.properties.trimOperations.items.properties)).toEqual(
+      expect.arrayContaining(["speed", "sourceRange", "recordRange", "overlayX"]),
+    );
+
+    for (const knob of [
+      "sequenceRate",
+      "outputFrame",
+      "outputQuality",
+      "audioTrackOperations",
+      "subtitleOperations",
+      "transitionOperations",
+      "trimOperations[].speed",
+      "still=true",
+    ]) {
+      expect(VIDEO_PLANNER_PROMPT).toContain(knob);
+    }
+    // The rules that make those knobs usable, not just their names.
+    expect(VIDEO_PLANNER_PROMPT).toContain("recordRange.duration × speed");
+    expect(VIDEO_PLANNER_PROMPT).toContain("整帧");
+    expect(VIDEO_PLANNER_PROMPT).toContain("sourceRange.start 必须是 0");
+    expect(VIDEO_PLANNER_PROMPT).toContain("省略即默认");
+    // The prompt's signature is what the daemon checks before trusting the worker,
+    // so it has to move with the text.
+    expect(videoPlannerPromptSignature()).toMatch(/^[0-9a-f]{64}$/);
+    expect(PLANNER_TOOL_DESCRIPTIONS.submit_edit_plan).toContain("sourceRange = recordRange × speed");
   } finally { complete.mockRestore(); }
 });
 

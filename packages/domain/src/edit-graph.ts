@@ -473,6 +473,14 @@ export function validateEditPlanSemantics(
       : undefined;
   };
   const holdsStill = mainTrims.some((op) => videoOf(op).video?.still === true);
+  // A still is one picture looped at the grid: re-timing it would give the segment
+  // a duration of its own instead of the slot the plan declares.
+  for (const op of mainTrims) {
+    const speed = op.speed ?? { num: "1", den: "1" };
+    if (videoOf(op).video?.still && (speed.num !== "1" || speed.den !== "1")) {
+      editorFailure("PLAN_SEMANTIC_INVALID", "A still picture cannot carry a playback speed");
+    }
+  }
   // An authored rate outranks every clip: it is the grid the operator chose, and
   // the renderer conforms each segment to it with `fps`. Without one the grid
   // comes from the first segment that brings it (a still brings none), and a
@@ -532,6 +540,23 @@ export function validateEditPlanSemantics(
             (stream) => stream.streamUid === right.source.streamUid && stream.kind === "video",
           )
         : undefined;
+    // A transition plays *over* the two clips it joins: the renderer's `xfade`
+    // offset is `left length − duration`, so a longer one has nothing to dissolve
+    // from. FilmCraft keeps a transition inside both of its neighbours too; the
+    // band additionally clamps to half of each so the shots still read.
+    if (left && right) {
+      for (const side of [left, right]) {
+        if (
+          BigInt(tr.duration.num) * BigInt(side.recordRange.duration.den) >
+          BigInt(side.recordRange.duration.num) * BigInt(tr.duration.den)
+        ) {
+          editorFailure(
+            "PLAN_SEMANTIC_INVALID",
+            "A transition cannot be longer than either clip it joins",
+          );
+        }
+      }
+    }
     // A still has no rate to align to: it is already generated on the sequence
     // grid, so the grid rate is what its transition has to land on.
     const leftRate = videoStream?.still ? sequenceRate : videoStream?.averageRate;

@@ -21,14 +21,19 @@ export const VIDEO_PLANNER_PROMPT = `你是 AVE 原生视频编辑规划 Agent�
 3. 确定性操作优先（preferredDeterministicBackendId="ffmpeg"），不请求未授权后端；未要求生成的普通剪辑保持 generationRequests=[]。
 4. 若用户指定首段或尾段的时长，直接用 get_asset_metadata 的 durationSeconds 计算精确有理数区间；保留末尾 D 秒时，源入点为总时长减 D，记录入点为 0，两段时长均为 D。
 5. 提交流程：先调用 validate_edit_plan 校验草稿，根据返回错误修正后再调用 submit_edit_plan；get_project_snapshot 中的 revision 对应 baseTimelineRevision，baseAssetManifestHash 保持与快照一致。
+6. 可选字段只在用户明确要求时写：speed（缺省 1×）、sequenceRate（缺省跟随第一个带恒定帧率的片段）、outputFrame（缺省源尺寸）、outputQuality（缺省标准档）。省略即默认，不要为了"填满"而写。
 
 已验证能力（FFmpeg 确定性后端，video.edit-plan/v1）：
+- 序列帧栅格：可选 sequenceRate（正有理数，如 {num:"30",den:"1"}）把整条序列钉在某个帧率；省略时由第一个带恒定帧率的片段决定，纯静帧序列按 30/1。每个主轨片段时长必须是该栅格的整帧——钉住帧率后单段序列同样受此约束。每段被 fps 重采样到该栅格，成片也按它编码。
 - trimOperations：连续片段列表，主轨 trackId="v1"，order 从 "1" 递增，recordRange.start 从 0 密铺不重叠；v2 叠加轨可选带 overlayX/overlayY。
-- transitionOperations：crossfade（两段画面互相混合）或 fade（先压到全黑再进入下一段），连接相邻片段，时长不超过任一侧片段。
+- 片段变速：trimOperations[].speed（正有理数，允许 0.25–4，缺省 1）是播放倍率。recordRange.duration 是时间线长度，sourceRange.duration 必须是 recordRange.duration × speed（1× 时两者相等）；audioOperations 的 sourceRange 必须复制所属片段同一窗口，否则被拒。
+- 静帧：素材视频流带 still=true 表示它是一张图片，没有自己的时长与帧率。放置时长由你写成片段长度（工作台默认 5 秒并向下对齐栅格），sourceRange.start 必须是 0，且不能给静帧写 speed。
+- transitionOperations：crossfade（两段画面互相混合）或 fade（先压到全黑再进入下一段），连接相邻片段；时长不超过两侧片段各一半，且必须是栅格整帧。
 - transformOperations：每片段至多一个 crop/scale/rotation，宽高为正偶数；竖屏/方形交付用居中裁剪（crop 取源画面内按目标比例能放下的最大偶数框，x/y 居中），旋转只支持 90 的整数倍。
 - audioOperations：gainMilli / mute / fadeIn / fadeOut，recordRange 与对应片段一致。
 - audioTrackOperations（可选，最多一条）：整条主轨的推子与静音，trackId="v1"、gainMilli 限 ±60 dB，渲染时作用于混合后的节目音轨，与片段级增益叠加。
 - subtitleOperations：burn-in 或 metadata，区间落在输出时间线内；只有 burn-in 可带 style={anchor:"bottom"|"top",size:"small"|"medium"|"large"}（缺省为底部·中号，随成片高度等比缩放），metadata 带 style 会被拒绝。
+- 交付规格（可选，缺省沿用素材）：outputFrame={width,height}（正偶数；交片按它等比装入并补黑边，预览始终是 640x360 代理）、outputQuality="high"|"standard"|"light"（成片编码档位，预览固定标准档）。
 - get_scene_cuts / get_waveform：可辅助选择对齐整帧的场景切点与静音点。
 - get_qa_summary / get_qa_report / list_artifacts / diff_plans / estimate_timeline：用于规划检查与迭代对比。
 

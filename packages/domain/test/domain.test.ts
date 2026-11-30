@@ -164,6 +164,8 @@ describe("@ave/domain", () => {
       ["b30", asset("b30", { num: "30", den: "1" })],
       ["vfr", asset("vfr")],
       ["silent", asset("silent", { num: "25", den: "1" }, false)],
+      // A still is a single picture: it carries no frame rate and no timeline.
+      ["stillimg", { ...asset("stillimg"), streams: [{ ...video(), still: true }, audio] }],
     ]);
     const cfr = (indexSha: string, streamUid: string) =>
       streamUid === "stream:0" && indexSha === hash;
@@ -339,6 +341,41 @@ describe("@ave/domain", () => {
     expect(() => validateEditPlanSemantics(withTransition(pair("silent")), assets, cfr)).toThrow(
       /audio stream on every main-track segment/,
     );
+    // A transition plays over its two neighbours: longer than one of them, the
+    // `xfade` offset would go negative and leave nothing to dissolve from.
+    expect(() =>
+      validateEditPlanSemantics(
+        {
+          ...withTransition(pair("a25")),
+          transitionOperations: [{ ...crossfade, duration: { num: "2", den: "1" } }],
+        },
+        assets,
+        cfr,
+      ),
+    ).toThrow(/cannot be longer than either clip/);
+
+    // A still is one picture looped at the grid; a speed factor would give it a
+    // playback clock it does not have, so the plan is refused before rendering.
+    expect(() =>
+      validateEditPlanSemantics(
+        draftOf([segment("c1", "stillimg", "1", "0", { num: "2", den: "1" })]),
+        assets,
+        cfr,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateEditPlanSemantics(
+        draftOf([
+          {
+            ...segment("c1", "stillimg", "1", "0", { num: "2", den: "1" }),
+            speed: { num: "2", den: "1" },
+            sourceRange: { start: { num: "0", den: "1" }, duration: { num: "4", den: "1" } },
+          },
+        ]),
+        assets,
+        cfr,
+      ),
+    ).toThrow(/still picture cannot carry a playback speed/);
 
     // Clip gain is bounded before it becomes a `volume=<dB>` filter.
     const gainOp = (gainMilli: string) => ({

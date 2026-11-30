@@ -466,3 +466,18 @@
   - **工作台**：速度按钮按 0.5× → 1× → 2× 循环，1× 等于清空字段；`describeSequence` 把 `sourceRange.duration` 算成 `record × speed`，razor 切开时右半的源起点按 `左半时长 × speed` 前进；`resolveSequence` 向 daemon 请求的是**素材窗口**（`sequenceSourceRequest`），再把夹过界的答复除回时间线长度（`sequenceClipFromResolved`），因此「2× 但素材不够长」会老老实实缩短片段而不是渲染出半段；静帧没有源时间，变速按钮不出现、`describeSequence` 直接报错。
 - 未采用：`reverse`（需要 `-vf reverse` 或按帧倒排，代价与音高处理都不一样）、`frame_hold` 定格、任意浮点倍率（`atempo` 单段只吃 0.5–2，任意倍率要串联到非整数段，误差会累积到帧边界）、`maintain_pitch` 开关（AVE 一律保音高）。
 - 实测：红/柠檬/蓝各一秒的素材放进 **1.4 s 的 2× 片段**（消耗 [0, 2.8)）真实渲染，成片 25fps / 35 帧 / 1.4 s，`YAVG` 在 0.2 s 是红（<110）、0.7 s 是柠檬（110–190）、1.3 s 是蓝（<70）——同一段 1.4 s 原速只到得了红与柠檬，所以这三条断言只有真变速才成立；`web` 单测固定 2× 片段 `sourceRange.duration` = 4 s 而槽仍是 2 s、0.5× 是 1 s、`abc`/`0` 回落到 1×、razor 切开后右半源起点 2 s、静帧变速被拒、`resolveSequence` 的请求/回填换算；`domain` 单测确认 2× 接受 4 s 源、拒绝 2 s 源（不满足 `record × speed`）、5× 与 1/8× 被拒。
+
+## 32. Planner 的系统提示为何必须与线格式同步（2026-12-02）
+
+源码对象：`paseo/`（Planner 的提示词是它唯一的能力说明书：计划器看不到渲染器源码，只能读到 prompt 与工具 schema）、`services/planner-worker/src/prompt.ts` 与 `src/tool-schemas.ts`、`packages/contracts/src/edit-plan.ts`。
+
+- 读出来的语义：
+  - **计划器是一个只有 schema 的 agent**：它不读代码、不看渲染器，能做的只有填字段。字段没被提示词提到，等于不存在；提示词写错一条不变式，模型就会稳定地产出被领域层拒绝的方案；
+  - **提示词与线格式是两份拷贝**：`EditPlanDraftV1` 长出新字段（`sequenceRate`、`outputFrame`、`outputQuality`、`trimOperations[].speed`）时，schema 自动带上，但提示词不会——两端就漂移了。
+- AVE 现状与差异：最近五个迭代新增的旋钮全部只落在契约与渲染器里，`videoPlannerPrompt` 的「已验证能力」仍停在序列栅格与交叉淡化之前；它甚至写着转场「时长不超过任一侧片段时长」，而领域层当时只在**工作台**侧夹到一半。另外静帧导入后提示词仍暗示「任何片段都能变速」，模型照写就得到 `CAPABILITY_UNAVAILABLE` 或一段没有时钟的画面。
+- 收敛方式：
+  - **提示词按能力清单重写**：栅格（`sequenceRate`、静帧不供帧率、单段也要整帧）、静帧（`still: true`、`sourceRange.start` 必须 0、无 `speed`）、变速（`sourceRange.duration = recordRange.duration × speed`，音轨操作复制同一窗口，0.25×–4×）、转场（时长不超过任一侧片段时长）、交付（`outputFrame` 偶数边、`outputQuality` 三档），并新增第 6 条规划规则「可选字段只在用户明确要求时写，省略即默认」——否则模型会把 `outputQuality: "standard"` 当默认值写满每个方案，交付档位就再也回不到「不写」；
+  - **两处校验补洞**（提示词暴露出来的正是领域层没守住的）：转场不得长于任一侧片段（此前只有工作台夹紧，手写方案或模型方案能绕过），静帧不得带 `speed`（此前静帧只是不显示按钮）；
+  - **漂移自身变成用例**：`planner-worker` 新增守护测试，把 `submit_edit_plan` 的线格式里出现的每个旋钮名与提示词正文对齐（`sequenceRate`/`outputFrame`/`outputQuality`/`audioTrackOperations`/`transitionOperations`/`trimOperations.items.speed`），并要求提示词写出 `recordRange.duration × speed`、`整帧`、`sourceRange.start 必须是 0`、`省略即默认`——下次契约再长字段，这条测试会先红。
+- 未采用：让计划器读渲染器源码或跑 FFmpeg 试错（越权且不可复现）、把提示词做成运行时可配（`videoPlannerPromptSignature()` 进快照后，可变提示词会让同一方案的 `planHash` 失去意义）。
+- 实测：`planner-worker` 11 项通过（新增守护用例断言 64 位十六进制提示词签名、6 个旋钮名与 4 条规则文案）；`domain` 单测新增「转场 2.0s 去衔接 1.4s 邻段」被 `/cannot be longer than either clip/` 拒绝、静帧 2.0s 单独合法但带 `speed = 2×` 被 `/still picture cannot carry a playback speed/` 拒绝。
