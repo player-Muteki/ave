@@ -16,6 +16,7 @@ import {
   secondsToCleanString,
   slideTrimWindow,
   type RenderBarState,
+  type SequenceCaptionMode,
   type SequenceClipView,
 } from "../workbench-state.js";
 
@@ -76,12 +77,22 @@ interface TimelineDeckProps {
   onToggleSequenceMute: (id: string) => void;
   onCycleSequenceGain: (id: string) => void;
   onMoveSequenceClip: (id: string, delta: -1 | 1) => void;
+  sequenceCaptionsOpen: boolean;
+  onToggleSequenceCaptions: () => void;
+  sequenceCaptionMode: SequenceCaptionMode;
+  onSequenceCaptionModeChange: (mode: SequenceCaptionMode) => void;
+  onSequenceCaptionChange: (id: string, caption: string) => void;
+  /** burn-in needs fontconfig fonts; metadata mode always works. */
+  burnInSubtitles: boolean;
 }
 
 const EMPTY_CUTS: SceneCuts["cuts"] = [];
 
 /** Extra panel height the sequence band needs so the lanes keep their space. */
 const SEQUENCE_BAND_PX = 38;
+
+/** Height of the per-clip caption row that opens under the sequence band. */
+const SEQUENCE_CAPTION_PX = 34;
 
 // The ruler marks (ticks, scene cuts, user markers) and the waveform bars only
 // depend on the media/analysis data, never on the playhead. Keeping them in
@@ -264,6 +275,12 @@ export function TimelineDeck({
   onToggleSequenceMute,
   onCycleSequenceGain,
   onMoveSequenceClip,
+  sequenceCaptionsOpen,
+  onToggleSequenceCaptions,
+  sequenceCaptionMode,
+  onSequenceCaptionModeChange,
+  onSequenceCaptionChange,
+  burnInSubtitles,
 }: TimelineDeckProps) {
   const trackAreaRef = useRef<HTMLDivElement>(null);
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
@@ -406,7 +423,13 @@ export function TimelineDeck({
   return (
     <section
       className={`ave-panel-frame ave-timeline ${focused ? "focused" : ""}`}
-      style={{ height: sequence.length > 0 ? height + SEQUENCE_BAND_PX : height }}
+      style={{
+        height:
+          height +
+          (sequence.length > 0
+            ? SEQUENCE_BAND_PX + (sequenceCaptionsOpen ? SEQUENCE_CAPTION_PX : 0)
+            : 0),
+      }}
       aria-label="多轨非线性时间线"
       data-focus-scope="timeline"
       onPointerDown={onFocus}
@@ -597,6 +620,15 @@ export function TimelineDeck({
             </button>
             <button
               type="button"
+              className={`secondary sm ${sequenceCaptionsOpen ? "active" : ""}`}
+              aria-pressed={sequenceCaptionsOpen}
+              onClick={onToggleSequenceCaptions}
+              title="为每个片段编辑一句字幕（侧车 mov_text 或烧录）"
+            >
+              字幕
+            </button>
+            <button
+              type="button"
               className="secondary sm"
               disabled={sequenceBusy || sequence.length < 2}
               onClick={onEstimateSequence}
@@ -627,6 +659,39 @@ export function TimelineDeck({
               {sequenceError}
             </span>
           )}
+        </div>
+      )}
+
+      {sequence.length > 0 && sequenceCaptionsOpen && (
+        <div className="ave-seq-caption-row" aria-label="序列字幕">
+          <label className="ave-seq-caption-mode">
+            字幕
+            <select
+              aria-label="字幕模式"
+              value={sequenceCaptionMode}
+              onChange={(e) => onSequenceCaptionModeChange(e.target.value as SequenceCaptionMode)}
+            >
+              <option value="metadata">侧车 mov_text</option>
+              <option value="burn-in" disabled={!burnInSubtitles}>
+                烧录{burnInSubtitles ? "" : "（缺少字体）"}
+              </option>
+            </select>
+          </label>
+          <div className="ave-seq-caption-list">
+            {sequence.map((entry, index) => (
+              <label key={entry.clip.id} className="ave-seq-caption-item">
+                <span className="ave-seq-caption-index">{index + 1}</span>
+                <input
+                  type="text"
+                  aria-label={`第 ${index + 1} 段字幕`}
+                  placeholder={`第 ${index + 1} 段字幕`}
+                  maxLength={120}
+                  defaultValue={entry.clip.caption ?? ""}
+                  onChange={(e) => onSequenceCaptionChange(entry.clip.id, e.target.value)}
+                />
+              </label>
+            ))}
+          </div>
         </div>
       )}
 

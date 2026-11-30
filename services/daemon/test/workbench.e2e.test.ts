@@ -222,6 +222,13 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await muteButton.click();
     expect(await muteButton.getAttribute("aria-pressed")).toBe("true");
 
+    // Captions are authored per clip on the program clock (sidecar by default).
+    await page.getByRole("button", { name: "字幕", exact: true }).click();
+    await page.getByLabel("字幕模式").selectOption("metadata");
+    await page.getByLabel("第 1 段字幕").fill("开场白");
+    await page.getByLabel("第 2 段字幕").fill("第二句");
+    expect(await page.getByLabel("第 1 段字幕").inputValue()).toBe("开场白");
+
     // Submission goes through the same approval gate as a single trim.
     await page.getByRole("button", { name: "提交序列 (2 段)" }).click();
     await page.getByText(/序列方案已提交 · 2 段 \/ 3 秒/).first().waitFor();

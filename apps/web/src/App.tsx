@@ -51,6 +51,7 @@ import {
   parseComposerCommand,
   readTrimRange,
   secondsToCleanString,
+  type SequenceCaptionMode,
   type SequenceClip,
 } from "./workbench-state.js";
 
@@ -126,6 +127,8 @@ export function App() {
   const [sequenceBusy, setSequenceBusy] = useState(false);
   // 0.4 s is a whole frame count on 25/30 fps and stays inside any 0.8 s+ clip.
   const [sequenceCrossfade, setSequenceCrossfade] = useState(true);
+  const [sequenceCaptionsOpen, setSequenceCaptionsOpen] = useState(false);
+  const [sequenceCaptionMode, setSequenceCaptionMode] = useState<SequenceCaptionMode>("metadata");
   const [a1Muted, setA1Muted] = useState(false);
   const [a1Solo, setA1Solo] = useState(false);
 
@@ -255,6 +258,8 @@ export function App() {
         setSequenceError("");
         setSequenceBusy(false);
         setSequenceCrossfade(true);
+        setSequenceCaptionsOpen(false);
+        setSequenceCaptionMode("metadata");
         setDirtyTrim(false);
         setActiveRunId("");
         setActiveRunState("");
@@ -652,6 +657,13 @@ export function App() {
     setSequenceError("");
   };
 
+  const setSequenceCaption = (id: string, caption: string) => {
+    setSequence((prev) =>
+      prev.map((clip) => (clip.id === id ? { ...clip, caption } : clip)),
+    );
+    setSequenceError("");
+  };
+
   const cycleSequenceGain = (id: string) => {
     setSequence((prev) =>
       prev.map((clip) =>
@@ -693,6 +705,7 @@ export function App() {
         resolved,
         `多片段串联序列（${resolved.length} 段）`,
         sequenceCrossfade ? CROSSFADE_SECONDS : undefined,
+        sequenceCaptionsOpen ? { mode: sequenceCaptionMode } : null,
       );
       const view = describeSequence(snapshot, resolved);
       const est = await client.call<EstimateTimelineResult>("video.v1.estimate_timeline", {
@@ -723,6 +736,7 @@ export function App() {
         resolved,
         trimIntent.trim() || `多片段串联序列（${resolved.length} 段）`,
         sequenceCrossfade ? CROSSFADE_SECONDS : undefined,
+        sequenceCaptionsOpen ? { mode: sequenceCaptionMode } : null,
       );
       const view = describeSequence(snapshot, resolved);
       await client.submitPlan({
@@ -1535,6 +1549,14 @@ export function App() {
                 onToggleSequenceMute={toggleSequenceMute}
                 onCycleSequenceGain={cycleSequenceGain}
                 onMoveSequenceClip={moveSequenceClipSlot}
+                sequenceCaptionsOpen={sequenceCaptionsOpen}
+                onToggleSequenceCaptions={() => setSequenceCaptionsOpen((v) => !v)}
+                sequenceCaptionMode={sequenceCaptionMode}
+                onSequenceCaptionModeChange={(mode) => setSequenceCaptionMode(mode)}
+                onSequenceCaptionChange={setSequenceCaption}
+                burnInSubtitles={Boolean(
+                  capabilities?.features.includes("burn-in-subtitles"),
+                )}
               />
             </>
           )}

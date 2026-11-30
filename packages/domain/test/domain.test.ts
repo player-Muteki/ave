@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import type { EditPlanDraftV1, ObjectCandidate, ObjectEditWorkflow } from "@ave/contracts";
+import type { EditPlanDraftV1, ObjectCandidate, ObjectEditWorkflow, Rational } from "@ave/contracts";
 import {
   MANAGE_METHODS,
   MODEL_REGISTRY,
@@ -286,6 +286,28 @@ describe("@ave/domain", () => {
     expect(() => validateEditPlanSemantics(withGain("-6000"), assets, cfr)).not.toThrow();
     expect(() => validateEditPlanSemantics(withGain("60001"), assets, cfr)).toThrow(/60 dB/);
     expect(() => validateEditPlanSemantics(withGain("-61000"), assets, cfr)).toThrow(/60 dB/);
+
+    // Cue times are written into the SRT, so they are bounded by the *dissolved*
+    // program (3.2 s), not by the sum of the record ranges (3.6 s).
+    const cue = (duration: Rational) => ({
+      opId: "caption-1",
+      order: "1",
+      trackId: "v1" as const,
+      clipId: "c1",
+      cueId: "cue-1",
+      range: { start: { num: "0", den: "1" }, duration },
+      text: "cue",
+      mode: "metadata" as const,
+    });
+    const withCue = (duration: Rational) => ({
+      ...withTransition(pair("a25")),
+      subtitleOperations: [cue(duration)],
+    });
+    // 2.0 s + 1.4 s − 0.4 s dissolve = 3.0 s of program.
+    expect(() => validateEditPlanSemantics(withCue({ num: "3", den: "1" }), assets, cfr)).not.toThrow();
+    expect(() =>
+      validateEditPlanSemantics(withCue({ num: "31", den: "10" }), assets, cfr),
+    ).toThrow(/past the output duration/);
   });
 
   it("enforces R0 authorization matrix for viewer, operator, owner and unauthenticated", () => {

@@ -1176,6 +1176,61 @@ textarea:focus {
   color: var(--danger);
 }
 
+/* Per-clip caption row: one text input per sequence clip, tiling the program. */
+.ave-seq-caption-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  flex-shrink: 0;
+  padding: 0 9px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(87, 148, 236, 0.05);
+  overflow: hidden;
+}
+
+.ave-seq-caption-mode {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.ave-seq-caption-mode select {
+  font-size: 10.5px;
+  padding: 2px 4px;
+}
+
+.ave-seq-caption-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+}
+
+.ave-seq-caption-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ave-seq-caption-index {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: #a5f3fc;
+}
+
+.ave-seq-caption-item input {
+  width: 150px;
+  font-size: 10.5px;
+  padding: 2px 5px;
+}
+
 .ave-seq-actions {
   display: flex;
   align-items: center;

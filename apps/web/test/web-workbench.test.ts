@@ -487,5 +487,78 @@ describe("@ave/web workbench", () => {
       { num: "0", den: "1" },
       { num: "1", den: "1" },
     ]);
+
+    // Captions tile program time: a 0.4 s crossfade pulls the second cue 0.4 s earlier.
+    const captioned = buildSequenceDraft(
+      project,
+      [
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), caption: "开场白" },
+        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1.6"), caption: "  第二句  " },
+      ],
+      "字幕串联",
+      { num: "2", den: "5" },
+      { mode: "metadata" },
+    );
+    expect(captioned.transitionOperations).toHaveLength(1);
+    expect(captioned.subtitleOperations.map((cue) => cue.text)).toEqual(["开场白", "第二句"]);
+    // Blank captions never become cues.
+    const partiallyCaptioned = buildSequenceDraft(
+      project,
+      [
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), caption: "开场白" },
+        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1"), caption: "   " },
+        { id: "s3", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1"), caption: "收尾" },
+      ],
+      "部分字幕",
+      undefined,
+      { mode: "metadata" },
+    );
+    expect(partiallyCaptioned.subtitleOperations.map((cue) => cue.text)).toEqual(["开场白", "收尾"]);
+    expect(partiallyCaptioned.subtitleOperations.map((cue) => cue.clipId)).toEqual([
+      "clip-seq-1",
+      "clip-seq-3",
+    ]);
+    // Program time: cue 1 [0, 1.6), cue 2 [1.6, 3.2) after the first cut's 0.4 s overlap.
+    expect(captioned.subtitleOperations[0]).toMatchObject({
+      opId: "caption-seq-1",
+      order: "1",
+      trackId: "v1",
+      clipId: "clip-seq-1",
+      cueId: "cue-seq-1",
+      mode: "metadata",
+    });
+    expect(captioned.subtitleOperations[0]!.range).toEqual({
+      start: { num: "0", den: "1" },
+      duration: { num: "8", den: "5" },
+    });
+    expect(captioned.subtitleOperations[1]!.range).toEqual({
+      start: { num: "8", den: "5" },
+      duration: { num: "8", den: "5" },
+    });
+    // Without a crossfade the cues tile the record timeline unchanged.
+    const plainCues = buildSequenceDraft(
+      project,
+      [
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), caption: "一" },
+        { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1"), caption: "二" },
+      ],
+      "无转场字幕",
+      undefined,
+      { mode: "burn-in" },
+    );
+    expect(plainCues.subtitleOperations.map((cue) => cue.range)).toEqual([
+      { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+      { start: { num: "2", den: "1" }, duration: { num: "1", den: "1" } },
+    ]);
+    expect(plainCues.subtitleOperations[0]!.mode).toBe("burn-in");
+    expect(
+      buildSequenceDraft(
+        project,
+        [{ id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") }],
+        "无字幕",
+        undefined,
+        { mode: "metadata" },
+      ).subtitleOperations,
+    ).toEqual([]);
   });
 });

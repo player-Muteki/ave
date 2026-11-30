@@ -420,7 +420,12 @@ export interface SequenceClip {
   /** Clip gain in thousandths of a dB (0 = unity), as the plan's audio operation carries it. */
   gainMilli?: string;
   muted?: boolean;
+  /** One caption spanning this clip's program slot; empty means no cue. */
+  caption?: string;
 }
+
+/** Sidecar (`mov_text`) or burned-in subtitles, mirroring the plan's cue mode. */
+export type SequenceCaptionMode = "metadata" | "burn-in";
 
 export interface SequenceClipView {
   clip: SequenceClip;
@@ -493,6 +498,19 @@ function reduceRational(num: bigint, den: bigint): Rational {
   const sign = den < 0n ? -1n : 1n;
   const divisor = gcd(num, den);
   return { num: ((num * sign) / divisor).toString(), den: ((den * sign) / divisor).toString() };
+}
+
+function subRationally(a: Rational, b: Rational): Rational {
+  return reduceRational(
+    BigInt(a.num) * BigInt(b.den) - BigInt(b.num) * BigInt(a.den),
+    BigInt(a.den) * BigInt(b.den),
+  );
+}
+
+function compareRationally(a: Rational, b: Rational): number {
+  const left = BigInt(a.num) * BigInt(b.den);
+  const right = BigInt(b.num) * BigInt(a.den);
+  return left === right ? 0 : left < right ? -1 : 1;
 }
 
 function addRationally(a: Rational, b: Rational): Rational {
@@ -715,6 +733,53 @@ function sequenceAudioOperations(
 }
 
 /**
+ * Captions tile the rendered program, one cue per captioned clip. Crossfades end
+ * on the cut, so every clip after a transition starts that much earlier in the
+ * program than in the plan's record timeline: the cue ranges are therefore
+ * derived from program time, never copied from `recordRange`.
+ */
+function sequenceCaptionOperations(
+  view: SequenceView,
+  transitions: EditPlanDraftV1["transitionOperations"],
+  mode: SequenceCaptionMode,
+): EditPlanDraftV1["subtitleOperations"] {
+  const transitionByRight = new Map(transitions.map((tr) => [tr.clipId, tr.duration]));
+  const starts: Rational[] = [];
+  let shift: Rational = { num: "0", den: "1" };
+  let total: Rational = { num: "0", den: "1" };
+  view.clips.forEach((entry, index) => {
+    starts.push(subRationally(entry.recordRange.start, shift));
+    total = addRationally(total, entry.recordRange.duration);
+    // The cut after this clip is keyed by the right-hand clip (1-based id).
+    const cut = transitionByRight.get(`clip-seq-${index + 2}`);
+    if (cut) {
+      shift = addRationally(shift, cut);
+      total = subRationally(total, cut);
+    }
+  });
+  const cues: EditPlanDraftV1["subtitleOperations"] = [];
+  view.clips.forEach((entry, index) => {
+    const text = entry.clip.caption?.trim();
+    if (!text) return;
+    const start = starts[index]!;
+    const end = index + 1 < view.clips.length ? starts[index + 1]! : total;
+    const duration = subRationally(end, start);
+    if (compareRationally(duration, { num: "0", den: "1" }) <= 0) return;
+    cues.push({
+      opId: `caption-seq-${index + 1}`,
+      order: String(index + 1),
+      trackId: "v1",
+      clipId: `clip-seq-${index + 1}`,
+      cueId: `cue-seq-${index + 1}`,
+      range: { start, duration },
+      text,
+      mode,
+    });
+  });
+  return cues;
+}
+
+/**
  * Build the multi-clip concatenation plan the workbench submits. Segments are
  * ordered, frame-aligned on the sequence grid and tiled from zero so the
  * approved record ranges equal the rendered timeline; an optional crossfade is
@@ -726,9 +791,12 @@ export function buildSequenceDraft(
   clips: readonly SequenceClip[],
   intent: string,
   crossfade?: Rational,
+  captions?: { mode: SequenceCaptionMode } | null,
 ): EditPlanDraftV1 {
   if (clips.length === 0) throw new Error("序列至少需要一个片段。");
   const view = describeSequence(project, clips);
+  const transitionOperations =
+    crossfade !== undefined ? sequenceCrossfades(project, view, crossfade) : [];
   return {
     schemaVersion: "video.edit-plan/v1",
     projectId: project.projectId,
@@ -756,9 +824,9 @@ export function buildSequenceDraft(
     }),
     transformOperations: [],
     audioOperations: sequenceAudioOperations(project, view),
-    transitionOperations:
-      crossfade !== undefined ? sequenceCrossfades(project, view, crossfade) : [],
-    subtitleOperations: [],
+    transitionOperations,
+    subtitleOperations:
+      captions ? sequenceCaptionOperations(view, transitionOperations, captions.mode) : [],
     generationRequests: [],
     qaRequirements: [],
     externalDestinations: [],

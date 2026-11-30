@@ -156,6 +156,14 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
     if (trackId === "v1") mainTotal = cursor;
   }
 
+  // A crossfade ends on the cut and shortens the program: cue times are written
+  // straight into the SRT, so the bound is the rendered duration, not the sum of
+  // the record ranges.
+  for (const tr of draft.transitionOperations) {
+    if (!ops.some((op) => op.trackId === "v1" && op.clipId === tr.leftClipId)) continue;
+    mainTotal = rationalSub(mainTotal, tr.duration);
+  }
+
   for (const cue of draft.subtitleOperations) {
     if (!ops.some((op) => op.clipId === cue.clipId)) {
       editorFailure("CAPABILITY_UNAVAILABLE", "Subtitle cues must target trim clips");

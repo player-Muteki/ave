@@ -784,6 +784,184 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 60_000);
 
+  it("carries per-clip captions as a mov_text sidecar timed in program order", async () => {
+    const mediaDir = await makeTempDir("ave-caption-media-");
+    const aveHome = await makeTempDir("ave-caption-home-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "cap-proj-1", title: "Captions" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "cap-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "cap-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snap = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const source = {
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    const clip = (index: number, duration: { num: string; den: string }, start: string) => ({
+      opId: `trim-cap-${index}`,
+      order: String(index),
+      trackId: "v1" as const,
+      clipId: `clip-cap-${index}`,
+      source,
+      sourceRange: { start: { num: "0", den: "1" }, duration },
+      recordRange: { start: { num: start, den: "1" }, duration },
+    });
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snap.revision,
+      baseAssetManifestHash: snap.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "Two captioned segments with a 0.4 s dissolve",
+      trimOperations: [
+        clip(1, { num: "2", den: "1" }, "0"),
+        clip(2, { num: "8", den: "5" }, "2"),
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [
+        {
+          opId: "tr-cap-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-cap-2",
+          leftClipId: "clip-cap-1",
+          rightClipId: "clip-cap-2",
+          kind: "crossfade",
+          duration: { num: "2", den: "5" },
+        },
+      ],
+      // Program time: the second cue starts where the dissolve ends (1.6 s), not at 2 s.
+      subtitleOperations: [
+        {
+          opId: "caption-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-cap-1",
+          cueId: "cue-1",
+          range: { start: { num: "0", den: "1" }, duration: { num: "8", den: "5" } },
+          text: "开场白",
+          mode: "metadata",
+        },
+        {
+          opId: "caption-2",
+          order: "2",
+          trackId: "v1",
+          clipId: "clip-cap-2",
+          cueId: "cue-2",
+          range: { start: { num: "8", den: "5" }, duration: { num: "8", den: "5" } },
+          text: "第二句",
+          mode: "metadata",
+        },
+      ],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+
+    // A cue that overruns the dissolved program is refused before approval.
+    await expect(
+      client.submitPlan({
+        requestId: "cap-plan-bad",
+        runId: "cap-run-bad",
+        toolCallId: "cap-tc-bad",
+        draft: {
+          ...draft,
+          subtitleOperations: [
+            draft.subtitleOperations[0]!,
+            {
+              ...draft.subtitleOperations[1]!,
+              range: { start: { num: "8", den: "5" }, duration: { num: "2", den: "1" } },
+            },
+          ],
+        },
+      }),
+    ).rejects.toThrow(/past the output duration/);
+
+    const { approval } = await client.submitPlan({
+      requestId: "cap-plan-1",
+      runId: "cap-run-1",
+      toolCallId: "cap-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "cap-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snap.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "cap-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snap.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "captioned-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    const { stdout: probed } = await execFileAsync("ffprobe", [
+      "-v", "error", "-show_entries", "stream=codec_type,codec_name",
+      "-of", "json", outPath,
+    ]);
+    const streams = (JSON.parse(probed) as { streams: Array<{ codec_type: string; codec_name: string }> }).streams;
+    expect(streams.find((stream) => stream.codec_type === "video")?.codec_name).toBe("h264");
+    expect(streams.find((stream) => stream.codec_type === "audio")?.codec_name).toBe("aac");
+    expect(streams.find((stream) => stream.codec_type === "subtitle")?.codec_name).toBe("mov_text");
+
+    // The sidecar carries both cues on the rendered program clock.
+    const { stdout: srt } = await execFileAsync("ffmpeg", [
+      "-v", "error", "-i", outPath, "-map", "0:s:0", "-f", "srt", "-",
+    ]);
+    expect(srt).toContain("开场白");
+    expect(srt).toContain("第二句");
+    expect(srt).toContain("00:00:00,000 --> 00:00:01,600");
+    expect(srt).toContain("00:00:01,600 --> 00:00:03,200");
+    await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", outPath, "-f", "null", "-"]);
+    client.close();
+  }, 60_000);
+
   it("enforces device pairing, RBAC, and immediate WebSocket disconnection on device revocation", async () => {
     const aveHome = await makeTempDir("ave-r2-rbac-");
     const daemon = await AveDaemon.create({ aveHome });
