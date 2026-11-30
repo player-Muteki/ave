@@ -29,6 +29,8 @@
 - **烧录字幕的像素证据**：`daemon.e2e` 用同一方案渲染两次（无字幕 / 有烧录），逐帧相减后比较同一时间点的三分带：首段底部小号 cue 所在下三分之一 `YMAX` 255、顶部三分之一 1；次段顶部大号 cue 所在上三分之一 `YMAX` 145、下三分之一 12（编码舍入噪声），且成片不含字幕流——即位置确实随 `style.anchor` 变化、cue 在剪辑点结束、字形只出现在声明的带内。`caption-ass.test.ts` 单测覆盖样式去重、对齐、`1.999s` 时间戳与 `{`/`\` 转义。
 - **转场种类**：`transitionOperations.kind` 此前只有 `crossfade` 可达（渲染器已把 `fade` 映射为 `xfade=fadeblack`，但工作台与测试都没有路径）。参照 FilmCraft `Transition`（效果实例 + 区间 + `align`，几何与外观正交），序列带把「交叉淡化」开关改为「无 / 交叉淡化 / 黑场过渡」三选一，`buildSequenceDraft` 的参数改为 `{ transition?: { kind, duration }, captions? }` 选项对象（避免位置参数），两种 kind 共用 clamp、同帧率、每段一条音频与成片时长公式。
 - **转场像素证据**：`daemon.e2e` 用同一 2.0s + 1.6s + 0.4s 双段方案分别渲染 `crossfade` 与 `fade`，转场窗口 [1.6,2.0) 内 `YAVG` 最低值分别为 >90 与 <20（黑场压到全黑），窗口外两者最亮帧一致——`kind` 只改剪辑点画面、不改时间线。Chromium 用例改为操作「转场」下拉并断言摘要 `1 个 0.4s 黑场过渡`。
+- **音轨推子/静音**：契约新增可选 `audioTrackOperations`（`trackId`、`gainMilli`、`mute`），领域限主轨、每轨至多一条、±60 dB；渲染器在 `[acat]` 之后施加一次 `volume`，对应 FilmCraft `Track.volume_db`/`Track.muted` 与 `TrackItem.gain_db` 的分工。工作台 A1 头新增推子档位与 `M`，`S` 因只有一条音轨而显式禁用（附原因）。
+- **音轨证据**：`daemon.e2e` 同一 2.0s + 1.4s 方案渲染三次（原样 / 音轨 −12 dB / 音轨静音），`volumedetect` 实测 `mean_volume` 差 10.5–13.5 dB、静音版 `max_volume` < −60 dB，帧数仍 85 帧 / 3.4s；`web` 单测覆盖「统一增益不产生操作」「静音时 gainMilli 归零」与超限拒绝；`domain` 单测覆盖非主轨、重复轨道与超限拒绝；Chromium 用例验证推子循环与 `S` 禁用。
 - **门禁**：`npm test`（22 文件 / 95 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`、`check_native_rpc_surface.py`、`verify_r0_baseline.py`、`check_project.py` 全通过。`vitest.config.ts` 将 `maxWorkers` 固定为 2：在默认 fan-out 下本机（14GB，另有桌面进程占用）会让 FFmpeg 的 `pthread_create` 返回 EAGAIN，改动前的同一份代码同样复现，属宿主资源上限而非本轮功能回归。
 
 ## 明确未验证项（诚实边界）

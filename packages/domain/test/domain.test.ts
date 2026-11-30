@@ -318,6 +318,30 @@ describe("@ave/domain", () => {
       validateEditPlanSemantics(withCue({ num: "31", den: "10" }), assets, cfr),
     ).toThrow(/past the output duration/);
 
+    // The A1 strip is a single fader/mute on the main track, applied after the
+    // segment mix; it names the only track that carries program audio.
+    const trackOp = (trackId: string, gainMilli: string) => ({
+      opId: "atrack-1",
+      order: "1",
+      trackId,
+      gainMilli,
+      mute: false,
+    });
+    const withTrack = (operations: ReturnType<typeof trackOp>[]) => ({
+      ...draftOf([segment("c1", "a25", "1", "0", { num: "2", den: "1" })]),
+      audioTrackOperations: operations,
+    });
+    expect(() => validateEditPlanSemantics(withTrack([trackOp("v1", "-12000")]), assets, cfr)).not.toThrow();
+    expect(() => validateEditPlanSemantics(withTrack([trackOp("v2", "-12000")]), assets, cfr)).toThrow(
+      /main track/,
+    );
+    expect(() =>
+      validateEditPlanSemantics(withTrack([trackOp("v1", "-12000"), trackOp("v1", "-6000")]), assets, cfr),
+    ).toThrow(/one audio track operation/);
+    expect(() => validateEditPlanSemantics(withTrack([trackOp("v1", "-60001")]), assets, cfr)).toThrow(
+      /Track gain/,
+    );
+
     // A caption style only exists in the burn-in filter graph; promising a
     // placement to a mov_text cue the player styles itself would be a lie.
     const styled = (mode: "metadata" | "burn-in") => ({

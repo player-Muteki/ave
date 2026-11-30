@@ -100,6 +100,23 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
       editorFailure("CAPABILITY_UNAVAILABLE", "Clip gain must stay within ±60 dB");
     }
   }
+  // The track strip sits after the segment mix, so its only constraints are the
+  // track it names and the fader range: a mute is expressible on any program.
+  const trackOps = draft.audioTrackOperations ?? [];
+  const seenTracks = new Set<string>();
+  for (const op of trackOps) {
+    if (op.trackId !== "v1") {
+      editorFailure("CAPABILITY_UNAVAILABLE", "Audio track operations target the main track (v1)");
+    }
+    if (seenTracks.has(op.trackId)) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "At most one audio track operation per track");
+    }
+    seenTracks.add(op.trackId);
+    if (Math.abs(Number(op.gainMilli)) > 60_000) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "Track gain must stay within ±60 dB");
+    }
+  }
+
   if (draft.subtitleOperations.length > 64) {
     editorFailure("CAPABILITY_UNAVAILABLE", "At most 64 subtitle cues per plan");
   }

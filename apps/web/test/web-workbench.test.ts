@@ -589,6 +589,36 @@ describe("@ave/web workbench", () => {
     );
     expect(styledCues.subtitleOperations[0]!.style).toEqual({ anchor: "top", size: "large" });
     expect(captioned.subtitleOperations[0]!.style).toBeUndefined();
+
+    // The A1 strip is a track operation on the mixed program, not a per-clip gain:
+    // unmuting a clip later must not resurrect audio the track silenced.
+    const twoClips = [
+      { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+      { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1.6") },
+    ];
+    const trackFader = buildSequenceDraft(project, twoClips, "推子", {
+      audioTrack: { gainMilli: "-12000", mute: false },
+    });
+    expect(trackFader.audioTrackOperations).toEqual([
+      { opId: "atrack-seq-1", order: "1", trackId: "v1", gainMilli: "-12000", mute: false },
+    ]);
+    // A muted strip reports unity so the mute is not silently carried as a gain.
+    expect(
+      buildSequenceDraft(project, twoClips, "静音", {
+        audioTrack: { gainMilli: "-6000", mute: true },
+      }).audioTrackOperations,
+    ).toEqual([{ opId: "atrack-seq-1", order: "1", trackId: "v1", gainMilli: "0", mute: true }]);
+    // Unity + unmuted is no operation at all, so plans stay hash-stable.
+    expect(
+      buildSequenceDraft(project, twoClips, "原样", {
+        audioTrack: { gainMilli: "0", mute: false },
+      }).audioTrackOperations,
+    ).toBeUndefined();
+    expect(() =>
+      buildSequenceDraft(project, twoClips, "越界", {
+        audioTrack: { gainMilli: "60001", mute: false },
+      }),
+    ).toThrow(/60 dB/);
     expect(
       buildSequenceDraft(
         project,

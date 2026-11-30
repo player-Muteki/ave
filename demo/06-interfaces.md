@@ -148,6 +148,7 @@ type EditPlanDraftV1 = {
   trimOperations: TrimOperation[];
   transformOperations: TransformOperation[];
   audioOperations: AudioOperation[];
+  audioTrackOperations?: AudioTrackOperation[]; // 主轨推子/静音，混合后统一施加
   transitionOperations: TransitionOperation[];
   subtitleOperations: SubtitleOperation[]; // cue.style 仅 burn-in 可选（anchor/size 档位）
   generationRequests: GenerationRequest[];

@@ -168,6 +168,7 @@ export class AveToolBroker {
           "trimOperations",
           "transformOperations",
           "audioOperations",
+          "audioTrackOperations",
           "transitionOperations",
           "subtitleOperations",
         ] as const;
@@ -177,12 +178,12 @@ export class AveToolBroker {
           intentChanged: draft.intent !== plan.intent,
         };
         for (const kind of kinds) {
-          const before = new Map(
-            (plan[kind] as Array<Record<string, unknown>>).map((o) => [o.opId as string, o]),
-          );
-          const after = new Map(
-            (draft[kind] as Array<Record<string, unknown>>).map((o) => [o.opId as string, o]),
-          );
+          // `audioTrackOperations` is optional in the contract, so a plan written
+          // before track audio existed has no array to walk.
+          const beforeList = (plan[kind] ?? []) as Array<Record<string, unknown>>;
+          const afterList = (draft[kind] ?? []) as Array<Record<string, unknown>>;
+          const before = new Map(beforeList.map((o) => [o.opId as string, o]));
+          const after = new Map(afterList.map((o) => [o.opId as string, o]));
           const added: string[] = [];
           const removed: string[] = [];
           const changed: Array<{ opId: string; fields: string[] }> = [];

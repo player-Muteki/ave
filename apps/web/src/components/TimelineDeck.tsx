@@ -55,10 +55,13 @@ interface TimelineDeckProps {
   v1Locked: boolean;
   a1Muted: boolean;
   a1Solo: boolean;
+  /** A1 fader position in thousandths of a dB, applied to the mixed program. */
+  a1GainMilli: string;
   onToggleV1Visible: () => void;
   onToggleV1Locked: () => void;
   onToggleA1Muted: () => void;
   onToggleA1Solo: () => void;
+  onCycleA1Gain: () => void;
   onSelectObjectTrack: () => void;
   onAnalyzeWaveform: () => void;
   onAnalyzeCuts: () => void;
@@ -257,10 +260,12 @@ export function TimelineDeck({
   v1Locked,
   a1Muted,
   a1Solo,
+  a1GainMilli,
   onToggleV1Visible,
   onToggleV1Locked,
   onToggleA1Muted,
   onToggleA1Solo,
+  onCycleA1Gain,
   onSelectObjectTrack,
   onAnalyzeWaveform,
   onAnalyzeCuts,
@@ -793,20 +798,32 @@ export function TimelineDeck({
               <button
                 type="button"
                 className={`ave-track-btn ${a1Muted ? "warn" : ""}`}
+                aria-label="A1 静音"
                 aria-pressed={a1Muted}
                 onClick={onToggleA1Muted}
-                title="A1 音频静音 (Mute)"
+                title="A1 音轨静音 (Mute)：写入计划的 audioTrackOperations，渲染时作用于混合后的整条节目音轨"
               >
                 M
               </button>
               <button
                 type="button"
                 className={`ave-track-btn ${a1Solo ? "on" : ""}`}
+                aria-label="A1 独奏"
                 aria-pressed={a1Solo}
+                disabled
                 onClick={onToggleA1Solo}
-                title="A1 音频独奏 (Solo)"
+                title="独奏需要第二条音轨：当前项目只有 A1，独占与否听感相同，因此按不可用来表达，而不是假装生效"
               >
                 S
+              </button>
+              <button
+                type="button"
+                className={`ave-track-btn ${a1GainMilli !== "0" ? "on" : ""}`}
+                aria-label="A1 推子"
+                onClick={onCycleA1Gain}
+                title="A1 推子：0 / −6 / −12 / −24 dB，写入 audioTrackOperations 并作用于混合后的整条节目音轨"
+              >
+                {`${formatGainDb(a1GainMilli)}dB`}
               </button>
             </div>
           </div>

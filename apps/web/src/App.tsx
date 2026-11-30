@@ -138,6 +138,8 @@ export function App() {
     DEFAULT_SEQUENCE_CAPTION_STYLE,
   );
   const [a1Muted, setA1Muted] = useState(false);
+  // A1 strip fader; it reaches the plan as a track-level operation, not per clip.
+  const [a1GainMilli, setA1GainMilli] = useState("0");
   const [a1Solo, setA1Solo] = useState(false);
 
   const [uploadProgress, setUploadProgress] = useState<string>("");
@@ -721,6 +723,7 @@ export function App() {
           captions: sequenceCaptionsOpen
             ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
             : null,
+          audioTrack: { gainMilli: a1GainMilli, mute: a1Muted },
         },
       );
       const view = describeSequence(snapshot, resolved);
@@ -759,6 +762,7 @@ export function App() {
           captions: sequenceCaptionsOpen
             ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
             : null,
+          audioTrack: { gainMilli: a1GainMilli, mute: a1Muted },
         },
       );
       const view = describeSequence(snapshot, resolved);
@@ -1549,10 +1553,14 @@ export function App() {
                 v1Locked={v1Locked}
                 a1Muted={a1Muted}
                 a1Solo={a1Solo}
+                a1GainMilli={a1GainMilli}
                 onToggleV1Visible={() => setV1Visible((v) => !v)}
                 onToggleV1Locked={() => setV1Locked((v) => !v)}
                 onToggleA1Muted={() => setA1Muted((v) => !v)}
                 onToggleA1Solo={() => setA1Solo((v) => !v)}
+                onCycleA1Gain={() =>
+                  setA1GainMilli((current) => nextSequenceGain(current === "0" ? undefined : current))
+                }
                 onSelectObjectTrack={() => setRightTab("object")}
                 onAnalyzeWaveform={() => void handleAnalyzeWaveform()}
                 onAnalyzeCuts={() => void handleAnalyzeCuts()}

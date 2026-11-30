@@ -1275,6 +1275,11 @@ textarea:focus {
   border-color: rgba(192, 150, 100, 0.45);
 }
 
+.ave-track-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .ave-tracks-canvas {
   position: relative;
   display: flex;

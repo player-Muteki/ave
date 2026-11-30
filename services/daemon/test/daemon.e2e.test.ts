@@ -784,6 +784,186 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 60_000);
 
+  it("applies the A1 strip once to the mixed program: a −12 dB fader and a mute", async () => {
+    const mediaDir = await makeTempDir("ave-atrack-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "atrack-proj-1", title: "Track audio" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "atrack-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "atrack-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const source = {
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    const segment = (index: number, start: string, duration: Rational) => ({
+      opId: `trim-atrack-${index}`,
+      order: String(index),
+      trackId: "v1" as const,
+      clipId: `clip-atrack-${index}`,
+      source,
+      sourceRange: { start: { num: "0", den: "1" }, duration },
+      recordRange: { start: { num: start, den: "1" }, duration },
+    });
+
+    const render = async (
+      tag: string,
+      audioTrackOperations?: EditPlanDraftV1["audioTrackOperations"],
+    ) => {
+      const snapshot = await client.getProject(project.projectId);
+      const draft: EditPlanDraftV1 = {
+        schemaVersion: "video.edit-plan/v1",
+        projectId: project.projectId,
+        baseTimelineRevision: snapshot.revision,
+        baseAssetManifestHash: snapshot.baseAssetManifestHash,
+        preferredDeterministicBackendId: "ffmpeg",
+        intent: `A1 strip ${tag}`,
+        trimOperations: [
+          segment(1, "0", { num: "2", den: "1" }),
+          segment(2, "2", { num: "7", den: "5" }),
+        ],
+        transformOperations: [],
+        audioOperations: [],
+        ...(audioTrackOperations ? { audioTrackOperations } : {}),
+        transitionOperations: [],
+        subtitleOperations: [],
+        generationRequests: [],
+        qaRequirements: [],
+        externalDestinations: [],
+        maxCostMicros: "0",
+      };
+      const { approval } = await client.submitPlan({
+        requestId: `atrack-plan-${tag}`,
+        runId: `atrack-run-${tag}`,
+        toolCallId: `atrack-tc-${tag}`,
+        draft,
+      });
+      const decided = await client.decideApproval({
+        requestId: `atrack-dec-${tag}`,
+        approvalId: approval.approvalId,
+        expectedRevision: snapshot.revision,
+        decision: "approve",
+      });
+      const jobRes = await client.createJob({
+        requestId: `atrack-job-${tag}`,
+        projectId: project.projectId,
+        approvalId: approval.approvalId,
+        grantId: decided.grant!.grantId,
+        expectedRevision: snapshot.revision,
+      });
+      const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+        "awaiting_review",
+      ]);
+      const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+      const downloaded = await downloadArtifactBytes(
+        client,
+        {
+          projectId: project.projectId,
+          assetId: candidate.artifactId,
+          revision: candidate.revision,
+        },
+        sha256HexBrowserSafe,
+      );
+      const outPath = path.join(mediaDir, `atrack-${tag}.mp4`);
+      await writeFile(outPath, downloaded.bytes);
+      return outPath;
+    };
+
+    const measure = async (file: string) => {
+      const { stderr } = await execFileAsync("ffmpeg", [
+        "-nostdin",
+        "-hide_banner",
+        "-i",
+        file,
+        "-map",
+        "0:a:0",
+        "-af",
+        "volumedetect",
+        "-f",
+        "null",
+        "-",
+      ]);
+      const read = (key: string) => {
+        const raw = new RegExp(`${key}:\\s*(-?[0-9.]+|-inf) dB`).exec(stderr)?.[1];
+        return raw === undefined ? null : raw === "-inf" ? -Infinity : Number(raw);
+      };
+      return { mean: read("mean_volume"), max: read("max_volume") };
+    };
+
+    const baselinePath = await render("baseline");
+    const faderPath = await render("fader", [
+      { opId: "atrack-1", order: "1", trackId: "v1", gainMilli: "-12000", mute: false },
+    ]);
+    const mutedPath = await render("muted", [
+      { opId: "atrack-1", order: "1", trackId: "v1", gainMilli: "0", mute: true },
+    ]);
+
+    const baseline = await measure(baselinePath);
+    const fader = await measure(faderPath);
+    const muted = await measure(mutedPath);
+    // The strip is a real fader: the mixed program drops by the requested gain.
+    expect(baseline.mean).not.toBeNull();
+    expect(baseline.mean!).toBeGreaterThan(-40);
+    expect(fader.mean).not.toBeNull();
+    expect(baseline.mean! - fader.mean!).toBeGreaterThan(10.5);
+    expect(baseline.mean! - fader.mean!).toBeLessThan(13.5);
+    // A muted strip silences the whole program, not just the segments it names.
+    expect(muted.max!).toBeLessThan(-60);
+    // And the track stage changes loudness only: the timeline is the plan's 3.4 s.
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v",
+      "error",
+      "-count_frames",
+      "-select_streams",
+      "v:0",
+      "-show_entries",
+      "stream=avg_frame_rate,nb_read_frames",
+      "-show_entries",
+      "format=duration",
+      "-of",
+      "json",
+      mutedPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    expect(probed.streams[0]!.avg_frame_rate).toBe("25/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("85");
+    expect(Number(probed.format.duration)).toBeCloseTo(3.4, 3);
+    client.close();
+  }, 120_000);
+
   it("carries per-clip captions as a mov_text sidecar timed in program order", async () => {
     const mediaDir = await makeTempDir("ave-caption-media-");
     const aveHome = await makeTempDir("ave-caption-home-");

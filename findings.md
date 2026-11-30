@@ -284,3 +284,13 @@
 - 关键观察：`align` 与覆盖区间决定**时长与音频对齐**，与「看起来是什么」正交。也就是说同一套几何/时长不变量可以支撑多种外观——AVE 据此把 `kind` 定义为纯像素差异：`crossfade` → `xfade=transition=fade`，`fade` → `xfade=transition=fadeblack`，两者的 clamp、同帧率、每段一条音频、成片时长公式完全一致。
 - 未采用的部分：`from`/`to` 可为空的单侧转场（AVE 已有片段级 `fadeIn`/`fadeOut` 覆盖「从黑开场/淡到黑收尾」）、`reverse`、以及由效果注册表驱动的任意转场种类。扩展路径是给 `kind` 增加枚举值并映射到 `xfade=transition=*`，几何不变。
 - 实测：同一方案两种 `kind`，转场窗口 `[1.6, 2.0)` 内 `fadeblack` 的 `YAVG` 最低约 2.6（全黑），`fade` 最低约 98（两段混合），窗口外两者逐帧一致——证明 `kind` 没有影响时间线，只影响剪辑点画面。
+
+## 17. FilmCraft 音轨条带（Track Mixer）到 AVE 的收敛（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/track.rs`（`Track.enabled/muted/solo/volume_db/pan/effects`、`MixerStrip`）、`filmcraft/crates/engine/src/mixer.rs`、`filmcraft/crates/project/src/mixer.rs`。
+
+- FilmCraft 把音频状态分成两层：`TrackItem.gain_db`（片段增益，随片段走）与 `Track.volume_db` + `muted` + `solo` + `pan` + 插入效果（条带级，作用于整条轨）。`FADER_MIN_DB = -96`、`FADER_MAX_DB = +15`，写入时统一 clamp。
+- 还有 `mixer.soloSafe` 与 `MixerStrip`（automation、sends、record arm），以及 `master_volume_db`——一套完整的混音台。AVE 的预览档只需要其中最小的一层：条带推子 + 静音。
+- 关键设计点：**层级不能折叠**。如果把「音轨静音」编译成「每个片段都 mute」，那么之后单独解除某个片段的静音就会把音轨刻意压掉的音频放回来；反过来把片段增益折叠进音轨推子也会丢掉逐片段的变化。因此 AVE 让 `audioTrackOperations` 成为独立的、混合后施加的一层（渲染上就是 `[acat]` 之后一个 `volume=<dB>`）。
+- `solo` 的语义是「有 solo 时非 solo 轨静音」。AVE 目前只有一条音频轨，solo 与不 solo 的听感完全相同，因此工作台把 `S` 显式置灰并给出原因，而不是让它看起来生效但无效果。
+- 未采用：`pan`、sends、automation 曲线、master 推子、`soloSafe`。它们都需要多轨或自动化时间线，超出当前「单主轨串联」模型；扩展路径是把 `audioTrackOperations[].trackId` 放宽到多轨并引入 master。

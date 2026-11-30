@@ -121,6 +121,21 @@ const AudioOperationSchema = TrimOperationSchema.extend({
   fadeIn: RationalSchema.optional(),
   fadeOut: RationalSchema.optional(),
 }).strict();
+/**
+ * Track-level audio state, applied after the segments are mixed — FilmCraft
+ * `Track.volume_db` / `Track.muted` (a fader and a mute on the strip, distinct
+ * from `TrackItem.gain_db` on a clip). Only the main track carries program
+ * audio in this profile, so at most one entry is meaningful.
+ */
+export const AudioTrackOperationSchema = z
+  .object({
+    opId: id,
+    order: uint,
+    trackId: id,
+    gainMilli: z.string().regex(/^-?(0|[1-9][0-9]*)$/),
+    mute: z.boolean(),
+  })
+  .strict();
 const TransitionOperationSchema = z
   .object({
     opId: id,
@@ -197,6 +212,8 @@ export const EditPlanDraftV1Schema = z
     trimOperations: z.array(TrimOperationSchema).max(1024),
     transformOperations: z.array(TransformOperationSchema).max(1024),
     audioOperations: z.array(AudioOperationSchema).max(1024),
+    // Optional so every plan written before track audio existed stays valid.
+    audioTrackOperations: z.array(AudioTrackOperationSchema).max(2).optional(),
     transitionOperations: z.array(TransitionOperationSchema).max(1024),
     subtitleOperations: z.array(SubtitleOperationSchema).max(4096),
     generationRequests: z.array(GenerationRequestSchema).max(64),

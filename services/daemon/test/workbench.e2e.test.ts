@@ -225,6 +225,21 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await muteButton.click();
     expect(await muteButton.getAttribute("aria-pressed")).toBe("true");
 
+    // The A1 strip is real: a fader that cycles and a mute latch, both carried to
+    // the plan as one track operation. Solo stays disabled — with a single audio
+    // track it would change nothing, and the band says so instead of pretending.
+    const a1Fader = page.getByRole("button", { name: "A1 推子" });
+    expect(await page.getByRole("button", { name: "A1 独奏" }).isDisabled()).toBe(true);
+    expect(await a1Fader.innerText()).toBe("0dB");
+    await a1Fader.click();
+    expect(await a1Fader.innerText()).toBe("-6dB");
+    expect(await a1Fader.getAttribute("aria-pressed")).toBe(null);
+    const a1Mute = page.getByRole("button", { name: "A1 静音" });
+    expect(await a1Mute.getAttribute("aria-pressed")).toBe("false");
+    await a1Mute.click();
+    expect(await a1Mute.getAttribute("aria-pressed")).toBe("true");
+    await a1Mute.click();
+
     // Captions are authored per clip on the program clock (sidecar by default).
     await page.getByRole("button", { name: "字幕", exact: true }).click();
     await page.getByLabel("字幕模式").selectOption("metadata");

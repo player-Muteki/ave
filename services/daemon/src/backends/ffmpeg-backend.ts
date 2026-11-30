@@ -943,6 +943,8 @@ export class FfmpegBackend implements DeterministicBackend {
     const args = ["-v", "error", "-xerror", "-nostdin"];
     const filters: string[] = [];
     const audioOps = new Map(plan.audioOperations.map((op) => [op.clipId, op]));
+    // Default: the mixed program goes to the encoder untouched.
+    let audioOut = "[acat]";
     const audioProfile = [...assets.values()].flatMap((a) => a.streams).find((s) => s.kind === "audio");
 
     ops.forEach((op) => {
@@ -1159,6 +1161,16 @@ export class FfmpegBackend implements DeterministicBackend {
         }
         filters.push(`[${aAcc}]anull[acat]`);
       }
+
+      // Track strip, applied once to the mixed program (FilmCraft
+      // `Track.volume_db` / `Track.muted`): the same fader scales every segment,
+      // instead of being folded into each clip's own gain.
+      const trackAudio = plan.audioTrackOperations?.[0];
+      if (trackAudio) {
+        const gainDb = trackAudio.mute ? "-inf" : (Number(trackAudio.gainMilli) / 1000).toFixed(3);
+        filters.push(`[acat]volume=${gainDb}dB[atrack]`);
+        audioOut = "[atrack]";
+      }
     }
 
     filters.push(
@@ -1230,7 +1242,7 @@ export class FfmpegBackend implements DeterministicBackend {
       "-pix_fmt",
       "yuv420p",
     );
-    if (audioSegments.length) args.push("-map", "[acat]", "-c:a", "aac", "-ar", "48000");
+    if (audioSegments.length) args.push("-map", audioOut, "-c:a", "aac", "-ar", "48000");
     if (metaSrtIndex >= 0) args.push("-map", `${metaSrtIndex}:0`, "-c:s", "mov_text");
     // Keep the AAC edit list on the output sample clock, including sub-millisecond endpoints.
     args.push("-movie_timescale", "48000", "-movflags", "+faststart", output);

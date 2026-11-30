@@ -461,10 +461,47 @@ export const SEQUENCE_TRANSITION_LABEL: Record<SequenceTransitionKind, string> =
   fade: "黑场过渡",
 };
 
+/** Track-level audio state (the A1 strip), applied to the mixed program. */
+export interface SequenceAudioTrackSetting {
+  gainMilli: string;
+  mute: boolean;
+}
+
 /** What the band hands to the plan builder. */
 export interface SequenceDraftOptions {
   transition?: { kind: SequenceTransitionKind; duration: Rational } | null;
   captions?: SequenceCaptionSettings | null;
+  audioTrack?: SequenceAudioTrackSetting | null;
+}
+
+/**
+ * One track-level audio operation when the A1 strip is not at unity: a fader, a
+ * mute, or both. It rides in `audioTrackOperations` — after the segment mix —
+ * rather than being folded into every clip's `audioOperations`, so unmuting one
+ * clip later cannot resurrect audio the track deliberately silenced.
+ */
+function sequenceAudioTrackOperations(
+  setting: SequenceAudioTrackSetting | null | undefined,
+): EditPlanDraftV1["audioTrackOperations"] {
+  if (!setting) return [];
+  const mute = Boolean(setting.mute);
+  const gainMilli = setting.gainMilli ?? "0";
+  if (!/^-?(0|[1-9][0-9]*)$/.test(gainMilli)) {
+    throw new Error(`音轨增益「${gainMilli}」必须是整数毫分贝。`);
+  }
+  if (Math.abs(Number(gainMilli)) > 60_000) {
+    throw new Error("音轨增益不能超过 ±60 dB。");
+  }
+  if (!mute && Number(gainMilli) === 0) return [];
+  return [
+    {
+      opId: "atrack-seq-1",
+      order: "1",
+      trackId: "v1",
+      gainMilli: mute ? "0" : gainMilli,
+      mute,
+    },
+  ];
 }
 
 export interface SequenceClipView {
@@ -831,8 +868,8 @@ function sequenceCaptionOperations(
  * ordered, frame-aligned on the sequence grid and tiled from zero so the
  * approved record ranges equal the rendered timeline; an optional transition is
  * placed at every cut (clamped to half of each neighbour), captions follow the
- * dissolved program clock, and clip gain/mute rides along as one audio operation
- * per changed clip.
+ * dissolved program clock, clip gain/mute rides along as one audio operation per
+ * changed clip, and the A1 strip becomes one operation on the mixed program.
  */
 export function buildSequenceDraft(
   project: ProjectSnapshot,
@@ -846,6 +883,7 @@ export function buildSequenceDraft(
   const transitionOperations = transition
     ? sequenceTransitions(project, view, transition.kind, transition.duration)
     : [];
+  const audioTrackOperations = sequenceAudioTrackOperations(options.audioTrack) ?? [];
   return {
     schemaVersion: "video.edit-plan/v1",
     projectId: project.projectId,
@@ -873,6 +911,7 @@ export function buildSequenceDraft(
     }),
     transformOperations: [],
     audioOperations: sequenceAudioOperations(project, view),
+    ...(audioTrackOperations?.length ? { audioTrackOperations } : {}),
     transitionOperations,
     subtitleOperations: options.captions
       ? sequenceCaptionOperations(view, transitionOperations, options.captions)
