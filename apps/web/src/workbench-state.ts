@@ -1078,6 +1078,30 @@ export function outputLoudnessFor(key: string): Rational | null {
   return tier.lufs;
 }
 
+/**
+ * Caption files the delivery can carry next to the media. FilmCraft's
+ * `Captions ▸ Create Sidecar File` offers exactly these two, and the file is the
+ * cue list itself — so it is the one way a sound-only delivery can ship captions.
+ */
+export interface SequenceCaptionSidecar {
+  key: string;
+  label: string;
+  /** `null` writes no file; otherwise the extension/format of the sidecar. */
+  format: "srt" | "vtt" | null;
+}
+
+export const SEQUENCE_CAPTION_SIDECARS: readonly SequenceCaptionSidecar[] = [
+  { key: "none", label: "不导出", format: null },
+  { key: "srt", label: "SRT", format: "srt" },
+  { key: "vtt", label: "WebVTT", format: "vtt" },
+];
+
+export function captionSidecarFor(key: string): "srt" | "vtt" | null {
+  const choice = SEQUENCE_CAPTION_SIDECARS.find((candidate) => candidate.key === key);
+  if (!choice) throw new Error(`未知的字幕文件格式：${key}。`);
+  return choice.format;
+}
+
 export function outputQualityFor(key: string): "high" | "standard" | "light" | null {
   if (key === "default") return null;
   const tier = SEQUENCE_OUTPUT_QUALITIES.find((candidate) => candidate.key === key);
@@ -1135,6 +1159,8 @@ export interface SequenceDraftOptions {
   quality?: "high" | "standard" | "light" | null;
   /** Target integrated loudness of the delivery; absent leaves the mix alone. */
   loudness?: Rational | null;
+  /** A caption file next to the delivery (`srt`/`vtt`); absent writes none. */
+  captionSidecar?: "srt" | "vtt" | null;
 }
 
 /**
@@ -2264,6 +2290,8 @@ export function buildSequenceDraft(
     // FilmCraft's `LoudnessNormalization.target_lufs`: the deliverable is brought to
     // this integrated loudness after it is rendered, never the preview.
     ...(options.loudness ? { outputLufs: options.loudness } : {}),
+    // FilmCraft's `ExportSettings.caption_sidecar`: the cue list leaves as a file.
+    ...(options.captionSidecar ? { outputCaptionSidecar: options.captionSidecar } : {}),
     // FilmCraft's `include_audio`: only a silent delivery writes the field, so every
     // earlier plan keeps the stream it always had.
     ...(options.audio === false ? { includeAudio: false } : {}),

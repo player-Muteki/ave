@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -635,6 +635,59 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByText(/awaiting_review/).waitFor();
   });
 }, 60_000);
+
+it("delivers the caption list as a .srt next to the media from the band", async () => {
+  await withWorkbench(async (page, home) => {
+    const clip = path.join(home, "sidecar.mp4");
+    await promisify(execFile)("ffmpeg", [
+      "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+      "-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", clip,
+    ]);
+    await page.locator('input[type="file"]').setInputFiles(clip);
+    await page.getByText("已导入 sidecar.mp4", { exact: true }).waitFor();
+    // The band submits a concatenation, so it takes two segments (the single-trim
+    // controls above it are for one clip).
+    await page.getByRole("button", { name: "+序列" }).click();
+    await page.getByRole("button", { name: "+序列" }).click();
+    const summary = page.getByTestId("sequence-summary");
+    await summary.filter({ hasText: "2 段 · 总时长 4s" }).waitFor();
+
+    // A caption file needs cues, so the control says so until one is typed.
+    await page.getByRole("button", { name: "字幕", exact: true }).click();
+    expect(await page.getByLabel("交付字幕文件").isDisabled()).toBe(true);
+    await page.getByLabel("第 1 段第 1 句文本").fill("旁白一句");
+    expect(await page.getByLabel("交付字幕文件").isDisabled()).toBe(false);
+    await page.getByLabel("交付字幕文件").selectOption("srt");
+    await summary.filter({ hasText: "字幕文件 SRT" }).waitFor();
+    await page.getByLabel("字幕模式").selectOption("metadata");
+
+    // Submit → preview → final → export, then the sidecar has its own button next
+    // to the media download (a delivery is two files now).
+    await page.getByRole("button", { name: /提交序列/ }).click();
+    await page.getByText(/^preview · pending ·/).waitFor();
+    await page.getByRole("button", { name: "批准并执行" }).click();
+    await page.getByText(/awaiting_review/).first().waitFor({ timeout: 90_000 });
+    await page.getByRole("button", { name: "校验并加载成片" }).first().click();
+    await page.getByText(/^final · pending ·/).locator("..").getByRole("button", { name: "批准并执行" }).click();
+    await page.getByText(/awaiting_delivery_approval/).first().waitFor({ timeout: 90_000 });
+    await page.getByText(/^export · pending ·/).locator("..").getByRole("button", { name: "批准并执行" }).click();
+
+    const strip = page.getByTestId("delivery-strip");
+    await strip.getByRole("button", { name: "保存导出文件" }).waitFor({ timeout: 90_000 });
+    const saveCaptions = strip.getByRole("button", { name: "保存字幕文件" });
+    const [captionDownload] = await Promise.all([page.waitForEvent("download"), saveCaptions.click()]);
+    expect(captionDownload.suggestedFilename()).toMatch(/^AVE-[0-9a-z]+\.srt$/);
+    const savedSrt = path.join(home, "delivered.srt");
+    await captionDownload.saveAs(savedSrt);
+    // The file is the cue list on the delivered clock, so a player can load it —
+    // and the band's default 0.4 s dissolve shortens the first shot's slot, exactly
+    // like the mov_text cue the container carries.
+    expect(await readFile(savedSrt, "utf8")).toBe(
+      "1\n00:00:00,000 --> 00:00:01,600\n旁白一句\n",
+    );
+  });
+}, 180_000);
 
 it("places an imported still picture for the still default duration, without an in-point", async () => {
   await withWorkbench(async (page, home) => {

@@ -58,6 +58,7 @@ import {
   sequenceSourceRequest,
   parseTransitionSeconds,
   outputFrameFor,
+  captionSidecarFor,
   outputLoudnessFor,
   outputQualityFor,
   outputScalingFor,
@@ -235,6 +236,8 @@ export function App() {
   const [sequenceQuality, setSequenceQuality] = useState("default");
   // FilmCraft's `LoudnessNormalization`: `off` keeps the mix as edited.
   const [sequenceOutputLoudness, setSequenceOutputLoudness] = useState("off");
+  // FilmCraft's `caption_sidecar`: the cue list as its own file next to the media.
+  const [sequenceCaptionSidecar, setSequenceCaptionSidecar] = useState("none");
   // How the picture fills the authored delivery frame; "fit" is the daemon default.
   const [sequenceOutputScaling, setSequenceOutputScaling] = useState("fit");
   // Whether the delivery carries sound (FilmCraft's `include_audio`). On by default:
@@ -1239,6 +1242,7 @@ export function App() {
           outputFrame: outputFrameFor(sequenceOutputFrame),
           quality: outputQualityFor(sequenceQuality),
           loudness: outputLoudnessFor(sequenceOutputLoudness),
+          captionSidecar: captionSidecarFor(sequenceCaptionSidecar),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
@@ -1297,6 +1301,7 @@ export function App() {
           outputFrame: outputFrameFor(sequenceOutputFrame),
           quality: outputQualityFor(sequenceQuality),
           loudness: outputLoudnessFor(sequenceOutputLoudness),
+          captionSidecar: captionSidecarFor(sequenceCaptionSidecar),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
@@ -1540,6 +1545,38 @@ export function App() {
       setRightTab("program");
       setStatus(`已校验下载 ${artifact.artifactId} (${bytes.byteLength} 字节)`);
       void handleLoadQa(job);
+    } catch (err) {
+      setStatus(formatError(err));
+    }
+  };
+
+  /**
+   * Save the caption sidecar an export delivered (FilmCraft's
+   * `Captions ▸ Create Sidecar File`): a second file, so it gets its own button
+   * and its own extension rather than being packed into the media download.
+   */
+  const handleSaveCaptionSidecar = async (job: JobSnapshot) => {
+    const client = clientRef.current;
+    if (!client || !snapshot) return;
+    const artifact = job.artifacts.find((entry) => entry.kind === "captions");
+    if (!artifact) return;
+    try {
+      const { bytes } = await downloadArtifactBytes(client, {
+        projectId: snapshot.projectId,
+        assetId: artifact.artifactId,
+        revision: artifact.revision,
+      });
+      const url = URL.createObjectURL(
+        new Blob([bytes.slice().buffer], { type: artifact.blob.mediaType }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `AVE-${job.jobId.slice(0, 8)}.${artifact.blob.mediaType === "text/vtt" ? "vtt" : "srt"}`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      setStatus(`已校验字幕文件并发起保存（${bytes.byteLength} 字节）`);
     } catch (err) {
       setStatus(formatError(err));
     }
@@ -2177,6 +2214,8 @@ export function App() {
                 onSequenceQualityChange={setSequenceQuality}
                 sequenceOutputLoudness={sequenceOutputLoudness}
                 onSequenceOutputLoudnessChange={setSequenceOutputLoudness}
+                sequenceCaptionSidecar={sequenceCaptionSidecar}
+                onSequenceCaptionSidecarChange={setSequenceCaptionSidecar}
                 sequenceOverlay={sequenceOverlay}
                 onAddSequenceOverlay={addSequenceOverlay}
                 onRemoveSequenceOverlay={removeSequenceOverlay}
@@ -2291,6 +2330,7 @@ export function App() {
               onCancelJob={(j) => void handleJobControl(j, "cancel")}
               onRetryJob={(j) => void handleJobControl(j, "retry")}
               onSaveJobArtifact={(j) => void handleDownloadJobArtifact(j, true)}
+              onSaveCaptionSidecar={(j) => void handleSaveCaptionSidecar(j)}
               onDownloadJobArtifact={(j) => void handleDownloadJobArtifact(j)}
               onInspectQa={(j) => {
                 setRightTab("qa");

@@ -236,7 +236,7 @@ export class AveJobSupervisor {
 
     if (job.kind === "export") {
       const { candidate, qa } = this.store.jobs.deliveryInputs(job);
-      const { output, manifest } = await backend.deliverExport({
+      const { output, manifest, captions } = await backend.deliverExport({
         job,
         plan,
         candidate,
@@ -244,7 +244,7 @@ export class AveJobSupervisor {
         cas: this.cas,
         signal,
       });
-      this.store.jobs.finishDelivery(job, output, manifest);
+      this.store.jobs.finishDelivery(job, output, manifest, captions);
       this.onProjectEvent(job.projectId);
       return;
     }

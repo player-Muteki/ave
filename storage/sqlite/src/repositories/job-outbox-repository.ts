@@ -406,7 +406,12 @@ export class JobOutboxRepository {
     });
   }
 
-  finishDelivery(job: JobSnapshot, output: ArtifactRef, manifest: ArtifactRef): JobSnapshot {
+  finishDelivery(
+    job: JobSnapshot,
+    output: ArtifactRef,
+    manifest: ArtifactRef,
+    captions?: ArtifactRef,
+  ): JobSnapshot {
     return this.tx.runInTransaction(() => {
       const plan = this.planForJob(job);
       const { candidate } = this.deliveryInputs(job);
@@ -427,7 +432,9 @@ export class JobOutboxRepository {
             state: "completed",
             phaseDetail: "Approved bytes available",
             progress: { completedUnits: "1", totalUnits: "1" },
-            artifacts: [output, manifest],
+            // The delivered caption sidecar is part of the delivery, not a report:
+            // it is written next to the media and stored with the same revision.
+            artifacts: captions ? [output, manifest, captions] : [output, manifest],
           };
         },
         "export.completed",

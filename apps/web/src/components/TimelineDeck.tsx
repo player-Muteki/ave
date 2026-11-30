@@ -16,6 +16,7 @@ import {
   SEQUENCE_DELIVERY_RATES,
   SEQUENCE_OUTPUT_MEDIA,
   SEQUENCE_FRAME_RATES,
+  SEQUENCE_CAPTION_SIDECARS,
   SEQUENCE_OUTPUT_LOUDNESS,
   SEQUENCE_OUTPUT_QUALITIES,
   SEQUENCE_TRANSITION_LABEL,
@@ -114,9 +115,12 @@ interface TimelineDeckProps {
   /** Encoder tier for the final render ("default" keeps the daemon's own). */
   sequenceQuality: string;
   sequenceOutputLoudness: string;
+  sequenceCaptionSidecar: string;
   onSequenceQualityChange: (key: string) => void;
   /** Target integrated loudness of the delivery (`off` leaves the mix alone). */
   onSequenceOutputLoudnessChange: (key: string) => void;
+  /** Which caption file rides next to the delivery (`none` writes none). */
+  onSequenceCaptionSidecarChange: (key: string) => void;
   /** How the picture fills the delivery frame ("fit" letterboxes, the default). */
   sequenceOutputScaling: string;
   onSequenceOutputScalingChange: (key: string) => void;
@@ -425,6 +429,8 @@ export function TimelineDeck({
   onSequenceOutputMediaChange,
   onSequenceQualityChange,
   onSequenceOutputLoudnessChange,
+  sequenceCaptionSidecar,
+  onSequenceCaptionSidecarChange,
   sequenceRangeStart,
   sequenceRangeLength,
   onSequenceRangeStartChange,
@@ -547,6 +553,9 @@ export function TimelineDeck({
   )?.label;
   const loudnessLabel = SEQUENCE_OUTPUT_LOUDNESS.find(
     (choice) => choice.key === sequenceOutputLoudness,
+  )?.label;
+  const captionSidecarLabel = SEQUENCE_CAPTION_SIDECARS.find(
+    (choice) => choice.key === sequenceCaptionSidecar,
   )?.label;
   const scalingLabel = SEQUENCE_OUTPUT_SCALINGS.find(
     (choice) => choice.key === sequenceOutputScaling,
@@ -909,6 +918,9 @@ export function TimelineDeck({
               {sequenceOutputLoudness !== "off" && loudnessLabel
                 ? ` · 响度 ${loudnessLabel}`
                 : ""}
+              {sequenceCaptionSidecar !== "none" && captionSidecarLabel
+                ? ` · 字幕文件 ${captionSidecarLabel}`
+                : ""}
               {sequenceOutputFrame !== "source" && sequenceOutputScaling !== "fit" && scalingLabel
                 ? ` · 铺满 ${scalingLabel}`
                 : ""}
@@ -1180,6 +1192,24 @@ export function TimelineDeck({
                     value={choice.key}
                     disabled={!sequenceAudio && choice.key !== "off"}
                   >
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label
+              className="ave-seq-output"
+              title="交付字幕文件（FilmCraft 的 Captions ▸ Create Sidecar File）：把 cue 列表写成独立 .srt/.vtt 随交付文件一起保存，时间走成片时钟并随交付区间平移裁剪；纯音频交付只能靠它带字幕"
+            >
+              字幕文件
+              <select
+                aria-label="交付字幕文件"
+                value={sequenceCaptionSidecar}
+                disabled={captionCount === 0}
+                onChange={(e) => onSequenceCaptionSidecarChange(e.target.value)}
+              >
+                {SEQUENCE_CAPTION_SIDECARS.map((choice) => (
+                  <option key={choice.key} value={choice.key}>
                     {choice.label}
                   </option>
                 ))}

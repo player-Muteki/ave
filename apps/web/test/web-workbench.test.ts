@@ -7,6 +7,7 @@ import {
 import {
   alignDurationToGrid,
   buildSequenceDraft,
+  captionSidecarFor,
   centeredAspectCrop,
   describeDelivery,
   rangeSeconds,
@@ -1791,6 +1792,19 @@ describe("@ave/web workbench", () => {
       }).outputLufs,
     ).toEqual({ num: "-14", den: "1" });
     expect(buildSequenceDraft(project, twoClips, "原样响度").outputLufs).toBeUndefined();
+
+    // A caption file is the third delivery decision: the option maps to the format
+    // the plan carries, and `不导出` writes nothing.
+    expect(captionSidecarFor("none")).toBeNull();
+    expect(captionSidecarFor("srt")).toBe("srt");
+    expect(captionSidecarFor("vtt")).toBe("vtt");
+    expect(() => captionSidecarFor("ass")).toThrow(/未知的字幕文件格式/);
+    expect(
+      buildSequenceDraft(project, twoClips, "字幕文件", {
+        captionSidecar: captionSidecarFor("vtt"),
+      }).outputCaptionSidecar,
+    ).toBe("vtt");
+    expect(buildSequenceDraft(project, twoClips, "不导字幕文件").outputCaptionSidecar).toBeUndefined();
 
     // A cut with less than one frame of room is refused, not silently skipped.
     expect(() =>

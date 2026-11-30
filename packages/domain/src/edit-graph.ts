@@ -569,11 +569,25 @@ export function validateEditPlanSemantics(
   }
   // A cue either rides in the container as a sidecar track or is burned into the
   // picture; a file with no picture has neither place, so the plan is refused
-  // instead of promising something the renderer will drop.
-  if (draft.outputMedia === "audio" && draft.subtitleOperations.length > 0) {
+  // instead of promising something the renderer will drop. A caption sidecar is
+  // the third place, and the only one a sound-only delivery can use — FilmCraft's
+  // `caption_sidecar` is written next to an `.m4a` export too.
+  if (
+    draft.outputMedia === "audio" &&
+    draft.subtitleOperations.length > 0 &&
+    !draft.outputCaptionSidecar
+  ) {
     editorFailure(
       "CAPABILITY_UNAVAILABLE",
       "An audio-only delivery cannot carry subtitles: there is no picture to burn them into",
+    );
+  }
+  // The sidecar is the cue list itself, so asking for one without cues would write
+  // an empty file and call it a deliverable.
+  if (draft.outputCaptionSidecar && draft.subtitleOperations.length === 0) {
+    editorFailure(
+      "CAPABILITY_UNAVAILABLE",
+      "A caption sidecar needs at least one subtitle cue",
     );
   }
   // The delivery rate is a separate decision from the editing grid: it only says

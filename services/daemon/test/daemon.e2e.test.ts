@@ -2784,6 +2784,335 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("delivers the cue list as its own caption file, timed on the delivered slice", async () => {
+    const mediaDir = await makeTempDir("ave-sidecar-");
+    const aveHome = await makeTempDir("ave-sidecar-home-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "sc-proj", title: "Sidecar" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "sc-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "sc-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    // One two-second clip, delivered from 1 s to 2 s, with two cues: the first one
+    // starts before the slice and the second one ends after it, so the sidecar has
+    // to shift and crop both — FilmCraft's `write_sidecar` does the same.
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "Deliver a caption file with the slice",
+      outputRange: { start: { num: "1", den: "1" }, duration: { num: "1", den: "1" } },
+      outputCaptionSidecar: "srt",
+      trimOperations: [
+        {
+          opId: "trim-sc-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-sc-1",
+          source: {
+            assetId: asset.assetId,
+            assetContentHash: asset.original.sha256,
+            streamUid: video.streamUid,
+            probeRevision: "1",
+          },
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [
+        {
+          opId: "caption-sc-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-sc-1",
+          cueId: "cue-sc-1",
+          range: { start: { num: "2", den: "5" }, duration: { num: "6", den: "5" } },
+          text: "被切掉前半",
+          mode: "metadata",
+        },
+        {
+          opId: "caption-sc-2",
+          order: "2",
+          trackId: "v1",
+          clipId: "clip-sc-1",
+          cueId: "cue-sc-2",
+          range: { start: { num: "8", den: "5" }, duration: { num: "2", den: "5" } },
+          text: "剩下的半句",
+          mode: "metadata",
+        },
+      ],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    // A caption file without cues would be an empty deliverable.
+    await expect(
+      client.submitPlan({
+        requestId: "sc-plan-empty",
+        runId: "sc-run-empty",
+        toolCallId: "sc-tc-empty",
+        draft: { ...draft, subtitleOperations: [] },
+      }),
+    ).rejects.toThrow(/caption sidecar needs at least one subtitle cue/i);
+
+    const { approval } = await client.submitPlan({
+      requestId: "sc-plan-1",
+      runId: "sc-run-1",
+      toolCallId: "sc-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "sc-dec-prev",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const previewJob = await client.createJob({
+      requestId: "sc-job-prev",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    await waitForJobTerminal(client, project.projectId, previewJob.job.jobId, ["awaiting_review"]);
+
+    const afterPreview = await client.getProject(project.projectId);
+    const finalApproval = afterPreview.approvals.find(
+      (a) => a.purpose === "final" && a.status === "pending",
+    )!;
+    const finalDecided = await client.decideApproval({
+      requestId: "sc-dec-final",
+      approvalId: finalApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const finalJob = await client.createJob({
+      requestId: "sc-job-final",
+      projectId: project.projectId,
+      approvalId: finalApproval.approvalId,
+      grantId: finalDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    await waitForJobTerminal(client, project.projectId, finalJob.job.jobId, [
+      "awaiting_delivery_approval",
+    ]);
+
+    const afterFinal = await client.getProject(project.projectId);
+    const exportApproval = afterFinal.approvals.find(
+      (a) => a.purpose === "export" && a.status === "pending",
+    )!;
+    const exportDecided = await client.decideApproval({
+      requestId: "sc-dec-export",
+      approvalId: exportApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const exportJob = await client.createJob({
+      requestId: "sc-job-export",
+      projectId: project.projectId,
+      approvalId: exportApproval.approvalId,
+      grantId: exportDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const exportDone = await waitForJobTerminal(client, project.projectId, exportJob.job.jobId, [
+      "completed",
+    ]);
+    expect((await client.verifyExport("sc-verify-1", project.projectId, exportDone.jobId)).verified).toBe(
+      true,
+    );
+
+    // The sidecar is a delivered artifact of its own, on the same revision.
+    const captions = exportDone.artifacts.find((a) => a.kind === "captions")!;
+    expect(captions.blob.mediaType).toBe("application/x-subrip");
+    const downloaded = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: captions.artifactId, revision: captions.revision },
+      sha256HexBrowserSafe,
+    );
+    expect(downloaded.sha256).toBe(captions.blob.sha256);
+    const srt = new TextDecoder().decode(downloaded.bytes);
+    // Cue 1 (0.4–1.6 s) keeps only its tail in the slice; cue 2 (1.6–2.0 s) ends
+    // with it. Both are rebased to the slice origin.
+    expect(srt).toBe(
+      "1\n00:00:00,000 --> 00:00:00,600\n被切掉前半\n\n2\n00:00:00,600 --> 00:00:01,000\n剩下的半句\n",
+    );
+    // The manifest records the file it belongs to, so a delivery can be audited.
+    const manifest = exportDone.artifacts.find((a) => a.kind === "manifest")!;
+    const manifestBytes = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: manifest.artifactId, revision: manifest.revision },
+      sha256HexBrowserSafe,
+    );
+    const manifestDoc = JSON.parse(new TextDecoder().decode(manifestBytes.bytes)) as {
+      captionSidecar?: { format?: string; blob?: { sha256?: string } };
+    };
+    expect(manifestDoc.captionSidecar?.format).toBe("srt");
+    expect(manifestDoc.captionSidecar?.blob?.sha256).toBe(captions.blob.sha256);
+    // The two destinations are orthogonal: `metadata` cues still ride in the
+    // container, and the sidecar adds the same list as a file next to it.
+    const output = exportDone.artifacts.find((a) => a.kind === "export")!;
+    const media = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: output.artifactId, revision: output.revision },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "sidecar-slice.mp4");
+    await writeFile(outPath, media.bytes);
+    const probed = JSON.parse(
+      (
+        await execFileAsync("ffprobe", [
+          "-v", "error", "-show_entries", "stream=codec_type", "-of", "json", outPath,
+        ])
+      ).stdout,
+    ) as { streams: Array<{ codec_type: string }> };
+    expect(probed.streams.map((stream) => stream.codec_type).sort()).toEqual([
+      "audio",
+      "subtitle",
+      "video",
+    ]);
+
+    // A sound-only delivery has nowhere to put a subtitle stream, so before this
+    // the domain refused `media: audio` with any cue at all. With a caption
+    // sidecar that combination is the natural one (a podcast with its transcript),
+    // and the delivered file carries no subtitle stream.
+    const audioDraft: EditPlanDraftV1 = {
+      ...draft,
+      intent: "Podcast with a caption file",
+      outputMedia: "audio",
+      outputRange: undefined,
+      outputCaptionSidecar: "vtt",
+    };
+    const { approval: audioApproval } = await client.submitPlan({
+      requestId: "sc-plan-audio",
+      runId: "sc-run-audio",
+      toolCallId: "sc-tc-audio",
+      draft: audioDraft,
+    });
+    const audioDecided = await client.decideApproval({
+      requestId: "sc-dec-audio",
+      approvalId: audioApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const audioPreview = await client.createJob({
+      requestId: "sc-job-audio-prev",
+      projectId: project.projectId,
+      approvalId: audioApproval.approvalId,
+      grantId: audioDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    await waitForJobTerminal(client, project.projectId, audioPreview.job.jobId, ["awaiting_review"]);
+    const afterAudioPreview = await client.getProject(project.projectId);
+    const audioFinalApproval = afterAudioPreview.approvals.find(
+      (a) => a.purpose === "final" && a.status === "pending",
+    )!;
+    const audioFinalDecided = await client.decideApproval({
+      requestId: "sc-dec-audio-final",
+      approvalId: audioFinalApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const audioFinal = await client.createJob({
+      requestId: "sc-job-audio-final",
+      projectId: project.projectId,
+      approvalId: audioFinalApproval.approvalId,
+      grantId: audioFinalDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    await waitForJobTerminal(client, project.projectId, audioFinal.job.jobId, [
+      "awaiting_delivery_approval",
+    ]);
+    const afterAudioFinal = await client.getProject(project.projectId);
+    const audioExportApproval = afterAudioFinal.approvals.find(
+      (a) => a.purpose === "export" && a.status === "pending",
+    )!;
+    const audioExportDecided = await client.decideApproval({
+      requestId: "sc-dec-audio-export",
+      approvalId: audioExportApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const audioExport = await client.createJob({
+      requestId: "sc-job-audio-export",
+      projectId: project.projectId,
+      approvalId: audioExportApproval.approvalId,
+      grantId: audioExportDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const audioDone = await waitForJobTerminal(client, project.projectId, audioExport.job.jobId, [
+      "completed",
+    ]);
+    const audioCaptions = audioDone.artifacts.find((a) => a.kind === "captions")!;
+    expect(audioCaptions.blob.mediaType).toBe("text/vtt");
+    const audioSidecar = await downloadArtifactBytes(
+      client,
+      {
+        projectId: project.projectId,
+        assetId: audioCaptions.artifactId,
+        revision: audioCaptions.revision,
+      },
+      sha256HexBrowserSafe,
+    );
+    const vtt = new TextDecoder().decode(audioSidecar.bytes);
+    // No export range here, so the cues keep their program time.
+    expect(vtt.startsWith("WEBVTT\n\n")).toBe(true);
+    expect(vtt).toContain("00:00:00.400 --> 00:00:01.600\n被切掉前半");
+    expect(vtt).toContain("00:00:01.600 --> 00:00:02.000\n剩下的半句");
+    const audioOutput = audioDone.artifacts.find((a) => a.kind === "export")!;
+    const audioMedia = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: audioOutput.artifactId, revision: audioOutput.revision },
+      sha256HexBrowserSafe,
+    );
+    const audioPath = path.join(mediaDir, "sidecar-podcast.m4a");
+    await writeFile(audioPath, audioMedia.bytes);
+    const audioProbe = JSON.parse(
+      (
+        await execFileAsync("ffprobe", [
+          "-v", "error", "-show_entries", "stream=codec_type", "-of", "json", audioPath,
+        ])
+      ).stdout,
+    ) as { streams: Array<{ codec_type: string }> };
+    // One AAC stream: the transcript is the file next to it, not a track inside it.
+    expect(audioProbe.streams.map((stream) => stream.codec_type)).toEqual(["audio"]);
+    client.close();
+  }, 120_000);
+
   it("normalizes the delivery to the authored loudness and leaves the preview alone", async () => {
     const mediaDir = await makeTempDir("ave-loudness-");
     const aveHome = await makeTempDir("ave-loudness-home-");

@@ -103,9 +103,11 @@ const DELIVERY_TONE: Record<DeliveryStep["state"], string> = {
 const DeliveryStrip = React.memo(function DeliveryStrip({
   delivery,
   onSave,
+  onSaveCaptions,
 }: {
   delivery: DeliveryState;
   onSave: (job: JobSnapshot) => void;
+  onSaveCaptions: (job: JobSnapshot) => void;
 }) {
   return (
     <div className="ave-delivery-strip" aria-label="交付链路" data-testid="delivery-strip">
@@ -123,6 +125,17 @@ const DeliveryStrip = React.memo(function DeliveryStrip({
       {delivery.exportJob && (
         <button type="button" className="secondary sm" onClick={() => onSave(delivery.exportJob!)}>
           保存导出文件
+        </button>
+      )}
+      {/* A caption sidecar is a second delivered file, not a report: it saves on
+          its own so the media keeps its own download button. */}
+      {delivery.exportJob?.artifacts.some((artifact) => artifact.kind === "captions") && (
+        <button
+          type="button"
+          className="ghost sm"
+          onClick={() => onSaveCaptions(delivery.exportJob!)}
+        >
+          保存字幕文件
         </button>
       )}
     </div>
@@ -317,6 +330,8 @@ interface AgentDockProps {
   onCancelJob: (job: JobSnapshot) => void;
   onRetryJob: (job: JobSnapshot) => void;
   onSaveJobArtifact: (job: JobSnapshot) => void;
+  /** Save the delivered caption sidecar, when the export job carries one. */
+  onSaveCaptionSidecar: (job: JobSnapshot) => void;
   onDownloadJobArtifact: (job: JobSnapshot) => void;
   onInspectQa: (job: JobSnapshot) => void;
   messages: LocalAgentMessage[];
@@ -385,6 +400,7 @@ export function AgentDock({
   onCancelJob,
   onRetryJob,
   onSaveJobArtifact,
+  onSaveCaptionSidecar,
   onDownloadJobArtifact,
   onInspectQa,
   messages,
@@ -873,6 +889,7 @@ export function AgentDock({
               <DeliveryStrip
                 delivery={delivery}
                 onSave={(job) => onSaveJobArtifact(job)}
+                onSaveCaptions={onSaveCaptionSidecar}
               />
 
               {queue.length > 0 && (

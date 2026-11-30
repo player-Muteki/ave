@@ -28,6 +28,7 @@ import {
   sha256Json,
 } from "@ave/domain";
 import { captionAssScript } from "./caption-ass.js";
+import { captionFileText, deliveredCue as sharedDeliveredCue, rationalSeconds } from "../caption-text.js";
 import { ffmpegOutputTimingArgs, isStillDemuxer } from "../media-flags.js";
 import type {
   AnalysisArtifactsResult,
@@ -349,6 +350,8 @@ export class FfmpegBackend implements DeterministicBackend {
         plan,
         "preview",
         audioProfile,
+        false,
+        false,
       );
       await this.verifyCandidateDecode(cas.pathFor(reviewProxy), signal);
     }
@@ -444,6 +447,34 @@ export class FfmpegBackend implements DeterministicBackend {
       editorFailure("ARTIFACT_HASH_MISMATCH", "Reviewed bytes changed before delivery");
     }
 
+    // FilmCraft's `caption_sidecar`: the cue list leaves as its own file next to
+    // the delivery, timed on the delivered clock (the export range rebases and
+    // crops the cues exactly like the picture).
+    const sidecarCues = plan.outputCaptionSidecar
+      ? plan.subtitleOperations
+          .map((cue) => sharedDeliveredCue(cue, plan.outputRange?.start ?? { num: "0", den: "1" }, plan.outputRange?.duration))
+          .filter((cue) => cue !== null)
+      : [];
+    const sidecarText = plan.outputCaptionSidecar
+      ? captionFileText(
+          sidecarCues.map((cue) => ({
+            startSeconds: rationalSeconds(cue.range.start),
+            endSeconds: rationalSeconds(cue.range.start) + rationalSeconds(cue.range.duration),
+            text: cue.text,
+          })),
+          plan.outputCaptionSidecar,
+        )
+      : null;
+    const sidecarBlob = sidecarText
+      ? await cas.writeBytes(
+          new TextEncoder().encode(sidecarText),
+          plan.outputCaptionSidecar === "vtt" ? "text/vtt" : "application/x-subrip",
+        )
+      : null;
+    if (plan.outputCaptionSidecar && !sidecarText) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "A caption sidecar needs at least one delivered cue");
+    }
+
     const manifestBlob = await cas.writeJson({
       exportId: job.jobId,
       output: candidate.blob,
@@ -456,6 +487,9 @@ export class FfmpegBackend implements DeterministicBackend {
       maskLineageRoots: report.generation ? [report.generation.maskHash] : [],
       encoding: report.probe?.streams ?? [],
       qaReport: report,
+      ...(sidecarBlob && plan.outputCaptionSidecar
+        ? { captionSidecar: { format: plan.outputCaptionSidecar, blob: sidecarBlob } }
+        : {}),
       approvalId: job.approvalId,
       segments: plan.trimOperations.map((op) => ({
         opId: op.opId,
@@ -516,7 +550,10 @@ export class FfmpegBackend implements DeterministicBackend {
       kind: "manifest",
       blob: manifestBlob,
     };
-    return { output, manifest };
+    const captions: ArtifactRef | undefined = sidecarBlob
+      ? { ...output, artifactId: `${job.jobId}:captions`, kind: "captions", blob: sidecarBlob }
+      : undefined;
+    return { output, manifest, ...(captions ? { captions } : {}) };
   }
 
   async analyzeAsset(input: {
@@ -1425,50 +1462,25 @@ export class FfmpegBackend implements DeterministicBackend {
     // that starts before the slice loses its head, one that ends after it is cut,
     // and one entirely outside disappears — FilmCraft burns only what the export
     // range contains.
-    const cueShift = plan.outputRange?.start ?? { num: "0", den: "1" };
-    const cueLimit = plan.outputRange?.duration;
-    const delivered = (cue: (typeof plan.subtitleOperations)[number]) => {
-      const zero = { num: "0", den: "1" };
-      const start = rationalSub(cue.range.start, cueShift);
-      const end = rationalSub(rationalAdd(cue.range.start, cue.range.duration), cueShift);
-      const from = rationalCompare(start, zero) > 0 ? start : zero;
-      const to = cueLimit && rationalCompare(end, cueLimit) > 0 ? cueLimit : end;
-      if (rationalCompare(to, from) <= 0) return null;
-      return { ...cue, range: { start: from, duration: rationalSub(to, from) } };
-    };
-    const burnCues = plan.subtitleOperations
-      .filter((c) => c.mode === "burn-in")
-      .map(delivered)
-      .filter((cue) => cue !== null);
-    const metaCues = plan.subtitleOperations
-      .filter((c) => c.mode === "metadata")
-      .map(delivered)
-      .filter((cue) => cue !== null);
-    const fmt = (s: number) => {
-      // Round the whole duration once: rounding only the sub-second part can
-      // turn 1.9996 s into "0:00:01,1000", which no SRT reader accepts.
-      const total = Math.max(0, Math.round(s * 1000));
-      const ms = total % 1000;
-      const sec = Math.floor(total / 1000) % 60;
-      const m = Math.floor(total / 60_000) % 60;
-      const h = Math.floor(total / 3_600_000);
-      return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
-    };
+    const delivered = (cue: (typeof plan.subtitleOperations)[number]) =>
+      sharedDeliveredCue(cue, plan.outputRange?.start ?? { num: "0", den: "1" }, plan.outputRange?.duration);
+    // A sound-only delivery has nowhere to put a subtitle stream; the cue list can
+    // still leave as a sidecar file on the export job.
+    const burnCues = audioOnly
+      ? []
+      : plan.subtitleOperations.filter((c) => c.mode === "burn-in").map(delivered).filter((cue) => cue !== null);
+    const metaCues = audioOnly
+      ? []
+      : plan.subtitleOperations.filter((c) => c.mode === "metadata").map(delivered).filter((cue) => cue !== null);
     const toSrt = (list: typeof plan.subtitleOperations) =>
-      list
-        .slice()
-        .sort((a, b) =>
-          BigInt(a.range.start.num) * BigInt(b.range.start.den) <
-          BigInt(b.range.start.num) * BigInt(a.range.start.den)
-            ? -1
-            : 1,
-        )
-        .map((cue, i) => {
-          const start = Number(rationalSecondsPrecise(cue.range.start));
-          const end = start + Number(rationalSecondsPrecise(cue.range.duration));
-          return `${i + 1}\n${fmt(start)} --> ${fmt(end)}\n${cue.text.replace(/\s+/g, " ").trim()}\n`;
-        })
-        .join("\n");
+      captionFileText(
+        list.map((cue) => ({
+          startSeconds: rationalSeconds(cue.range.start),
+          endSeconds: rationalSeconds(cue.range.start) + rationalSeconds(cue.range.duration),
+          text: cue.text,
+        })),
+        "srt",
+      );
 
     if (burnCues.length && !audioOnly) {
       // One ASS script with a style per (anchor, size) pair: `force_style` is
@@ -2132,6 +2144,10 @@ function checkCandidate(
   kind: "preview" | "final",
   audioProfile: StreamDescriptor | undefined,
   audioOnly = false,
+  // The review proxy is a picture/sound proxy by design (it maps `0:v:0` and
+  // `0:a:0?`), so it never carries the delivery's caption track; the candidate
+  // itself was already checked with the track expected.
+  expectSubtitles = true,
 ): void {
   const video = doc.streams.find((s) => s.codec_type === "video");
   const source = asset.streams.find((s) => s.kind === "video");
@@ -2140,7 +2156,12 @@ function checkCandidate(
   const outGeo = segmentGeometry(source ?? {}, candidateTransforms.get(v1First.clipId));
   const width = kind === "final" ? plan.outputFrame?.width ?? (outGeo.width || source?.width) : 640;
   const height = kind === "final" ? plan.outputFrame?.height ?? (outGeo.height || source?.height) : 360;
-  const metaSubs = plan.subtitleOperations.some((op) => op.mode === "metadata") ? 1 : 0;
+  // A sound-only delivery writes no subtitle stream at all, even when the plan
+  // carries cues: they leave as a caption sidecar file instead.
+  const metaSubs =
+    !audioOnly && expectSubtitles && plan.subtitleOperations.some((op) => op.mode === "metadata")
+      ? 1
+      : 0;
   if (audioOnly) {
     // FilmCraft's audio-only formats carry exactly one stream: the sound. A picture
     // that showed up here would mean the render wrote the wrong file.

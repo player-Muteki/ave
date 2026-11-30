@@ -713,3 +713,20 @@
 - 未采用：单趟 `loudnorm` 滤镜（它是动态归一，会把混音重新压一遍，与 FilmCraft 的「固定增益」语义相反，短素材上尤其明显）、真正的峰值限幅器（`alimiter` 会改变动态，且引入一个 FilmCraft 也没硬性要求的强约束——本轮只做「压不住就如实说」）、把响度写进预览（预览是审片人用来判**剪辑与混音**的，归一化会把「这一段是不是本来就很轻」这件事藏起来）。
 - 实测：`daemon.e2e` 用 3 秒黄金样片剪 2 秒、`outputLufs = {num:"-14",den:"1"}` 走完预览 → 成片 → 导出 → `verify_export`。预览实测 **−18.8 LUFS / 真峰 −17.6 dBFS**（没有被归一），交付文件实测 **−14.0 LUFS / 真峰 −12.7 dBFS**——+4.8 dB 的固定增益，落在 −1 dBTP 上限之下；`ffprobe -count_frames` 仍是 50 帧、AAC、2.0 秒，全片 `-xerror` 解码无错。`outputLufs=+14`（正值）、`−3`（越界）、`includeAudio=false` 三例都在 `submit_plan` 阶段被拒。`web` 单测钉住「原样不写字段、−14/−23 映射、未知档位拒绝」。
 - 两个踩过的坑（写进 `demo/04`）：`ebur128` 每帧都打一行进度 `I:`，取第一处会把静音当 −70 LUFS（要 +56 dB 增益），必须只认 `Summary:` 之后的值；AAC 重编码补 priming 帧（96000 → 96256 采样）会让候选时长检查直接失败，必须把渲染时的采样数用 `atrim=end_sample` 钉回去。
+
+## 47. FilmCraft 的 `caption_sidecar` → AVE 的交付字幕文件（2026-12-01）
+
+源码对象：`filmcraft/crates/export/src/format.rs`（`caption_sidecar: Option<String>`，注释就是 `Captions ▸ Create Sidecar File: srt or vtt next to the output`）、`filmcraft/crates/engine/src/export_tools.rs::write_sidecar`（从 caption 轨建文档，`document_from_track(track, range.start)` 把 cue 平移到导出区间起点，`cue.end = cue.end.min(range.duration)` 裁到区间末尾，`cue.start < cue.end` 过滤掉整个落在区间外的 cue，写 `<output-stem>.<ext>`，WebVTT 的扩展名固定 `vtt`）、`export_tests.rs::caption_sidecars_keep_only_the_exported_interval`（同一组用例）。
+
+- 读出来的语义：字幕在 FilmCraft 里既是「画面上的字」（burn-in）又是「一个文件」（sidecar），两者都是**导出**决定；文件是 cue 列表本身，时间跟着导出区间走，不跟着镜头走。`Format::Aac` 这类只有声音的导出一样可以带字幕文件——因为字幕根本不需要画面。
+- AVE 现状与差异：字幕只有两个去处（`mode: "burn-in"` 烧进画面、`mode: "metadata"` 装进容器），交付永远只有一个文件（`export` artifact）。于是「给 YouTube 一份 .srt」做不到；更硬的一条：纯音频交付**禁止**任何 cue，于是「播客 + 逐字稿」这个最自然的组合在 AVE 里根本不合法。
+- 收敛方式：
+  - **契约**：`EditPlanDraftV1.outputCaptionSidecar?: "srt" | "vtt"`；`ArtifactKindSchema` 增加 `captions`（不是新 RPC，`read_asset_chunk` 的 `assetId.includes(":")` 分支本来就能读任意 artifact）；
+  - **领域**：写了侧车却没有 cue → 拒绝（否则会产出一个空文件当交付物）；纯音频 + cue 的禁令放宽为「纯音频 + cue + 没有侧车」才拒绝；
+  - **渲染**：纯音频交付不再构造 `mov_text` 流（`metaCues`/`burnCues` 在 `audioOnly` 下为空，QA 的 `metaSubs` 也归零）；
+  - **导出**：`deliverExport` 用同一份 `deliveredCue` 映射（与烧录/容器共用）生成 cue 列表，写成 `captions` artifact，介质类型 `application/x-subrip` / `text/vtt`，并在清单里记 `captionSidecar = { format, blob }`；
+  - **文本层**：新的 `services/daemon/src/caption-text.ts` 统一 SRT/VTT 写法（SRT 编号 + 逗号毫秒，VTT 有 `WEBVTT` 头 + 不编号 + 点毫秒，整点四舍五入一次以免 `,1000`，多行文本保留换行、丢掉空行），并把原来只服务容器里那条 `mov_text` 的内联 `fmt`/`toSrt` 收敛进来；
+  - **工作台**：交付行新增「字幕文件」下拉（不导出 / SRT / WebVTT），没有 cue 时禁用；交付链路在「保存导出文件」旁多一个「保存字幕文件」，按介质类型给 `.srt`/`.vtt` 扩展名。
+- 未采用：把侧车塞进成片容器（那是 `metadata` 模式已经做的事，用户要的是**文件**）、导出成 ZIP（多一个容器/解压步骤，只为省一次点击）、侧车与 `metadata` 互斥（两者语义正交：容器里的轨给播放器，文件给平台；FilmCraft 也不互斥）、`ass`/`ttml` 等更多格式（FilmCraft 自己只写 `srt`/`vtt`，两种已经覆盖上传与网页）。
+- 顺带修掉的真 bug：**任何带 `metadata` 字幕的成片都过不了审片代理的 QA**——`createFinalReviewProxy` 只 map `0:v:0` 与 `0:a:0?`（代理本来就不该带字幕轨），但 `checkCandidate` 用计划里的 cue 数去期望流数，于是「代理少了字幕流」被判成 `QA_FAILED · Unexpected candidate streams or dimensions`。该路径此前没有用例走过（字幕用例都是预览作业），本轮的新用例第一次撞上；现在 `checkCandidate` 多一个 `expectSubtitles` 参数，代理检查显式传 `false`。
+- 实测：`daemon.e2e` 用黄金样片、`outputRange=[1,2)` 与两条 cue（0.4–1.6、1.6–2.0）走完预览 → 成片 → 导出 → `verify_export`：`captions` artifact 的 `mediaType` 为 `application/x-subrip`，内容逐字节为 `1\n00:00:00,000 --> 00:00:00,600\n被切掉前半\n\n2\n00:00:00,600 --> 00:00:01,000\n剩下的半句\n`（平移 + 裁剪都生效），清单里的 `captionSidecar.blob.sha256` 与该 artifact 相同，成片仍是 audio+subtitle+video；同一计划改 `outputMedia="audio"` 与 `outputCaptionSidecar="vtt"` 后导出文件只有一条 AAC 流，`text/vtt` 以 `WEBVTT` 开头且时间为 `00:00:00.400 --> 00:00:01.600` / `00:00:01.600 --> 00:00:02.000`；「有侧车但没 cue」在 `submit_plan` 被拒。`caption-text.test.ts` 单测钉住两种格式、整点取整（1.9996 s → `00:00:02,000`）、多行/空行处理与 `deliveredCue` 的平移裁剪；Chromium 用例在序列带写一句字幕 + SRT，走完整条交付链后点「保存字幕文件」拿到 `AVE-xxxx.srt`，内容为 `1\n00:00:00,000 --> 00:00:01,600\n旁白一句\n`。

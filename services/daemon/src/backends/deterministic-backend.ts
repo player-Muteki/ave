@@ -78,7 +78,7 @@ export interface DeterministicBackend {
     qa: ArtifactRef;
     cas: ContentAddressedStore;
     signal: AbortSignal;
-  }): Promise<{ output: ArtifactRef; manifest: ArtifactRef }>;
+  }): Promise<{ output: ArtifactRef; manifest: ArtifactRef; captions?: ArtifactRef }>;
   analyzeAsset(input: {
     job: JobSnapshot;
     asset: SourceAsset;

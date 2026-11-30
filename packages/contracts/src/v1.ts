@@ -357,6 +357,15 @@ export const EditPlanDraftV1Schema = z
      */
     outputLufs: RationalSchema.optional(),
     /**
+     * Write the cue list next to the delivered file as a caption sidecar —
+     * FilmCraft's `ExportSettings.caption_sidecar` (`Captions ▸ Create Sidecar
+     * File`: `srt` or `vtt`). The file rides on the export job as its own
+     * `captions` artifact, timed on the delivered clock (an `outputRange` rebases
+     * and crops the cues like the picture). Absent writes no file, which is what
+     * every plan did before the knob existed.
+     */
+    outputCaptionSidecar: z.enum(["srt", "vtt"]).optional(),
+    /**
      * The frame grid this sequence is authored and delivered on, when the
      * operator picked one instead of following the clips. FilmCraft keeps the
      * same number in `SequenceSettings.frame_rate` (the working grid its ticks,
@@ -514,6 +523,7 @@ export const ArtifactKindSchema = z.enum([
   "mask",
   "candidate",
   "export",
+  "captions",
   "qa",
   "manifest",
   "contact",
