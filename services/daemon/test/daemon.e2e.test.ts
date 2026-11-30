@@ -3355,6 +3355,254 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  /** Presentation times of the key frames of the first video stream, in seconds. */
+  const keyFrameTimes = async (file: string) => {
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
+      "-show_entries", "frame=pts_time", "-of", "csv=p=0", file,
+    ]);
+    return stdout
+      .split("\n")
+      .map((line) => line.trim().replace(/,$/, ""))
+      .filter(Boolean)
+      .map((value) => Math.round(Number(value) * 1000) / 1000);
+  };
+
+  /** Imports the golden 2 s clip and returns what a plan needs to address it. */
+  const importGolden = async (client: AveClient, projectId: string, mediaDir: string, tag: string) => {
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      `${tag}-up`,
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: `${tag}-an`,
+      projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, projectId, analyzed.job.jobId, ["completed"]);
+    return asset;
+  };
+
+  /** Runs an approved plan all the way to the delivered file and returns its bytes. */
+  const deliver = async (client: AveClient, draft: EditPlanDraftV1, mediaDir: string, tag: string) => {
+    const snapshot = await client.getProject(draft.projectId);
+    const { approval } = await client.submitPlan({
+      requestId: `${tag}-plan`,
+      runId: `${tag}-run`,
+      toolCallId: `${tag}-tc`,
+      draft: { ...draft, baseTimelineRevision: snapshot.revision },
+    });
+    const decided = await client.decideApproval({
+      requestId: `${tag}-dec-prev`,
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const preview = await client.createJob({
+      requestId: `${tag}-job-prev`,
+      projectId: draft.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    await waitForJobTerminal(client, draft.projectId, preview.job.jobId, ["awaiting_review"]);
+
+    const afterPreview = await client.getProject(draft.projectId);
+    const finalApproval = afterPreview.approvals.find(
+      (a) => a.purpose === "final" && a.status === "pending",
+    )!;
+    const finalDecided = await client.decideApproval({
+      requestId: `${tag}-dec-final`,
+      approvalId: finalApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const final = await client.createJob({
+      requestId: `${tag}-job-final`,
+      projectId: draft.projectId,
+      approvalId: finalApproval.approvalId,
+      grantId: finalDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    await waitForJobTerminal(client, draft.projectId, final.job.jobId, ["awaiting_delivery_approval"]);
+
+    const afterFinal = await client.getProject(draft.projectId);
+    const exportApproval = afterFinal.approvals.find(
+      (a) => a.purpose === "export" && a.status === "pending",
+    )!;
+    const exportDecided = await client.decideApproval({
+      requestId: `${tag}-dec-export`,
+      approvalId: exportApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const exported = await client.createJob({
+      requestId: `${tag}-job-export`,
+      projectId: draft.projectId,
+      approvalId: exportApproval.approvalId,
+      grantId: exportDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const done = await waitForJobTerminal(client, draft.projectId, exported.job.jobId, ["completed"]);
+    const output = done.artifacts.find((artifact) => artifact.kind === "export")!;
+    const bytes = await downloadArtifactBytes(
+      client,
+      { projectId: draft.projectId, assetId: output.artifactId, revision: output.revision },
+      sha256HexBrowserSafe,
+    );
+    const file = path.join(mediaDir, `${tag}-final.mp4`);
+    await writeFile(file, bytes.bytes);
+    return file;
+  };
+
+  it("spaces the key frames of the delivery at the authored interval", async () => {
+    const mediaDir = await makeTempDir("ave-keyint-");
+    const aveHome = await makeTempDir("ave-keyint-home-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "ki-proj", title: "Keyframes" });
+    const asset = await importGolden(client, project.projectId, mediaDir, "ki");
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    // The golden clip has a hard cut inside its two seconds, so `-g` alone would
+    // still plant an extra IDR there: only the authored interval plus a disabled
+    // scene cut lands on the exact grid the operator asked for.
+    const initial = await client.getProject(project.projectId);
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: initial.revision,
+      baseAssetManifestHash: initial.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "每 10 帧一个关键帧",
+      outputKeyframeDistance: "10",
+      trimOperations: [
+        {
+          opId: "trim-ki-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-ki-1",
+          source: {
+            assetId: asset.assetId,
+            assetContentHash: asset.original.sha256,
+            streamUid: video.streamUid,
+            probeRevision: "1",
+          },
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    // Zero frames, a stretch no platform asks for, and an interval asked of a
+    // delivery with no picture are all refused before anything renders.
+    for (const [tag, patch, expected] of [
+      ["zero", { outputKeyframeDistance: "0" }, /must be 1–600 frames/i],
+      ["wide", { outputKeyframeDistance: "601" }, /must be 1–600 frames/i],
+      ["audio", { outputMedia: "audio" }, /no keyframes to space/i],
+    ] as const) {
+      await expect(
+        client.submitPlan({
+          requestId: `ki-plan-${tag}`,
+          runId: `ki-run-${tag}`,
+          toolCallId: `ki-tc-${tag}`,
+          draft: { ...draft, ...patch },
+        }),
+      ).rejects.toThrow(expected);
+    }
+
+    const file = await deliver(client, draft, mediaDir, "ki");
+    expect(await keyFrameTimes(file)).toEqual([0, 0.4, 0.8, 1.2, 1.6]);
+    await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", file, "-f", "null", "-"]);
+    client.close();
+  }, 180_000);
+
+  it("leaves the encoder's own key frame spacing when no interval is asked for", async () => {
+    const mediaDir = await makeTempDir("ave-keyint-auto-");
+    const aveHome = await makeTempDir("ave-keyint-auto-home-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "ka-proj", title: "Default keyframes" });
+    const asset = await importGolden(client, project.projectId, mediaDir, "ka");
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const initial = await client.getProject(project.projectId);
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: initial.revision,
+      baseAssetManifestHash: initial.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "默认关键帧间隔",
+      trimOperations: [
+        {
+          opId: "trim-ka-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-ka-1",
+          source: {
+            assetId: asset.assetId,
+            assetContentHash: asset.original.sha256,
+            streamUid: video.streamUid,
+            probeRevision: "1",
+          },
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    const file = await deliver(client, draft, mediaDir, "ka");
+    // Nothing was authored, so the file keeps whatever libx264 chose: it must not
+    // land on the 10-frame grid the previous test asked for.
+    const times = await keyFrameTimes(file);
+    expect(times[0]).toBe(0);
+    expect(times).not.toEqual([0, 0.4, 0.8, 1.2, 1.6]);
+    expect(times.length).toBeLessThan(5);
+    client.close();
+  }, 180_000);
+
   it("encodes the file at the authored delivery rate without moving a cut", async () => {
     const mediaDir = await makeTempDir("ave-deliverate-");
     // Red / lime / blue, one second each at 25 fps: the colour boundary at 1.0 s is

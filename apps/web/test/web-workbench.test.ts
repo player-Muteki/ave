@@ -8,6 +8,7 @@ import {
   alignDurationToGrid,
   buildSequenceDraft,
   captionSidecarFor,
+  keyframeSecondsFor,
   centeredAspectCrop,
   describeDelivery,
   rangeSeconds,
@@ -1833,6 +1834,24 @@ describe("@ave/web workbench", () => {
       }).outputCaptionSidecar,
     ).toBe("vtt");
     expect(buildSequenceDraft(project, twoClips, "不导字幕文件").outputCaptionSidecar).toBeUndefined();
+
+    // Keyframes are authored in seconds and reach the plan as frames of the
+    // delivered stream, so the same 1 s interval becomes 25 or 30 frames.
+    expect(keyframeSecondsFor("auto")).toBeNull();
+    expect(keyframeSecondsFor("1")).toBe(1);
+    expect(keyframeSecondsFor("4")).toBe(4);
+    expect(() => keyframeSecondsFor("3")).toThrow(/未知的关键帧档位/);
+    expect(
+      buildSequenceDraft(project, twoClips, "关键帧 1s", { keyframeSeconds: 1 })
+        .outputKeyframeDistance,
+    ).toBe("25");
+    expect(
+      buildSequenceDraft(project, twoClips, "关键帧 1s@30p", {
+        keyframeSeconds: 1,
+        deliveryRate: { num: "30", den: "1" },
+      }).outputKeyframeDistance,
+    ).toBe("30");
+    expect(buildSequenceDraft(project, twoClips, "默认关键帧").outputKeyframeDistance).toBeUndefined();
 
     // A cut with less than one frame of room is refused, not silently skipped.
     expect(() =>

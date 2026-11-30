@@ -1546,6 +1546,12 @@ export class FfmpegBackend implements DeterministicBackend {
         String(crf),
         "-pix_fmt",
         "yuv420p",
+        // FilmCraft's `keyframe_distance`: an authored interval has to be *exact*,
+        // so scene-change detection is off — otherwise a cut inserts its own IDR
+        // between two of them and the spacing the operator asked for is gone.
+        ...(kind !== "preview" && plan.outputKeyframeDistance
+          ? ["-g", plan.outputKeyframeDistance, "-keyint_min", plan.outputKeyframeDistance, "-sc_threshold", "0"]
+          : []),
       );
     }
     if (withAudio && audioSegments.length) {

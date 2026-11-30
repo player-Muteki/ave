@@ -10,6 +10,11 @@ import {
 } from "@ave/contracts";
 import { assertPositiveRange, rationalAdd, rationalCompare, rationalEquals, rationalSeconds, rationalSub } from "./rational.js";
 
+/** Shortest keyframe interval worth authoring (every frame is 1). */
+export const MIN_DELIVERY_KEYFRAMES = 1;
+/** Longest keyframe interval worth authoring (20 s of 30 fps). */
+export const MAX_DELIVERY_KEYFRAMES = 600;
+
 /** Quietest delivery target a programme could need (a very dynamic film trailer). */
 export const MIN_DELIVERY_LUFS = -36;
 /** Loudest delivery target worth writing (anything above −9 pins the mix to 0 dBFS). */
@@ -623,6 +628,23 @@ export function validateEditPlanSemantics(
       editorFailure(
         "CAPABILITY_UNAVAILABLE",
         "A delivery without sound has nothing to normalize",
+      );
+    }
+  }
+  // A keyframe interval is counted in frames of the delivered stream; zero or a
+  // stretch longer than any platform asks for is a typo, not a delivery choice.
+  if (draft.outputKeyframeDistance !== undefined) {
+    const frames = Number(draft.outputKeyframeDistance);
+    if (!Number.isInteger(frames) || frames < MIN_DELIVERY_KEYFRAMES || frames > MAX_DELIVERY_KEYFRAMES) {
+      editorFailure(
+        "PLAN_SEMANTIC_INVALID",
+        `The keyframe interval must be ${MIN_DELIVERY_KEYFRAMES}–${MAX_DELIVERY_KEYFRAMES} frames`,
+      );
+    }
+    if (draft.outputMedia === "audio") {
+      editorFailure(
+        "CAPABILITY_UNAVAILABLE",
+        "An audio-only delivery has no keyframes to space",
       );
     }
   }

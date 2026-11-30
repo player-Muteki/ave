@@ -125,6 +125,10 @@
 - **纯音频证据**：`daemon.e2e` 跑完整审批链——预览候选仍是 `["audio","video"]`（剪辑照常审）；final 的 `artifacts` 里没有 review 代理；导出过 `verify_export` 的文件 `ffprobe` 为单条 `aac` 流、容器 `mp4`、时长 2.0 秒；`includeAudio=false` 与"带字幕"两种组合都在 `submit_plan` 被拒。`web` 单测钉住 video 不写、audio 写 `"audio"`、未知档位拒绝；Chromium 用例选「纯音频」后摘要出现「纯音频交付」。
 - **门禁（纯音频迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 139 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
 
+- **交付关键帧间隔**：参照 FilmCraft `ExportSettings.keyframe_distance: Option<u32>`（`format.rs` 的 "Frames between keyframes (None = 2 seconds)"，`settings.rs`/`encoders.rs` 的 `filter(|k| *k > 0).unwrap_or(round(fps*2).max(1))`），契约新增可选 `outputKeyframeDistance`（整数字符串、1–600；0/601 与「纯音频交付写间隔」在 `submit_plan` 被拒）。AVE 刻意不照抄 FilmCraft 的 `None ⇒ 2 秒` 兜底：缺省不写字段 = 保持编码器默认，旧方案字节不变。成片渲染在 `-crf` 之后追加 `-g N -keyint_min N -sc_threshold 0`（预览不加）：只给 `-g` 时场景切换会在硬切处补 IDR，等距就不成立。工作台交付行新增「关键帧」下拉（默认 / 每 1·2·4·10 秒），秒数按交付帧率换算成帧（未知帧率直接抛错），切到纯音频交付时档位复位为默认、其余选项禁用、摘要隐藏；planner 提示词补该字段与四条规则。
+- **关键帧证据**：`daemon.e2e` 用黄金样片（源在 1.0s 有硬切）取前 2 秒、`outputKeyframeDistance="10"`，走完预览 → 成片 → 导出 → `verify_export` 后 `ffprobe -skip_frame nokey` 实测关键帧恰为 `0/0.4/0.8/1.2/1.6s`（硬切处没有多出 IDR），不写该字段的对照成片不落在这个栅格上（首帧 0、总数 < 5）。`web-workbench.test.ts` 钉住 `keyframeSecondsFor` 与 25 fps / 交付 30 fps 的帧换算；Chromium 用例在交付行选中「每 1 秒」后摘要出现 `关键帧 每 1 秒`，切纯音频后摘要消失、档位复位、`option[value="4"]` 带 `disabled`。
+- **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 150 用例全绿；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）全部 PASS。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。

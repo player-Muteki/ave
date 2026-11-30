@@ -744,3 +744,18 @@
   - **提示词**：planner 明确「trim 的 fade 在 v1 是压黑、在 v2 是透明度」，防止模型把角标的淡入写成亮度变化。
 - 未采用：把不透明度做成连续参数或关键帧（FilmCraft 那套需要效果栈 + 关键帧求值器，AVE 目前的方案里没有效果图；两级离散的入/出已经覆盖「角标浮现/消失」这个真实用法）、用 `geq`/`lut` 手工算 alpha（`fade=alpha=1` 就是这件事的内建实现，手写只会更慢更易错）、给主轨也换成 alpha（主轨淡出必须压黑，观众的预期就是黑场）。
 - 实测：`daemon.e2e` 用纯白卡片（160x90）叠在黄金样片上，卡片区间 0.6–1.6 s、`fadeIn=0.4s`、`fadeOut=0.2s`：右下象限 `YAVG` 在 0.2 s（未出现）< 160，0.7 s 已高于背景、0.9 s 比 0.7 s 高 20 以上且 > 180，1.2 s（全程不透明）> 200，1.5 s（淡出中途）比 1.2 s 低 20 以上又仍高于背景，1.8 s 回到背景 < 160，另外三个象限在 1.2 s 始终 < 160（只有角标在变）；成片仍是 640x360 / 50 帧 / 2.0s。`web` 单测把 0.5 s/0.25 s 夹成 12/25 与 6/25（25 fps 栅格），并断言「淡入 1s + 淡出 1s」在 0.48 s 的角标上被夹成 12/25 + 无淡出，未写淡化时两个字段都不出现（旧方案逐字节不变）。Chromium 用例点两个循环按钮后摘要变 `画中画 左上 50% @0s 入0.2s 出0.2s`，随后该方案走完审批并真实渲染到 `awaiting_review`。
+
+## 49. FilmCraft 的 `keyframe_distance` → AVE 的交付关键帧间隔（2026-12-01）
+
+源码对象：`filmcraft/crates/export/src/format.rs`（`ExportSettings { keyframe_distance: Option<u32> }`，注释是 "Frames between keyframes (None = 2 seconds)"）、`settings.rs`（`let keyframe_distance = self.keyframe_distance.filter(|k| *k > 0).unwrap_or_else(|| (fps * 2.0).round().max(1.0) as u32)`）、`encoders.rs`（同一个兜底再算一遍，落到 x264 的 `keyint`/`-g`）。
+
+- 读出来的语义：关键帧间隔是**交付文件的编码属性**，按帧数计，不是剪辑属性；FilmCraft 用 `Option` 表示「用户没写」，但一旦进入编码器就把 `None` 折成 2 秒——也就是「不写 = 每 2 秒」，而不是「不写 = 编码器默认」。
+- AVE 现状与差异：此前没有任何字段能影响 IDR 位置，成片用 libx264 默认（`-g 250`，且场景切换检测开着），一个 2 秒的片子里可能只有片头一个关键帧，平台拖动进度条时无处可跳；也没有办法让交付与平台建议（例如「每 2 秒一个关键帧」）对齐。
+- 收敛方式：
+  - **契约**：`outputKeyframeDistance?: uint`（紧跟 `outputCaptionSidecar`）。AVE 在这里**偏离** FilmCraft 的兜底：`None` 表示「保持编码器默认」，不替用户改成 2 秒——否则每个旧方案重新渲染都会换一套字节，而 AVE 的每个门禁判据都建立在「未写字段 ⇒ 输出不变」上。
+  - **域校验**：`MIN_DELIVERY_KEYFRAMES = 1` / `MAX_DELIVERY_KEYFRAMES = 600`，非整数或越界 → `PLAN_SEMANTIC_INVALID`；`outputMedia="audio"` 时写它 → `CAPABILITY_UNAVAILABLE`（"An audio-only delivery has no keyframes to space"）。
+  - **后端**：只有成片（`kind !== "preview"`）追加 `-g N -keyint_min N -sc_threshold 0`。`-sc_threshold 0` 是必要的：只给 `-g` 时场景切换检测会在硬切处插一个额外 IDR（手工实测 0/10/20/30/38/48 而不是 0/10/20/30/40/50），「等距」就成了谎话；预览不参与，审片人看的仍是剪辑。
+  - **工作台**：交付行新增「关键帧」下拉（默认 / 每 1·2·4·10 秒）；秒数在 `buildSequenceDraft` 里按**交付帧率**（`options.deliveryRate ?? view.rate`）换算成帧，未知帧率时抛「关键帧间隔需要已知的交付帧率」而不是猜；纯音频交付时档位自动复位为默认、其余选项带 `disabled`、摘要不显示。
+  - **提示词**：planner 的交付规格补上 `outputKeyframeDistance`（帧、1–600、缺省不改、纯音频不能写、写了关场景切换以严格等距）。
+- 未采用：照抄 `None ⇒ fps*2`（会把每个旧方案的字节换掉，且 2 秒并非所有平台的真要求）、用 `-force_key_frames expr:gte(t,n_forced*2)`（按时间而非帧数，交付帧率一变间距就不是整数帧，和契约的「帧」语义冲突）、把间隔也应用到预览（预览是廉价代理，改了只会让审片代理的判据跟着抖）、允许任意大间隔（600 帧已经覆盖 25/30/60p 的 10 秒档）。
+- 实测：`daemon.e2e` 用黄金样片（3.04s / 76 帧，源在 1.0s 有一处硬切）取前 2 秒、写 `outputKeyframeDistance="10"`，走完预览 → 成片 → 导出 → `verify_export` 后对交付文件跑 `ffprobe -skip_frame nokey -show_entries frame=pts_time`，关键帧恰为 `0, 0.4, 0.8, 1.2, 1.6`——1.0s 的硬切没有多出 IDR，`-sc_threshold 0` 确实生效；不写该字段的对照成片首帧仍是 0 但**不落在**这个栅格上（总数 < 5），所以「缺省不改编码」与「写了才等距」两条都被观测到。`"0"`、`"601"`、`outputMedia="audio"` 三例都在 `submit_plan` 被拒。`web-workbench.test.ts` 钉住 `keyframeSecondsFor`（`auto → null`、`"1" → 1`、未知档位抛错）与帧换算（25 fps → `"25"`、交付 30/1 → `"30"`、未写 → `undefined`）。Chromium 用例在交付行选中「每 1 秒」后摘要出现 `关键帧 每 1 秒`、切回默认消失；切到纯音频交付后摘要消失、档位复位为 `auto`、`option[value="4"]` 带 `disabled`。

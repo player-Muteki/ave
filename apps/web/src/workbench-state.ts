@@ -1104,6 +1104,32 @@ export const SEQUENCE_CAPTION_SIDECARS: readonly SequenceCaptionSidecar[] = [
   { key: "vtt", label: "WebVTT", format: "vtt" },
 ];
 
+/**
+ * Keyframe intervals the band offers, in seconds. FilmCraft keeps the number as
+ * frames (`keyframe_distance`); the band authors seconds because that is the unit a
+ * person delivers in, and the plan converts at the delivery rate.
+ */
+export interface SequenceKeyframeChoice {
+  key: string;
+  label: string;
+  /** Seconds between keyframes; `null` keeps the encoder's own default. */
+  seconds: number | null;
+}
+
+export const SEQUENCE_KEYFRAME_CHOICES: readonly SequenceKeyframeChoice[] = [
+  { key: "auto", label: "默认", seconds: null },
+  { key: "1", label: "每 1 秒", seconds: 1 },
+  { key: "2", label: "每 2 秒", seconds: 2 },
+  { key: "4", label: "每 4 秒", seconds: 4 },
+  { key: "10", label: "每 10 秒", seconds: 10 },
+];
+
+export function keyframeSecondsFor(key: string): number | null {
+  const choice = SEQUENCE_KEYFRAME_CHOICES.find((candidate) => candidate.key === key);
+  if (!choice) throw new Error(`未知的关键帧档位：${key}。`);
+  return choice.seconds;
+}
+
 export function captionSidecarFor(key: string): "srt" | "vtt" | null {
   const choice = SEQUENCE_CAPTION_SIDECARS.find((candidate) => candidate.key === key);
   if (!choice) throw new Error(`未知的字幕文件格式：${key}。`);
@@ -1169,6 +1195,8 @@ export interface SequenceDraftOptions {
   loudness?: Rational | null;
   /** A caption file next to the delivery (`srt`/`vtt`); absent writes none. */
   captionSidecar?: "srt" | "vtt" | null;
+  /** Seconds between keyframes in the delivered file; absent keeps the default. */
+  keyframeSeconds?: number | null;
 }
 
 /**
@@ -2287,6 +2315,21 @@ export function buildSequenceDraft(
     ? sequenceTransitions(project, view, transition.kind, transition.duration)
     : [];
   const audioTrackOperations = sequenceAudioTrackOperations(options.audioTrack) ?? [];
+  // FilmCraft's `keyframe_distance` counts frames of the *delivered* stream, so a
+  // 25 fps edit shipped at 30 fps keeps the same wall-clock spacing.
+  const keyframeRate = options.deliveryRate ?? view.rate ?? null;
+  const keyframeFrames =
+    options.keyframeSeconds && options.keyframeSeconds > 0 && options.media !== "audio"
+      ? (() => {
+          if (!keyframeRate) {
+            throw new Error(
+              "关键帧间隔需要已知的交付帧率：先把序列钉在固定帧率上，或先选一个交付速率。",
+            );
+          }
+          const fps = Number(keyframeRate.num) / Number(keyframeRate.den);
+          return Math.max(1, Math.round(options.keyframeSeconds! * fps));
+        })()
+      : null;
   // The overlay sits on the dissolved program, so its window is bounded by what
   // the transitions leave behind, not by the sum of the record ranges.
   const programDuration = transitionOperations.reduce(
@@ -2315,6 +2358,9 @@ export function buildSequenceDraft(
     ...(options.loudness ? { outputLufs: options.loudness } : {}),
     // FilmCraft's `ExportSettings.caption_sidecar`: the cue list leaves as a file.
     ...(options.captionSidecar ? { outputCaptionSidecar: options.captionSidecar } : {}),
+    // FilmCraft's `keyframe_distance` is counted in frames of the delivered stream,
+    // so the authored seconds are converted at the delivery rate (not the grid).
+    ...(keyframeFrames ? { outputKeyframeDistance: String(keyframeFrames) } : {}),
     // FilmCraft's `include_audio`: only a silent delivery writes the field, so every
     // earlier plan keeps the stream it always had.
     ...(options.audio === false ? { includeAudio: false } : {}),

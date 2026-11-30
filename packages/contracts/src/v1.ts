@@ -366,6 +366,14 @@ export const EditPlanDraftV1Schema = z
      */
     outputCaptionSidecar: z.enum(["srt", "vtt"]).optional(),
     /**
+     * Frames between keyframes in the delivered file — FilmCraft's
+     * `ExportSettings.keyframe_distance` (frames; "None = 2 seconds" there, but
+     * absent here keeps the encoder's own default so every earlier plan encodes the
+     * same bytes). Counted on the *delivery* rate, so a 25 fps edit shipped at 30
+     * fps asks for the same wall-clock interval.
+     */
+    outputKeyframeDistance: uint.optional(),
+    /**
      * The frame grid this sequence is authored and delivered on, when the
      * operator picked one instead of following the clips. FilmCraft keeps the
      * same number in `SequenceSettings.frame_rate` (the working grid its ticks,

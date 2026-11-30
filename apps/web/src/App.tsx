@@ -59,6 +59,7 @@ import {
   parseTransitionSeconds,
   outputFrameFor,
   captionSidecarFor,
+  keyframeSecondsFor,
   outputLoudnessFor,
   outputQualityFor,
   outputScalingFor,
@@ -238,6 +239,8 @@ export function App() {
   const [sequenceOutputLoudness, setSequenceOutputLoudness] = useState("off");
   // FilmCraft's `caption_sidecar`: the cue list as its own file next to the media.
   const [sequenceCaptionSidecar, setSequenceCaptionSidecar] = useState("none");
+  // FilmCraft's `keyframe_distance`, authored in seconds and converted at delivery.
+  const [sequenceKeyframe, setSequenceKeyframe] = useState("auto");
   // How the picture fills the authored delivery frame; "fit" is the daemon default.
   const [sequenceOutputScaling, setSequenceOutputScaling] = useState("fit");
   // Whether the delivery carries sound (FilmCraft's `include_audio`). On by default:
@@ -1243,6 +1246,7 @@ export function App() {
           quality: outputQualityFor(sequenceQuality),
           loudness: outputLoudnessFor(sequenceOutputLoudness),
           captionSidecar: captionSidecarFor(sequenceCaptionSidecar),
+          keyframeSeconds: keyframeSecondsFor(sequenceKeyframe),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
@@ -1302,6 +1306,7 @@ export function App() {
           quality: outputQualityFor(sequenceQuality),
           loudness: outputLoudnessFor(sequenceOutputLoudness),
           captionSidecar: captionSidecarFor(sequenceCaptionSidecar),
+          keyframeSeconds: keyframeSecondsFor(sequenceKeyframe),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
@@ -2196,7 +2201,12 @@ export function App() {
                 sequenceDeliveryRate={sequenceDeliveryRate}
                 onSequenceDeliveryRateChange={setSequenceDeliveryRate}
                 sequenceOutputMedia={sequenceOutputMedia}
-                onSequenceOutputMediaChange={setSequenceOutputMedia}
+                onSequenceOutputMediaChange={(next) => {
+                  setSequenceOutputMedia(next);
+                  // A sound-only file has no picture to key, so the band drops the
+                  // interval instead of authoring a knob the delivery cannot honour.
+                  if (next === "audio") setSequenceKeyframe("auto");
+                }}
                 sequenceRangeStart={sequenceRangeStart}
                 sequenceRangeLength={sequenceRangeLength}
                 onSequenceRangeStartChange={setSequenceRangeStart}
@@ -2216,6 +2226,8 @@ export function App() {
                 onSequenceOutputLoudnessChange={setSequenceOutputLoudness}
                 sequenceCaptionSidecar={sequenceCaptionSidecar}
                 onSequenceCaptionSidecarChange={setSequenceCaptionSidecar}
+                sequenceKeyframe={sequenceKeyframe}
+                onSequenceKeyframeChange={setSequenceKeyframe}
                 sequenceOverlay={sequenceOverlay}
                 onAddSequenceOverlay={addSequenceOverlay}
                 onRemoveSequenceOverlay={removeSequenceOverlay}

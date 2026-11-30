@@ -338,6 +338,25 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByLabel("交付响度").selectOption("off");
     await summary.filter({ hasText: "响度 −14 LUFS" }).waitFor({ state: "hidden" });
 
+    // Key frames are an encoding choice of the file (FilmCraft's
+    // `keyframe_distance`): "默认" leaves the plan alone, an authored interval is
+    // counted in delivered frames and shown in the band.
+    await page.getByLabel("关键帧间隔").selectOption("1");
+    await summary.filter({ hasText: "关键帧 每 1 秒" }).waitFor();
+    await page.getByLabel("关键帧间隔").selectOption("auto");
+    await summary.filter({ hasText: "关键帧 每 1 秒" }).waitFor({ state: "hidden" });
+    // A sound-only delivery has no picture to key: switching to it drops the
+    // interval and disables the choices instead of authoring a knob it cannot honour.
+    await page.getByLabel("关键帧间隔").selectOption("2");
+    await summary.filter({ hasText: "关键帧 每 2 秒" }).waitFor();
+    await page.getByLabel("交付介质").selectOption("audio");
+    await summary.filter({ hasText: "关键帧 每 2 秒" }).waitFor({ state: "hidden" });
+    expect(await page.getByLabel("关键帧间隔").inputValue()).toBe("auto");
+    expect(
+      await page.getByLabel("关键帧间隔").locator('option[value="4"]').getAttribute("disabled"),
+    ).not.toBeNull();
+    await page.getByLabel("交付介质").selectOption("video");
+
     // The encoder tier is authored next to the delivery size; "默认" leaves the
     // plan without a tier, so the daemon's own default stands.
     await page.getByLabel("画质").selectOption("high");

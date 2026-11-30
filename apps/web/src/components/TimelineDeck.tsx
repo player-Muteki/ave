@@ -17,6 +17,7 @@ import {
   SEQUENCE_OUTPUT_MEDIA,
   SEQUENCE_FRAME_RATES,
   SEQUENCE_CAPTION_SIDECARS,
+  SEQUENCE_KEYFRAME_CHOICES,
   SEQUENCE_OUTPUT_LOUDNESS,
   SEQUENCE_OUTPUT_QUALITIES,
   SEQUENCE_TRANSITION_LABEL,
@@ -116,11 +117,14 @@ interface TimelineDeckProps {
   sequenceQuality: string;
   sequenceOutputLoudness: string;
   sequenceCaptionSidecar: string;
+  sequenceKeyframe: string;
   onSequenceQualityChange: (key: string) => void;
   /** Target integrated loudness of the delivery (`off` leaves the mix alone). */
   onSequenceOutputLoudnessChange: (key: string) => void;
   /** Which caption file rides next to the delivery (`none` writes none). */
   onSequenceCaptionSidecarChange: (key: string) => void;
+  /** Seconds between keyframes in the delivered file (`auto` = encoder default). */
+  onSequenceKeyframeChange: (key: string) => void;
   /** How the picture fills the delivery frame ("fit" letterboxes, the default). */
   sequenceOutputScaling: string;
   onSequenceOutputScalingChange: (key: string) => void;
@@ -433,6 +437,8 @@ export function TimelineDeck({
   onSequenceOutputLoudnessChange,
   sequenceCaptionSidecar,
   onSequenceCaptionSidecarChange,
+  sequenceKeyframe,
+  onSequenceKeyframeChange,
   sequenceRangeStart,
   sequenceRangeLength,
   onSequenceRangeStartChange,
@@ -559,6 +565,9 @@ export function TimelineDeck({
   )?.label;
   const captionSidecarLabel = SEQUENCE_CAPTION_SIDECARS.find(
     (choice) => choice.key === sequenceCaptionSidecar,
+  )?.label;
+  const keyframeLabel = SEQUENCE_KEYFRAME_CHOICES.find(
+    (choice) => choice.key === sequenceKeyframe,
   )?.label;
   const scalingLabel = SEQUENCE_OUTPUT_SCALINGS.find(
     (choice) => choice.key === sequenceOutputScaling,
@@ -931,6 +940,9 @@ export function TimelineDeck({
               {sequenceCaptionSidecar !== "none" && captionSidecarLabel
                 ? ` · 字幕文件 ${captionSidecarLabel}`
                 : ""}
+              {sequenceKeyframe !== "auto" && keyframeLabel && sequenceOutputMedia !== "audio"
+                ? ` · 关键帧 ${keyframeLabel}`
+                : ""}
               {sequenceOutputFrame !== "source" && sequenceOutputScaling !== "fit" && scalingLabel
                 ? ` · 铺满 ${scalingLabel}`
                 : ""}
@@ -1200,6 +1212,27 @@ export function TimelineDeck({
                 {SEQUENCE_OUTPUT_QUALITIES.map((tier) => (
                   <option key={tier.key} value={tier.key}>
                     {tier.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label
+              className="ave-seq-output"
+              title="交付关键帧间隔（FilmCraft 的 ExportSettings.keyframe_distance）：关闭场景切换检测，保证写出的是严格等距的关键帧，平台拖动进度条时才有可跳的点"
+            >
+              关键帧
+              <select
+                aria-label="关键帧间隔"
+                value={sequenceKeyframe}
+                onChange={(e) => onSequenceKeyframeChange(e.target.value)}
+              >
+                {SEQUENCE_KEYFRAME_CHOICES.map((choice) => (
+                  <option
+                    key={choice.key}
+                    value={choice.key}
+                    disabled={sequenceOutputMedia === "audio" && choice.key !== "auto"}
+                  >
+                    {choice.label}
                   </option>
                 ))}
               </select>
