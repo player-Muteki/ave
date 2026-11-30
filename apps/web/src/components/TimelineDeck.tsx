@@ -502,7 +502,21 @@ export function TimelineDeck({
   const captionSummary = !sequenceCaptionsOpen
     ? ""
     : sequenceCaptionMode === "burn-in"
-      ? `字幕 ${captionCount} 条 · 烧录${sequenceCaptionStyle.anchor === "top" ? "顶部" : "底部"}${sequenceCaptionStyle.size === "large" ? "大" : sequenceCaptionStyle.size === "small" ? "小" : "中"}`
+      ? `字幕 ${captionCount} 条 · 烧录${sequenceCaptionStyle.anchor === "top" ? "顶部" : "底部"}${
+          sequenceCaptionStyle.size === "large"
+            ? "大"
+            : sequenceCaptionStyle.size === "small"
+              ? "小"
+              : "中"
+        }${
+          sequenceCaptionStyle.color && sequenceCaptionStyle.color !== "white"
+            ? `·${{ yellow: "黄", black: "黑" }[sequenceCaptionStyle.color]}字`
+            : ""
+        }${
+          sequenceCaptionStyle.outline && sequenceCaptionStyle.outline !== "thin"
+            ? `·${sequenceCaptionStyle.outline === "none" ? "无描边" : "粗边"}`
+            : ""
+        }`
       : `字幕 ${captionCount} 条 · 侧车`;
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
 
@@ -1380,6 +1394,44 @@ export function TimelineDeck({
               <option value="small">小</option>
               <option value="medium">中</option>
               <option value="large">大</option>
+            </select>
+          </label>
+          <label className="ave-seq-caption-mode">
+            颜色
+            <select
+              aria-label="字幕颜色"
+              value={sequenceCaptionStyle.color ?? "white"}
+              disabled={sequenceCaptionMode !== "burn-in"}
+              title="烧录字幕的文字颜色：白（默认）/ 黄 / 黑，对应 ASS 的 PrimaryColour"
+              onChange={(e) =>
+                onSequenceCaptionStyleChange({
+                  ...sequenceCaptionStyle,
+                  color: e.target.value as SequenceCaptionStyle["color"],
+                })
+              }
+            >
+              <option value="white">白</option>
+              <option value="yellow">黄</option>
+              <option value="black">黑</option>
+            </select>
+          </label>
+          <label className="ave-seq-caption-mode">
+            描边
+            <select
+              aria-label="字幕描边"
+              value={sequenceCaptionStyle.outline ?? "thin"}
+              disabled={sequenceCaptionMode !== "burn-in"}
+              title="烧录字幕的描边宽度：无 / 细（默认，1 单位）/ 粗（3 单位），对应 ASS 的 Outline"
+              onChange={(e) =>
+                onSequenceCaptionStyleChange({
+                  ...sequenceCaptionStyle,
+                  outline: e.target.value as SequenceCaptionStyle["outline"],
+                })
+              }
+            >
+              <option value="none">无</option>
+              <option value="thin">细</option>
+              <option value="thick">粗</option>
             </select>
           </label>
           <div className="ave-seq-caption-list">

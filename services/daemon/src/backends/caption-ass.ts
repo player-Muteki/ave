@@ -15,6 +15,30 @@ const PLAY_RES_Y = 288;
 /** Named size tiers as a fraction of the script space (≈4.9%, 6.25%, 9%). */
 const FONT_UNITS: Record<CaptionStyle["size"], number> = { small: 14, medium: 18, large: 26 };
 
+/**
+ * Text colours as ASS `&HBBGGRR` (with a zero alpha byte, i.e. opaque). FilmCraft
+ * stores an sRGB quadruple; these are the tiers this profile promises exactly:
+ * white (the default), yellow and black — the three a creator actually asks for
+ * over a photograph or a bright background.
+ */
+const PRIMARY_COLOUR: Record<NonNullable<CaptionStyle["color"]>, string> = {
+  white: "&H00FFFFFF",
+  yellow: "&H0000FFFF",
+  black: "&H00000000",
+};
+
+/**
+ * Outline width in script units. FilmCraft's `CaptionStyle.outline` is pixels at
+ * 1080 lines and 0 means none; the three tiers keep one outlined and one bare
+ * look without letting the outline swallow the glyph (26 units is the large
+ * font, so 3 is a heavy but readable edge).
+ */
+const OUTLINE_UNITS: Record<NonNullable<CaptionStyle["outline"]>, number> = {
+  none: 0,
+  thin: 1,
+  thick: 3,
+};
+
 /** ASS numpad alignment: 2 = bottom centre, 8 = top centre. */
 const ALIGNMENT: Record<CaptionStyle["anchor"], number> = { bottom: 2, top: 8 };
 
@@ -41,11 +65,21 @@ export function escapeAssText(text: string): string {
   return text.replace(/\\/g, "\\\\").replace(/\{/g, "\\{").replace(/\}/g, "\\}");
 }
 
-/** Style name for one (anchor, size) pair, e.g. `AveBottomMedium`. */
+/**
+ * Style name for one drawing style, e.g. `AveBottomMedium`. The default colour
+ * and outline add nothing to the name, so a script written before these knobs
+ * existed keeps the same style names (and the same bytes).
+ */
 export function captionStyleName(style: CaptionStyle): string {
   const size = style.size[0]!.toUpperCase() + style.size.slice(1);
   const anchor = style.anchor === "top" ? "Top" : "Bottom";
-  return `Ave${anchor}${size}`;
+  const colour = style.color && style.color !== "white"
+    ? style.color[0]!.toUpperCase() + style.color.slice(1)
+    : "";
+  const outline = style.outline && style.outline !== "thin"
+    ? style.outline[0]!.toUpperCase() + style.outline.slice(1)
+    : "";
+  return `Ave${anchor}${size}${colour}${outline}`;
 }
 
 /**
@@ -82,7 +116,7 @@ export function captionAssScript(cues: readonly CaptionCue[]): string {
     // matching the look the SRT + force_style path produced before styles existed.
     ...[...styles].map(
       ([name, style]) =>
-        `Style: ${name},Arial,${FONT_UNITS[style.size]},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,1,0,${ALIGNMENT[style.anchor]},${MARGIN_H},${MARGIN_H},${MARGIN_V},1`,
+        `Style: ${name},Arial,${FONT_UNITS[style.size]},${PRIMARY_COLOUR[style.color ?? "white"]},&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,${OUTLINE_UNITS[style.outline ?? "thin"]},0,${ALIGNMENT[style.anchor]},${MARGIN_H},${MARGIN_H},${MARGIN_V},1`,
     ),
     "",
     "[Events]",

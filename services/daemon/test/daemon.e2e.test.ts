@@ -3674,6 +3674,189 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("draws the authored caption colour and outline width, proven by the glyph luma", async () => {
+    const mediaDir = await makeTempDir("ave-caption-style-");
+    const lime = path.join(mediaDir, "lime.mp4");
+    await execFileAsync("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "color=c=lime:s=320x180:r=25:d=3",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:d=3",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", lime,
+    ]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "cstyle-proj-1", title: "Caption style" });
+    const bytes = await readFile(lime);
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "lime.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "cstyle-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "cstyle-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const source = {
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    // Three cues over one lime card, changing one knob at a time: white + thick
+    // edge, white + no edge, black + thick edge. White glyphs lift YMAX far above
+    // lime, a black edge drops YMIN far below it, and a cue with neither stays at
+    // the card's own luma — one render, three readings.
+    const cue = (
+      index: number,
+      style: { color: "white" | "black"; outline: "none" | "thick" },
+      text: string,
+    ) => ({
+      opId: `caption-cstyle-${index}`,
+      order: String(index),
+      trackId: "v1",
+      clipId: "clip-cstyle-1",
+      cueId: `cue-cstyle-${index}`,
+      range: {
+        start: { num: String(index - 1), den: "1" },
+        duration: { num: "1", den: "1" },
+      },
+      text,
+      mode: "burn-in" as const,
+      style: { anchor: "bottom" as const, size: "medium" as const, ...style },
+    });
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "字幕颜色与描边",
+      trimOperations: [
+        {
+          opId: "trim-cstyle-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-cstyle-1",
+          source,
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "3", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "3", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [
+        cue(1, { color: "white", outline: "thick" }, "白字粗边"),
+        cue(2, { color: "white", outline: "none" }, "白字无描边"),
+        cue(3, { color: "black", outline: "thick" }, "黑字粗边"),
+      ],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    const { approval } = await client.submitPlan({
+      requestId: "cstyle-plan-1",
+      runId: "cstyle-run-1",
+      toolCallId: "cstyle-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "cstyle-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "cstyle-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      {
+        projectId: project.projectId,
+        assetId: candidate.artifactId,
+        revision: candidate.revision,
+      },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "cstyle-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    /** Lowest and highest luma across the bottom third at one program second. */
+    const band = async (seconds: number) => {
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-v", "info", "-nostdin", "-y", "-ss", String(seconds), "-i", outPath,
+        "-vf", "crop=iw:ih/3:0:ih*2,signalstats,metadata=mode=print:file=-",
+        "-frames:v", "1", "-an", "-f", "null", "-",
+      ]);
+      const read = (key: string) =>
+        Number(new RegExp(`lavfi\\.signalstats\\.${key}=([0-9.]+)`).exec(stdout)?.[1]);
+      return { min: read("YMIN"), max: read("YMAX") };
+    };
+
+    // White glyphs on lime: something in the band is far brighter than the card.
+    const whiteThick = await band(0.5);
+    expect(whiteThick.max).toBeGreaterThan(210);
+    // …and the thick black edge puts genuinely dark pixels next to them.
+    expect(whiteThick.min).toBeLessThan(70);
+    // The same white text with no edge never gets dark: the darkest pixel is the
+    // lime card itself, not an outline.
+    const whiteNone = await band(1.5);
+    expect(whiteNone.max).toBeGreaterThan(210);
+    expect(whiteNone.min).toBeGreaterThan(110);
+    // Black glyphs never get bright: nothing in the band rises above the card.
+    const blackThick = await band(2.5);
+    expect(blackThick.max).toBeLessThan(180);
+    expect(blackThick.min).toBeLessThan(70);
+
+    // The programme is untouched by the styling: three seconds, 75 frames.
+    const { stdout: probed } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probe = JSON.parse(probed) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    expect(probe.streams[0]!.nb_read_frames).toBe("75");
+    expect(Number(probe.format.duration)).toBeCloseTo(3, 2);
+    // Burned-in cues leave no subtitle stream behind.
+    await expect(
+      execFileAsync("ffmpeg", ["-v", "error", "-i", outPath, "-map", "0:s:0", "-f", "null", "-"]),
+    ).rejects.toThrow();
+    client.close();
+  }, 120_000);
+
   it("renders a dip through black for kind=fade and a blend for kind=crossfade", async () => {
     const mediaDir = await makeTempDir("ave-dip-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);

@@ -554,11 +554,20 @@ export type SequenceCaptionMode = "metadata" | "burn-in";
 export interface SequenceCaptionStyle {
   anchor: "bottom" | "top";
   size: "small" | "medium" | "large";
+  /** Text colour; `white` is the renderer's default and stays out of the plan. */
+  color?: "white" | "yellow" | "black";
+  /** Edge width; `thin` is the renderer's hairline default. */
+  outline?: "none" | "thin" | "thick";
 }
+
+export const SEQUENCE_CAPTION_COLORS = ["white", "yellow", "black"] as const;
+export const SEQUENCE_CAPTION_OUTLINES = ["none", "thin", "thick"] as const;
 
 export const DEFAULT_SEQUENCE_CAPTION_STYLE: SequenceCaptionStyle = {
   anchor: "bottom",
   size: "medium",
+  color: "white",
+  outline: "thin",
 };
 
 /** What the caption row hands to the plan builder. */

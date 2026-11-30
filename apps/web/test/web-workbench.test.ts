@@ -1080,6 +1080,27 @@ describe("@ave/web workbench", () => {
       { captions: { mode: "burn-in", style: { anchor: "top", size: "large" } } },
     );
     expect(styledCues.subtitleOperations[0]!.style).toEqual({ anchor: "top", size: "large" });
+    // Colour and outline ride the same style object, and a style that names only
+    // placement is left to the renderer's white + hairline defaults.
+    const colouredCues = buildSequenceDraft(
+      project,
+      [
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), caption: "黄字" },
+      ],
+      "黄字粗边",
+      {
+        captions: {
+          mode: "burn-in",
+          style: { anchor: "bottom", size: "medium", color: "yellow", outline: "thick" },
+        },
+      },
+    );
+    expect(colouredCues.subtitleOperations[0]!.style).toEqual({
+      anchor: "bottom",
+      size: "medium",
+      color: "yellow",
+      outline: "thick",
+    });
     expect(captioned.subtitleOperations[0]!.style).toBeUndefined();
 
     // The A1 strip is a track operation on the mixed program, not a per-clip gain:

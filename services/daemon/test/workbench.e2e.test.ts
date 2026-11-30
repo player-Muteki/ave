@@ -436,6 +436,8 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     // disabled while the sidecar is the destination.
     expect(await page.getByLabel("字幕位置").isDisabled()).toBe(true);
     expect(await page.getByLabel("字幕字号").isDisabled()).toBe(true);
+    expect(await page.getByLabel("字幕颜色").isDisabled()).toBe(true);
+    expect(await page.getByLabel("字幕描边").isDisabled()).toBe(true);
     await summary.filter({ hasText: "字幕 2 条 · 侧车" }).waitFor();
 
     if (!(await page.locator('option[value="burn-in"]').isDisabled())) {
@@ -443,6 +445,10 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
       expect(await page.getByLabel("字幕位置").isEnabled()).toBe(true);
       await page.getByLabel("字幕位置").selectOption("top");
       await page.getByLabel("字幕字号").selectOption("large");
+      // Colour and edge are burn-in knobs too, and each is its own select.
+      await page.getByLabel("字幕颜色").selectOption("yellow");
+      await page.getByLabel("字幕描边").selectOption("thick");
+      await summary.filter({ hasText: "字幕 2 条 · 烧录顶部大·黄字·粗边" }).waitFor();
       await summary.filter({ hasText: "字幕 2 条 · 烧录顶部大" }).waitFor();
       // Back to the sidecar: the style controls close again.
       await page.getByLabel("字幕模式").selectOption("metadata");

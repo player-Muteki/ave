@@ -537,3 +537,21 @@
   - **工作台**：序列带动作行新增「区间 起 / 长」两个输入（空 = 全长），两端向下对齐帧栅格后在摘要显示「区间 0.4s 起 · 1s 长」；用了派生栅格（"跟随素材"也有栅格），所以不必先钉帧率。
 - 未采用：In/Out 标记（AVE 的序列带没有 mark in/out 状态，显式区间就是入口；等标记进方案时再让标记做缺省区间）、按输出格式各自的区间（AVE 的交付链路只有一条成片）、交付时重编码（`deliverExport` 必须继续原字节打包）。
 - 实测：`daemon.e2e` 用红/柠檬/蓝各一秒的三秒节目只交付中间一秒：成片 **25 帧 / 1.0s**，0.1s 与 0.9s 的 `YAVG` 都落在柠檬区间（110–190）——红被丢在区间之前、蓝被丢在之后，只有真的裁过程序才成立；原本在 program 1.2–1.8s 的侧车 cue 回读为 `00:00:00,200 --> 00:00:00,800`，说明字幕跟着区间走；越界区间（2s 起 + 2s 长）在 `submit_plan` 阶段被 `/must fit inside the program/` 拒绝，全片仍可解码。`domain` 单测覆盖合法 0.4s/1.4s、越界、非整帧（0.1s = 2.5 帧）、负起点、零时长、纯 VFR 无帧边界六种；`web` 单测覆盖「空字段 = 全长」「1.5s 落成 37/25s」「只写起点报错」「不足一帧报错」「无栅格报错」与「方案写/不写 `outputRange`」；Chromium 用例在序列带填入 0.4 / 1 后断言摘要「区间 0.4s 起 · 1s 长」，清空后消失。
+
+## 36. FilmCraft `CaptionStyle.color` / `outline` 到 AVE 字幕颜色与描边的收敛（2026-12-02）
+
+源码对象：`filmcraft/crates/project/src/caption.rs`（`CaptionStyle { font, size, color: [u8;4], background, background_color, align, anchor, margin, line_spacing, outline: f32, outline_color: [u8;4], font_style }`、默认值 `size 54 @1080`、`color` 纯白、`background true` + 半透明黑、`outline 0.0`、`anchor Bottom`）、同文件的 `CaptionAlign`／`CaptionAnchor` 枚举与 `from_name` 的宽容解析。
+
+- 读出来的语义：
+  - **颜色是 sRGB+alpha，描边是"1080 行下的像素宽度"**：两者都不属于某个字体档位，而是和字号、位置并列的独立旋钮；
+  - **默认是白字 + 无描边 + 半透明底色**：底色是 FilmCraft 的默认，但它是**另一件事**（`background`），不是描边；
+  - **颜色和描边互不推导**：`outline 0` 不代表没有颜色，反之亦然。
+- AVE 现状与差异：`CaptionStyle` 只有 `anchor` 与 `size` 两档，ASS 样式行把 `PrimaryColour` 写死 `&H00FFFFFF`、`Outline` 写死 `1`——用户只能选"字多大、放哪儿"，不能"黄字、加粗边"。FILM 的 `background` 在 AVE 的 ASS 行里也没有对应的 `BorderStyle`（一直是 1 = 描边+阴影，`BackColour` 不生效）。
+- 收敛方式：
+  - **契约**：`CaptionStyle` 新增可选 `color: "white"|"yellow"|"black"` 与 `outline: "none"|"thin"|"thick"`；`resolveCaptionStyle` 改成 `{ ...DEFAULT, ...cue.style }`，所以只写"顶部大字"的 cue 仍然拿到完整的四个字段，渲染器不必再猜；
+  - **ASS**：`PrimaryColour` 由颜色决定（`&H00FFFFFF` / `&H0000FFFF` / `&H00000000`，ASS 是 `&HBBGGRR`），`Outline` 由描边决定（0 / 1 / 3）；默认白 + 细时**样式名与样式行与旧脚本逐字节相同**，因此旧方案的 recipe 哈希不变、旧的像素用例不改；
+  - **样式名**：只有非默认项才进名字（`AveBottomMediumYellowThick`、`AveBottomMediumBlackNone`），默认仍是 `AveBottomMedium`——名字是样式去重的 key，也是渲染器 trace 的名字；
+  - **工作台**：字幕行新增「颜色」「描边」两个下拉（仅烧录可用，侧车禁用），摘要按非默认项追加「·黄字·粗边」；
+  - **提示词**：`style` 的形状补全到四个字段，漂移守护断言 `color`/`outline` 的枚举确实出现在提示词与线格式里。
+- 未采用：`background` 底色（FilmCraft 默认开，但 AVE 的 ASS 行是 `BorderStyle 1`；底色要另开 `BorderStyle 3` 并重新校准所有像素用例，留作独立一轮）、任意 sRGB 颜色与任意描边像素（契约里只放 libass 能精确复现的档位）、`font`/`font_style`（AVE 目前只用内置 Arial，字体打包还没做）。
+- 实测：`daemon.e2e` 在柠檬底色上用三条同一位置、同一字号的 cue 各改一个旋钮——白字粗边 / 白字无描边 / 黑字粗边，只渲染一次，量下三分之一的 `YMIN`/`YMAX`：白字粗边 `{5, 240}`（白字顶到 240、黑边压到 5）、白字无描边 `{137, 240}`（最暗就是卡片本身，没有黑边）、黑字粗边 `{8, 153}`（没有白字，最亮仍是卡片）；成片仍 75 帧 / 3.0s 且不含字幕流。`caption-ass.test.ts` 断言 `PrimaryColour`、`Outline` 字段与样式名（含"只写位置"时回落到 `AveTopLarge`、白/1）；`planner-worker` 的线格式断言补上两个枚举；Chromium 用例在字幕行选中「黄 / 粗」后摘要变为「字幕 2 条 · 烧录顶部大·黄字·粗边」，侧车模式下两个下拉禁用。

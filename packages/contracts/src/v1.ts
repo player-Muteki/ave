@@ -233,6 +233,12 @@ export const CaptionStyleSchema = z
   .object({
     anchor: z.enum(["bottom", "top"]),
     size: z.enum(["small", "medium", "large"]),
+    // FilmCraft's `CaptionStyle.color` is an sRGB quadruple and `outline` a
+    // pixel width at 1080 lines; this profile offers the tiers the ASS renderer
+    // can reproduce exactly, and both stay absent (= white, hairline) so every
+    // plan written before them renders byte-identically.
+    color: z.enum(["white", "yellow", "black"]).optional(),
+    outline: z.enum(["none", "thin", "thick"]).optional(),
   })
   .strict();
 export type CaptionStyle = z.infer<typeof CaptionStyleSchema>;

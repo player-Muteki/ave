@@ -11,7 +11,12 @@ import {
 import { assertPositiveRange, rationalAdd, rationalCompare, rationalEquals, rationalSeconds, rationalSub } from "./rational.js";
 
 /** Style used by a burned-in cue that does not state one: centred, bottom band, medium tier. */
-export const DEFAULT_CAPTION_STYLE: CaptionStyle = { anchor: "bottom", size: "medium" };
+export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
+  anchor: "bottom",
+  size: "medium",
+  color: "white",
+  outline: "thin",
+};
 
 /** Playback speeds the preview profile can render; absent means 1×. */
 export const MIN_CLIP_SPEED = { num: "1", den: "4" } as const;
@@ -58,7 +63,9 @@ export function isRenderableSpeed(speed: Rational): boolean {
  * filter, so the default style only ever describes a burned-in cue.
  */
 export function resolveCaptionStyle(cue: { style?: CaptionStyle }): CaptionStyle {
-  return cue.style ?? DEFAULT_CAPTION_STYLE;
+  // A style field is optional per knob, so a cue that only says "top, large" still
+  // has to name its colour and outline: the renderer reads one complete style.
+  return { ...DEFAULT_CAPTION_STYLE, ...cue.style };
 }
 
 /**

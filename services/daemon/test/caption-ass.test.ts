@@ -67,6 +67,29 @@ describe("burn-in caption ASS script", () => {
     expect(dialogueLines(script)[1]).toContain("顶部大字");
   });
 
+  it("writes the authored text colour and outline width, and names the style for both", () => {
+    const script = captionAssScript([
+      cue("0", "2", "黄字粗边", { anchor: "bottom", size: "medium", color: "yellow", outline: "thick" }),
+      cue("2", "2", "黑字无描边", { anchor: "bottom", size: "medium", color: "black", outline: "none" }),
+      // A cue that names only placement still resolves to white + hairline, and
+      // keeps the plain style name every older script had.
+      cue("4", "2", "默认", { anchor: "top", size: "large" }),
+    ]);
+    const styles = styleLines(script);
+    const yellow = styles.find((line) => line.startsWith("Style: AveBottomMediumYellowThick,"))!.split(",");
+    // ASS carries &HBBGGRR: yellow is blue 0, green 255, red 255.
+    expect(yellow[3]).toBe("&H0000FFFF");
+    // Field 16 is Outline (BorderStyle is 15, Shadow 17, Alignment 18).
+    expect(yellow[16]).toBe("3");
+    const black = styles.find((line) => line.startsWith("Style: AveBottomMediumBlackNone,"))!.split(",");
+    expect(black[3]).toBe("&H00000000");
+    expect(black[16]).toBe("0");
+    const plain = styles.find((line) => line.startsWith("Style: AveTopLarge,"))!.split(",");
+    expect(plain[3]).toBe("&H00FFFFFF");
+    expect(plain[16]).toBe("1");
+    expect(dialogueLines(script)[0]).toContain("AveBottomMediumYellowThick");
+  });
+
   it("reuses one style when cues share a style, in cue order", () => {
     const script = captionAssScript([
       cue("2", "1", "第二句", { anchor: "top", size: "medium" }),
