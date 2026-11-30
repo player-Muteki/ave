@@ -119,6 +119,10 @@ interface TimelineDeckProps {
   /** Whether the per-clip fade row is open. */
   sequenceFadesOpen: boolean;
   onToggleSequenceFades: () => void;
+  /** Program second the razor cuts at, as typed. */
+  sequenceRazorSec: string;
+  onSequenceRazorSecChange: (value: string) => void;
+  onSplitSequence: () => void;
   onCycleSequenceFade: (id: string, which: "in" | "out") => void;
   /** Hard-cut / dissolve for the join before a clip (index > 0 only). */
   onToggleSequenceTransitionIn: (id: string) => void;
@@ -357,6 +361,9 @@ export function TimelineDeck({
   onToggleSequenceRanges,
   sequenceFadesOpen,
   onToggleSequenceFades,
+  sequenceRazorSec,
+  onSequenceRazorSecChange,
+  onSplitSequence,
   onCycleSequenceFade,
   onToggleSequenceTransitionIn,
   sequenceCaptionsOpen,
@@ -969,6 +976,26 @@ export function TimelineDeck({
       {sequence.length > 0 && sequenceRangesOpen && (
         <div className="ave-seq-caption-row" aria-label="序列区间" data-testid="sequence-ranges">
           <span className="ave-seq-caption-mode">区间</span>
+          <label className="ave-seq-start" title="在成片第几秒把该片段切成两段（FilmCraft 的 Add Edit：只切片段内部，剪辑点上已经是切缝；两半保持素材连续）">
+            切开@
+            <input
+              type="number"
+              aria-label="切开位置"
+              min={0}
+              step={0.1}
+              value={sequenceRazorSec}
+              onChange={(event) => onSequenceRazorSecChange(event.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="secondary sm"
+            aria-label="切开序列"
+            title="在指定成片秒处切开所在片段：左半保留原入点、右半从切开点继续，两半继承画幅，淡入留在左半、淡出留在右半"
+            onClick={onSplitSequence}
+          >
+            切开
+          </button>
           <div className="ave-seq-caption-list">
             {sequence.map((entry, index) => (
               <label key={entry.clip.id} className="ave-seq-caption-item">

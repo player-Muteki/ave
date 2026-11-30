@@ -15,6 +15,8 @@ import {
   parseTransitionSeconds,
   outputFrameFor,
   outputQualityFor,
+  razorSequence,
+  splitSequenceAt,
   nextOverlayCorner,
   nextOverlaySize,
   nextFadeSeconds,
@@ -819,6 +821,63 @@ describe("@ave/web workbench", () => {
     expect(nextOverlayCorner("br")).toBe("tl");
     expect(nextOverlaySize(50)).toBe(25);
     expect(nextOverlaySize(25)).toBe(33);
+
+    // The razor only cuts strictly inside a clip, keeps the source continuous
+    // across the new join, and leaves the fades on the outer edges.
+    const razoredClip = {
+      id: "s1",
+      assetId: "a-25",
+      assetName: "a.mp4",
+      range: readTrimRange("0", "4"),
+      fadeIn: "0.5",
+      fadeOut: "0.5",
+      caption: "一句话",
+    };
+    const razorView = describeSequence(project, [razoredClip]);
+    // 1.5 s snaps to the nearest of 25 frames: 38 frames, i.e. 1.52 s.
+    const cut = splitSequenceAt(razorView, [], 1.5)!;
+    expect(cut.atSeconds).toBe(1.52);
+    expect(cut.sequence).toHaveLength(2);
+    const [leftHalf, rightHalf] = cut.sequence;
+    expect(leftHalf!.range).toEqual({ start: { num: "0", den: "1" }, duration: { num: "38", den: "25" } });
+    expect(rightHalf!.range).toEqual({
+      start: { num: "38", den: "25" },
+      duration: { num: "62", den: "25" },
+    });
+    // A fade belongs to the outer edge it opened or closed.
+    expect(leftHalf!.fadeIn).toBe("0.5");
+    expect(leftHalf!.fadeOut).toBe("0");
+    expect(rightHalf!.fadeIn).toBe("0");
+    expect(rightHalf!.fadeOut).toBe("0.5");
+    // The middle join is a hard cut, and the words stay with the left half.
+    expect(rightHalf!.transitionIn).toBe(false);
+    expect(leftHalf!.caption).toBe("一句话");
+    expect(rightHalf!.caption).toBe("");
+    // The halves still tile the same program length.
+    expect(describeSequence(project, cut.sequence).totalSec).toBe(4);
+    // Clip edges are already cuts: nothing to do there, and off-grid times floor.
+    expect(splitSequenceAt(razorView, [], 0)).toBeNull();
+    expect(splitSequenceAt(razorView, [], 4)).toBeNull();
+    expect(splitSequenceAt(razorView, [], 5)).toBeNull();
+    expect(splitSequenceAt(razorView, [], 1.53)!.sequence[0]!.range.duration).toEqual({
+      num: "38",
+      den: "25",
+    });
+    // With a dissolve the program clock moves: 2.0 + 1.6 with a 0.4 s crossfade
+    // puts clip 2 at 1.6 s, so 2.0 s is 0.4 s into it.
+    const razoredWithDissolve = razorSequence(project, twoClips, 2, {
+      kind: "crossfade",
+      duration: { num: "2", den: "5" },
+    })!;
+    expect(razoredWithDissolve.index).toBe(1);
+    expect(razoredWithDissolve.sequence[1]!.range).toEqual({
+      start: { num: "0", den: "1" },
+      duration: { num: "2", den: "5" },
+    });
+    expect(razoredWithDissolve.sequence[2]!.range).toEqual({
+      start: { num: "2", den: "5" },
+      duration: { num: "6", den: "5" },
+    });
 
     // Transitions are per cut: switching one join off leaves the others alone.
     const three = [

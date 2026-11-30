@@ -402,6 +402,20 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByRole("button", { name: "第 2 段淡出" }).click();
     await summary.filter({ hasText: "2 段淡化" }).waitFor();
 
+    // The razor cuts the clip the program second falls inside: 0.5 s is inside
+    // the 1 s first shot, so the band grows to three clips with the same length.
+    await page.getByLabel("切开位置").fill("0.5");
+    await page.getByRole("button", { name: "切开序列" }).click();
+    await summary.filter({ hasText: "3 段 · 总时长 2.4s" }).waitFor();
+    expect(await page.getByTestId("sequence-clip").count()).toBe(3);
+    // A position outside the program is refused instead of splitting nothing
+    // (with the band's crossfades on, the program clock is not the record clock,
+    // so "past the end" is the stable refusal to assert here).
+    await page.getByLabel("切开位置").fill("99");
+    await page.getByRole("button", { name: "切开序列" }).click();
+    await page.getByText(/剪辑点上已经是一条切缝/).waitFor();
+    expect(await page.getByTestId("sequence-clip").count()).toBe(3);
+
     // Picture-in-picture rides the overlay track: a chip in the strip, a corner
     // and a size the operator cycles, and both reach the plan as v2 operations.
     await page.getByRole("button", { name: "画中画" }).click();
@@ -417,9 +431,9 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByLabel("画中画起点").fill("0");
 
     // Submission goes through the same approval gate as a single trim.
-    await page.getByRole("button", { name: "提交序列 (2 段)" }).click();
-    // 1.0 s + 1.4 s of the two source windows, exactly as retyped above.
-    await page.getByText(/序列方案已提交 · 2 段 \/ 2\.4 秒/).first().waitFor();
+    await page.getByRole("button", { name: "提交序列 (3 段)" }).click();
+    // 0.5 s + 0.5 s (the razored first shot) + 1.4 s, exactly as retyped above.
+    await page.getByText(/序列方案已提交 · 3 段 \/ 2\.4 秒/).first().waitFor();
     await page.getByText(/^preview · pending ·/).waitFor();
     await page.getByRole("button", { name: "批准并执行" }).click();
     await page.getByText(/awaiting_review/).waitFor();

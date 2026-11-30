@@ -48,6 +48,7 @@ import {
   outputFrameFor,
   outputQualityFor,
   nextFadeSeconds,
+  razorSequence,
   nextOverlayCorner,
   nextOverlaySize,
   nextSequenceRotation,
@@ -150,6 +151,9 @@ export function App() {
   const [sequenceOverlay, setSequenceOverlay] = useState<SequenceOverlay | null>(null);
   const [sequenceRangesOpen, setSequenceRangesOpen] = useState(false);
   const [sequenceFadesOpen, setSequenceFadesOpen] = useState(false);
+  // Razor position on the *program* clock (the band's own time axis, not the
+  // source preview's playhead).
+  const [sequenceRazorSec, setSequenceRazorSec] = useState("1");
   const [sequenceCaptionsOpen, setSequenceCaptionsOpen] = useState(false);
   const [sequenceCaptionMode, setSequenceCaptionMode] = useState<SequenceCaptionMode>("metadata");
   const [sequenceCaptionStyle, setSequenceCaptionStyle] = useState<SequenceCaptionStyle>(
@@ -292,6 +296,7 @@ export function App() {
         setSequenceOverlay(null);
         setSequenceRangesOpen(false);
         setSequenceFadesOpen(false);
+        setSequenceRazorSec("1");
         setSequenceCaptionsOpen(false);
         setSequenceCaptionMode("metadata");
         setSequenceCaptionStyle(DEFAULT_SEQUENCE_CAPTION_STYLE);
@@ -724,6 +729,34 @@ export function App() {
       ),
     );
     setSequenceError("");
+  };
+
+  const splitSequenceAtTime = () => {
+    if (!snapshot || sequence.length === 0) return;
+    try {
+      const at = Number(sequenceRazorSec);
+      if (!Number.isFinite(at) || at <= 0) {
+        setSequenceError("切开位置必须是正数（成片秒）。");
+        return;
+      }
+      const result = razorSequence(
+        snapshot,
+        sequence,
+        at,
+        sequenceTransition === "none"
+          ? null
+          : { kind: sequenceTransition, duration: parseTransitionSeconds(sequenceTransitionSeconds) },
+      );
+      if (!result) {
+        setSequenceError("把切开位置放在某个片段内部（剪辑点上已经是一条切缝）。");
+        return;
+      }
+      setSequence(result.sequence);
+      setSequenceError("");
+      setStatus(`已在成片 ${secondsToCleanString(result.atSeconds, 2)}s 切开第 ${result.index + 1} 段`);
+    } catch (err) {
+      setSequenceError(formatError(err));
+    }
   };
 
   const removeSequenceClip = (id: string) => {
@@ -1706,6 +1739,9 @@ export function App() {
                 onMoveSequenceClip={moveSequenceClipSlot}
                 sequenceRangesOpen={sequenceRangesOpen}
                 onToggleSequenceRanges={() => setSequenceRangesOpen((v) => !v)}
+                sequenceRazorSec={sequenceRazorSec}
+                onSequenceRazorSecChange={setSequenceRazorSec}
+                onSplitSequence={splitSequenceAtTime}
                 sequenceFadesOpen={sequenceFadesOpen}
                 onToggleSequenceFades={() => setSequenceFadesOpen((v) => !v)}
                 onCycleSequenceFade={cycleSequenceFade}

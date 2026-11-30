@@ -685,6 +685,30 @@ export function outputQualityFor(key: string): "high" | "standard" | "light" | n
   return tier.key;
 }
 
+/**
+ * The razor as the band calls it: describe the sequence, build the transitions
+ * the band would submit (a broken transition set should not stop a cut, so it
+ * falls back to hard cuts), then split at the program second.
+ */
+export function razorSequence(
+  project: ProjectSnapshot,
+  clips: readonly SequenceClip[],
+  atSeconds: number,
+  transition: { kind: SequenceTransitionKind; duration: Rational } | null,
+): { sequence: SequenceClip[]; index: number; atSeconds: number } | null {
+  if (clips.length === 0) return null;
+  const view = describeSequence(project, clips);
+  let transitions: EditPlanDraftV1["transitionOperations"] = [];
+  if (transition) {
+    try {
+      transitions = sequenceTransitions(project, view, transition.kind, transition.duration);
+    } catch {
+      transitions = [];
+    }
+  }
+  return splitSequenceAt(view, transitions, atSeconds);
+}
+
 /** What the band hands to the plan builder. */
 export interface SequenceDraftOptions {
   transition?: { kind: SequenceTransitionKind; duration: Rational } | null;
@@ -938,6 +962,89 @@ function fadeFields(
     ...(fade.inSec.num === "0" ? {} : { fadeIn: fade.inSec }),
     ...(fade.outSec.num === "0" ? {} : { fadeOut: fade.outSec }),
   };
+}
+
+/**
+ * Where each main-track clip starts on the *program* clock: a transition ends on
+ * its cut, so every clip after one starts that much earlier. Single source of
+ * truth for the caption builder and for the razor.
+ */
+export function sequenceProgramStarts(
+  view: SequenceView,
+  transitions: EditPlanDraftV1["transitionOperations"],
+): Rational[] {
+  const transitionByRight = new Map(transitions.map((tr) => [tr.clipId, tr.duration]));
+  const starts: Rational[] = [];
+  let shift: Rational = { num: "0", den: "1" };
+  view.clips.forEach((entry, index) => {
+    starts.push(subRationally(entry.recordRange.start, shift));
+    // The cut after this clip is keyed by the right-hand clip (1-based id).
+    const cut = transitionByRight.get(`clip-seq-${index + 2}`);
+    if (cut) shift = addRationally(shift, cut);
+  });
+  return starts;
+}
+
+/**
+ * Cut the clip the playhead sits inside, like FilmCraft's Add Edit: the split
+ * only happens strictly inside a clip (its edges are already cuts), the picture
+ * keeps its source continuity — the right half starts where the left half
+ * stopped — the new join is a hard cut, and a fade stays on the outer edge it
+ * belonged to rather than being doubled.
+ */
+export function splitSequenceAt(
+  view: SequenceView,
+  transitions: EditPlanDraftV1["transitionOperations"],
+  atSeconds: number,
+): { sequence: SequenceClip[]; index: number; atSeconds: number } | null {
+  const rate = view.rate;
+  if (!rate || !Number.isFinite(atSeconds)) return null;
+  const starts = sequenceProgramStarts(view, transitions);
+  for (let index = 0; index < view.clips.length; index += 1) {
+    const entry = view.clips[index]!;
+    const slotStart = rationalToSeconds(starts[index]!);
+    const slotSeconds = rationalToSeconds(entry.recordRange.duration);
+    const slotEnd = slotStart + slotSeconds;
+    if (!(atSeconds > slotStart && atSeconds < slotEnd)) continue;
+    const fps = Number(rate.num) / Number(rate.den);
+    const totalFrames = framesOnGrid(entry.recordRange.duration, rate);
+    // The nearest frame on the sequence grid (that is the frame the playhead is
+    // looking at), and at least one frame on each side.
+    const cutFrames = BigInt(Math.round((atSeconds - slotStart) * fps));
+    if (cutFrames < 1n || cutFrames >= totalFrames) continue;
+    const leftDuration = durationOfFrames(cutFrames, rate);
+    const rightDuration = durationOfFrames(totalFrames - cutFrames, rate);
+    const sourceStart = entry.clip.range.start;
+    const leftClip: SequenceClip = {
+      ...entry.clip,
+      id: `${entry.clip.id}-a`,
+      range: { start: sourceStart, duration: leftDuration },
+      // The fade-out belonged to the shot's tail, which is now the right half.
+      ...(entry.clip.fadeOut ? { fadeOut: "0" } : {}),
+      // The caption spanned the whole shot; the left half keeps the words.
+    };
+    const rightClip: SequenceClip = {
+      ...entry.clip,
+      id: `${entry.clip.id}-b`,
+      range: { start: addRationally(sourceStart, leftDuration), duration: rightDuration },
+      // The fade-in opened the shot; the middle join is a hard cut.
+      ...(entry.clip.fadeIn ? { fadeIn: "0" } : {}),
+      transitionIn: false,
+      ...(entry.clip.caption ? { caption: "" } : {}),
+    };
+    const sequence = [
+      ...view.clips.slice(0, index).map((c) => c.clip),
+      leftClip,
+      rightClip,
+      ...view.clips.slice(index + 1).map((c) => c.clip),
+    ];
+    return {
+      sequence,
+      index,
+      atSeconds: rationalToSeconds(addRationally(starts[index]!, leftDuration)),
+    };
+  }
+  return null;
 }
 
 /**
@@ -1309,20 +1416,14 @@ function sequenceCaptionOperations(
   // The sidecar is styled by the player, so a style is only ever attached to
   // burned-in cues; the plan schema refuses the combination outright.
   const style = settings.mode === "burn-in" ? settings.style : undefined;
-  const transitionByRight = new Map(transitions.map((tr) => [tr.clipId, tr.duration]));
-  const starts: Rational[] = [];
-  let shift: Rational = { num: "0", den: "1" };
+  const starts = sequenceProgramStarts(view, transitions);
   let total: Rational = { num: "0", den: "1" };
-  view.clips.forEach((entry, index) => {
-    starts.push(subRationally(entry.recordRange.start, shift));
+  view.clips.forEach((entry) => {
     total = addRationally(total, entry.recordRange.duration);
-    // The cut after this clip is keyed by the right-hand clip (1-based id).
-    const cut = transitionByRight.get(`clip-seq-${index + 2}`);
-    if (cut) {
-      shift = addRationally(shift, cut);
-      total = subRationally(total, cut);
-    }
   });
+  for (const tr of transitions) {
+    total = subRationally(total, tr.duration);
+  }
   const cues: EditPlanDraftV1["subtitleOperations"] = [];
   view.clips.forEach((entry, index) => {
     const text = entry.clip.caption?.trim();
