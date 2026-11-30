@@ -16,6 +16,7 @@ import {
   planSequenceCuts,
   outputFrameFor,
   outputQualityFor,
+  outputScalingFor,
   razorSequence,
   splitSequenceAt,
   nextOverlayCorner,
@@ -1208,6 +1209,33 @@ describe("@ave/web workbench", () => {
     ).toBeUndefined();
     expect(outputFrameFor("1080p")).toEqual({ width: 1920, height: 1080 });
     expect(() => outputFrameFor("70mm")).toThrow(/未知的成片尺寸/);
+    // How the picture fills that frame is authored too (FilmCraft's
+    // `ExportSettings.scaling`): the band's key maps to the plan's name, and the
+    // default letterbox never enters the plan.
+    expect(outputScalingFor("fit")).toBeUndefined();
+    expect(outputScalingFor("fill")).toBe("scaleToFill");
+    expect(outputScalingFor("stretch")).toBe("stretchToFill");
+    expect(() => outputScalingFor("squash")).toThrow(/未知的成片铺满方式/);
+    expect(
+      buildSequenceDraft(project, twoClips, "裁满", {
+        outputFrame: outputFrameFor("portrait"),
+        scaling: outputScalingFor("fill"),
+      }).outputScaling,
+    ).toBe("scaleToFill");
+    expect(
+      buildSequenceDraft(project, twoClips, "信箱", {
+        outputFrame: outputFrameFor("portrait"),
+        scaling: outputScalingFor("fit"),
+      }).outputScaling,
+    ).toBeUndefined();
+    // Without an authored frame there is nothing to fill, so the band's choice
+    // stays out of the plan instead of describing a frame that is not there.
+    expect(
+      buildSequenceDraft(project, twoClips, "原素材+裁满", {
+        outputFrame: outputFrameFor("source"),
+        scaling: outputScalingFor("fill"),
+      }).outputScaling,
+    ).toBeUndefined();
 
     // Picture-in-picture is a v2 trim (corner offsets) plus a v2 transform
     // (size), dense from program zero because the overlay track is composited

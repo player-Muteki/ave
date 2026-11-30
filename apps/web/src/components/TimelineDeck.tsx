@@ -12,6 +12,7 @@ import {
   OVERLAY_CORNER_LABEL,
   SEQUENCE_ASPECT_LABEL,
   SEQUENCE_OUTPUT_FRAMES,
+  SEQUENCE_OUTPUT_SCALINGS,
   SEQUENCE_FRAME_RATES,
   SEQUENCE_OUTPUT_QUALITIES,
   SEQUENCE_TRANSITION_LABEL,
@@ -108,6 +109,9 @@ interface TimelineDeckProps {
   /** Encoder tier for the final render ("default" keeps the daemon's own). */
   sequenceQuality: string;
   onSequenceQualityChange: (key: string) => void;
+  /** How the picture fills the delivery frame ("fit" letterboxes, the default). */
+  sequenceOutputScaling: string;
+  onSequenceOutputScalingChange: (key: string) => void;
   /** Delivered slice of the program, as typed; empty means the whole program. */
   sequenceRangeStart: string;
   sequenceRangeLength: string;
@@ -388,6 +392,8 @@ export function TimelineDeck({
   sequenceOutputFrame,
   onSequenceOutputFrameChange,
   sequenceQuality,
+  sequenceOutputScaling,
+  onSequenceOutputScalingChange,
   onSequenceQualityChange,
   sequenceRangeStart,
   sequenceRangeLength,
@@ -503,6 +509,9 @@ export function TimelineDeck({
   )?.label;
   const qualityLabel = SEQUENCE_OUTPUT_QUALITIES.find(
     (tier) => tier.key === sequenceQuality,
+  )?.label;
+  const scalingLabel = SEQUENCE_OUTPUT_SCALINGS.find(
+    (choice) => choice.key === sequenceOutputScaling,
   )?.label;
   // The overlay is bounded by the dissolved program: its own length shrinks to
   // whatever the transitions leave, and its start is backed off so it still fits.
@@ -852,6 +861,9 @@ export function TimelineDeck({
                 ? ` · 成片 ${outputFrameLabel}`
                 : ""}
               {sequenceQuality !== "default" && qualityLabel ? ` · 画质 ${qualityLabel}` : ""}
+              {sequenceOutputFrame !== "source" && sequenceOutputScaling !== "fit" && scalingLabel
+                ? ` · 铺满 ${scalingLabel}`
+                : ""}
               {sequenceRangeSummary
                 ? ` · 区间 ${sequenceRangeSummary}${sequenceRangeSource ? `（${sequenceRangeSource}）` : ""}`
                 : ""}
@@ -1054,12 +1066,32 @@ export function TimelineDeck({
               <select
                 aria-label="成片尺寸"
                 value={sequenceOutputFrame}
-                title="成片尺寸：每段裁剪/旋转后等比装入该画幅（不足处补黑边），预览始终是 640x360 代理"
+                title="成片尺寸：每段裁剪/旋转后装入该画幅（怎么装由右边的「铺满」决定），预览始终是 640x360 代理"
                 onChange={(e) => onSequenceOutputFrameChange(e.target.value)}
               >
                 {SEQUENCE_OUTPUT_FRAMES.map((frame) => (
                   <option key={frame.key} value={frame.key}>
                     {frame.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="ave-seq-output">
+              铺满
+              <select
+                aria-label="铺满"
+                value={sequenceOutputScaling}
+                disabled={sequenceOutputFrame === "source"}
+                title={
+                  sequenceOutputFrame === "source"
+                    ? "铺满方式只在选了成片尺寸时才有意义：原素材按素材自己的画幅交付"
+                    : "画面怎么装进成片尺寸（FilmCraft 的 ExportSettings.scaling）：信箱=整幅可见补黑边；裁满=填满画幅、裁掉超出的部分；拉伸=填满但变形"
+                }
+                onChange={(e) => onSequenceOutputScalingChange(e.target.value)}
+              >
+                {SEQUENCE_OUTPUT_SCALINGS.map((choice) => (
+                  <option key={choice.key} value={choice.key}>
+                    {choice.label}
                   </option>
                 ))}
               </select>

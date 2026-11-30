@@ -1336,8 +1336,9 @@ export class FfmpegBackend implements DeterministicBackend {
 
     // Preview is a fixed 640x360 proxy; the final render is delivered at the
     // authored frame (or, when none was authored, at the geometry the v1
-    // segments already carry). Fitting every segment into the same frame with
-    // `decrease`+`pad` keeps a mixed-aspect sequence at one delivery size.
+    // segments already carry). Fitting every segment into the same frame keeps a
+    // mixed-aspect sequence at one delivery size; how the picture fills that
+    // frame is the plan's `outputScaling` (FilmCraft's `ExportSettings.scaling`).
     const delivery = kind === "preview"
       ? { width: 640, height: 360 }
       : plan.outputFrame
@@ -1355,7 +1356,7 @@ export class FfmpegBackend implements DeterministicBackend {
     }
     filters.push(
       delivery
-        ? `${programIn}scale=${delivery.width}:${delivery.height}:force_original_aspect_ratio=decrease,pad=${delivery.width}:${delivery.height}:(ow-iw)/2:(oh-ih)/2,setsar=1[vout]`
+        ? `${programIn}${deliveryScalingFilter(delivery, plan.outputScaling)}[vout]`
         : `${programIn}null[vout]`,
     );
 
@@ -1830,6 +1831,27 @@ function segmentGeometry(
     }
   }
   return { width: w, height: h };
+}
+
+/**
+ * How the assembled program fills the delivery frame — FilmCraft's
+ * `ExportSettings.scaling`: `scaleToFit` (and an absent field, so every older
+ * plan renders byte-identically) letterboxes, `scaleToFill` fills the frame and
+ * crops the overflow, `stretchToFill` fills it and distorts. The scaled picture
+ * is `setsar=1` in every case, because the encoder writes square pixels.
+ */
+function deliveryScalingFilter(
+  delivery: { width: number; height: number },
+  scaling: AcceptedEditPlan["outputScaling"],
+): string {
+  const { width, height } = delivery;
+  if (scaling === "scaleToFill") {
+    return `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1`;
+  }
+  if (scaling === "stretchToFill") {
+    return `scale=${width}:${height},setsar=1`;
+  }
+  return `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
 }
 
 function transformFilterChain(

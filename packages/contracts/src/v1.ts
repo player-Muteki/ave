@@ -70,6 +70,17 @@ export type OutputFrame = z.infer<typeof OutputFrameSchema>;
 export const OutputQualitySchema = z.enum(["high", "standard", "light"]);
 export type OutputQuality = z.infer<typeof OutputQualitySchema>;
 
+/**
+ * How the assembled picture fills a delivery frame of another aspect ratio —
+ * FilmCraft's `ExportSettings.scaling`, name for name. `scaleToFit` (absent
+ * default) shows the whole picture with bars, `scaleToFill` fills the frame and
+ * crops the overflow, `stretchToFill` fills it and distorts. It only has
+ * something to act on when `outputFrame` is authored; without one the program is
+ * delivered at its own geometry.
+ */
+export const OutputScalingSchema = z.enum(["scaleToFit", "scaleToFill", "stretchToFill"]);
+export type OutputScaling = z.infer<typeof OutputScalingSchema>;
+
 export const BlobRefSchema = z
   .object({ sha256, bytes: uint, mediaType: z.string().min(1).max(128) })
   .strict();
@@ -301,6 +312,9 @@ export const EditPlanDraftV1Schema = z
     outputFrame: OutputFrameSchema.optional(),
     // Optional so existing plans keep the previous encoder defaults.
     outputQuality: OutputQualitySchema.optional(),
+    // Absent means FilmCraft's default, `scaleToFit` (bars), which is what every
+    // plan did before the knob existed.
+    outputScaling: OutputScalingSchema.optional(),
     /**
      * The frame grid this sequence is authored and delivered on, when the
      * operator picked one instead of following the clips. FilmCraft keeps the

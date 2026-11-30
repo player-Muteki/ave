@@ -603,3 +603,18 @@
   - **预估行说实话**：daemon 的 `summarizeDraftTimeline` 给的是**节目**长度（`effectiveMainDurationSeconds`），不是交付文件长度；工作台在区间存在时补「（交付 0.56 秒）」，避免"序列预估输出 2.6 秒"被读成文件时长。
 - 未采用：把标记写进 daemon（`mark_in`/`mark_out` 要新字段甚至新 RPC，而 RPC 面固定 63 个；序列带本身就是工作台的会话态，标记跟着它走）、FilmCraft 的 `validate_range` 溢出语义（AVE 的区间已是 `Rational`，溢出在 Zod 层就被拒）、把 `outputRange` 也塞进 `estimate_timeline` 的返回值（改契约字段会动 R0 fixture，收益只是少算一次减法）。
 - 实测：`web` 单测把 3.0s 成片 / 25fps 钉住四组值——只标出点 1s → `0 … 26/25`（含当帧）、只标入点 0.5s → `12/25 … 63/25`、两头都标 → `12/25 … 56/25`（14 帧）、出点写 9s → 与"只标入点"逐字节相同；入点 3s、出点早于入点、缺栅格三种拒绝；并断言 `buildSequenceDraft` 带上标记区间时 `outputRange` 与手填完全一致，`dissolvedProgramSeconds(3, [0.4, 0.4])` = 2.2。Chromium 用例在真实工作台里：游标 0.5 标入点 → 摘要 `区间 0.48s 起 · 2.12s 长（入/出点）`；游标 1 标出点 → `0.48s 起 · 0.56s 长（入/出点）`；再手填 0.4/1 → `（手填）`，清空手填 → 回到 `（入/出点）`；点「预估时长」→ daemon 回 `序列预估输出 2.600 秒（交付 0.56 秒） · 2 段`（真实 `video.v1.estimate_timeline` 往返，证明带区间的草稿被契约接受）；游标 0.2 标出点被拒且 chip 仍是 `出 1s`；清标记后摘要与 chip 一起消失。
+
+## 40. FilmCraft `ExportSettings.scaling` → AVE 成片铺满方式（2026-12-02）
+
+源码对象：`filmcraft/crates/export/src/settings.rs`（`enum Scaling { ScaleToFit(default), ScaleToFill, StretchToFill }`，`serde(rename_all = "camelCase")` 所以线格式是 `scaleToFit`/`scaleToFill`/`stretchToFill`）、`crates/export/src/pipeline.rs`（`Geometry::new`：`scaleToFit` 取 `min(fx,fy)`、`scaleToFill` 取 `max(fx,fy)`、`stretchToFill` 取 `(fx,fy)`，再由 `content`+`offset` 推出"画多大、被裁多少"）。
+
+- 读出来的语义：**序列的画幅**（`SequenceSettings`）与**怎么装进交付画幅**是两件事。前者决定节目本身多大，后者只在交付尺寸与节目比例不同时才有内容可做：等比缩小到整幅可见（补黑边）、等比放大到填满（裁掉溢出）、或非等比拉伸。默认是**补黑边**，所以"填满"是用户显式要求的结果，不是偷偷裁掉客户的画面。
+- AVE 现状与差异：`outputFrame` 只有一种装法——`scale=...:force_original_aspect_ratio=decrease,pad=...`（等价 `scaleToFit`）。于是"把 4:3 素材交成 16:9 且不留黑边"在 AVE 里根本表达不出来，只能靠逐段手工裁剪猜比例。
+- 收敛方式：
+  - **契约**：`EditPlanDraftV1.outputScaling?: "scaleToFit" | "scaleToFill" | "stretchToFill"`，缺省不写 = `scaleToFit`，名字与 FilmCraft 的线格式逐字一致；
+  - **渲染**：`deliveryScalingFilter(delivery, scaling)` 一个函数产出三种滤镜串——`decrease,pad` / `increase,crop=W:H` / 直接 `scale=W:H`，三者都 `setsar=1`（编码器写方像素）。预览与成片走同一条滤镜，所以审片代理和交付文件的"装法"不会不同；
+  - **工作台**：成片尺寸旁新增「铺满」下拉（信箱 / 裁满 / 拉伸），只有在选了成片尺寸时才可用（原素材按素材自己的画幅交付，这时"装法"没有作用对象），摘要追加「· 铺满 裁满」；
+  - **进方案的时机**：只有同时写了 `outputFrame` 且不是默认档时才写 `outputScaling`，因此旧方案与旧哈希完全不变；
+  - **提示词**：planner 的可选字段与交付规格两段都补上 `outputScaling`，漂移守护把线格式 key 与提示词同时断言。
+- 未采用：FilmCraft 的 `pixel_aspect`（AVE 全链路方像素，非方像素要在每个滤镜与 encoder 里传 SAR，收益不明）、`max_render_quality`（渲染精度是引擎内部策略，不是交付字段）、把 `outputScaling` 变成逐段属性（它属于交付画幅，逐段的取景已经由 `transformOperations` 的 crop 表达）。
+- 实测：`daemon.e2e` 用 160x320 纯白竖片交进 640x360 代理，同一方案渲染两次（缺省 / `scaleToFill`），量左三分之一 `YMAX`：缺省 **16**（竖片被缩成 180x360 摆在中间，两侧是补出来的黑边）、`scaleToFill` **235**（放大到 640x1280 再居中裁成 640x360，白片顶到左边缘）——同一个方案字段只改"怎么装"，不改节目本身。`web` 单测钉住三个 key→线格式的映射、未知 key 的拒绝、「信箱」与「原素材 + 裁满」都不写进方案；`planner-worker` 的漂移守护把 `outputScaling` 加进线格式 key 与提示词断言。

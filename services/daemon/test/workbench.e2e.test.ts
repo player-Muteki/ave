@@ -293,6 +293,20 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await summary.filter({ hasText: "成片 1080×1920" }).waitFor();
     await page.getByLabel("成片尺寸").selectOption("source");
     await summary.filter({ hasText: "成片 " }).waitFor({ state: "hidden" });
+    // How the picture fills that frame is a third choice (FilmCraft's
+    // `ExportSettings.scaling`): it is only meaningful with an authored size, and
+    // the default letterbox never shows in the summary.
+    expect(await page.getByLabel("铺满").isDisabled()).toBe(true);
+    await page.getByLabel("成片尺寸").selectOption("portrait");
+    await page.getByLabel("铺满").selectOption("fill");
+    await summary.filter({ hasText: "铺满 裁满" }).waitFor();
+    await page.getByLabel("铺满").selectOption("stretch");
+    await summary.filter({ hasText: "铺满 拉伸" }).waitFor();
+    await page.getByLabel("铺满").selectOption("fit");
+    await summary.filter({ hasText: "铺满 " }).waitFor({ state: "hidden" });
+    await page.getByLabel("成片尺寸").selectOption("source");
+    expect(await page.getByLabel("铺满").isDisabled()).toBe(true);
+
     // The encoder tier is authored next to the delivery size; "默认" leaves the
     // plan without a tier, so the daemon's own default stands.
     await page.getByLabel("画质").selectOption("high");

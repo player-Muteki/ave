@@ -628,6 +628,32 @@ export function outputFrameFor(key: string): { width: number; height: number } |
     : { width: frame.width, height: frame.height };
 }
 
+/**
+ * How the picture fills the delivery frame — FilmCraft's `ExportSettings.scaling`.
+ * `fit` (the default, and what every earlier plan did) is letterboxing, `fill`
+ * crops the overflow, `stretch` distorts. The keys are the band's; the plan
+ * carries the FilmCraft names (`scaleToFit` / `scaleToFill` / `stretchToFill`).
+ */
+export interface SequenceOutputScaling {
+  key: "fit" | "fill" | "stretch";
+  label: string;
+  plan: "scaleToFit" | "scaleToFill" | "stretchToFill";
+}
+
+export const SEQUENCE_OUTPUT_SCALINGS: readonly SequenceOutputScaling[] = [
+  { key: "fit", label: "信箱", plan: "scaleToFit" },
+  { key: "fill", label: "裁满", plan: "scaleToFill" },
+  { key: "stretch", label: "拉伸", plan: "stretchToFill" },
+];
+
+/** The plan value for a band key; `undefined` keeps the daemon's letterbox default. */
+export function outputScalingFor(key: string): SequenceOutputScaling["plan"] | undefined {
+  if (key === "fit") return undefined;
+  const choice = SEQUENCE_OUTPUT_SCALINGS.find((candidate) => candidate.key === key);
+  if (!choice) throw new Error(`未知的成片铺满方式：${key}。`);
+  return choice.plan;
+}
+
 /** Which corner a picture-in-picture overlay sits in. */
 export type OverlayCorner = "tl" | "tr" | "bl" | "br";
 
@@ -995,6 +1021,8 @@ export interface SequenceDraftOptions {
   captions?: SequenceCaptionSettings | null;
   audioTrack?: SequenceAudioTrackSetting | null;
   outputFrame?: { width: number; height: number } | null;
+  /** How the picture fills the authored frame; absent letterboxes (the default). */
+  scaling?: "scaleToFit" | "scaleToFill" | "stretchToFill" | null;
   overlay?: SequenceOverlay | null;
   quality?: "high" | "standard" | "light" | null;
 }
@@ -1981,6 +2009,11 @@ export function buildSequenceDraft(
     preferredDeterministicBackendId: "ffmpeg",
     intent: intent.trim() || "工作台多片段串联序列",
     ...(options.outputFrame ? { outputFrame: options.outputFrame } : {}),
+    // Only an authored choice reaches the plan: `scaleToFit` is the daemon's own
+    // default, so leaving it out keeps every earlier plan byte-identical.
+    ...(options.outputFrame && options.scaling && options.scaling !== "scaleToFit"
+      ? { outputScaling: options.scaling }
+      : {}),
     ...(options.quality ? { outputQuality: options.quality } : {}),
     // Carried only when the operator pinned one: the daemon then holds the program
     // to that grid instead of deriving it from the first clip.

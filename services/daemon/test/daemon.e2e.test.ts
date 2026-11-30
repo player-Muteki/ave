@@ -1769,6 +1769,139 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("fills the delivery frame when the plan asks for scaleToFill instead of letterboxing", async () => {
+    const mediaDir = await makeTempDir("ave-scaling-");
+    // A portrait source in a landscape frame is the case the knob exists for: the
+    // picture either gets bars on both sides (scaleToFit) or is cropped to fill
+    // the frame (scaleToFill). A flat white card makes the difference a single
+    // number instead of a judgement call.
+    const portrait = path.join(mediaDir, "portrait.mp4");
+    await execFileAsync("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "color=c=white:s=160x320:r=25:d=1",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", portrait,
+    ]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "sc-proj-1", title: "Output scaling" });
+    const bytes = await readFile(portrait);
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "portrait.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "sc-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "sc-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const draftFor = (scaling?: "scaleToFill"): EditPlanDraftV1 => ({
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: scaling ? "裁满画幅" : "信箱",
+      ...(scaling ? { outputScaling: scaling } : {}),
+      trimOperations: [
+        {
+          opId: "trim-sc-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-sc-1",
+          source: {
+            assetId: asset.assetId,
+            assetContentHash: asset.original.sha256,
+            streamUid: video.streamUid,
+            probeRevision: "1",
+          },
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "1", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "1", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    });
+
+    /** Brightest luma in the left third of one preview, at one timestamp. */
+    const leftThirdMax = async (bytesOut: Uint8Array, tag: string) => {
+      const file = path.join(mediaDir, `${tag}-preview.mp4`);
+      await writeFile(file, bytesOut);
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-v", "info", "-nostdin", "-y", "-ss", "0.4", "-i", file,
+        "-vf", "crop=iw/3:ih:0:0,signalstats,metadata=mode=print:file=-",
+        "-frames:v", "1", "-an", "-f", "null", "-",
+      ]);
+      return Number(/lavfi\.signalstats\.YMAX=([0-9.]+)/.exec(stdout)?.[1]);
+    };
+
+    const previewBytes = async (scaling?: "scaleToFill") => {
+      const { approval } = await client.submitPlan({
+        requestId: `sc-plan-${scaling ?? "fit"}`,
+        runId: `sc-run-${scaling ?? "fit"}`,
+        toolCallId: `sc-tc-${scaling ?? "fit"}`,
+        draft: draftFor(scaling),
+      });
+      const decided = await client.decideApproval({
+        requestId: `sc-dec-${scaling ?? "fit"}`,
+        approvalId: approval.approvalId,
+        expectedRevision: snapshot.revision,
+        decision: "approve",
+      });
+      const job = await client.createJob({
+        requestId: `sc-job-${scaling ?? "fit"}`,
+        projectId: project.projectId,
+        approvalId: approval.approvalId,
+        grantId: decided.grant!.grantId,
+        expectedRevision: snapshot.revision,
+      });
+      const done = await waitForJobTerminal(client, project.projectId, job.job.jobId, [
+        "awaiting_review",
+      ]);
+      const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+      const downloaded = await downloadArtifactBytes(
+        client,
+        { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+        sha256HexBrowserSafe,
+      );
+      return downloaded.bytes;
+    };
+
+    // scaleToFit (and an absent field): the 160x320 picture becomes a 180x360 band
+    // in the middle of the 640x360 proxy, so the left third is bare black.
+    expect(await leftThirdMax(await previewBytes(), "fit")).toBeLessThan(40);
+    // scaleToFill: the same picture is blown up to 640x1280 and cropped to the
+    // proxy, so the white card reaches the left edge.
+    expect(await leftThirdMax(await previewBytes("scaleToFill"), "fill")).toBeGreaterThan(150);
+    client.close();
+  }, 120_000);
+
   it("honours an authored transition length and refuses one that is not whole frames", async () => {
     const mediaDir = await makeTempDir("ave-trdur-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);

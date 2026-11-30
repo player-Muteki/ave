@@ -59,6 +59,7 @@ import {
   parseTransitionSeconds,
   outputFrameFor,
   outputQualityFor,
+  outputScalingFor,
   nextFadeSeconds,
   razorSequence,
   nextOverlayCorner,
@@ -227,6 +228,8 @@ export function App() {
   const [sequenceOutputFrame, setSequenceOutputFrame] = useState("source");
   // Encoder tier for the final render; "default" keeps the daemon's own default.
   const [sequenceQuality, setSequenceQuality] = useState("default");
+  // How the picture fills the authored delivery frame; "fit" is the daemon default.
+  const [sequenceOutputScaling, setSequenceOutputScaling] = useState("fit");
   // Delivered slice of the program, as typed: empty means "the whole program"
   // (FilmCraft's `ExportSettings.range` defaults the same way).
   const [sequenceRangeStart, setSequenceRangeStart] = useState("");
@@ -1135,6 +1138,7 @@ export function App() {
             : null,
           outputFrame: outputFrameFor(sequenceOutputFrame),
           quality: outputQualityFor(sequenceQuality),
+          scaling: outputScalingFor(sequenceOutputScaling),
           rate: authoredSequenceRate,
           range: sequenceRange,
           overlay: sequenceOverlay,
@@ -1188,6 +1192,7 @@ export function App() {
             : null,
           outputFrame: outputFrameFor(sequenceOutputFrame),
           quality: outputQualityFor(sequenceQuality),
+          scaling: outputScalingFor(sequenceOutputScaling),
           rate: authoredSequenceRate,
           range: sequenceRange,
           overlay: sequenceOverlay,
@@ -2035,6 +2040,8 @@ export function App() {
                 sequenceOutputFrame={sequenceOutputFrame}
                 onSequenceOutputFrameChange={setSequenceOutputFrame}
                 sequenceQuality={sequenceQuality}
+                sequenceOutputScaling={sequenceOutputScaling}
+                onSequenceOutputScalingChange={setSequenceOutputScaling}
                 sequenceRangeStart={sequenceRangeStart}
                 sequenceRangeLength={sequenceRangeLength}
                 onSequenceRangeStartChange={setSequenceRangeStart}
