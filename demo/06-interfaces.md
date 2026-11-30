@@ -161,7 +161,7 @@ type EditPlanDraftV1 = {
 type OperationBase = {
   opId: string;
   order: string; // 跨所有操作数组全局唯一
-  trackId: string;
+  trackId: string; // "v1" 主轨（串联）；"v2" 叠加轨（画中画，需 overlayX/overlayY）
   clipId: string;
 };
 

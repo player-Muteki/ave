@@ -14,6 +14,8 @@ import {
   nextSequenceRotation,
   parseTransitionSeconds,
   outputFrameFor,
+  nextOverlayCorner,
+  nextOverlaySize,
   buildSingleTrimDraft,
   clampTrimWindow,
   deriveProjectHealth,
@@ -746,6 +748,46 @@ describe("@ave/web workbench", () => {
     ).toBeUndefined();
     expect(outputFrameFor("1080p")).toEqual({ width: 1920, height: 1080 });
     expect(() => outputFrameFor("70mm")).toThrow(/未知的成片尺寸/);
+
+    // Picture-in-picture is a v2 trim (corner offsets) plus a v2 transform
+    // (size), dense from program zero because the overlay track is composited
+    // from its own start.
+    const pipClip = { id: "pip-1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "1") };
+    const pip = buildSequenceDraft(project, twoClips, "画中画", {
+      overlay: { clip: pipClip, corner: "br", sizePercent: 33 },
+    });
+    const overlayTrim = pip.trimOperations.find((op) => op.trackId === "v2")!;
+    expect(overlayTrim.recordRange).toEqual({
+      start: { num: "0", den: "1" },
+      duration: { num: "1", den: "1" },
+    });
+    // 640x360 frame: 33% of the width floors to an even 210, the 16:9 source
+    // keeps its aspect within a pixel, and the 2.5% margin is an even 16.
+    expect(overlayTrim.overlayX).toBe("414");
+    expect(overlayTrim.overlayY).toBe("226");
+    const overlayTransform = pip.transformOperations.find((op) => op.trackId === "v2")!;
+    expect(overlayTransform.clipId).toBe("clip-overlay-1");
+    expect(overlayTransform.scale).toEqual({ width: "210", height: "118" });
+    // The top-left corner is the margin on both axes.
+    const topLeft = buildSequenceDraft(project, twoClips, "左上", {
+      overlay: { clip: pipClip, corner: "tl", sizePercent: 50 },
+    });
+    expect(topLeft.trimOperations.find((op) => op.trackId === "v2")!.overlayX).toBe("16");
+    expect(topLeft.trimOperations.find((op) => op.trackId === "v2")!.overlayY).toBe("16");
+    // The overlay cannot outlast the program it sits on (2.0 + 1.6 = 3.6 s).
+    const longOverlay = buildSequenceDraft(project, twoClips, "超长", {
+      overlay: { clip: { ...pipClip, range: readTrimRange("0", "9") }, corner: "br", sizePercent: 25 },
+    });
+    expect(longOverlay.trimOperations.find((op) => op.trackId === "v2")!.recordRange.duration).toEqual({
+      num: "18",
+      den: "5",
+    });
+    // No overlay means no v2 operations at all: the field is authored, not default.
+    expect(buildSequenceDraft(project, twoClips, "无叠加").trimOperations).toHaveLength(2);
+    expect(nextOverlayCorner("tl")).toBe("tr");
+    expect(nextOverlayCorner("br")).toBe("tl");
+    expect(nextOverlaySize(50)).toBe(25);
+    expect(nextOverlaySize(25)).toBe(33);
 
     // A cut with less than one frame of room is refused, not silently skipped.
     expect(() =>

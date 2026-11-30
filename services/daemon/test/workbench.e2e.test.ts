@@ -377,6 +377,16 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
       expect(await page.getByLabel("字幕位置").isDisabled()).toBe(true);
     }
 
+    // Picture-in-picture rides the overlay track: a chip in the strip, a corner
+    // and a size the operator cycles, and both reach the plan as v2 operations.
+    await page.getByRole("button", { name: "画中画" }).click();
+    await page.getByTestId("sequence-overlay").waitFor();
+    await summary.filter({ hasText: "画中画 右下 33%" }).waitFor();
+    await page.getByRole("button", { name: "循环画中画位置" }).click();
+    await summary.filter({ hasText: "画中画 左上 33%" }).waitFor();
+    await page.getByRole("button", { name: "循环画中画尺寸" }).click();
+    await summary.filter({ hasText: "画中画 左上 50%" }).waitFor();
+
     // Submission goes through the same approval gate as a single trim.
     await page.getByRole("button", { name: "提交序列 (2 段)" }).click();
     // 1.0 s + 1.4 s of the two source windows, exactly as retyped above.

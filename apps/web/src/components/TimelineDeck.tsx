@@ -8,6 +8,7 @@ import type {
 } from "@ave/contracts";
 import { snapToTargets } from "../keyboard-scope.js";
 import {
+  OVERLAY_CORNER_LABEL,
   SEQUENCE_ASPECT_LABEL,
   SEQUENCE_OUTPUT_FRAMES,
   SEQUENCE_TRANSITION_LABEL,
@@ -27,6 +28,7 @@ import {
   type SequenceClip,
   type SequenceClipView,
   type SequenceFrameAspect,
+  type SequenceOverlay,
   type SequenceTransitionKind,
 } from "../workbench-state.js";
 
@@ -93,6 +95,12 @@ interface TimelineDeckProps {
   /** Delivery frame key (see `SEQUENCE_OUTPUT_FRAMES`); "source" = no override. */
   sequenceOutputFrame: string;
   onSequenceOutputFrameChange: (key: string) => void;
+  /** One picture-in-picture clip on the overlay track, or null when there is none. */
+  sequenceOverlay: SequenceOverlay | null;
+  onAddSequenceOverlay: () => void;
+  onRemoveSequenceOverlay: () => void;
+  onCycleSequenceOverlayCorner: () => void;
+  onCycleSequenceOverlaySize: () => void;
   onToggleSequenceMute: (id: string) => void;
   onCycleSequenceGain: (id: string) => void;
   onMoveSequenceClip: (id: string, delta: -1 | 1) => void;
@@ -319,6 +327,11 @@ export function TimelineDeck({
   onSequenceTransitionSecondsChange,
   sequenceOutputFrame,
   onSequenceOutputFrameChange,
+  sequenceOverlay,
+  onAddSequenceOverlay,
+  onRemoveSequenceOverlay,
+  onCycleSequenceOverlayCorner,
+  onCycleSequenceOverlaySize,
   onToggleSequenceMute,
   onCycleSequenceGain,
   onMoveSequenceClip,
@@ -629,6 +642,9 @@ export function TimelineDeck({
               {sequenceOutputFrame !== "source" && outputFrameLabel
                 ? ` · 成片 ${outputFrameLabel}`
                 : ""}
+              {sequenceOverlay
+                ? ` · 画中画 ${OVERLAY_CORNER_LABEL[sequenceOverlay.corner]} ${sequenceOverlay.sizePercent}%`
+                : ""}
               {framingSummary}
               {captionSummary ? ` · ${captionSummary}` : ""}
             </span>
@@ -702,6 +718,59 @@ export function TimelineDeck({
                 </div>
               );
             })}
+            {sequenceOverlay && (
+              <div
+                role="listitem"
+                className="ave-seq-block pip"
+                data-testid="sequence-overlay"
+                title={`V2 画中画 ${sequenceOverlay.clip.assetName} · ${secondsToCleanString(
+                  Math.min(
+                    rationalToSeconds(sequenceOverlay.clip.range.duration),
+                    sequenceTotalSec,
+                  ),
+                  2,
+                )}s（叠加轨从成片 0s 开始，位置与尺寸点击循环）`}
+              >
+                <span className="ave-track-tag fx">V2</span>
+                <span className="ave-seq-name">{sequenceOverlay.clip.assetName}</span>
+                <span className="ave-seq-dur">
+                  {secondsToCleanString(
+                    Math.min(
+                      rationalToSeconds(sequenceOverlay.clip.range.duration),
+                      sequenceTotalSec,
+                    ),
+                    2,
+                  )}
+                  s
+                </span>
+                <button
+                  type="button"
+                  className="ave-seq-gain"
+                  aria-label="循环画中画位置"
+                  title="画中画位置：左上 → 右上 → 左下 → 右下"
+                  onClick={onCycleSequenceOverlayCorner}
+                >
+                  {OVERLAY_CORNER_LABEL[sequenceOverlay.corner]}
+                </button>
+                <button
+                  type="button"
+                  className="ave-seq-gain"
+                  aria-label="循环画中画尺寸"
+                  title="画中画尺寸：占成片宽度的 25% → 33% → 50%"
+                  onClick={onCycleSequenceOverlaySize}
+                >
+                  {sequenceOverlay.sizePercent}%
+                </button>
+                <button
+                  type="button"
+                  className="ave-seq-remove"
+                  aria-label="移除画中画"
+                  onClick={onRemoveSequenceOverlay}
+                >
+                  ×
+                </button>
+              </div>
+            )}
           </div>
           <div className="ave-seq-actions">
             <label className="ave-seq-transition">
@@ -751,6 +820,16 @@ export function TimelineDeck({
                 ))}
               </select>
             </label>
+            <button
+              type="button"
+              className="secondary sm"
+              aria-label="画中画"
+              disabled={!selectedAsset || sequence.length === 0}
+              title="把当前裁剪窗口作为画中画叠加到 V2 轨（从成片 0s 开始，位置/尺寸在序列块上点击循环）"
+              onClick={onAddSequenceOverlay}
+            >
+              画中画
+            </button>
             <button
               type="button"
               className={`secondary sm ${sequenceRangesOpen ? "active" : ""}`}

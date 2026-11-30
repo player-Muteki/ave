@@ -579,12 +579,53 @@ export function outputFrameFor(key: string): { width: number; height: number } |
     : { width: frame.width, height: frame.height };
 }
 
+/** Which corner a picture-in-picture overlay sits in. */
+export type OverlayCorner = "tl" | "tr" | "bl" | "br";
+
+export const OVERLAY_CORNER_LABEL: Record<OverlayCorner, string> = {
+  tl: "左上",
+  tr: "右上",
+  bl: "左下",
+  br: "右下",
+};
+
+/** Overlay width as a share of the main frame: the three sizes the band offers. */
+export const OVERLAY_SIZE_PERCENTS = [25, 33, 50] as const;
+export type OverlaySizePercent = (typeof OVERLAY_SIZE_PERCENTS)[number];
+
+/**
+ * One picture-in-picture clip on the overlay track. FilmCraft composites extra
+ * video tracks and positions them with the Motion `position`/`scale` pair; this
+ * profile keeps the same idea with two discrete knobs — a corner and a share of
+ * the frame — because the overlay offsets in the plan are integers.
+ */
+export interface SequenceOverlay {
+  clip: SequenceClip;
+  corner: OverlayCorner;
+  sizePercent: OverlaySizePercent;
+}
+
+const OVERLAY_CORNERS = Object.keys(OVERLAY_CORNER_LABEL) as OverlayCorner[];
+
+/** One click moves the overlay to the next corner, clockwise from top-left. */
+export function nextOverlayCorner(corner: OverlayCorner): OverlayCorner {
+  const index = OVERLAY_CORNERS.indexOf(corner);
+  return OVERLAY_CORNERS[(index + 1) % OVERLAY_CORNERS.length]!;
+}
+
+/** One click steps the overlay through 25% → 33% → 50% → 25% of the frame. */
+export function nextOverlaySize(percent: OverlaySizePercent): OverlaySizePercent {
+  const index = OVERLAY_SIZE_PERCENTS.indexOf(percent);
+  return OVERLAY_SIZE_PERCENTS[(index + 1) % OVERLAY_SIZE_PERCENTS.length]!;
+}
+
 /** What the band hands to the plan builder. */
 export interface SequenceDraftOptions {
   transition?: { kind: SequenceTransitionKind; duration: Rational } | null;
   captions?: SequenceCaptionSettings | null;
   audioTrack?: SequenceAudioTrackSetting | null;
   outputFrame?: { width: number; height: number } | null;
+  overlay?: SequenceOverlay | null;
 }
 
 /**
@@ -884,6 +925,118 @@ function sequenceTransitions(
   return transitions;
 }
 
+/**
+ * The frame the main track renders at: the first clip's video, cropped to its
+ * authored aspect and swapped for a quarter turn. This mirrors
+ * `segmentGeometry()` in the daemon, which is the space the overlay is
+ * composited in (before any delivery scaling), so a corner offset computed here
+ * lands where it looks like it should.
+ */
+export function sequenceFrameSize(
+  project: ProjectSnapshot,
+  view: SequenceView,
+): { width: number; height: number } | null {
+  const first = view.clips[0];
+  if (!first) return null;
+  const asset = requireSequenceAsset(project, first.clip);
+  const video = asset.streams.find((stream) => stream.kind === "video")!;
+  let width = video.width ?? 0;
+  let height = video.height ?? 0;
+  if (!width || !height) return null;
+  const aspect = first.clip.framing?.aspect ?? "source";
+  if (aspect !== "source") {
+    const box = centeredAspectCrop(aspect, { width, height });
+    width = box.width;
+    height = box.height;
+  }
+  const rotation = first.clip.framing?.rotation ?? "0";
+  if (rotation === "90" || rotation === "270") {
+    const swap = width;
+    width = height;
+    height = swap;
+  }
+  return { width, height };
+}
+
+/**
+ * The overlay clip as a second video track (`v2`): one trim carrying the corner
+ * offsets plus one transform carrying the size, both dense from program zero
+ * because the graphics API composites the overlay track from its own start.
+ * The renderer fits the pair with `overlay=x:y:eof_action=pass`, so the main
+ * track keeps its duration and the overlay simply ends.
+ */
+function sequenceOverlayOperations(
+  project: ProjectSnapshot,
+  view: SequenceView,
+  overlay: SequenceOverlay,
+): { trim: EditPlanDraftV1["trimOperations"][number]; transform: EditPlanDraftV1["transformOperations"][number] } {
+  const asset = requireSequenceAsset(project, overlay.clip);
+  const video = asset.streams.find((stream) => stream.kind === "video")!;
+  const frame = sequenceFrameSize(project, view);
+  if (!frame) throw new Error("画中画需要在主轨上至少有一个垫底片段。");
+  const sourceWidth = video.width ?? 0;
+  const sourceHeight = video.height ?? 0;
+  if (!sourceWidth || !sourceHeight) {
+    throw new Error(`画中画素材「${overlay.clip.assetName}」缺少画面尺寸。`);
+  }
+  const rate = view.rate;
+  const requestedFrames = rate
+    ? framesOnGrid(overlay.clip.range.duration, rate)
+    : 0n;
+  if (!rate || requestedFrames < 1n) {
+    throw new Error("画中画至少要一整帧，且需要已知的序列帧栅格。");
+  }
+  // The overlay cannot outlast the program it sits on; `overlay=...:eof_action=pass`
+  // would stop it at the main track's end anyway, so state that in the plan.
+  const programFrames = framesOnGrid(view.totalDuration, rate);
+  const frames = requestedFrames > programFrames ? programFrames : requestedFrames;
+  const duration = durationOfFrames(frames, rate);
+
+  const width = Math.max(2, evenFloor((frame.width * overlay.sizePercent) / 100));
+  const height = Math.max(2, evenFloor((width * sourceHeight) / sourceWidth));
+  // A 2.5% margin, floored to even pixels: `overlay` offsets land on the luma
+  // grid, so an odd offset would shift chroma by half a pixel.
+  const margin = Math.max(0, evenFloor(frame.width / 40));
+  const right = Math.max(0, frame.width - width - margin);
+  const bottom = Math.max(0, frame.height - height - margin);
+  const x = overlay.corner === "tl" || overlay.corner === "bl" ? margin : right;
+  const y = overlay.corner === "tl" || overlay.corner === "tr" ? margin : bottom;
+
+  const source = {
+    assetId: asset.assetId,
+    assetContentHash: asset.original.sha256,
+    streamUid: video.streamUid,
+    probeRevision: "1",
+  };
+  const sourceRange = { start: overlay.clip.range.start, duration };
+  const recordRange = { start: { num: "0", den: "1" }, duration };
+  return {
+    trim: {
+      opId: "trim-overlay-1",
+      order: "1",
+      trackId: "v2",
+      clipId: "clip-overlay-1",
+      source,
+      sourceRange,
+      recordRange,
+      overlayX: String(x),
+      overlayY: String(y),
+    },
+    transform: {
+      opId: "transform-overlay-1",
+      order: "1",
+      trackId: "v2",
+      clipId: "clip-overlay-1",
+      source,
+      sourceRange,
+      recordRange,
+      crop: { x: "0", y: "0", width: "0", height: "0" },
+      scale: { width: String(width), height: String(height) },
+      rotationDegrees: "0",
+    },
+  };
+}
+
 const evenFloor = (value: number): number => Math.floor(value / 2) * 2;
 
 /**
@@ -1092,6 +1245,7 @@ export function buildSequenceDraft(
     ? sequenceTransitions(project, view, transition.kind, transition.duration)
     : [];
   const audioTrackOperations = sequenceAudioTrackOperations(options.audioTrack) ?? [];
+  const overlay = options.overlay ? sequenceOverlayOperations(project, view, options.overlay) : null;
   return {
     schemaVersion: "video.edit-plan/v1",
     projectId: project.projectId,
@@ -1100,7 +1254,8 @@ export function buildSequenceDraft(
     preferredDeterministicBackendId: "ffmpeg",
     intent: intent.trim() || "工作台多片段串联序列",
     ...(options.outputFrame ? { outputFrame: options.outputFrame } : {}),
-    trimOperations: view.clips.map((entry, index) => {
+    trimOperations: [
+      ...view.clips.map((entry, index) => {
       const asset = requireSequenceAsset(project, entry.clip);
       const video = asset.streams.find((stream) => stream.kind === "video")!;
       return {
@@ -1116,9 +1271,14 @@ export function buildSequenceDraft(
         },
         sourceRange: entry.sourceRange,
         recordRange: entry.recordRange,
-      };
-    }),
-    transformOperations: sequenceTransformOperations(project, view),
+        };
+      }),
+      ...(overlay ? [overlay.trim] : []),
+    ],
+    transformOperations: [
+      ...sequenceTransformOperations(project, view),
+      ...(overlay ? [overlay.transform] : []),
+    ],
     audioOperations: sequenceAudioOperations(project, view),
     ...(audioTrackOperations?.length ? { audioTrackOperations } : {}),
     transitionOperations,

@@ -1087,6 +1087,14 @@ textarea:focus {
   overflow: hidden;
 }
 
+/* PiP chip: the overlay track shares the strip but is not a main-track cut. */
+.ave-seq-block.pip {
+  flex-grow: 0;
+  border-style: dashed;
+  border-color: #7c5cd6;
+  background: rgba(61, 44, 99, 0.35);
+}
+
 .ave-seq-block {
   display: flex;
   align-items: center;

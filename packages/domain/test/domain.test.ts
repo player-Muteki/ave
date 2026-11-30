@@ -318,6 +318,40 @@ describe("@ave/domain", () => {
       validateEditPlanSemantics(withCue({ num: "31", den: "10" }), assets, cfr),
     ).toThrow(/past the output duration/);
 
+    // The overlay track is positioned, not spliced: a v2 segment needs both
+    // offsets, the main track must carry none, and only v1/v2 exist.
+    const overlayPair = (extra: Record<string, string | undefined> = {}) => [
+      segment("c1", "a25", "1", "0", { num: "2", den: "1" }),
+      {
+        ...segment("c2", "a25", "1", "0", { num: "1", den: "1" }),
+        order: "1",
+        trackId: "v2" as const,
+        overlayX: "16",
+        overlayY: "16",
+        ...extra,
+      },
+    ];
+    expect(() => validateEditPlanSemantics(draftOf(overlayPair()), assets, cfr)).not.toThrow();
+    expect(() => validateEditPlanSemantics(draftOf(overlayPair({ overlayY: undefined })), assets, cfr)).toThrow(
+      /both overlayX and overlayY/,
+    );
+    expect(() =>
+      validateEditPlanSemantics(
+        draftOf([
+          { ...segment("c1", "a25", "1", "0", { num: "2", den: "1" }), overlayX: "0", overlayY: "0" },
+        ]),
+        assets,
+        cfr,
+      ),
+    ).toThrow(/Omit overlayX and overlayY on v1/);
+    expect(() =>
+      validateEditPlanSemantics(
+        draftOf([{ ...segment("c1", "a25", "1", "0", { num: "2", den: "1" }), trackId: "v3" as never }]),
+        assets,
+        cfr,
+      ),
+    ).toThrow(/Only tracks v1/);
+
     // The delivery frame is the one size every segment is fitted into; sides must
     // be even because the encoder is 4:2:0, and the bounds match the RPC schema.
     const framed = (width: number, height: number) => ({ ...draftOf(pair("a25")), outputFrame: { width, height } });

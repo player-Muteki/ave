@@ -46,6 +46,8 @@ import {
   nextSequenceGain,
   parseTransitionSeconds,
   outputFrameFor,
+  nextOverlayCorner,
+  nextOverlaySize,
   nextSequenceRotation,
   buildSingleTrimDraft,
   clampTrimWindow,
@@ -61,6 +63,7 @@ import {
   type SequenceCaptionStyle,
   type SequenceTransitionKind,
   type SequenceClip,
+  type SequenceOverlay,
 } from "./workbench-state.js";
 
 type ModelPolicies = z.infer<typeof ModelPolicyListResultSchema>;
@@ -139,6 +142,8 @@ export function App() {
   const [sequenceTransitionSeconds, setSequenceTransitionSeconds] = useState("0.4");
   // Delivery frame: "source" keeps the daemon default (the main-track geometry).
   const [sequenceOutputFrame, setSequenceOutputFrame] = useState("source");
+  // Picture-in-picture lives on the overlay track (v2): one clip, one corner.
+  const [sequenceOverlay, setSequenceOverlay] = useState<SequenceOverlay | null>(null);
   const [sequenceRangesOpen, setSequenceRangesOpen] = useState(false);
   const [sequenceCaptionsOpen, setSequenceCaptionsOpen] = useState(false);
   const [sequenceCaptionMode, setSequenceCaptionMode] = useState<SequenceCaptionMode>("metadata");
@@ -278,6 +283,7 @@ export function App() {
         setSequenceTransition("crossfade");
         setSequenceTransitionSeconds("0.4");
         setSequenceOutputFrame("source");
+        setSequenceOverlay(null);
         setSequenceRangesOpen(false);
         setSequenceCaptionsOpen(false);
         setSequenceCaptionMode("metadata");
@@ -656,6 +662,31 @@ export function App() {
     }
   };
 
+  const addSequenceOverlay = () => {
+    if (!snapshot || !selectedAsset) return;
+    try {
+      setSequenceOverlay((prev) => ({
+        clip: {
+          id: prev?.clip.id ?? nextReqId("pip"),
+          assetId: selectedAsset.assetId,
+          assetName: selectedAsset.displayName,
+          range: readTrimRange(startSec, durSec),
+        },
+        corner: prev?.corner ?? "br",
+        sizePercent: prev?.sizePercent ?? 33,
+      }));
+      setSequenceError("");
+      setStatus("画中画已加到 V2（右上/左下角与尺寸可在序列带调整）");
+    } catch (err) {
+      setSequenceError(formatError(err));
+    }
+  };
+
+  const removeSequenceOverlay = () => {
+    setSequenceOverlay(null);
+    setSequenceError("");
+  };
+
   const removeSequenceClip = (id: string) => {
     setSequence((prev) => prev.filter((clip) => clip.id !== id));
     setSequenceError("");
@@ -749,6 +780,7 @@ export function App() {
             ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
             : null,
           outputFrame: outputFrameFor(sequenceOutputFrame),
+          overlay: sequenceOverlay,
           audioTrack: { gainMilli: a1GainMilli, mute: a1Muted },
         },
       );
@@ -792,6 +824,7 @@ export function App() {
             ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
             : null,
           outputFrame: outputFrameFor(sequenceOutputFrame),
+          overlay: sequenceOverlay,
           audioTrack: { gainMilli: a1GainMilli, mute: a1Muted },
         },
       );
@@ -1610,6 +1643,19 @@ export function App() {
                 onSequenceTransitionSecondsChange={setSequenceTransitionSeconds}
                 sequenceOutputFrame={sequenceOutputFrame}
                 onSequenceOutputFrameChange={setSequenceOutputFrame}
+                sequenceOverlay={sequenceOverlay}
+                onAddSequenceOverlay={addSequenceOverlay}
+                onRemoveSequenceOverlay={removeSequenceOverlay}
+                onCycleSequenceOverlayCorner={() =>
+                  setSequenceOverlay((prev) =>
+                    prev ? { ...prev, corner: nextOverlayCorner(prev.corner) } : prev,
+                  )
+                }
+                onCycleSequenceOverlaySize={() =>
+                  setSequenceOverlay((prev) =>
+                    prev ? { ...prev, sizePercent: nextOverlaySize(prev.sizePercent) } : prev,
+                  )
+                }
                 onSequenceTransitionChange={setSequenceTransition}
                 onToggleSequenceMute={toggleSequenceMute}
                 onCycleSequenceGain={cycleSequenceGain}

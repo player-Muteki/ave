@@ -964,6 +964,196 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("composites a v2 overlay at its corner offsets for exactly its own duration", async () => {
+    const mediaDir = await makeTempDir("ave-overlay-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+    // A flat white card: any pixel of it reads far above the golden sample's
+    // ~96 luma, so "is the overlay here" is a brightness question, not a guess.
+    await execFileAsync("ffmpeg", [
+      "-v", "error", "-f", "lavfi", "-i", "color=c=white:s=160x90:r=25",
+      "-t", "1.5", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+      path.join(mediaDir, "white.mp4"),
+    ]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "ov-proj-1", title: "Overlay" });
+
+    const importAsset = async (file: string, requestId: string) => {
+      const bytes = await readFile(path.join(mediaDir, file));
+      const asset = await new SourceImport(
+        project.projectId,
+        {
+          name: file,
+          size: bytes.byteLength,
+          type: "video/mp4",
+          slice: (s = 0, e = bytes.byteLength) => ({
+            arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+          }),
+        },
+        requestId,
+      ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+      const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+        requestId: `${requestId}-an`,
+        projectId: project.projectId,
+        assetId: asset.assetId,
+      });
+      await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+      const video = asset.streams.find((stream) => stream.kind === "video")!;
+      return {
+        asset,
+        source: {
+          assetId: asset.assetId,
+          assetContentHash: asset.original.sha256,
+          streamUid: video.streamUid,
+          probeRevision: "1",
+        },
+      };
+    };
+
+    const base = await importAsset("cfr_25fps_av.mp4", "ov-up-base");
+    const card = await importAsset("white.mp4", "ov-up-card");
+    const snapshot = await client.getProject(project.projectId);
+
+    // v1: 2.0 s of the sample. v2: the white card for its first second, scaled
+    // to 160x90 and pinned to the bottom-right corner (160,90) — that is the
+    // quadrant the overlay must cover and nothing else.
+    const range = (start: string, duration: string) => ({
+      start: { num: start, den: "1" },
+      duration: { num: duration, den: "1" },
+    });
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "画中画",
+      trimOperations: [
+        {
+          opId: "trim-base",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-base",
+          source: base.source,
+          sourceRange: range("0", "2"),
+          recordRange: range("0", "2"),
+        },
+        {
+          opId: "trim-overlay-1",
+          order: "1",
+          trackId: "v2",
+          clipId: "clip-overlay-1",
+          source: card.source,
+          sourceRange: range("0", "1"),
+          recordRange: range("0", "1"),
+          overlayX: "160",
+          overlayY: "90",
+        },
+      ],
+      transformOperations: [
+        {
+          opId: "transform-overlay-1",
+          order: "1",
+          trackId: "v2",
+          clipId: "clip-overlay-1",
+          source: card.source,
+          sourceRange: range("0", "1"),
+          recordRange: range("0", "1"),
+          crop: { x: "0", y: "0", width: "0", height: "0" },
+          scale: { width: "160", height: "90" },
+          rotationDegrees: "0",
+        },
+      ],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    const { approval } = await client.submitPlan({
+      requestId: "ov-plan-1",
+      runId: "ov-run-1",
+      toolCallId: "ov-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "ov-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "ov-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "overlay-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    /** Mean luma inside one quadrant of the 640x360 preview at one timestamp. */
+    const quadrantAvg = async (seconds: number, x: "left" | "right", y: "top" | "bottom") => {
+      const crop = `crop=iw/2:ih/2:${x === "left" ? "0" : "iw/2"}:${y === "top" ? "0" : "ih/2"}`;
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-v", "info", "-nostdin", "-y",
+        "-ss", String(seconds), "-i", outPath,
+        "-vf", `${crop},signalstats,metadata=mode=print:file=-`,
+        "-frames:v", "1", "-an", "-f", "null", "-",
+      ]);
+      const match = /lavfi\.signalstats\.YAVG=([0-9.]+)/.exec(stdout);
+      return Number(match?.[1]);
+    };
+
+    // 0.4 s is inside the overlay's first second: the bottom-right quadrant is
+    // the white card, the other three quadrants are untouched base picture.
+    const overlayOn = await quadrantAvg(0.4, "right", "bottom");
+    expect(overlayOn).toBeGreaterThan(200);
+    expect(await quadrantAvg(0.4, "left", "top")).toBeLessThan(160);
+    expect(await quadrantAvg(0.4, "right", "top")).toBeLessThan(160);
+    expect(await quadrantAvg(0.4, "left", "bottom")).toBeLessThan(160);
+    // 1.4 s is past the overlay's end: the same quadrant is base again, and the
+    // main track was never cut short by the overlay.
+    const overlayOff = await quadrantAvg(1.4, "right", "bottom");
+    expect(overlayOff).toBeLessThan(160);
+    expect(overlayOn - overlayOff).toBeGreaterThan(60);
+
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=width,height,avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ width: number; height: number; avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    expect(probed.streams[0]!.width).toBe(640);
+    expect(probed.streams[0]!.height).toBe(360);
+    expect(probed.streams[0]!.nb_read_frames).toBe("50");
+    expect(Number(probed.format.duration)).toBeCloseTo(2, 3);
+    client.close();
+  }, 120_000);
+
   it("delivers the final render at the authored output frame", async () => {
     const mediaDir = await makeTempDir("ave-outframe-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);

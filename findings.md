@@ -346,3 +346,14 @@
 - 没有采用的部分：`par`（非方形像素）、`frame_rate` 可写（改帧率等于重定时，需要重采样音频与逐帧插值）、`preset` 命名、`drop_frame` 时间码显示、色彩管线。扩展路径是先把 `outputFrame` 扩展成完整 `sequenceSettings`，再让 `constantRate` 变为可写。
 - 实测：320x180 样片 + `outputFrame = 640x360`，三级审批后交付文件 `ffprobe` 为 640x360 / 25fps / 50 帧 / 2.0s；`641` 宽在 `submit_plan` 被 `Output frame sides must be even for 4:2:0` 拒绝。
 
+## 23. FilmCraft 多视频轨与 Motion 位置到 AVE 画中画轨的收敛（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/track.rs`（`Track`/`Sequence.video_tracks` 列表）、`filmcraft/crates/project/src/item.rs`（上层轨的 `TrackItem` 仍只描述自己的记录/源区间）、`filmcraft/crates/project/src/effect.rs` 的 `motion`（`position`：NaN 表示居中、`scale` 百分比、`anchor`）、`filmcraft/crates/engine/src/clip_ops_tests.rs`（`video_tracks[1]` 上的叠加片段）。
+
+- FilmCraft 的合成是「若干条视频轨自上而下叠放」：主轨是 `video_tracks[0]`，其它轨道上的片段按自己的 `start`/`duration` 出现，位置与大小由片段的 Motion 效果（连续 `position` + 百分比 `scale`）给出，透明度/混合另有参数。轨道数与顺序是工程结构，位置是**片段属性**。
+- AVE 的协议层其实早就是同一分层：`OperationBase.trackId` 允许 `v1`/`v2`，领域层强制「v2 的片段必须成对给 `overlayX`/`overlayY`、v1 一个偏移都不能有」，渲染器把 v2 轨 `concat` 后 `overlay=x:y:eof_action=pass`。真正缺的是**入口**：工作台只发 v1，于是这条路径从未被真实渲染验证过，等于「协议里有、产品里没有」。
+- 收敛方式：把 Motion 的连续量换成两个离散旋钮——四个角（左上/右上/左下/右下）+ 占成片宽度的 25/33/50%（FilmCraft 的 `scale` 百分比在这里退化为三档）。尺寸按源宽高比推算并奇数向下取偶，边距取画幅宽度的 2.5% 同样取偶：`overlay` 的 x/y 落在亮度平面上，奇数偏移会让色度整体错半像素。
+- 位置数学必须用**合成空间的画幅**而非交付画幅：`overlay` 发生在 `[vcat]` 之后、成片 `scale/pad` 之前，所以工作台的 `sequenceFrameSize` 复刻了 daemon 的 `segmentGeometry`（首段裁剪框 + 四分之一转交换宽高）。否则选了「成片 1080×1920」以后角标会跑到画面外或离边缘很远。
+- 有意为之的限制：叠加轨从成片 0s 开始（协议目前没有「叠加起点」字段；FilmCraft 用片段的 `start` 表达）、叠加时长夹到主轨总长、只允许单条叠加片段、v2 不携带音频（`ops.forEach` 里音频只按 v1 生成）。扩展路径是给 v2 片段增加 `recordRange.start` 与 `setpts`/`tpad` 延迟，再放宽到多条叠加。
+- 实测：320x180 样片 + 1 秒纯白卡片放在 (160,90)（缩放到 160x90），预览首秒右下象限 `YAVG` > 200、其余三象限 < 160，1.4s 时同一象限 < 160；成片仍 640x360 / 50 帧 / 2.0s。
+
