@@ -39,14 +39,17 @@ import { TimelineDeck, type TimelineMarker } from "./components/TimelineDeck.js"
 import { TopBar, type WorkspaceMode } from "./components/TopBar.js";
 import { nextShuttleSpeed, shouldIgnoreSingleKeyShortcut } from "./keyboard-scope.js";
 import {
+  buildSequenceDraft,
   buildSingleTrimDraft,
   clampTrimWindow,
   deriveRenderBarStatus,
   describeAssetMeta,
+  describeSequence,
   formatError,
   parseComposerCommand,
   readTrimRange,
   secondsToCleanString,
+  type SequenceClip,
 } from "./workbench-state.js";
 
 type ModelPolicies = z.infer<typeof ModelPolicyListResultSchema>;
@@ -113,6 +116,9 @@ export function App() {
   const [markers, setMarkers] = useState<TimelineMarker[]>([]);
   const [v1Visible, setV1Visible] = useState(true);
   const [v1Locked, setV1Locked] = useState(false);
+  const [sequence, setSequence] = useState<SequenceClip[]>([]);
+  const [sequenceError, setSequenceError] = useState("");
+  const [sequenceBusy, setSequenceBusy] = useState(false);
   const [a1Muted, setA1Muted] = useState(false);
   const [a1Solo, setA1Solo] = useState(false);
 
@@ -238,6 +244,9 @@ export function App() {
         setMediaDurationSec(0);
         setShuttleSpeed(0);
         setMarkers([]);
+        setSequence([]);
+        setSequenceError("");
+        setSequenceBusy(false);
         setDirtyTrim(false);
         setActiveRunId("");
         setActiveRunState("");
@@ -570,6 +579,140 @@ export function App() {
   };
 
   const handleSubmitTrimPlan = () => submitTrimWithValues(startSec, durSec, trimIntent);
+
+  // The sequence is the workbench's multi-clip concatenation: each entry keeps the
+  // source window the user picked, and describeSequence lays them on the first
+  // clip's frame grid so the record ranges the daemon validates are exact.
+  const sequenceView = useMemo(() => {
+    if (!snapshot || sequence.length === 0) {
+      return {
+        error: "",
+        view: { rate: null, clips: [], totalSec: 0, totalDuration: { num: "0", den: "1" } },
+      };
+    }
+    try {
+      return { error: "", view: describeSequence(snapshot, sequence) };
+    } catch (err) {
+      return {
+        error: formatError(err),
+        view: { rate: null, clips: [], totalSec: 0, totalDuration: { num: "0", den: "1" } },
+      };
+    }
+  }, [snapshot, sequence]);
+
+  const addSequenceClip = () => {
+    if (!snapshot || !selectedAsset) return;
+    try {
+      const next: SequenceClip = {
+        id: nextReqId("seq"),
+        assetId: selectedAsset.assetId,
+        assetName: selectedAsset.displayName,
+        range: readTrimRange(startSec, durSec),
+      };
+      const nextSequence = [...sequence, next];
+      const view = describeSequence(snapshot, nextSequence);
+      setSequence(nextSequence);
+      setSequenceError("");
+      setStatus(
+        `已加入序列第 ${view.clips.length} 段 · 序列总时长 ${secondsToCleanString(view.totalSec, 2)} 秒`,
+      );
+    } catch (err) {
+      setSequenceError(formatError(err));
+    }
+  };
+
+  const removeSequenceClip = (id: string) => {
+    setSequence((prev) => prev.filter((clip) => clip.id !== id));
+    setSequenceError("");
+  };
+
+  const clearSequence = () => {
+    setSequence([]);
+    setSequenceError("");
+    setStatus("序列已清空");
+  };
+
+  const resolveSequence = async (client: AveClient, snap: ProjectSnapshot) => {
+    const resolved: SequenceClip[] = [];
+    for (const clip of sequence) {
+      const asset = snap.assets.find((candidate) => candidate.assetId === clip.assetId);
+      if (!asset) throw new Error(`序列片段「${clip.assetName}」的素材已不在项目中，请移除后重试。`);
+      const metadata = await client.call<AssetMetadata>("video.v1.get_asset_metadata", {
+        requestId: nextReqId("seq-range"),
+        projectId: snap.projectId,
+        assetId: clip.assetId,
+        requestedTrimRange: clip.range,
+      });
+      if (metadata.contentHash !== asset.original.sha256 || !metadata.resolvedTrimRange) {
+        throw new Error(`序列片段「${clip.assetName}」的素材时间已变化，请移除后重新加入。`);
+      }
+      setAssetMetadataMap((prev) => ({ ...prev, [clip.assetId]: metadata }));
+      resolved.push({ ...clip, range: metadata.resolvedTrimRange });
+    }
+    return resolved;
+  };
+
+  const handleEstimateSequence = async () => {
+    const client = clientRef.current;
+    if (!client || !snapshot || sequence.length < 2 || sequenceBusy) return;
+    setSequenceBusy(true);
+    setSequenceError("");
+    try {
+      const resolved = await resolveSequence(client, snapshot);
+      const draft = buildSequenceDraft(snapshot, resolved, `多片段串联序列（${resolved.length} 段）`);
+      const view = describeSequence(snapshot, resolved);
+      const est = await client.call<EstimateTimelineResult>("video.v1.estimate_timeline", {
+        requestId: nextReqId("est-seq"),
+        draft,
+      });
+      setTimelineEstimate(est);
+      setStatus(
+        `序列预估输出 ${est.effectiveMainDurationSeconds} 秒 · ${view.clips.length} 段 · ${secondsToCleanString(view.totalSec, 2)} 秒成片`,
+      );
+    } catch (err) {
+      setSequenceError(formatError(err));
+    } finally {
+      setSequenceBusy(false);
+    }
+  };
+
+  const handleSubmitSequence = async () => {
+    const client = clientRef.current;
+    if (!client || !snapshot || sequence.length < 2 || sequenceBusy) return;
+    const projectId = snapshot.projectId;
+    setSequenceBusy(true);
+    setSequenceError("");
+    try {
+      const resolved = await resolveSequence(client, snapshot);
+      const draft = buildSequenceDraft(
+        snapshot,
+        resolved,
+        trimIntent.trim() || `多片段串联序列（${resolved.length} 段）`,
+      );
+      const view = describeSequence(snapshot, resolved);
+      await client.submitPlan({
+        requestId: nextReqId("plan-seq"),
+        runId: nextReqId("run-seq"),
+        toolCallId: nextReqId("tc-seq"),
+        draft,
+      });
+      await refreshProject(projectId);
+      if (selectedProject.current === projectId) {
+        const seconds = secondsToCleanString(view.totalSec, 2);
+        setStatus(`序列方案已提交 · ${resolved.length} 段 / ${seconds} 秒，请在审批队列确认。`);
+        pushMessage(
+          "assistant",
+          `已提交 ${resolved.length} 段串联序列方案（总时长 ${seconds} 秒，帧栅格 ${
+            view.rate ? `${view.rate.num}/${view.rate.den}` : "未知"
+          } fps）至审批队列。`,
+        );
+      }
+    } catch (err) {
+      if (selectedProject.current === projectId) setSequenceError(formatError(err));
+    } finally {
+      setSequenceBusy(false);
+    }
+  };
 
   const ensureAssetAnalyzed = async (projId: string, assetId: string) => {
     const client = clientRef.current;
@@ -1342,6 +1485,16 @@ export function App() {
                 onAnalyzeWaveform={() => void handleAnalyzeWaveform()}
                 onAnalyzeCuts={() => void handleAnalyzeCuts()}
                 analyzingMedia={analyzingMedia}
+                sequence={sequenceView.view.clips}
+                sequenceRate={sequenceView.view.rate}
+                sequenceTotalSec={sequenceView.view.totalSec}
+                sequenceError={sequenceError || sequenceView.error}
+                sequenceBusy={sequenceBusy}
+                onAppendSequenceClip={addSequenceClip}
+                onRemoveSequenceClip={removeSequenceClip}
+                onClearSequence={clearSequence}
+                onSubmitSequence={() => void handleSubmitSequence()}
+                onEstimateSequence={() => void handleEstimateSequence()}
               />
             </>
           )}

@@ -407,6 +407,206 @@ export function buildSingleTrimDraft(
   };
 }
 
+/**
+ * One clip of the record-order sequence the workbench concatenates on the main
+ * track. `range` is the source window the user picked; the sequence frame grid
+ * aligns it before it reaches the plan.
+ */
+export interface SequenceClip {
+  id: string;
+  assetId: string;
+  assetName: string;
+  range: TimeRange;
+}
+
+export interface SequenceClipView {
+  clip: SequenceClip;
+  sourceRange: TimeRange;
+  recordRange: TimeRange;
+  /** Whole frames on the sequence grid, or null when the grid is unknown. */
+  frameCount: string | null;
+  /** True when the grid floored the requested duration to a whole frame count. */
+  aligned: boolean;
+}
+
+export interface SequenceView {
+  /** First clip's constant frame rate: the grid every segment is encoded on. */
+  rate: Rational | null;
+  clips: SequenceClipView[];
+  totalSec: number;
+  totalDuration: Rational;
+}
+
+function gcd(a: bigint, b: bigint): bigint {
+  let x = a < 0n ? -a : a;
+  let y = b < 0n ? -b : b;
+  while (y) [x, y] = [y, x % y];
+  return x || 1n;
+}
+
+function reduceRational(num: bigint, den: bigint): Rational {
+  if (den === 0n) throw new Error("有理数分母不能为零。");
+  const sign = den < 0n ? -1n : 1n;
+  const divisor = gcd(num, den);
+  return { num: ((num * sign) / divisor).toString(), den: ((den * sign) / divisor).toString() };
+}
+
+function addRationally(a: Rational, b: Rational): Rational {
+  return reduceRational(
+    BigInt(a.num) * BigInt(b.den) + BigInt(b.num) * BigInt(a.den),
+    BigInt(a.den) * BigInt(b.den),
+  );
+}
+
+function isPositiveRational(value: Rational): boolean {
+  return /^[1-9][0-9]*$/.test(value.num) && /^[1-9][0-9]*$/.test(value.den);
+}
+
+function isNonNegativeRational(value: Rational): boolean {
+  return /^(0|[1-9][0-9]*)$/.test(value.num) && /^[1-9][0-9]*$/.test(value.den);
+}
+
+/** The constant frame rate a clip contributes to the sequence grid, if any. */
+export function assetSequenceRate(asset: SourceAsset): Rational | null {
+  const video = asset.streams.find((stream) => stream.kind === "video");
+  const rate = video?.averageRate;
+  if (!rate) return null;
+  if (!isPositiveRational(rate)) return null;
+  return rate;
+}
+
+/**
+ * Conform a requested duration to whole frames of the sequence grid (floor, at
+ * least one frame), the same rule the daemon enforces on a concatenated plan.
+ */
+export function alignDurationToGrid(duration: Rational, rate: Rational): Rational {
+  if (!isPositiveRational(duration)) throw new Error("裁剪时长必须是正有理数。");
+  const frames =
+    (BigInt(duration.num) * BigInt(rate.num)) / (BigInt(duration.den) * BigInt(rate.den));
+  if (frames <= 0n) {
+    throw new Error(
+      `片段不足一帧：序列帧率 ${rate.num}/${rate.den} 下至少需要一帧时长。`,
+    );
+  }
+  return reduceRational(frames * BigInt(rate.den), BigInt(rate.num));
+}
+
+function requireSequenceAsset(project: ProjectSnapshot, clip: SequenceClip): SourceAsset {
+  const asset = project.assets.find((candidate) => candidate.assetId === clip.assetId);
+  if (!asset) {
+    throw new Error(`序列片段「${clip.assetName}」的素材已不在项目中，请移除后重试。`);
+  }
+  if (!asset.streams.some((stream) => stream.kind === "video")) {
+    throw new Error(`序列片段「${clip.assetName}」不包含视频流。`);
+  }
+  return asset;
+}
+
+/**
+ * Lay the record-order clips on the sequence frame grid: the first clip's
+ * constant rate is the grid, each later clip is conformed to it, and the record
+ * ranges tile the timeline from zero without gaps or overlaps.
+ */
+export function describeSequence(
+  project: ProjectSnapshot,
+  clips: readonly SequenceClip[],
+): SequenceView {
+  if (clips.length === 0) {
+    return { rate: null, clips: [], totalSec: 0, totalDuration: { num: "0", den: "1" } };
+  }
+  const ids = new Set<string>();
+  const firstAsset = requireSequenceAsset(project, clips[0]!);
+  const rate = assetSequenceRate(firstAsset);
+  if (clips.length > 1 && !rate) {
+    throw new Error("首段素材没有恒定帧率，无法建立序列帧栅格；请先用恒定帧率素材起头。");
+  }
+  let cursor: Rational = { num: "0", den: "1" };
+  const views: SequenceClipView[] = clips.map((clip) => {
+    if (ids.has(clip.id)) throw new Error(`序列片段 ID 重复：${clip.id}`);
+    ids.add(clip.id);
+    requireSequenceAsset(project, clip);
+    if (!isNonNegativeRational(clip.range.start)) {
+      throw new Error(`序列片段「${clip.assetName}」的起始时间必须是非负有理数。`);
+    }
+    if (!isPositiveRational(clip.range.duration)) {
+      throw new Error(`序列片段「${clip.assetName}」的时长必须是正有理数。`);
+    }
+    const gridDuration = rate ? alignDurationToGrid(clip.range.duration, rate) : clip.range.duration;
+    const recordRange: TimeRange = { start: cursor, duration: gridDuration };
+    cursor = addRationally(cursor, gridDuration);
+    const aligned =
+      BigInt(gridDuration.num) * BigInt(clip.range.duration.den) !==
+      BigInt(clip.range.duration.num) * BigInt(gridDuration.den);
+    const frameCount = rate
+      ? (
+          (BigInt(gridDuration.num) * BigInt(rate.num)) /
+          (BigInt(gridDuration.den) * BigInt(rate.den))
+        ).toString()
+      : null;
+    return {
+      clip,
+      sourceRange: { start: clip.range.start, duration: gridDuration },
+      recordRange,
+      frameCount,
+      aligned,
+    };
+  });
+  return {
+    rate,
+    clips: views,
+    totalSec: Number(rationalToSeconds(cursor).toFixed(6)),
+    totalDuration: cursor,
+  };
+}
+
+/**
+ * Build the multi-clip concatenation plan the workbench submits. Segments are
+ * ordered, frame-aligned on the sequence grid and tiled from zero so the
+ * approved record ranges equal the rendered timeline.
+ */
+export function buildSequenceDraft(
+  project: ProjectSnapshot,
+  clips: readonly SequenceClip[],
+  intent: string,
+): EditPlanDraftV1 {
+  if (clips.length === 0) throw new Error("序列至少需要一个片段。");
+  const view = describeSequence(project, clips);
+  return {
+    schemaVersion: "video.edit-plan/v1",
+    projectId: project.projectId,
+    baseTimelineRevision: project.revision,
+    baseAssetManifestHash: project.baseAssetManifestHash,
+    preferredDeterministicBackendId: "ffmpeg",
+    intent: intent.trim() || "工作台多片段串联序列",
+    trimOperations: view.clips.map((entry, index) => {
+      const asset = requireSequenceAsset(project, entry.clip);
+      const video = asset.streams.find((stream) => stream.kind === "video")!;
+      return {
+        opId: `trim-seq-${index + 1}`,
+        order: String(index + 1),
+        trackId: "v1",
+        clipId: `clip-seq-${index + 1}`,
+        source: {
+          assetId: asset.assetId,
+          assetContentHash: asset.original.sha256,
+          streamUid: video.streamUid,
+          probeRevision: "1",
+        },
+        sourceRange: entry.sourceRange,
+        recordRange: entry.recordRange,
+      };
+    }),
+    transformOperations: [],
+    audioOperations: [],
+    transitionOperations: [],
+    subtitleOperations: [],
+    generationRequests: [],
+    qaRequirements: [],
+    externalDestinations: [],
+    maxCostMicros: "0",
+  };
+}
+
 export function formatError(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);

@@ -14,6 +14,15 @@
 - **R4 · 媒体内核与对象编辑**：迁移 11 个 Python 模块至 `services/media-worker/`，接线 `AvePyWorker` 与 `AveMediaWorkerBridge`，通过 `pytest`（核心 7 项）、`inspect_frame`、6 态 FSM、录制适配追帧（含真实 H.264 审片视频编码与 ffprobe 时钟验证）和 VACE 预览提议 E2E。
 - **R5 · Android 监督、旧库迁移与切换**：实现 `apps/mobile`、`services/relay/README.md`、`storage/sqlite/src/legacy-migration.ts` 与 `scripts/migrate_legacy_project.mjs`，完成 `legacy/paseo-based` 归档与 `downstream/paseo/` 移除。
 
+## 多片段串联序列迭代（2026-11-30）
+
+- **参考源码**：`filmcraft/crates/project/src/track.rs`（`Track::check`：items 按 start 有序、不重叠、duration > 0；`TrackItem.start/duration` 与 `source_in` 分离）与 `sequence.rs`（唯一 `SequenceSettings.frame_rate`、`Sequence::duration` = 各轨 end 最大值、`edit_points`）。结论见 [`findings.md` §14](findings.md)。
+- **契约与领域**：`validateEditPlanSemantics` 新增序列帧栅格不变量——多段方案必须由首段恒定帧率定义栅格，每个主轨片段时长须落在该栅格整帧上（`PLAN_SEMANTIC_INVALID`）。
+- **渲染**：`job-supervisor` 由首段主轨片段（不再限单段）决定 `constantRate`；`ffmpeg-backend` 对与栅格不同的片段插入 `fps=<序列帧率>` 后再 `concat`，输出固定 `-r`/`-enc_time_base`。移除这两处任一处，真实双段渲染都会以 `QA_FAILED · Candidate stream duration differs from the approved trim` 失败（已实测）。
+- **工作台**：`workbench-state` 新增 `describeSequence` / `buildSequenceDraft`（连续 `recordRange`、整帧对齐、`order`/`clipId` 稳定），`TimelineDeck` 新增序列带（追加 / 移除 / 清空 / 预估 / 提交）与序列帧栅格摘要。
+- **验证**：`daemon.e2e` 新增 2.0s@25fps + 1.4s@30fps 真实 FFmpeg 串联（85 帧、3.4s、全片解码、非整帧方案被拒）；`workbench.e2e` 新增 Chromium 序列带链路（2 段 → 移除 → 重新追加 → 提交 → 审批 → `awaiting_review`）；`domain` 与 `web` 单测覆盖栅格拒绝与草稿构建。
+- **门禁**：`npm test`（22 文件 / 94 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`、`check_native_rpc_surface.py`、`verify_r0_baseline.py`、`check_project.py` 全通过。`vitest.config.ts` 将 `maxWorkers` 固定为 2：在默认 fan-out 下本机（14GB，另有桌面进程占用）会让 FFmpeg 的 `pthread_create` 返回 EAGAIN，改动前的同一份代码同样复现，属宿主资源上限而非本轮功能回归。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。

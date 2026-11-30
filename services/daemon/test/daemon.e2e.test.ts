@@ -317,6 +317,168 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 60_000);
 
+  it("renders a two-segment sequence on the first segment's frame grid across mixed rates", async () => {
+    const mediaDir = await makeTempDir("ave-seq-media-");
+    const aveHome = await makeTempDir("ave-seq-home-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "seq-proj-1", title: "Mixed-rate sequence" });
+
+    const upload = async (file: string, requestId: string): Promise<SourceAsset> => {
+      const bytes = await readFile(path.join(mediaDir, file));
+      const importer = new SourceImport(
+        project.projectId,
+        {
+          name: file,
+          size: bytes.byteLength,
+          type: "video/mp4",
+          slice: (s = 0, e = bytes.byteLength) => ({
+            arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+          }),
+        },
+        requestId,
+      );
+      return importer.transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    };
+    const first = await upload("cfr_25fps_av.mp4", "seq-up-25");
+    const second = await upload("cfr_30fps_av.mp4", "seq-up-30");
+    const analyze = async (assetId: string, requestId: string) => {
+      const created = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+        requestId,
+        projectId: project.projectId,
+        assetId,
+      });
+      return waitForJobTerminal(client, project.projectId, created.job.jobId, ["completed"]);
+    };
+    await analyze(first.assetId, "seq-an-25");
+    await analyze(second.assetId, "seq-an-30");
+
+    const snap = await client.getProject(project.projectId);
+    const ref = (asset: SourceAsset, index: number) => {
+      const video = asset.streams.find((stream) => stream.kind === "video")!;
+      return {
+        opId: `trim-seq-${index}`,
+        order: String(index),
+        trackId: "v1" as const,
+        clipId: `clip-seq-${index}`,
+        source: {
+          assetId: asset.assetId,
+          assetContentHash: asset.original.sha256,
+          streamUid: video.streamUid,
+          probeRevision: "1",
+        },
+      };
+    };
+    // 2.0 s @25 fps (50 frames) + 1.4 s @30 fps (42 source frames, 35 on the 25 fps grid).
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snap.revision,
+      baseAssetManifestHash: snap.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "Mixed-rate two-segment sequence",
+      trimOperations: [
+        {
+          ...ref(first, 1),
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+        },
+        {
+          ...ref(second, 2),
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "7", den: "5" } },
+          recordRange: { start: { num: "2", den: "1" }, duration: { num: "7", den: "5" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+
+    // The daemon rejects a segment that is not a whole number of frames on the grid.
+    await expect(
+      client.submitPlan({
+        requestId: "seq-plan-bad",
+        runId: "seq-run-bad",
+        toolCallId: "seq-tc-bad",
+        draft: {
+          ...draft,
+          trimOperations: [
+            draft.trimOperations[0]!,
+            {
+              ...draft.trimOperations[1]!,
+              sourceRange: { start: { num: "0", den: "1" }, duration: { num: "3", den: "2" } },
+              recordRange: { start: { num: "2", den: "1" }, duration: { num: "3", den: "2" } },
+            },
+          ],
+        },
+      }),
+    ).rejects.toThrow(/frame grid/);
+
+    const { approval } = await client.submitPlan({
+      requestId: "seq-plan-1",
+      runId: "seq-run-1",
+      toolCallId: "seq-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "seq-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snap.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "seq-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snap.revision,
+    });
+    const previewDone = await waitForJobTerminal(
+      client,
+      project.projectId,
+      jobRes.job.jobId,
+      ["awaiting_review"],
+    );
+    const preview = previewDone.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: preview.artifactId, revision: preview.revision },
+      sha256HexBrowserSafe,
+    );
+    const previewPath = path.join(mediaDir, "sequence-preview.mp4");
+    await writeFile(previewPath, downloaded.bytes);
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames,time_base",
+      "-show_entries", "format=duration", "-of", "json", previewPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string; time_base: string }>;
+    };
+    // 85 frames on the 25 fps grid: the 30 fps segment was conformed, not appended raw.
+    expect(probed.streams[0]!.avg_frame_rate).toBe("25/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("85");
+    expect(Number(probed.format.duration)).toBeCloseTo(3.4, 3);
+    await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", previewPath, "-f", "null", "-"]);
+    client.close();
+  }, 60_000);
+
   it("enforces device pairing, RBAC, and immediate WebSocket disconnection on device revocation", async () => {
     const aveHome = await makeTempDir("ave-r2-rbac-");
     const daemon = await AveDaemon.create({ aveHome });

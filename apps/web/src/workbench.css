@@ -1034,6 +1034,117 @@ textarea:focus {
   color: #ddd6fe;
 }
 
+.ave-track-tag.seq {
+  background: #1f4f63;
+  color: #a5f3fc;
+}
+
+/* Record-order concatenation band: one proportional block per main-track clip. */
+.ave-seq-band {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  flex-shrink: 0;
+  padding: 0 9px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(31, 79, 99, 0.14);
+  overflow: hidden;
+}
+
+.ave-seq-band-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ave-seq-summary {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.ave-seq-strip {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  height: 26px;
+}
+
+.ave-seq-block {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 42px;
+  flex-shrink: 1;
+  flex-basis: 0;
+  padding: 0 5px;
+  border: 1px solid #2d557a;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #213d57 0%, #192e42 100%);
+  font-size: 10.5px;
+  overflow: hidden;
+}
+
+.ave-seq-index {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #a5f3fc;
+  flex-shrink: 0;
+}
+
+.ave-seq-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ave-seq-dur {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.ave-seq-remove {
+  margin-left: auto;
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.ave-seq-remove:hover,
+.ave-seq-remove:focus-visible {
+  color: var(--danger);
+}
+
+.ave-seq-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.ave-seq-error {
+  font-size: 10.5px;
+  color: var(--danger);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
+  flex-shrink: 1;
+}
+
 .ave-track-controls {
   display: flex;
   align-items: center;

@@ -317,6 +317,36 @@ export function validateEditPlanSemantics(
     }
   }
 
+  // A concatenated sequence is encoded on one frame grid: the first main-track
+  // segment defines it (the sequence rate), and the renderer conforms every later
+  // segment to it. Each main-track duration must therefore be a whole number of
+  // frames on that grid, otherwise the recorded timeline would drift away from
+  // the durations the plan approved.
+  const mainTrims = draft.trimOperations.filter((op) => op.trackId === "v1");
+  if (mainTrims.length > 1) {
+    const first = mainTrims[0]!;
+    const firstAsset = assets.get(first.source.assetId);
+    const firstVideo = firstAsset?.streams.find(
+      (stream) => stream.streamUid === first.source.streamUid && stream.kind === "video",
+    );
+    if (!firstAsset || !firstVideo?.averageRate || !hasConstantRate(firstAsset.presentationIndex.sha256, firstVideo.streamUid)) {
+      editorFailure(
+        "PLAN_SEMANTIC_INVALID",
+        "A multi-segment sequence needs a constant-frame-rate first segment to define its frame grid",
+      );
+    }
+    const sequenceRate = firstVideo.averageRate;
+    for (const op of mainTrims) {
+      const dur = op.recordRange.duration;
+      if ((BigInt(dur.num) * BigInt(sequenceRate.num)) % (BigInt(dur.den) * BigInt(sequenceRate.den)) !== 0n) {
+        editorFailure(
+          "PLAN_SEMANTIC_INVALID",
+          "Every main-track segment must align to whole frames of the sequence frame grid",
+        );
+      }
+    }
+  }
+
   const trimByClip = new Map(draft.trimOperations.map((op) => [op.clipId, op]));
   for (const tr of draft.transitionOperations) {
     const left = trimByClip.get(tr.leftClipId);

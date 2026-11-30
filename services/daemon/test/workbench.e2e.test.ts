@@ -167,3 +167,40 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
     await page.getByRole("dialog", { name: "命令面板" }).waitFor({ state: "hidden" });
   });
 }, 60_000);
+
+it("builds a two-clip concatenation in the timeline band and submits it for approval", async () => {
+  await withWorkbench(async (page, home) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const clip = path.join(home, "sequence-demo.mp4");
+    await promisify(execFile)("ffmpeg", [
+      "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+      "-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", clip,
+    ]);
+    await page.locator('input[type="file"]').setInputFiles(clip);
+    await page.getByText("已导入 sequence-demo.mp4", { exact: true }).waitFor();
+
+    // Append the default two-second window, then a one-second window from the same asset.
+    await page.getByRole("button", { name: "+序列" }).click();
+    await page.getByTestId("sequence-summary").filter({ hasText: "1 段" }).waitFor();
+    await page.getByLabel("时长秒数").fill("1");
+    await page.getByRole("button", { name: "+序列" }).click();
+    await page.getByTestId("sequence-summary").filter({ hasText: "2 段 · 总时长 3s" }).waitFor();
+    expect(await page.getByTestId("sequence-clip").count()).toBe(2);
+
+    // Removal keeps the band consistent and shrinking back to one clip disables submission.
+    await page.getByRole("button", { name: /移除序列第 2 段/ }).click();
+    await page.getByTestId("sequence-summary").filter({ hasText: "1 段" }).waitFor();
+    expect(await page.getByRole("button", { name: /提交序列/ }).isDisabled()).toBe(true);
+    await page.getByLabel("时长秒数").fill("1");
+    await page.getByRole("button", { name: "+序列" }).click();
+    await page.getByTestId("sequence-summary").filter({ hasText: "2 段" }).waitFor();
+
+    // Submission goes through the same approval gate as a single trim.
+    await page.getByRole("button", { name: "提交序列 (2 段)" }).click();
+    await page.getByText(/序列方案已提交 · 2 段 \/ 3 秒/).first().waitFor();
+    await page.getByText(/^preview · pending ·/).waitFor();
+    await page.getByRole("button", { name: "批准并执行" }).click();
+    await page.getByText(/awaiting_review/).waitFor();
+  });
+}, 60_000);

@@ -5,11 +5,14 @@ import {
   snapToTargets,
 } from "../src/keyboard-scope.js";
 import {
+  alignDurationToGrid,
+  buildSequenceDraft,
   buildSingleTrimDraft,
   clampTrimWindow,
   deriveProjectHealth,
   deriveRenderBarStatus,
   describeAssetMeta,
+  describeSequence,
   findActiveMention,
   formatBytes,
   formatTimecode,
@@ -230,5 +233,113 @@ describe("@ave/web workbench", () => {
     expect(grouped).toHaveLength(2);
     expect(grouped[0]!.events).toHaveLength(2);
     expect(grouped[1]!.terminal).toBe(true);
+  });
+
+  it("lays sequence clips on one frame grid and builds a dense multi-segment plan", () => {
+    const hash = "c".repeat(64);
+    const video = (uid: string, rate: { num: string; den: string }) => ({
+      streamUid: uid,
+      streamIndex: 0,
+      kind: "video" as const,
+      codec: "h264",
+      width: 640,
+      height: 360,
+      averageRate: rate,
+      timeBase: { num: "1", den: rate.num },
+      disposition: {},
+    });
+    const asset = (assetId: string, name: string, rate: { num: string; den: string } | null) => ({
+      assetId,
+      original: { sha256: hash, bytes: "100", mediaType: "video/mp4" },
+      displayName: name,
+      streams: rate ? [video("v0", rate)] : [{ ...video("v0", { num: "1", den: "25" }), averageRate: undefined }],
+      presentationIndex: { sha256: hash, bytes: "10", mediaType: "application/json" },
+      probe: { sha256: hash, bytes: "10", mediaType: "application/json" },
+      sourceNeverWritable: true,
+    });
+    const project = {
+      protocolVersion: "1",
+      projectId: "proj-seq",
+      title: "Sequence",
+      revision: "3",
+      baseAssetManifestHash: hash,
+      assets: [asset("a-25", "a.mp4", { num: "25", den: "1" }), asset("b-30", "b.mp4", { num: "30", den: "1" })],
+      plans: [],
+      approvals: [],
+      jobs: [],
+      objectEdits: [],
+      latestSeq: "0",
+    };
+
+    // Whole-frame durations survive untouched and tile the record timeline from zero.
+    const two = describeSequence(project, [
+      { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+      { id: "s2", assetId: "b-30", assetName: "b.mp4", range: readTrimRange("1", "1.4") },
+    ]);
+    expect(two.rate).toEqual({ num: "25", den: "1" });
+    expect(two.clips[0]!.recordRange).toEqual({
+      start: { num: "0", den: "1" },
+      duration: { num: "2", den: "1" },
+    });
+    expect(two.clips[1]!.recordRange).toEqual({
+      start: { num: "2", den: "1" },
+      duration: { num: "7", den: "5" },
+    });
+    expect(two.clips[1]!.aligned).toBe(false);
+    expect(two.totalSec).toBe(3.4);
+    expect(two.clips[0]!.frameCount).toBe("50");
+    expect(two.clips[1]!.frameCount).toBe("35");
+
+    // A duration off the sequence grid is floored to whole frames (0.51s@25 -> 12 frames).
+    expect(alignDurationToGrid(readTrimRange("0", "0.51").duration, { num: "25", den: "1" })).toEqual({
+      num: "12",
+      den: "25",
+    });
+    const mixed = describeSequence(project, [
+      { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+      { id: "s2", assetId: "b-30", assetName: "b.mp4", range: readTrimRange("0", "0.51") },
+    ]);
+    expect(mixed.clips[1]!.aligned).toBe(true);
+    expect(mixed.clips[1]!.recordRange).toEqual({
+      start: { num: "2", den: "1" },
+      duration: { num: "12", den: "25" },
+    });
+    expect(mixed.totalSec).toBe(2.48);
+
+    const draft = buildSequenceDraft(project, [
+      { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+      { id: "s2", assetId: "b-30", assetName: "b.mp4", range: readTrimRange("1", "1.4") },
+      { id: "s3", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("2", "1") },
+    ], "三段串联");
+    expect(draft.preferredDeterministicBackendId).toBe("ffmpeg");
+    expect(draft.baseTimelineRevision).toBe("3");
+    expect(draft.trimOperations.map((op) => op.order)).toEqual(["1", "2", "3"]);
+    expect(draft.trimOperations.map((op) => op.clipId)).toEqual(["clip-seq-1", "clip-seq-2", "clip-seq-3"]);
+    expect(draft.trimOperations.map((op) => op.source.streamUid)).toEqual(["v0", "v0", "v0"]);
+    expect(draft.trimOperations.map((op) => op.recordRange.start)).toEqual([
+      { num: "0", den: "1" },
+      { num: "2", den: "1" },
+      { num: "17", den: "5" },
+    ]);
+    // recordRange durations are exactly the sourceRange durations: no retiming.
+    for (const op of draft.trimOperations) {
+      expect(op.recordRange.duration).toEqual(op.sourceRange.duration);
+    }
+
+    expect(() => buildSequenceDraft(project, [], "空序列")).toThrow();
+    expect(() =>
+      describeSequence(
+        { ...project, assets: [asset("vfr", "vfr.mp4", null), asset("b-30", "b.mp4", { num: "30", den: "1" })] },
+        [
+          { id: "s1", assetId: "vfr", assetName: "vfr.mp4", range: readTrimRange("0", "1") },
+          { id: "s2", assetId: "b-30", assetName: "b.mp4", range: readTrimRange("0", "1") },
+        ],
+      ),
+    ).toThrow(/恒定帧率/);
+    expect(() =>
+      buildSequenceDraft(project, [
+        { id: "s1", assetId: "missing", assetName: "gone.mp4", range: readTrimRange("0", "1") },
+      ], "丢失素材"),
+    ).toThrow(/不在项目中/);
   });
 });

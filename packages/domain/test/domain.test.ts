@@ -28,6 +28,7 @@ import {
   riskBand,
   riskScore,
   routeModel,
+  validateEditPlanSemantics,
   seedAnchorPoints,
   summarizeDraftTimeline,
   toObjectCandidates,
@@ -121,6 +122,108 @@ describe("@ave/domain", () => {
     expect(() =>
       assertRenderablePreview({ ...draft, preferredDeterministicBackendId: "filmcraft" }),
     ).toThrow(/ffmpeg/i);
+  });
+
+  it("keeps a concatenated sequence on the first segment's frame grid", () => {
+    const hash = "d".repeat(64);
+    const video = (rate?: { num: string; den: string }) => ({
+      streamUid: "stream:0",
+      streamIndex: 0,
+      kind: "video" as const,
+      codec: "h264",
+      width: 320,
+      height: 180,
+      ...(rate ? { averageRate: rate } : {}),
+      timeBase: { num: "1", den: "90000" },
+      disposition: {},
+    });
+    const asset = (assetId: string, rate?: { num: string; den: string }): SourceAsset => ({
+      assetId,
+      original: { sha256: hash, bytes: "100", mediaType: "video/mp4" },
+      displayName: `${assetId}.mp4`,
+      streams: [video(rate)],
+      presentationIndex: { sha256: hash, bytes: "10", mediaType: "application/json" },
+      probe: { sha256: hash, bytes: "10", mediaType: "application/json" },
+      sourceNeverWritable: true,
+    });
+    const assets = new Map([
+      ["a25", asset("a25", { num: "25", den: "1" })],
+      ["b30", asset("b30", { num: "30", den: "1" })],
+      ["vfr", asset("vfr")],
+    ]);
+    const cfr = (indexSha: string, streamUid: string) =>
+      streamUid === "stream:0" && indexSha === hash;
+    const segment = (clipId: string, assetId: string, order: string, start: string, duration: Rational) => ({
+      opId: `trim-${order}`,
+      order,
+      trackId: "v1",
+      clipId,
+      source: { assetId, assetContentHash: hash, streamUid: "stream:0", probeRevision: "1" },
+      sourceRange: { start: { num: "0", den: "1" }, duration },
+      recordRange: { start: { num: start, den: "1" }, duration },
+    });
+    const draftOf = (trimOperations: EditPlanDraftV1["trimOperations"]): EditPlanDraftV1 => ({
+      schemaVersion: "video.edit-plan/v1",
+      projectId: "proj-seq",
+      baseTimelineRevision: "1",
+      baseAssetManifestHash: hash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "sequence",
+      trimOperations,
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    });
+
+    // 2.0s @25fps + 1.4s (35 frames on the 25fps grid) is a whole-frame sequence.
+    expect(() =>
+      validateEditPlanSemantics(
+        draftOf([
+          segment("c1", "a25", "1", "0", { num: "2", den: "1" }),
+          segment("c2", "b30", "2", "2", { num: "7", den: "5" }),
+        ]),
+        assets,
+        cfr,
+      ),
+    ).not.toThrow();
+
+    // A 30 fps 1.5s window is 37.5 frames on the 25 fps sequence grid.
+    expect(() =>
+      validateEditPlanSemantics(
+        draftOf([
+          segment("c1", "a25", "1", "0", { num: "2", den: "1" }),
+          segment("c2", "b30", "2", "2", { num: "3", den: "2" }),
+        ]),
+        assets,
+        cfr,
+      ),
+    ).toThrow(/sequence frame grid/);
+
+    // Without a constant-rate first segment there is no grid to conform later clips to.
+    expect(() =>
+      validateEditPlanSemantics(
+        draftOf([
+          segment("c1", "vfr", "1", "0", { num: "2", den: "1" }),
+          segment("c2", "b30", "2", "2", { num: "1", den: "1" }),
+        ]),
+        assets,
+        (indexSha, streamUid) => cfr(indexSha, streamUid) && indexSha !== hash,
+      ),
+    ).toThrow(/constant-frame-rate first segment/);
+
+    // A single VFR segment keeps its own timestamps: the existing preview profile.
+    expect(() =>
+      validateEditPlanSemantics(
+        draftOf([segment("c1", "vfr", "1", "0", { num: "2", den: "1" })]),
+        assets,
+        () => false,
+      ),
+    ).not.toThrow();
   });
 
   it("enforces R0 authorization matrix for viewer, operator, owner and unauthenticated", () => {

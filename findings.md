@@ -254,3 +254,12 @@
 ### E13 实测落档（2026-11-25）
 
 - 固定 commit `ba6fe105` 经 `cargo build --locked -p filmcraft-cli` 构建成功（`filmcraft-cli 0.20.1`）；与 FFmpeg 静态构建双跑 CFR/VFR/多流/音频/字幕样本及 kill/restart/离线测试：仅 CFR A/V 白名单（单段 trim + h264/aac 导出、音频导出）达标；VFR 被归一化为序列 CFR（不保留源 PTS），字幕流与多音轨在 h264 导出中不透传；kill -9 后项目 revision 完好且可重导出；离线素材 fail-closed（列出 `offlineMedia`、退出码 1，`--allow-offline` 显式放行）。证据见 [research/e13-filmcraft.md](research/e13-filmcraft.md)，复现：`python3 -I scripts/check_filmcraft_e13.py`。
+
+## 14. FilmCraft 序列/轨道不变量到 AVE 多片段串联的迁移（2026-11-30）
+
+源码对象：`filmcraft/crates/project/src/track.rs`、`sequence.rs`（固定源码核验同 §13）。
+
+- `Track::check` 的不变量是「items 按 start 排序、互不重叠、duration > 0」，`Sequence::duration` 取各轨 `Track::end` 的最大值；`TrackItem` 同时保存 `start + duration`（记录时间）与 `source_in + speed`（源时间）。AVE 的 `recordRange`/`sourceRange` 已是同一划分，但过去只有 planner 提示词声明「密铺不重叠」，UI 也无法作者化多片段。
+- `Track::item_at` 用 `partition_point` 在有序 items 上定位；`Sequence::edit_points` 把所有 clip 起止点去重排序作为吸附点。AVE 的时间线吸附目前只用场景切点/标记/首尾，多片段下应把序列 edit points 也纳入（后续迭代项）。
+- FilmCraft 的序列有唯一 `SequenceSettings.frame_rate`，所有 clip 都向序列帧率归化；AVE 的等价约束此前缺失：`job-supervisor` 只在**单段**方案上设 `constantRate`，多段方案走 VFR，且 `ffmpeg` 的 `concat` 不做帧率整形。实测 25fps+30fps 两段 1s 在 `-r 25` 下得到 51 帧/2.04s（声明 2.0s），QA 直接失败。
+- 决定：AVE 采用「首段主轨片段定义序列帧栅格」的简化序列模型（不做完整 SequenceSettings 面板），daemon 侧强制整帧、渲染侧逐段 `fps=<序列帧率>` 归化，工作台提供序列带（追加/移除/清空/提交）作为作者化入口；VFR 单段仍保留原 PTS。

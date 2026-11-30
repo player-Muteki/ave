@@ -15,6 +15,7 @@ import {
   secondsToCleanString,
   slideTrimWindow,
   type RenderBarState,
+  type SequenceClipView,
 } from "../workbench-state.js";
 
 export interface TimelineMarker {
@@ -57,9 +58,23 @@ interface TimelineDeckProps {
   onAnalyzeWaveform: () => void;
   onAnalyzeCuts: () => void;
   analyzingMedia: boolean;
+  /** Record-order clips of the main-track concatenation, already frame-aligned. */
+  sequence: SequenceClipView[];
+  sequenceRate: { num: string; den: string } | null;
+  sequenceTotalSec: number;
+  sequenceError: string;
+  sequenceBusy: boolean;
+  onAppendSequenceClip: () => void;
+  onRemoveSequenceClip: (id: string) => void;
+  onClearSequence: () => void;
+  onSubmitSequence: () => void;
+  onEstimateSequence: () => void;
 }
 
 const EMPTY_CUTS: SceneCuts["cuts"] = [];
+
+/** Extra panel height the sequence band needs so the lanes keep their space. */
+const SEQUENCE_BAND_PX = 38;
 
 // The ruler marks (ticks, scene cuts, user markers) and the waveform bars only
 // depend on the media/analysis data, never on the playhead. Keeping them in
@@ -227,6 +242,16 @@ export function TimelineDeck({
   onAnalyzeWaveform,
   onAnalyzeCuts,
   analyzingMedia,
+  sequence,
+  sequenceRate,
+  sequenceTotalSec,
+  sequenceError,
+  sequenceBusy,
+  onAppendSequenceClip,
+  onRemoveSequenceClip,
+  onClearSequence,
+  onSubmitSequence,
+  onEstimateSequence,
 }: TimelineDeckProps) {
   const trackAreaRef = useRef<HTMLDivElement>(null);
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
@@ -369,7 +394,7 @@ export function TimelineDeck({
   return (
     <section
       className={`ave-panel-frame ave-timeline ${focused ? "focused" : ""}`}
-      style={{ height }}
+      style={{ height: sequence.length > 0 ? height + SEQUENCE_BAND_PX : height }}
       aria-label="多轨非线性时间线"
       data-focus-scope="timeline"
       onPointerDown={onFocus}
@@ -423,6 +448,15 @@ export function TimelineDeck({
           <button
             type="button"
             className="secondary sm"
+            disabled={!selectedAsset}
+            onClick={onAppendSequenceClip}
+            title="把当前裁剪窗口追加到串联序列末尾（多片段 concat 渲染）"
+          >
+            +序列
+          </button>
+          <button
+            type="button"
+            className="secondary sm"
             disabled={!selectedAsset || analyzingMedia}
             onClick={onAnalyzeCuts}
           >
@@ -457,6 +491,81 @@ export function TimelineDeck({
           </div>
         </div>
       </div>
+
+      {sequence.length > 0 && (
+        <div className="ave-seq-band" aria-label="串联序列">
+          <div className="ave-seq-band-head">
+            <span className="ave-track-tag seq">SEQ</span>
+            <span className="ave-seq-summary" data-testid="sequence-summary">
+              {sequence.length} 段 · 总时长 {secondsToCleanString(sequenceTotalSec, 2)}s
+              {sequenceRate ? ` · ${sequenceRate.num}/${sequenceRate.den} fps 栅格` : " · 帧栅格未知"}
+            </span>
+          </div>
+          <div className="ave-seq-strip" role="list" aria-label="序列片段">
+            {sequence.map((entry, index) => {
+              const seconds = rationalToSeconds(entry.recordRange.duration);
+              return (
+                <div
+                  key={entry.clip.id}
+                  role="listitem"
+                  className="ave-seq-block"
+                  data-testid="sequence-clip"
+                  style={{ flexGrow: Math.max(1, seconds) }}
+                  title={`#${index + 1} ${entry.clip.assetName} · ${secondsToCleanString(seconds, 2)}s${
+                    entry.aligned ? "（已对齐到序列帧栅格）" : ""
+                  }`}
+                >
+                  <span className="ave-seq-index">{index + 1}</span>
+                  <span className="ave-seq-name">{entry.clip.assetName}</span>
+                  <span className="ave-seq-dur">{secondsToCleanString(seconds, 2)}s</span>
+                  {entry.aligned && <span className="ave-badge warn">对齐</span>}
+                  <button
+                    type="button"
+                    className="ave-seq-remove"
+                    aria-label={`移除序列第 ${index + 1} 段 ${entry.clip.assetName}`}
+                    onClick={() => onRemoveSequenceClip(entry.clip.id)}
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          <div className="ave-seq-actions">
+            <button
+              type="button"
+              className="secondary sm"
+              disabled={sequenceBusy || sequence.length < 2}
+              onClick={onEstimateSequence}
+              title="按整帧序列栅格预估成片时长"
+            >
+              预估时长
+            </button>
+            <button
+              type="button"
+              className="secondary sm"
+              disabled={sequenceBusy || sequence.length < 2}
+              onClick={onSubmitSequence}
+              title="提交多片段串联方案，等待人工审批后渲染"
+            >
+              {sequenceBusy ? "提交中…" : `提交序列 (${sequence.length} 段)`}
+            </button>
+            <button
+              type="button"
+              className="secondary sm"
+              disabled={sequenceBusy}
+              onClick={onClearSequence}
+            >
+              清空
+            </button>
+          </div>
+          {sequenceError && (
+            <span className="ave-seq-error" role="alert">
+              {sequenceError}
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="ave-timeline-grid">
         <div className="ave-track-headers">

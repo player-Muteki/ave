@@ -251,10 +251,14 @@ export class AveJobSupervisor {
 
     const renderBackend = this.backends.get(plan.deterministicBackendId);
     const assets = new Map(project.assets.map((a) => [a.assetId, a]));
-    const single = plan.trimOperations.length === 1 ? plan.trimOperations[0] : undefined;
-    const source = single && assets.get(single.source.assetId);
-    const stream = source?.streams.find(s => s.streamUid === single!.source.streamUid);
-    const constantRate = source && stream && this.store.projects.hasConstantRate(source.presentationIndex.sha256, stream.streamUid)
+    // The first main-track segment defines the sequence frame grid. A single VFR
+    // segment keeps its timestamps, but any concatenation is encoded on that grid
+    // so every segment's recorded duration stays exact.
+    const mainFirst = plan.trimOperations.find((op) => op.trackId === "v1") ?? plan.trimOperations[0];
+    const source = mainFirst && assets.get(mainFirst.source.assetId);
+    const stream = source?.streams.find(s => s.streamUid === mainFirst!.source.streamUid);
+    const constantRate = source && stream
+      && this.store.projects.hasConstantRate(source.presentationIndex.sha256, stream.streamUid)
       ? stream.averageRate : undefined;
     const rendered = await renderBackend.renderPlan({
       job,

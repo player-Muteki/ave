@@ -62,7 +62,17 @@ VFR 转模型 CFR 工作副本是显式预处理。生成结果帧数/时长不�
 
 字幕保留 cue ID、语言、样式、起止时间和源映射。多音轨、字幕、章节、附件、disposition 全部显式 `-map`；容器不兼容时失败或要求用户选择转码/烧录，不静默丢弃。
 
-### 3.3 OTIO/EDL 的定位
+### 3.3 多片段串联与序列帧栅格
+
+主轨 `v1` 的 trim 列表就是一条串联序列：`recordRange` 从 0 起密铺、不重叠，`order` 等于列表序号，`sourceRange.duration` 必须等于 `recordRange.duration`（该预览档不支持变速）。参照 FilmCraft `Track::items`（按 start 排序、不重叠、时长为正）与 `TrackItem.start/source_in/duration` 的划分，本项目的“序列”只有一条主轨和一条可选 `v2` 叠加轨，但保留同样的不变量。
+
+- **序列帧栅格由首段定义。** 首段主轨片段的恒定帧率就是整条序列的帧率；每个主轨片段时长必须是该栅格的整帧。工作台追加片段时按同一规则向下取整到整帧（界面显示「对齐」徽标），daemon 在 `validateEditPlanSemantics` 中拒绝非整帧方案（`PLAN_SEMANTIC_INVALID`），首段为 VFR 时拒绝建立多片段序列。
+- **渲染按栅格整形。** 各片段先 `trim`，再对与栅格不同的片段插入 `fps=<序列帧率>`，然后 `concat`；输出以 `-r`/`-enc_time_base` 固定到序列帧率。否则 `concat` 会原样带上各输入的帧率，实测 25fps 1s + 30fps 1s 在 `-r 25` 下产出 51 帧 / 2.04s（方案声明 2.0s），QA 会以「Candidate stream duration differs from the approved trim」拒绝。
+- **允许混用源帧率、不允许隐式变速。** 25/30fps 素材可同序列，只要每段时长落在序列栅格上；转场仍要求两侧同帧率（`xfade` 约束）。音频按 `recordRange` 时长 `atrim`/`aresample=48000` 后 `concat`，期望样本数等于各段样本数之和。
+
+已由 `services/daemon/test/daemon.e2e.test.ts` 的真实 FFmpeg 双段渲染（2.0s@25fps + 1.4s@30fps → 85 帧、3.4s、全片解码）、`packages/domain/test/domain.test.ts` 的栅格拒绝用例与 `services/daemon/test/workbench.e2e.test.ts` 的 Chromium 序列编辑链路验证。
+
+### 3.4 OTIO/EDL 的定位
 
 OTIO 可作为交换导出，`ExternalReference` 指向只读资产 URI，生成参数、CAS 和 mask lineage 放命名空间 metadata + sidecar manifest。CMX3600 不支持本项目的全部多轨/effects/复杂 speed 语义，只作有损 interchange；重新导入必须新建 Revision 并显示 diff。
 

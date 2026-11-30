@@ -976,6 +976,14 @@ export class FfmpegBackend implements DeterministicBackend {
       let vchain = shot?.patch ? this.repairFilter(shot, filters, i, video.streamIndex, generatedIndex)
         : shot ? "[" + generatedIndex + ":v:0]setpts=PTS-STARTPTS"
         : `[${i}:${video.streamIndex}]trim=${range},setpts=PTS-STARTPTS`;
+      // Conform every segment to the sequence frame grid before concatenation:
+      // the concat filter keeps whatever rate each input carries, so a 25 fps
+      // sequence with a 30 fps (or VFR) segment would otherwise drift off the
+      // durations the approved plan declares.
+      const segmentRate = video.averageRate ?? null;
+      if (rate && (!segmentRate || segmentRate.num !== rate.num || segmentRate.den !== rate.den)) {
+        vchain += `,fps=${rate.num}/${rate.den}`;
+      }
       vchain += transformFilterChain(video, transformOps.get(op.clipId));
       const vDurSec = Number(rationalSecondsPrecise(op.recordRange.duration));
       if (op.fadeIn) {
