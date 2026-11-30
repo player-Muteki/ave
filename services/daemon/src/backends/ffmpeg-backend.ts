@@ -1334,9 +1334,11 @@ export class FfmpegBackend implements DeterministicBackend {
             ? "fade"
             : tr.kind === "fade"
               ? "fadeblack"
-              : tr.kind === "wipe"
-                ? "wiperight"
-                : "slideright";
+              : tr.kind === "fadeWhite"
+                ? "fadewhite"
+                : tr.kind === "wipe"
+                  ? "wiperight"
+                  : "slideright";
         filters.push(
           `[${vAcc}][vs${i}]xfade=transition=${look}:duration=${trDur.toFixed(6)}:offset=${offset.toFixed(6)}[vacc_${tag}_${k}]`,
         );

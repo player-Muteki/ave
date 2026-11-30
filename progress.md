@@ -153,6 +153,10 @@
 - **扫过型转场证据**：红/蓝各 1 秒 + 0.4 s 转场只跑预览（预览与成片共用同一段滤镜代码），重叠中点 0.79 s 取左右外三分之一（预览 640x360 → 200 宽、x=0/440）：`crossfade` 左右都是 61（整幅混合），`wipe`/`slide` 都是左 41 / 右 81（左侧纯蓝 incoming、右侧纯红 outgoing），差值 > 25 —— 两条判据互斥。`web-workbench.test.ts` 钉住 `kind` 原样进方案；Chromium 用例选「擦除」「推入」后摘要分别出现 `1 个 0.4s 擦除` / `1 个 0.4s 推入`。
 - **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 156 用例全绿（首跑有 2 个**与本改动无关**的黄金样片生成失败，重跑全绿，疑似并行 ffmpeg 资源竞争，记录待查）；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）全部 PASS。
 
+- **白场过渡（fadeWhite）**：参照 FilmCraft `vtransition.rs` 的 `Dissolve` 文件夹里并列的 `dip_to_black` / `dip_to_white`（以及带 `color`/`hold` 的 `dip_to_color`），`transitionOperations[].kind` 再增 `fadeWhite` → `xfade=transition=fadewhite`：整幅先冲到白再落下新片段。域里的 `TRANSITION_LOOKS` 与拒绝文案同步为五项；工作台转场下拉增「白场过渡」，摘要 `1 个 0.4s 白场过渡`；planner 提示词改成五选一并给出用法提示（回忆/闪白）。**未做 `dip_to_color`**：任意颜色会引出「颜色怎么进契约、白场是不是它的特例」，白/黑已覆盖实际用法。
+- **白场证据**：红/蓝各 1 秒 + 0.4 s 转场，三份预览在重叠中点 0.79 s 的整幅 `YAVG`：`fadeWhite` 181、`fade` 14、`crossfade` 61，判据（>150 / <30 / 50–72）互斥 —— 白场既不是黑场也不是混合。`web-workbench.test.ts` 把 `fadeWhite` 加入「kind 原样进方案」的循环；Chromium 用例选「白场过渡」后摘要出现 `1 个 0.4s 白场过渡`。
+- **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 157 用例全绿；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）全部 PASS。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。

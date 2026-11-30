@@ -824,7 +824,7 @@ describe("@ave/web workbench", () => {
 
     // The swept looks are their own kinds, carried as written: the renderer is
     // what maps them onto xfade, the plan keeps the editor's word for it.
-    for (const kind of ["wipe", "slide"] as const) {
+    for (const kind of ["wipe", "slide", "fadeWhite"] as const) {
       const swept = buildSequenceDraft(
         project,
         [

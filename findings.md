@@ -849,3 +849,18 @@
   - **提示词**：planner 的 `transitionOperations` 一条改成四选一并各自描述视觉行为，避免模型把 wipe 说成「混合」。
 - 未采用：把 84 个转场一次搬过来（每个都要有像素判据与参数模型，AVE 的 profile 只需要「能承诺」的几种）、给 wipe/slide 加方向参数（反方向 = 交换片段顺序，再加一个枚举只会让方案更难读）、把擦除做成「带羽化的混合」（那就退回溶解族了，失去这族的意义）、按 FilmCraft 的 `From West` 默认方向命名（AVE 的标签直接说「自左进入」，不引入方位词）。
 - 实测：`daemon.e2e` 用红/蓝各 1 秒素材、0.4 s 转场，只跑预览（转场在预览与成片共用同一段滤镜代码），在重叠中点 0.79 s 取左右外三分之一（预览是 640x360，故 200 宽、x=0 与 x=440）：`crossfade` 的左右都是 61（整幅混合），`wipe` 与 `slide` 都是左 41 / 右 81（左侧纯蓝 incoming、右侧纯红 outgoing），差值 > 25 且方向固定 —— 「硬边扫过」与「整幅混合」被互斥地判出来。`web-workbench.test.ts` 钉住 `kind` 原样进方案（渲染器才做 xfade 映射）。Chromium 用例在转场下拉里选「擦除」「推入」后摘要分别出现 `1 个 0.4s 擦除` / `1 个 0.4s 推入`。
+
+## 56. FilmCraft 的 `dip_to_white` → AVE 的白场过渡（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/vtransition.rs` 的 `Dissolve` 文件夹：`cross_dissolve`、`dip_to_black`、`dip_to_white`、`dip_to_color`（带 `color` 与 `hold` 参数）、`film_dissolve`、`luma_fade` 等并列，都是 `EffectKind::VideoTransition` 的稳定 id。
+
+- 读出来的语义：白场不是「黑场换个颜色」的随意变体，而是**同一族的第二个基准 look**——它把整幅画面推到白再落回来，观感是闪白/回忆/换章；黑场则收束、结束。两者在时间轴上形状相同（整幅亮度先推满再回落），但在像素上一个是最大值、一个是最小值，因此可以互斥地判定。
+- AVE 现状与差异：只有 `crossfade`（混合）与 `fade`（压黑）两种溶解；「闪白」在 AVE 里没有任何表达方式。
+- 收敛方式：
+  - **契约**：`transitionOperations[].kind` 增 `"fadeWhite"`（与 `fade` 并列；JSON 里用 camelCase 与本项目其它枚举一致）。
+  - **域校验**：`TRANSITION_LOOKS` 与拒绝文案同步为五项。
+  - **后端**：`fadeWhite → xfade=transition=fadewhite`；其余映射不变，声音照旧按 `audioCurve` 交叉淡化。
+  - **工作台**：转场下拉增「白场过渡」，摘要 `1 个 0.4s 白场过渡`。
+  - **提示词**：五种 kind 各自描述观感（含「适合回忆/闪白」这种用法提示，避免模型只会用交叉淡化）。
+- 未采用：`dip_to_color` 的任意颜色（要往契约里塞颜色、还要定义白场是不是它的特例；真实用法里白/黑已够）、给白场单独加 `hold` 参数（FilmCraft 的 `hold` 是 `dip_to_color` 的停留比例，AVE 的转场时长已经能表达停留感）、把白场实现成 `fade` + 调色（那会在回调段落里引入色偏，而 xfade 的 `fadewhite` 就是这条曲线）。
+- 实测：`daemon.e2e` 用红/蓝各 1 秒素材、0.4 s 转场只跑预览（转场代码预览与成片共用），在重叠中点 0.79 s 取整幅 `YAVG`：`fadeWhite` 181、`fade` 14、`crossfade` 61，三条判据（>150 / <30 / 50–72）互斥，说明白场既不是黑场也不是混合。`web-workbench.test.ts` 钉住 `fadeWhite` 原样进方案。Chromium 用例在转场下拉里选「白场过渡」后摘要出现 `1 个 0.4s 白场过渡`。

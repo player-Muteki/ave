@@ -279,6 +279,8 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await summary.filter({ hasText: "1 个 0.4s 擦除" }).waitFor();
     await page.getByLabel("转场", { exact: true }).selectOption("slide");
     await summary.filter({ hasText: "1 个 0.4s 推入" }).waitFor();
+    await page.getByLabel("转场", { exact: true }).selectOption("fadeWhite");
+    await summary.filter({ hasText: "1 个 0.4s 白场过渡" }).waitFor();
     await page.getByLabel("转场", { exact: true }).selectOption("crossfade");
     await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
     // The length is authored, and the summary reports the length that will be

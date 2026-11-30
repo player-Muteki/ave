@@ -6247,6 +6247,123 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 240_000);
 
+  it("dips through white for kind=fadeWhite and keeps black a separate look", async () => {
+    const { mediaDir, client } = await openWorkbench("ave-wdip-");
+    const build = async (tag: string, color: string, frequency: number) => {
+      const file = path.join(mediaDir, `${tag}.mp4`);
+      await execFileAsync("ffmpeg", [
+        "-v", "error", "-y",
+        "-f", "lavfi", "-i", `color=c=${color}:s=320x180:r=25:d=1`,
+        "-f", "lavfi", "-i", `sine=frequency=${frequency}:sample_rate=48000:d=1`,
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", file,
+      ]);
+      return file;
+    };
+    const red = await build("wd-red", "red", 440);
+    const blue = await build("wd-blue", "blue", 660);
+
+    /** Mean luma of the whole frame at the middle of the overlap. */
+    const midLuma = async (file: string) => {
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-v", "info", "-nostdin", "-y", "-ss", "0.79", "-i", file, "-frames:v", "1",
+        "-vf", "signalstats,metadata=mode=print:file=-", "-an", "-f", "null", "-",
+      ]);
+      return Number(/lavfi\.signalstats\.YAVG=([0-9.]+)/.exec(stdout)?.[1]);
+    };
+
+    const render = async (kind: "crossfade" | "fade" | "fadeWhite") => {
+      const project = await client.createProject({ requestId: `wd-${kind}`, title: kind });
+      const leftAsset = await importMedia(client, project.projectId, red, `wd-${kind}-r`);
+      const rightAsset = await importMedia(client, project.projectId, blue, `wd-${kind}-b`);
+      const snapshot = await client.getProject(project.projectId);
+      const source = (asset: typeof leftAsset) => {
+        const video = asset.streams.find((stream) => stream.kind === "video")!;
+        return {
+          assetId: asset.assetId,
+          assetContentHash: asset.original.sha256,
+          streamUid: video.streamUid,
+          probeRevision: "1",
+        };
+      };
+      const one = { num: "1", den: "1" };
+      const draft: EditPlanDraftV1 = {
+        schemaVersion: "video.edit-plan/v1",
+        projectId: project.projectId,
+        baseTimelineRevision: snapshot.revision,
+        baseAssetManifestHash: snapshot.baseAssetManifestHash,
+        preferredDeterministicBackendId: "ffmpeg",
+        intent: `Transition ${kind}`,
+        trimOperations: [
+          {
+            opId: "trim-wd-1", order: "1", trackId: "v1", clipId: "clip-wd-1",
+            source: source(leftAsset),
+            sourceRange: { start: { num: "0", den: "1" }, duration: one },
+            recordRange: { start: { num: "0", den: "1" }, duration: one },
+          },
+          {
+            opId: "trim-wd-2", order: "2", trackId: "v1", clipId: "clip-wd-2",
+            source: source(rightAsset),
+            sourceRange: { start: { num: "0", den: "1" }, duration: one },
+            recordRange: { start: { num: "1", den: "1" }, duration: one },
+          },
+        ],
+        transformOperations: [],
+        audioOperations: [],
+        transitionOperations: [
+          {
+            opId: "tr-wd-1", order: "1", trackId: "v1", clipId: "clip-wd-2",
+            leftClipId: "clip-wd-1", rightClipId: "clip-wd-2",
+            kind, duration: { num: "2", den: "5" },
+          },
+        ],
+        subtitleOperations: [],
+        generationRequests: [],
+        qaRequirements: [],
+        externalDestinations: [],
+        maxCostMicros: "0",
+      };
+      const { approval } = await client.submitPlan({
+        requestId: `wd-plan-${kind}`, runId: `wd-run-${kind}`, toolCallId: `wd-tc-${kind}`, draft,
+      });
+      const decided = await client.decideApproval({
+        requestId: `wd-dec-${kind}`,
+        approvalId: approval.approvalId,
+        expectedRevision: snapshot.revision,
+        decision: "approve",
+      });
+      const job = await client.createJob({
+        requestId: `wd-job-${kind}`,
+        projectId: project.projectId,
+        approvalId: approval.approvalId,
+        grantId: decided.grant!.grantId,
+        expectedRevision: snapshot.revision,
+      });
+      const done = await waitForJobTerminal(client, project.projectId, job.job.jobId, [
+        "awaiting_review",
+      ]);
+      const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+      const bytes = await downloadArtifactBytes(
+        client,
+        { projectId: project.projectId, assetId: candidate.artifactId, revision: candidate.revision },
+        sha256HexBrowserSafe,
+      );
+      const file = path.join(mediaDir, `wd-${kind}.mp4`);
+      await writeFile(file, bytes.bytes);
+      return file;
+    };
+
+    // Three looks, three different frames at the same moment: a white dip is
+    // bright, a black dip is dark, and a crossfade is neither.
+    const white = await midLuma(await render("fadeWhite"));
+    const black = await midLuma(await render("fade"));
+    const blend = await midLuma(await render("crossfade"));
+    expect(white).toBeGreaterThan(150);
+    expect(black).toBeLessThan(30);
+    expect(blend).toBeGreaterThan(50);
+    expect(blend).toBeLessThan(72);
+    client.close();
+  }, 240_000);
+
   it("renders a dip through black for kind=fade and a blend for kind=crossfade", async () => {
     const mediaDir = await makeTempDir("ave-dip-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);

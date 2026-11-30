@@ -23,7 +23,13 @@ export const MAX_DELIVERY_KEYFRAMES = 600;
 export const MAX_DELIVERY_PIXEL_ASPECT = 8;
 
 /** Transition looks the renderer can draw (FilmCraft's Video Transitions). */
-export const TRANSITION_LOOKS: readonly string[] = ["crossfade", "fade", "wipe", "slide"];
+export const TRANSITION_LOOKS: readonly string[] = [
+  "crossfade",
+  "fade",
+  "fadeWhite",
+  "wipe",
+  "slide",
+];
 
 /**
  * The H.264 levels worth signalling, with the two limits that decide whether a
@@ -439,7 +445,7 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
     if (!TRANSITION_LOOKS.includes(tr.kind)) {
       editorFailure(
         "CAPABILITY_UNAVAILABLE",
-        "Only crossfade/fade/wipe/slide transitions are supported",
+        "Only crossfade/fade/fadeWhite/wipe/slide transitions are supported",
       );
     }
     if (BigInt(tr.duration.num) <= 0n) {

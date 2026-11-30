@@ -610,15 +610,18 @@ export interface SequenceCaptionSettings {
  * two shots (`xfade=transition=fade`); `fade` dips through black
  * (`xfade=transition=fadeblack`); `wipe` sweeps a hard edge across the frame
  * (`wiperight`) and `slide` pushes the outgoing shot out with the new one
- * (`slideright`). The last two are FilmCraft's `Wipe` and `Slide` folders,
+ * (`slideright`); `fadeWhite` dips through white (`xfade=transition=fadewhite`),
+ * the FilmCraft `dip_to_white` next to `dip_to_black`. The last three are
+ * FilmCraft's `Dissolve`, `Wipe` and `Slide` folders,
  * restricted to the direction this profile draws (the boundary moves right, so
  * the new shot arrives from the left).
  */
-export type SequenceTransitionKind = "crossfade" | "fade" | "wipe" | "slide";
+export type SequenceTransitionKind = "crossfade" | "fade" | "fadeWhite" | "wipe" | "slide";
 
 export const SEQUENCE_TRANSITION_LABEL: Record<SequenceTransitionKind, string> = {
   crossfade: "交叉淡化",
   fade: "黑场过渡",
+  fadeWhite: "白场过渡",
   wipe: "擦除",
   slide: "推入",
 };
