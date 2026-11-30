@@ -2595,6 +2595,186 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("delivers only the authored slice of the program, moving the captions with it", async () => {
+    const mediaDir = await makeTempDir("ave-range-");
+    const stripes = path.join(mediaDir, "stripes.mp4");
+    await execFileAsync("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "color=c=red:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "color=c=lime:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:d=3",
+      "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+      "-map", "[v]", "-map", "3:a",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", stripes,
+    ]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "range-proj-1", title: "Range" });
+    const bytes = await readFile(stripes);
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "stripes.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "range-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "range-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const source = {
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    // A three-second program (red / lime / blue) delivering only its middle
+    // second: 25 frames of pure lime, and a cue that sat at 1.2–1.8 s of the
+    // program has to arrive at 0.2–0.8 s of the file.
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "只交付中间一秒",
+      outputRange: { start: { num: "1", den: "1" }, duration: { num: "1", den: "1" } },
+      trimOperations: [
+        {
+          opId: "trim-range-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-range-1",
+          source,
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "3", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "3", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [
+        {
+          opId: "caption-range-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-range-1",
+          cueId: "cue-range-1",
+          range: { start: { num: "6", den: "5" }, duration: { num: "3", den: "5" } },
+          text: "区间字幕",
+          mode: "metadata",
+        },
+      ],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+
+    // A slice that leaves the program is refused before approval: the range is a
+    // part of the timeline, not a second timeline.
+    await expect(
+      client.submitPlan({
+        requestId: "range-plan-bad",
+        runId: "range-run-bad",
+        toolCallId: "range-tc-bad",
+        draft: { ...draft, outputRange: { start: { num: "2", den: "1" }, duration: { num: "2", den: "1" } } },
+      }),
+    ).rejects.toThrow(/must fit inside the program/);
+
+    const { approval } = await client.submitPlan({
+      requestId: "range-plan-1",
+      runId: "range-run-1",
+      toolCallId: "range-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "range-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "range-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      {
+        projectId: project.projectId,
+        assetId: candidate.artifactId,
+        revision: candidate.revision,
+      },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "range-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    const luma = async (seconds: number) => {
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-v", "info", "-nostdin", "-y", "-ss", String(seconds), "-i", outPath,
+        "-vf", "signalstats,metadata=mode=print:file=-", "-frames:v", "1", "-an", "-f", "null", "-",
+      ]);
+      return Number(/lavfi\.signalstats\.YAVG=([0-9.]+)/.exec(stdout)?.[1]);
+    };
+    // Lime at both ends: the red second was dropped in front of the slice and the
+    // blue one after it, so this can only be the authored second.
+    const head = await luma(0.1);
+    expect(head).toBeGreaterThan(110);
+    expect(head).toBeLessThan(190);
+    const tail = await luma(0.9);
+    expect(tail).toBeGreaterThan(110);
+    expect(tail).toBeLessThan(190);
+
+    const { stdout: probed } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probe = JSON.parse(probed) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    expect(probe.streams[0]!.nb_read_frames).toBe("25");
+    expect(Number(probe.format.duration)).toBeCloseTo(1, 2);
+
+    // The sidecar cue moved with the slice: program 1.2–1.8 s → file 0.2–0.8 s.
+    const { stdout: srt } = await execFileAsync("ffmpeg", [
+      "-v", "error", "-i", outPath, "-map", "0:s:0", "-f", "srt", "-",
+    ]);
+    expect(srt).toContain("区间字幕");
+    expect(srt).toContain("00:00:00,200 --> 00:00:00,800");
+    await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", outPath, "-f", "null", "-"]);
+    client.close();
+  }, 120_000);
+
   it("encodes on an authored sequence rate instead of the footage's", async () => {
     const mediaDir = await makeTempDir("ave-rate-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);

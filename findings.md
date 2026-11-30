@@ -518,3 +518,22 @@
   - **工作台**：逐段行的 `⇄` 按钮（静帧不出现），摘要显示「N 段倒放」；方案里只在为真时写 `reverse: true`，正向不写字段，旧方案哈希不变。
 - 未采用：`speed` 取负数表达倒放（参考自己的读取路径都只看 `reverse`，两套表达会分叉）、`frame_hold` 定格（另一件事，见 §31 的未采用清单）、对整条序列一次性倒放（那是"倒放成片"，应在导出层做，而不是逐段旗标）。
 - 实测：`daemon.e2e` 用红/柠檬/蓝各一秒的素材渲染同一段 1.4 s 窗口两次——第一段正向 `[0,1.4)`、第二段倒放 `[1.4,2.8)`：0.2 s 红（`YAVG` < 110）、1.3 s 柠檬（110–190）、**1.5 s 蓝（< 70）**、**2.7 s 柠檬（> 110）**；后两条正是"从窗口末尾往回播"的唯一解，正向渲染会把它们对调；成片仍 25fps / 70 帧 / 2.8 s，说明倒放只改帧序。`domain` 单测覆盖「静帧倒放被拒」「31 s 倒放被拒」「2 s 倒放通过」「audioOperations 带 reverse 被拒」；`web` 单测覆盖「倒放不改 sourceRange.duration」「方案写 `reverse: true`」「正向不写字段」；`planner-worker` 的旋钮守护断言提示词里出现 `trimOperations[].reverse` 与「静帧不能倒放」。
+
+## 35. FilmCraft `ExportSettings.range` 到 AVE `outputRange` 的收敛（2026-12-02）
+
+源码对象：`filmcraft/crates/export/src/format.rs`（`ExportSettings.range: Option<TimeRange>`，注释写着"Timeline range (default: In/Out if set, else the whole sequence)"、`validate()` 调 `validate_range`）、`crates/export/src/run.rs`（`export_range`：显式 range 优先，否则 mark_in/mark_out（出点 +1 帧、至少一帧），否则整条序列；`validate_range`：起点 ≥ 0、时长 > 0、终点不溢界；`frame_span`：把时间区间换算成整数输出帧 `[f0, f1)`）、`crates/export/src/settings_tests.rs`（range 与文件名/编码参数的组合用例）。
+
+- 读出来的语义：
+  - **区间是"取哪一段写出去"，不是"时间线多长"**：序列的 item、duration、字幕、转场全都不动，只有导出那一步按 range 裁剪；
+  - **显式区间压过 In/Out 标记**，两者都没有就是整条序列——默认值不是"从头开始"，而是"全长"；
+  - **两端会被换算成输出帧边界**（`frame_span` 用 `frame_at(start)` 与 `frame_at(end-1)+1`），所以区间不是随便的浮点秒；
+  - 区间只做形状与边界校验（`validate_range`），"是否在序列内"由 `q.check_bounds()` 保证。
+- AVE 现状与差异：方案只能交付整条成片；`deliverExport` 把审过的成片字节原样打包，因此"只交前 15 秒 / 中间这一分钟"只能在别的工具里再剪一刀，或者把片段重新搭一遍（丢掉原始入点与字幕时间）。
+- 收敛方式：
+  - **契约**：`EditPlanDraftV1.outputRange?: TimeRange`（program 时间），缺省 = 整条成片，旧方案与旧哈希不变；
+  - **领域**：非负起点 + 正时长、两端落在栅格整帧上（多段用 `sequenceRate`，单段用它自己的恒定帧率——单段方案也能交一段区间；纯 VFR 节目没有帧边界，直接拒绝并要求改成裁剪）、起点 + 时长不超过程序时长；
+  - **渲染器**：程序照常拼完（每段裁剪、转场、叠加、音轨推子都不变），最后对 `[vcat]` 做 `trim=start:duration,setpts=PTS-STARTPTS`、对混好的 `[aprogram]` 做 `atrim=start:duration,asetpts=PTS-STARTPTS`；QA 的期望时长从"程序时长"换成"区间时长"，所以这条不变量仍然只有一个来源；
+  - **字幕**：cue 仍是 program 时间的事实，交付时按区间起点平移并被区间裁掉（头被切、尾被切、完全在外就消失）——和画面走同一条规则，烧录与侧车都一致；
+  - **工作台**：序列带动作行新增「区间 起 / 长」两个输入（空 = 全长），两端向下对齐帧栅格后在摘要显示「区间 0.4s 起 · 1s 长」；用了派生栅格（"跟随素材"也有栅格），所以不必先钉帧率。
+- 未采用：In/Out 标记（AVE 的序列带没有 mark in/out 状态，显式区间就是入口；等标记进方案时再让标记做缺省区间）、按输出格式各自的区间（AVE 的交付链路只有一条成片）、交付时重编码（`deliverExport` 必须继续原字节打包）。
+- 实测：`daemon.e2e` 用红/柠檬/蓝各一秒的三秒节目只交付中间一秒：成片 **25 帧 / 1.0s**，0.1s 与 0.9s 的 `YAVG` 都落在柠檬区间（110–190）——红被丢在区间之前、蓝被丢在之后，只有真的裁过程序才成立；原本在 program 1.2–1.8s 的侧车 cue 回读为 `00:00:00,200 --> 00:00:00,800`，说明字幕跟着区间走；越界区间（2s 起 + 2s 长）在 `submit_plan` 阶段被 `/must fit inside the program/` 拒绝，全片仍可解码。`domain` 单测覆盖合法 0.4s/1.4s、越界、非整帧（0.1s = 2.5 帧）、负起点、零时长、纯 VFR 无帧边界六种；`web` 单测覆盖「空字段 = 全长」「1.5s 落成 37/25s」「只写起点报错」「不足一帧报错」「无栅格报错」与「方案写/不写 `outputRange`」；Chromium 用例在序列带填入 0.4 / 1 后断言摘要「区间 0.4s 起 · 1s 长」，清空后消失。

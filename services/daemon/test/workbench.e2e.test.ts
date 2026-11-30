@@ -308,6 +308,16 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByLabel("帧率").selectOption("source");
     await summary.filter({ hasText: "25/1 fps 栅格" }).waitFor();
 
+    // The delivered slice is authored in the same row: 0.4 s in, one second long,
+    // both floored to the grid (10 and 25 frames on 25 fps), and clearing the
+    // fields returns the plan to the whole program.
+    await page.getByLabel("成片区间起点").fill("0.4");
+    await page.getByLabel("成片区间长度").fill("1");
+    await summary.filter({ hasText: "区间 0.4s 起 · 1s 长" }).waitFor();
+    await page.getByLabel("成片区间起点").fill("");
+    await page.getByLabel("成片区间长度").fill("");
+    await summary.filter({ hasText: "区间 " }).waitFor({ state: "hidden" });
+
     // Reordering swaps the two clips and the band relabels them in record order.
     await page.getByRole("button", { name: "前移序列第 2 段" }).click();
     expect(await page.getByTestId("sequence-clip").first().getAttribute("title")).toContain("#1 sequence-demo.mp4 · 1s");

@@ -71,6 +71,7 @@ import {
   describeSequence,
   formatError,
   sequenceRateFor,
+  sequenceDeliveryRange,
   isStillAsset,
   parseComposerCommand,
   rationalToSeconds,
@@ -211,6 +212,10 @@ export function App() {
   const [sequenceOutputFrame, setSequenceOutputFrame] = useState("source");
   // Encoder tier for the final render; "default" keeps the daemon's own default.
   const [sequenceQuality, setSequenceQuality] = useState("default");
+  // Delivered slice of the program, as typed: empty means "the whole program"
+  // (FilmCraft's `ExportSettings.range` defaults the same way).
+  const [sequenceRangeStart, setSequenceRangeStart] = useState("");
+  const [sequenceRangeLength, setSequenceRangeLength] = useState("");
   // The authored frame grid (FilmCraft's Sequence Settings ▸ Timebase); "source"
   // follows the footage, which is what every sequence used to do implicitly.
   const [sequenceFrameRate, setSequenceFrameRate] = useState("source");
@@ -360,6 +365,8 @@ export function App() {
         setSequenceTransitionSeconds("0.4");
         setSequenceOutputFrame("source");
         setSequenceQuality("default");
+        setSequenceRangeStart("");
+        setSequenceRangeLength("");
         setSequenceOverlay(null);
         setSequenceRangesOpen(false);
         setSequenceFadesOpen(false);
@@ -728,6 +735,23 @@ export function App() {
     }
   }, [snapshot, sequence, authoredSequenceRate]);
 
+  // The delivered slice, floored to the grid: `undefined` means the whole program,
+  // and a malformed pair keeps the plan whole instead of guessing.
+  const sequenceRange = useMemo(() => {
+    try {
+      return sequenceDeliveryRange(sequenceRangeStart, sequenceRangeLength, sequenceView.view.rate);
+    } catch {
+      return undefined;
+    }
+  }, [sequenceRangeStart, sequenceRangeLength, sequenceView.view.rate]);
+
+  const sequenceRangeSummary = useMemo(() => {
+    if (!sequenceRange) return "";
+    const from = secondsToCleanString(rationalToSeconds(sequenceRange.start), 2);
+    const length = secondsToCleanString(rationalToSeconds(sequenceRange.duration), 2);
+    return `${from}s 起 · ${length}s 长`;
+  }, [sequenceRange]);
+
   const addSequenceClip = () => {
     if (!snapshot || !selectedAsset) return;
     try {
@@ -996,6 +1020,7 @@ export function App() {
           outputFrame: outputFrameFor(sequenceOutputFrame),
           quality: outputQualityFor(sequenceQuality),
           rate: authoredSequenceRate,
+          range: sequenceRange,
           overlay: sequenceOverlay,
           audioTrack: { gainMilli: a1GainMilli, mute: a1Muted },
         },
@@ -1042,6 +1067,7 @@ export function App() {
           outputFrame: outputFrameFor(sequenceOutputFrame),
           quality: outputQualityFor(sequenceQuality),
           rate: authoredSequenceRate,
+          range: sequenceRange,
           overlay: sequenceOverlay,
           audioTrack: { gainMilli: a1GainMilli, mute: a1Muted },
         },
@@ -1878,6 +1904,11 @@ export function App() {
                 sequenceOutputFrame={sequenceOutputFrame}
                 onSequenceOutputFrameChange={setSequenceOutputFrame}
                 sequenceQuality={sequenceQuality}
+                sequenceRangeStart={sequenceRangeStart}
+                sequenceRangeLength={sequenceRangeLength}
+                onSequenceRangeStartChange={setSequenceRangeStart}
+                onSequenceRangeLengthChange={setSequenceRangeLength}
+                sequenceRangeSummary={sequenceRangeSummary}
                 sequenceFrameRate={sequenceFrameRate}
                 onSequenceFrameRateChange={setSequenceFrameRate}
                 onSequenceQualityChange={setSequenceQuality}

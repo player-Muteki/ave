@@ -291,6 +291,7 @@ it("teaches every plan knob the wire schema carries, so the planner cannot silen
         "sequenceRate",
         "outputFrame",
         "outputQuality",
+        "outputRange",
         "audioTrackOperations",
         "transitionOperations",
       ]),
@@ -318,6 +319,7 @@ it("teaches every plan knob the wire schema carries, so the planner cannot silen
     expect(VIDEO_PLANNER_PROMPT).toContain("sourceRange.start 必须是 0");
     expect(VIDEO_PLANNER_PROMPT).toContain("省略即默认");
     expect(VIDEO_PLANNER_PROMPT).toContain("静帧不能倒放");
+    expect(VIDEO_PLANNER_PROMPT).toContain("outputRange");
     // The prompt's signature is what the daemon checks before trusting the worker,
     // so it has to move with the text.
     expect(videoPlannerPromptSignature()).toMatch(/^[0-9a-f]{64}$/);

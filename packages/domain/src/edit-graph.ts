@@ -549,6 +549,62 @@ export function validateEditPlanSemantics(
     }
   }
 
+  // What this plan delivers, in program time: FilmCraft's `ExportSettings.range`.
+  // The timeline is unchanged, so the range has to be a slice of it — non-empty,
+  // inside the program, and on the grid the program is encoded at, because both
+  // endpoints become frame boundaries in the renderer.
+  const programDuration = (() => {
+    let total: Rational = { num: "0", den: "1" };
+    for (const op of mainTrims) total = rationalAdd(total, op.recordRange.duration);
+    for (const tr of draft.transitionOperations) {
+      if (mainTrims.some((op) => op.clipId === tr.leftClipId)) {
+        total = rationalSub(total, tr.duration);
+      }
+    }
+    return total;
+  })();
+  const outputRange = draft.outputRange;
+  if (outputRange) {
+    const zero = { num: "0", den: "1" };
+    if (
+      outputRange.start.num.startsWith("-") ||
+      outputRange.start.den.startsWith("-") ||
+      outputRange.duration.num.startsWith("-") ||
+      outputRange.duration.den.startsWith("-") ||
+      rationalCompare(outputRange.start, zero) < 0 ||
+      rationalCompare(outputRange.duration, zero) <= 0
+    ) {
+      editorFailure(
+        "PLAN_SEMANTIC_INVALID",
+        "The delivery range needs a non-negative start and a positive duration",
+      );
+    }
+    // A multi-segment program has one grid; a single constant-rate segment is its
+    // own grid, which is why a one-clip plan can still deliver a slice. A program
+    // built on variable timestamps has no frame boundaries to land the edges on,
+    // so it has to be trimmed instead.
+    const rangeRate =
+      sequenceRate ??
+      (mainTrims.length === 1 ? constantRateOf(mainTrims[0]!) : undefined);
+    if (!rangeRate) {
+      editorFailure(
+        "PLAN_SEMANTIC_INVALID",
+        "A delivery range needs a constant frame rate to land on",
+      );
+    }
+    for (const edge of [outputRange.start, outputRange.duration]) {
+      if ((BigInt(edge.num) * BigInt(rangeRate.num)) % (BigInt(edge.den) * BigInt(rangeRate.den)) !== 0n) {
+        editorFailure(
+          "PLAN_SEMANTIC_INVALID",
+          "The delivery range must align to whole frames of the sequence frame grid",
+        );
+      }
+    }
+    if (rationalCompare(rationalAdd(outputRange.start, outputRange.duration), programDuration) > 0) {
+      editorFailure("PLAN_SEMANTIC_INVALID", "The delivery range must fit inside the program");
+    }
+  }
+
   const trimByClip = new Map(draft.trimOperations.map((op) => [op.clipId, op]));
   for (const tr of draft.transitionOperations) {
     const left = trimByClip.get(tr.leftClipId);

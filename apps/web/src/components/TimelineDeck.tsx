@@ -106,6 +106,13 @@ interface TimelineDeckProps {
   /** Encoder tier for the final render ("default" keeps the daemon's own). */
   sequenceQuality: string;
   onSequenceQualityChange: (key: string) => void;
+  /** Delivered slice of the program, as typed; empty means the whole program. */
+  sequenceRangeStart: string;
+  sequenceRangeLength: string;
+  onSequenceRangeStartChange: (value: string) => void;
+  onSequenceRangeLengthChange: (value: string) => void;
+  /** The range the plan will carry (floored to the grid), or "" for the whole program. */
+  sequenceRangeSummary: string;
   /** The authored frame grid key ("source" follows the footage). */
   sequenceFrameRate: string;
   onSequenceFrameRateChange: (key: string) => void;
@@ -370,6 +377,11 @@ export function TimelineDeck({
   onSequenceOutputFrameChange,
   sequenceQuality,
   onSequenceQualityChange,
+  sequenceRangeStart,
+  sequenceRangeLength,
+  onSequenceRangeStartChange,
+  onSequenceRangeLengthChange,
+  sequenceRangeSummary,
   sequenceFrameRate,
   onSequenceFrameRateChange,
   sequenceOverlay,
@@ -791,6 +803,7 @@ export function TimelineDeck({
                 ? ` · 成片 ${outputFrameLabel}`
                 : ""}
               {sequenceQuality !== "default" && qualityLabel ? ` · 画质 ${qualityLabel}` : ""}
+              {sequenceRangeSummary ? ` · 区间 ${sequenceRangeSummary}` : ""}
               {sequenceOverlay
                 ? ` · 画中画 ${OVERLAY_CORNER_LABEL[sequenceOverlay.corner]} ${sequenceOverlay.sizePercent}% @${Number(overlayStartSec.toFixed(2))}s`
                 : ""}
@@ -1015,6 +1028,32 @@ export function TimelineDeck({
                   </option>
                 ))}
               </select>
+            </label>
+            <label
+              className="ave-seq-output"
+              title="交付区间（FilmCraft ExportSettings.range）：只把成片的这一段写出去，时间线本身不变；两端向下对齐帧栅格"
+            >
+              区间
+              <input
+                type="number"
+                step={0.04}
+                min={0}
+                aria-label="成片区间起点"
+                placeholder="0"
+                value={sequenceRangeStart}
+                style={{ width: 56 }}
+                onChange={(e) => onSequenceRangeStartChange(e.target.value)}
+              />
+              <input
+                type="number"
+                step={0.04}
+                min={0}
+                aria-label="成片区间长度"
+                placeholder="全长"
+                value={sequenceRangeLength}
+                style={{ width: 56 }}
+                onChange={(e) => onSequenceRangeLengthChange(e.target.value)}
+              />
             </label>
             <label className="ave-seq-output">
               帧率

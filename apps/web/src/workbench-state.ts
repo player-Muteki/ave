@@ -789,6 +789,39 @@ export function describeSequenceHistory(history: SequenceEditHistory): {
 }
 
 /**
+ * The slice of the program this plan delivers — FilmCraft's
+ * `ExportSettings.range`: the timeline keeps its length, and the range only
+ * decides which part of it is written out. Both edges are floored to the sequence
+ * grid because the renderer turns them into frame boundaries, and an empty pair of
+ * fields means "the whole program", which is what every plan did before the knob
+ * existed.
+ */
+export function sequenceDeliveryRange(
+  startSeconds: string | undefined,
+  lengthSeconds: string | undefined,
+  rate: Rational | null,
+): { start: Rational; duration: Rational } | undefined {
+  const start = (startSeconds ?? "").trim();
+  const length = (lengthSeconds ?? "").trim();
+  if (start === "" && length === "") return undefined;
+  if (!rate) {
+    throw new Error("成片区间需要序列帧栅格：先把序列帧率定下来，再写区间的起止。");
+  }
+  const frames = (duration: Rational) => framesOnGrid(duration, rate);
+  const from = frames(parseSeconds(start === "" ? "0" : start));
+  if (from < 0n) throw new Error("成片区间起点不能为负。");
+  const frameRate = `${rate.num}/${rate.den}`;
+  if (length === "") {
+    throw new Error("成片区间写了起点就要写长度（秒）。");
+  }
+  const count = frames(parseSeconds(length));
+  if (count <= 0n) {
+    throw new Error(`成片区间至少要一整帧：序列帧率 ${frameRate} 下写更长的秒数。`);
+  }
+  return { start: durationOfFrames(from, rate), duration: durationOfFrames(count, rate) };
+}
+
+/**
  * Floor a program time to the sequence grid: the band shows the time the
  * renderer will actually use, not the keystroke that produced it.
  */
@@ -882,6 +915,11 @@ export function razorSequence(
 export interface SequenceDraftOptions {
   /** The authored sequence grid; absent follows the footage. */
   rate?: Rational | null;
+  /**
+   * The slice of the program to deliver. Absent writes the whole program, which
+   * is what FilmCraft's `ExportSettings.range` defaults to as well.
+   */
+  range?: { start: Rational; duration: Rational };
   transition?: { kind: SequenceTransitionKind; duration: Rational } | null;
   captions?: SequenceCaptionSettings | null;
   audioTrack?: SequenceAudioTrackSetting | null;
@@ -1876,6 +1914,8 @@ export function buildSequenceDraft(
     // Carried only when the operator pinned one: the daemon then holds the program
     // to that grid instead of deriving it from the first clip.
     ...(options.rate ? { sequenceRate: options.rate } : {}),
+    // Absent means "the whole program", exactly like FilmCraft's export range.
+    ...(options.range ? { outputRange: options.range } : {}),
     trimOperations: [
       ...view.clips.map((entry, index) => {
       const asset = requireSequenceAsset(project, entry.clip);

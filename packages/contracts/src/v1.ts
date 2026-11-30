@@ -300,6 +300,15 @@ export const EditPlanDraftV1Schema = z
      * written before this field did.
      */
     sequenceRate: RationalSchema.optional(),
+    /**
+     * The part of the program this plan delivers, in program time. FilmCraft's
+     * `ExportSettings.range` works the same way: the timeline is what it is, and
+     * the export range only decides which slice of it is written out (an explicit
+     * range wins over the In/Out marks, and the whole sequence is the default).
+     * Absent means "the whole program", so every plan written before this field
+     * delivers exactly what it used to.
+     */
+    outputRange: TimeRangeSchema.optional(),
     trimOperations: z.array(TrimOperationSchema).max(1024),
     transformOperations: z.array(TransformOperationSchema).max(1024),
     audioOperations: z.array(AudioOperationSchema).max(1024),

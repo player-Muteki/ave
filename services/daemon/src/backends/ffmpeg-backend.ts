@@ -20,7 +20,13 @@ import {
   type SourceAsset,
   type StreamDescriptor,
 } from "@ave/contracts";
-import { assertRenderablePreview, sha256Json } from "@ave/domain";
+import {
+  assertRenderablePreview,
+  rationalAdd,
+  rationalCompare,
+  rationalSub,
+  sha256Json,
+} from "@ave/domain";
 import { captionAssScript } from "./caption-ass.js";
 import { ffmpegOutputTimingArgs, isStillDemuxer } from "../media-flags.js";
 import type {
@@ -1317,6 +1323,15 @@ export class FfmpegBackend implements DeterministicBackend {
         `${audioOut}apad,atrim=duration=${rationalSecondsPrecise(programDuration)}[aprogram]`,
       );
       audioOut = "[aprogram]";
+      // FilmCraft's `ExportSettings.range` reaches the sound the same way it
+      // reaches the picture: the program is mixed in full, then the range is cut
+      // out of it, so every clip, fade and track gain keeps its program time.
+      if (plan.outputRange) {
+        filters.push(
+          `${audioOut}atrim=start=${rationalSecondsPrecise(plan.outputRange.start)}:duration=${rationalSecondsPrecise(plan.outputRange.duration)},asetpts=PTS-STARTPTS[arange]`,
+        );
+        audioOut = "[arange]";
+      }
     }
 
     // Preview is a fixed 640x360 proxy; the final render is delivered at the
@@ -1328,16 +1343,48 @@ export class FfmpegBackend implements DeterministicBackend {
       : plan.outputFrame
         ? { width: plan.outputFrame.width, height: plan.outputFrame.height }
         : null;
+    // The delivery range is a slice of the assembled program: `trim` after the
+    // last transition/overlay keeps every offset the plan declared, `setpts`
+    // rebases the slice to zero so the encoder sees a normal stream.
+    let programIn = "[vcat]";
+    if (plan.outputRange) {
+      filters.push(
+        `[vcat]trim=start=${rationalSecondsPrecise(plan.outputRange.start)}:duration=${rationalSecondsPrecise(plan.outputRange.duration)},setpts=PTS-STARTPTS[vrange]`,
+      );
+      programIn = "[vrange]";
+    }
     filters.push(
       delivery
-        ? `[vcat]scale=${delivery.width}:${delivery.height}:force_original_aspect_ratio=decrease,pad=${delivery.width}:${delivery.height}:(ow-iw)/2:(oh-ih)/2,setsar=1[vout]`
-        : "[vcat]null[vout]",
+        ? `${programIn}scale=${delivery.width}:${delivery.height}:force_original_aspect_ratio=decrease,pad=${delivery.width}:${delivery.height}:(ow-iw)/2:(oh-ih)/2,setsar=1[vout]`
+        : `${programIn}null[vout]`,
     );
 
     let vOut = "[vout]";
     let subDir: string | undefined;
-    const burnCues = plan.subtitleOperations.filter((c) => c.mode === "burn-in");
-    const metaCues = plan.subtitleOperations.filter((c) => c.mode === "metadata");
+    // Cues are program-time facts; a delivered slice rebases the origin to the
+    // range's start, so a cue is moved and cropped exactly like the picture. One
+    // that starts before the slice loses its head, one that ends after it is cut,
+    // and one entirely outside disappears — FilmCraft burns only what the export
+    // range contains.
+    const cueShift = plan.outputRange?.start ?? { num: "0", den: "1" };
+    const cueLimit = plan.outputRange?.duration;
+    const delivered = (cue: (typeof plan.subtitleOperations)[number]) => {
+      const zero = { num: "0", den: "1" };
+      const start = rationalSub(cue.range.start, cueShift);
+      const end = rationalSub(rationalAdd(cue.range.start, cue.range.duration), cueShift);
+      const from = rationalCompare(start, zero) > 0 ? start : zero;
+      const to = cueLimit && rationalCompare(end, cueLimit) > 0 ? cueLimit : end;
+      if (rationalCompare(to, from) <= 0) return null;
+      return { ...cue, range: { start: from, duration: rationalSub(to, from) } };
+    };
+    const burnCues = plan.subtitleOperations
+      .filter((c) => c.mode === "burn-in")
+      .map(delivered)
+      .filter((cue) => cue !== null);
+    const metaCues = plan.subtitleOperations
+      .filter((c) => c.mode === "metadata")
+      .map(delivered)
+      .filter((cue) => cue !== null);
     const fmt = (s: number) => {
       // Round the whole duration once: rounding only the sub-second part can
       // turn 1.9996 s into "0:00:01,1000", which no SRT reader accepts.
@@ -1855,6 +1902,14 @@ function checkCandidate(
     total = {
       num: total.num * BigInt(tr.duration.den) - BigInt(tr.duration.num) * total.den,
       den: total.den * BigInt(tr.duration.den),
+    };
+  }
+  // A delivery range is cut out of that program, and the encoder was told to
+  // produce the slice — so that, not the program, is what the streams must show.
+  if (plan.outputRange) {
+    total = {
+      num: BigInt(plan.outputRange.duration.num),
+      den: BigInt(plan.outputRange.duration.den),
     };
   }
   for (const s of doc.streams) {

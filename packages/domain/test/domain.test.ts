@@ -341,6 +341,44 @@ describe("@ave/domain", () => {
     expect(() => validateEditPlanSemantics(withTransition(pair("silent")), assets, cfr)).toThrow(
       /audio stream on every main-track segment/,
     );
+    // What the plan delivers: FilmCraft's `ExportSettings.range` — a slice of the
+    // program, on the grid, inside it. Everything else is refused before approval.
+    const ranged = (outputRange: { start: Rational; duration: Rational }) => ({
+      ...draftOf([
+        segment("c1", "a25", "1", "0", { num: "2", den: "1" }),
+        segment("c2", "b30", "2", "2", { num: "7", den: "5" }),
+      ]),
+      outputRange,
+    });
+    expect(() =>
+      // 0.4 s (10 frames) in, 1.4 s (35 frames) long: both edges on the 25 fps grid.
+      validateEditPlanSemantics(ranged({ start: { num: "2", den: "5" }, duration: { num: "7", den: "5" } }), assets, cfr),
+    ).not.toThrow();
+    expect(() =>
+      // 3.6 s of delivery off a 3.4 s program (2.0 s + 1.4 s).
+      validateEditPlanSemantics(ranged({ start: { num: "0", den: "1" }, duration: { num: "18", den: "5" } }), assets, cfr),
+    ).toThrow(/must fit inside the program/);
+    expect(() =>
+      validateEditPlanSemantics(ranged({ start: { num: "0", den: "1" }, duration: { num: "1", den: "10" } }), assets, cfr),
+    ).toThrow(/whole frames of the sequence frame grid/);
+    expect(() =>
+      validateEditPlanSemantics(ranged({ start: { num: "-1", den: "1" }, duration: { num: "1", den: "1" } }), assets, cfr),
+    ).toThrow(/non-negative start and a positive duration/);
+    expect(() =>
+      validateEditPlanSemantics(ranged({ start: { num: "0", den: "1" }, duration: { num: "0", den: "1" } }), assets, cfr),
+    ).toThrow(/non-negative start and a positive duration/);
+    // A single VFR segment has no grid to land the slice's edges on.
+    expect(() =>
+      validateEditPlanSemantics(
+        {
+          ...draftOf([segment("c1", "vfr", "1", "0", { num: "2", den: "1" })]),
+          outputRange: { start: { num: "0", den: "1" }, duration: { num: "1", den: "1" } },
+        },
+        assets,
+        () => false,
+      ),
+    ).toThrow(/needs a constant frame rate to land on/);
+
     // A transition plays over its two neighbours: longer than one of them, the
     // `xfade` offset would go negative and leave nothing to dissolve from.
     expect(() =>

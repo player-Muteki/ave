@@ -52,6 +52,7 @@ import {
   SEQUENCE_HISTORY_LIMIT,
   secondsToCleanString,
   sequenceRateFor,
+  sequenceDeliveryRange,
   slideTrimWindow,
   stepPromptHistory,
   stillClipRange,
@@ -433,6 +434,28 @@ describe("@ave/web workbench", () => {
     expect(
       buildSequenceDraft(project, [{ ...fast, reverse: undefined }], "正向").trimOperations[0]!.reverse,
     ).toBeUndefined();
+
+    // What the plan delivers: empty fields mean the whole program, otherwise the
+    // two edges are floored to the grid (they become frame boundaries).
+    const grid = { num: "25", den: "1" };
+    expect(sequenceDeliveryRange("", "", grid)).toBeUndefined();
+    expect(sequenceDeliveryRange("0.4", "1.5", grid)).toEqual({
+      start: { num: "2", den: "5" },
+      duration: { num: "37", den: "25" },
+    });
+    expect(() => sequenceDeliveryRange("0.4", "", grid)).toThrow(/写了起点就要写长度/);
+    expect(() => sequenceDeliveryRange("", "0.01", grid)).toThrow(/至少要一整帧/);
+    expect(() => sequenceDeliveryRange("0", "1", null)).toThrow(/需要序列帧栅格/);
+    // Only an authored slice reaches the plan, so a whole-program plan keeps its
+    // hash and its old behaviour.
+    const sliced = buildSequenceDraft(project, [fast], "只交付中间一段", {
+      range: { start: { num: "2", den: "5" }, duration: { num: "7", den: "5" } },
+    });
+    expect(sliced.outputRange).toEqual({
+      start: { num: "2", den: "5" },
+      duration: { num: "7", den: "5" },
+    });
+    expect(buildSequenceDraft(project, [fast], "全长").outputRange).toBeUndefined();
 
     // The razor splits the media at the speed: 1 s of a 2× clip consumes 2 s.
     const razor = splitSequenceAt(describeSequence(project, [fast]), [], 1)!;
