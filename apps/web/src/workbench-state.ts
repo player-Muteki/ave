@@ -638,6 +638,151 @@ export interface SequenceOverlay {
 }
 
 /**
+ * Structural equality for two clip lists, ignoring key order: the band builds the
+ * next clip with `{ ...clip, field }`, which inserts the new key where the parsed
+ * plan would have had it, so a plain `JSON.stringify` comparison would report an
+ * edit where nothing changed and fill the undo stack with no-ops.
+ */
+export function sameSequenceClips(
+  a: readonly SequenceClip[],
+  b: readonly SequenceClip[],
+): boolean {
+  if (a.length !== b.length) return false;
+  const canonical = (value: unknown): string =>
+    JSON.stringify(value, (_key, item) =>
+      item && typeof item === "object" && !Array.isArray(item)
+        ? Object.fromEntries(
+            Object.entries(item as Record<string, unknown>).sort(([left], [right]) =>
+              left.localeCompare(right),
+            ),
+          )
+        : item,
+    );
+  return a.every((clip, index) => canonical(clip) === canonical(b[index]));
+}
+
+/**
+ * One undoable step of the sequence band: FilmCraft's `History` keeps whole
+ * project snapshots, and a step there is "the project before the edit" (undo) or
+ * "after it" (redo) plus the label of the command that made it, which is what the
+ * History panel draws. The band edits exactly one value — the clip list — so a
+ * step is a clip list and the label the operator can read.
+ */
+export interface SequenceEditStep {
+  label: string;
+  clips: SequenceClip[];
+}
+
+export interface SequenceEditHistory {
+  undo: SequenceEditStep[];
+  redo: SequenceEditStep[];
+  /**
+   * The key of the last step a continuous gesture folds into. Typing `0.6` into a
+   * length field is three keystrokes but one undo step; FilmCraft does the same
+   * with `History.merge_key` for fader drags.
+   */
+  mergeKey?: string;
+}
+
+/** How many steps the band keeps, newest last. */
+export const SEQUENCE_HISTORY_LIMIT = 50;
+
+export function emptySequenceEditHistory(): SequenceEditHistory {
+  return { undo: [], redo: [] };
+}
+
+/**
+ * Record one edit. A step that changed nothing is not a step, a new edit drops
+ * the redo branch (like every editor), and a gesture with the same merge key
+ * extends the previous step instead of adding one — it keeps the earliest "before"
+ * snapshot so one undo rewinds the whole gesture.
+ */
+export function recordSequenceEdit(
+  history: SequenceEditHistory,
+  before: readonly SequenceClip[],
+  after: readonly SequenceClip[],
+  label: string,
+  mergeKey?: string,
+): SequenceEditHistory {
+  if (sameSequenceClips(before, after)) return history;
+  // FilmCraft merges only when the key *and* the label of the top step match, so a
+  // gesture cannot swallow an unrelated edit that happened to reuse the key.
+  const merging =
+    mergeKey !== undefined &&
+    mergeKey === history.mergeKey &&
+    history.undo[history.undo.length - 1]?.label === label;
+  const undo = merging
+    ? [
+        ...history.undo.slice(0, -1),
+        { label, clips: history.undo[history.undo.length - 1]!.clips },
+      ]
+    : [...history.undo, { label, clips: [...before] }];
+  return {
+    undo: undo.slice(Math.max(0, undo.length - SEQUENCE_HISTORY_LIMIT)),
+    redo: [],
+    ...(mergeKey === undefined ? {} : { mergeKey }),
+  };
+}
+
+/** What undo/redo hand back: the clip list to show, the history to keep, the label. */
+export interface SequenceHistoryMove {
+  clips: SequenceClip[];
+  history: SequenceEditHistory;
+  label: string;
+}
+
+/** Step back one edit, moving the current clips onto the redo stack. */
+export function undoSequenceEdit(
+  history: SequenceEditHistory,
+  current: readonly SequenceClip[],
+): SequenceHistoryMove | null {
+  const step = history.undo[history.undo.length - 1];
+  if (!step) return null;
+  return {
+    clips: step.clips,
+    label: step.label,
+    history: {
+      undo: history.undo.slice(0, -1),
+      redo: [...history.redo, { label: step.label, clips: [...current] }],
+    },
+  };
+}
+
+/** Step forward again into the branch undo left behind. */
+export function redoSequenceEdit(
+  history: SequenceEditHistory,
+  current: readonly SequenceClip[],
+): SequenceHistoryMove | null {
+  const step = history.redo[history.redo.length - 1];
+  if (!step) return null;
+  return {
+    clips: step.clips,
+    label: step.label,
+    history: {
+      undo: [...history.undo, { label: step.label, clips: [...current] }],
+      redo: history.redo.slice(0, -1),
+    },
+  };
+}
+
+/** What the band's undo/redo buttons show: availability and the step they name. */
+export function describeSequenceHistory(history: SequenceEditHistory): {
+  canUndo: boolean;
+  canRedo: boolean;
+  undoLabel: string;
+  redoLabel: string;
+} {
+  const undoStep = history.undo[history.undo.length - 1];
+  const redoStep = history.redo[history.redo.length - 1];
+  return {
+    canUndo: undoStep !== undefined,
+    canRedo: redoStep !== undefined,
+    undoLabel: undoStep?.label ?? "",
+    redoLabel: redoStep?.label ?? "",
+  };
+}
+
+/**
  * Floor a program time to the sequence grid: the band shows the time the
  * renderer will actually use, not the keystroke that produced it.
  */

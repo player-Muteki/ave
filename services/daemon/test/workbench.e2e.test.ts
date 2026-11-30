@@ -526,3 +526,76 @@ it("places an imported still picture for the still default duration, without an 
     expect(await page.getByRole("button", { name: /提交序列/ }).isDisabled()).toBe(false);
   });
 }, 60_000);
+
+it("unwinds and reapplies the band's named edits, including the clear that hides the band", async () => {
+  await withWorkbench(async (page, home) => {
+    const clip = path.join(home, "undo-demo.mp4");
+    await promisify(execFile)("ffmpeg", [
+      "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+      "-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", clip,
+    ]);
+    await page.locator('input[type="file"]').setInputFiles(clip);
+    await page.getByText("已导入 undo-demo.mp4", { exact: true }).waitFor();
+
+    // An empty band has nothing to undo, and the toolbar says so instead of
+    // hiding the control.
+    expect(await page.getByRole("button", { name: "撤销上一步" }).isDisabled()).toBe(true);
+
+    await page.getByRole("button", { name: "+序列" }).click();
+    const summary = page.getByTestId("sequence-summary");
+    await summary.filter({ hasText: "1 段 · 总时长 2s" }).waitFor();
+    // The button names the step it would unwind, not just "undo".
+    const undoButton = page.getByRole("button", { name: "撤销上一步" });
+    expect(await undoButton.getAttribute("data-sequence-undo")).toBe("追加「undo-demo.mp4」");
+    expect(await undoButton.getAttribute("title")).toContain("撤销上一步：追加「undo-demo.mp4」");
+    await undoButton.click();
+    await page.getByText(/已撤销：追加「undo-demo.mp4」/).first().waitFor();
+    expect(await page.getByTestId("sequence-clip").count()).toBe(0);
+    // Redo is a branch, not a replay: the same step comes back with the same name.
+    await page.getByRole("button", { name: "重做一步" }).click();
+    await page.getByText(/已重做：追加「undo-demo.mp4」/).first().waitFor();
+    await summary.filter({ hasText: "1 段 · 总时长 2s" }).waitFor();
+
+    // A second clip, then the clear: the band disappears, yet undo still holds
+    // the two-clip state — that is why the buttons live in the toolbar.
+    await page.getByLabel("时长秒数").fill("1");
+    await page.getByRole("button", { name: "+序列" }).click();
+    await summary.filter({ hasText: "2 段 · 总时长 3s" }).waitFor();
+    await page.getByRole("button", { name: "清空", exact: true }).click();
+    await page.getByText("序列已清空", { exact: true }).first().waitFor();
+    expect(await page.getByTestId("sequence-clip").count()).toBe(0);
+    expect(await page.getByRole("button", { name: "撤销上一步" }).getAttribute("data-sequence-undo")).toBe(
+      "清空序列",
+    );
+    await page.getByRole("button", { name: "撤销上一步" }).click();
+    await page.getByText(/已撤销：清空序列/).first().waitFor();
+    await summary.filter({ hasText: "2 段 · 总时长 3s" }).waitFor();
+
+    // Ctrl+Z unwinds a typed gesture in one go: both keystrokes in 时长 land in
+    // one step, so one undo brings back the 2 s window rather than "2." .
+    await page.getByRole("button", { name: "逐段", exact: true }).click();
+    await page.getByTestId("sequence-ranges").waitFor();
+    // The window is committed on blur, so each keystroke gesture ends there.
+    await page.getByLabel("第 2 段时长").fill("1.5");
+    await page.getByLabel("第 2 段时长").blur();
+    // 1.5 s is 37.5 frames on the 25 fps grid, so the band shows what it can hold.
+    await summary.filter({ hasText: "2 段 · 总时长 3.48s" }).waitFor();
+    await page.getByLabel("第 2 段时长").fill("1.4");
+    await page.getByLabel("第 2 段时长").blur();
+    await summary.filter({ hasText: "2 段 · 总时长 3.4s" }).waitFor();
+    // Pressed outside a text field, the shortcut belongs to the band.
+    await summary.click();
+    await page.keyboard.press("Control+z");
+    await page.getByText(/已撤销：改第 2 段区间/).first().waitFor();
+    await summary.filter({ hasText: "2 段 · 总时长 3s" }).waitFor();
+    // Ctrl+Shift+Z redoes it; the label stays the one the step carries.
+    await page.keyboard.press("Control+Shift+z");
+    await page.getByText(/已重做：改第 2 段区间/).first().waitFor();
+    await summary.filter({ hasText: "2 段 · 总时长 3.4s" }).waitFor();
+    // A fresh edit drops the redo branch.
+    await page.getByRole("button", { name: /移除序列第 2 段/ }).click();
+    await summary.filter({ hasText: "1 段" }).waitFor();
+    expect(await page.getByRole("button", { name: "重做一步" }).isDisabled()).toBe(true);
+  });
+}, 60_000);

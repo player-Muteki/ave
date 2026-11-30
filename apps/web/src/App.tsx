@@ -37,11 +37,20 @@ import { ProjectRail } from "./components/ProjectRail.js";
 import { ResizeHandle } from "./components/ResizeHandle.js";
 import { TimelineDeck, type TimelineMarker } from "./components/TimelineDeck.js";
 import { TopBar, type WorkspaceMode } from "./components/TopBar.js";
-import { nextShuttleSpeed, shouldIgnoreSingleKeyShortcut } from "./keyboard-scope.js";
+import {
+  nextShuttleSpeed,
+  resolveFocusScope,
+  shouldIgnoreSingleKeyShortcut,
+} from "./keyboard-scope.js";
 import {
   buildSequenceDraft,
   moveSequenceClip,
   describeDelivery,
+  describeSequenceHistory,
+  emptySequenceEditHistory,
+  recordSequenceEdit,
+  redoSequenceEdit,
+  undoSequenceEdit,
   updateSequenceRange as changeSequenceRange,
   nextSequenceGain,
   nextSequenceSpeed,
@@ -73,6 +82,7 @@ import {
   type SequenceCaptionStyle,
   type SequenceTransitionKind,
   type SequenceClip,
+  type SequenceEditHistory,
   type SequenceOverlay,
 } from "./workbench-state.js";
 
@@ -144,7 +154,54 @@ export function App() {
   const [markers, setMarkers] = useState<TimelineMarker[]>([]);
   const [v1Visible, setV1Visible] = useState(true);
   const [v1Locked, setV1Locked] = useState(false);
-  const [sequence, setSequence] = useState<SequenceClip[]>([]);
+  // The clip list and its undo history move together: every edit is a step the
+  // band can name ("移除第 2 段"), like FilmCraft's History panel.
+  const [sequenceEdits, setSequenceEdits] = useState<{
+    clips: SequenceClip[];
+    history: SequenceEditHistory;
+  }>(() => ({ clips: [], history: emptySequenceEditHistory() }));
+  const sequence = sequenceEdits.clips;
+
+  /** 1-based slot of a clip in the band, for the labels an undo step carries. */
+  const sequenceIndexOf = (id: string) => sequence.findIndex((clip) => clip.id === id) + 1;
+
+  /**
+   * The band's only mutation point. Every clip edit lands here so the step that
+   * made it is named and undoable; the label is what the undo button reads back
+   * ("撤销：移除第 2 段"). `mergeKey` folds a continuous gesture (typing a length)
+   * into one step instead of one per keystroke.
+   */
+  const editSequence = (
+    label: string,
+    next: SequenceClip[] | ((prev: SequenceClip[]) => SequenceClip[]),
+    mergeKey?: string,
+  ) => {
+    setSequenceEdits((prev) => {
+      const clips = typeof next === "function" ? next(prev.clips) : next;
+      return {
+        clips,
+        history: recordSequenceEdit(prev.history, prev.clips, clips, label, mergeKey),
+      };
+    });
+  };
+
+  const sequenceHistoryInfo = describeSequenceHistory(sequenceEdits.history);
+
+  const undoSequence = () => {
+    const move = undoSequenceEdit(sequenceEdits.history, sequenceEdits.clips);
+    if (!move) return;
+    setSequenceEdits({ clips: move.clips, history: move.history });
+    setSequenceError("");
+    setStatus(`已撤销：${move.label}`);
+  };
+
+  const redoSequence = () => {
+    const move = redoSequenceEdit(sequenceEdits.history, sequenceEdits.clips);
+    if (!move) return;
+    setSequenceEdits({ clips: move.clips, history: move.history });
+    setSequenceError("");
+    setStatus(`已重做：${move.label}`);
+  };
   const [sequenceError, setSequenceError] = useState("");
   const [sequenceBusy, setSequenceBusy] = useState(false);
   // 0.4 s is a whole frame count on 25/30 fps and stays inside any 0.8 s+ clip.
@@ -296,7 +353,7 @@ export function App() {
         setMediaDurationSec(0);
         setShuttleSpeed(0);
         setMarkers([]);
-        setSequence([]);
+        setSequenceEdits({ clips: [], history: emptySequenceEditHistory() });
         setSequenceError("");
         setSequenceBusy(false);
         setSequenceTransition("crossfade");
@@ -685,7 +742,7 @@ export function App() {
       };
       const nextSequence = [...sequence, next];
       const view = describeSequence(snapshot, nextSequence);
-      setSequence(nextSequence);
+      editSequence(`追加「${selectedAsset.displayName}」`, nextSequence);
       setSequenceError("");
       setStatus(
         still
@@ -733,29 +790,33 @@ export function App() {
   };
 
   const cycleSequenceFade = (id: string, which: "in" | "out") => {
-    setSequence((prev) =>
-      prev.map((clip) =>
-        clip.id === id
-          ? {
-              ...clip,
-              ...(which === "in"
-                ? { fadeIn: nextFadeSeconds(clip.fadeIn) }
-                : { fadeOut: nextFadeSeconds(clip.fadeOut) }),
-            }
-          : clip,
-      ),
+    editSequence(
+      `改第 ${sequenceIndexOf(id)} 段${which === "in" ? "淡入" : "淡出"}`,
+      (prev) =>
+        prev.map((clip) =>
+          clip.id === id
+            ? {
+                ...clip,
+                ...(which === "in"
+                  ? { fadeIn: nextFadeSeconds(clip.fadeIn) }
+                  : { fadeOut: nextFadeSeconds(clip.fadeOut) }),
+              }
+            : clip,
+        ),
     );
     setSequenceError("");
   };
 
   /** `follow` = use the band's kind, `hard` = no transition, otherwise a kind. */
   const setSequenceTransitionIn = (id: string, choice: "follow" | "hard" | SequenceTransitionKind) => {
-    setSequence((prev) =>
-      prev.map((clip) =>
-        clip.id === id
-          ? { ...clip, transitionIn: choice === "follow" ? undefined : choice === "hard" ? false : choice }
-          : clip,
-      ),
+    editSequence(
+      `改第 ${sequenceIndexOf(id)} 段转场`,
+      (prev) =>
+        prev.map((clip) =>
+          clip.id === id
+            ? { ...clip, transitionIn: choice === "follow" ? undefined : choice === "hard" ? false : choice }
+            : clip,
+        ),
     );
     setSequenceError("");
   };
@@ -764,12 +825,15 @@ export function App() {
   // `Transition` asset, so one join can dissolve slower than the next. An empty
   // field means "follow the band", which is why it clears the override.
   const setSequenceTransitionLength = (id: string, value: string) => {
-    setSequence((prev) =>
-      prev.map((clip) =>
-        clip.id === id
-          ? { ...clip, transitionLength: value.trim() === "" ? undefined : value }
-          : clip,
-      ),
+    editSequence(
+      `改第 ${sequenceIndexOf(id)} 段转场时长`,
+      (prev) =>
+        prev.map((clip) =>
+          clip.id === id
+            ? { ...clip, transitionLength: value.trim() === "" ? undefined : value }
+            : clip,
+        ),
+      `transition-length:${id}`,
     );
     setSequenceError("");
   };
@@ -795,7 +859,7 @@ export function App() {
         setSequenceError("把切开位置放在某个片段内部（剪辑点上已经是一条切缝）。");
         return;
       }
-      setSequence(result.sequence);
+      editSequence(`切开第 ${result.index + 1} 段`, result.sequence);
       setSequenceError("");
       setStatus(`已在成片 ${secondsToCleanString(result.atSeconds, 2)}s 切开第 ${result.index + 1} 段`);
     } catch (err) {
@@ -804,23 +868,28 @@ export function App() {
   };
 
   const removeSequenceClip = (id: string) => {
-    setSequence((prev) => prev.filter((clip) => clip.id !== id));
+    editSequence(`移除第 ${sequenceIndexOf(id)} 段`, (prev) =>
+      prev.filter((clip) => clip.id !== id),
+    );
     setSequenceError("");
   };
 
   const clearSequence = () => {
-    setSequence([]);
+    editSequence("清空序列", []);
     setSequenceError("");
     setStatus("序列已清空");
   };
 
   const moveSequenceClipSlot = (id: string, delta: -1 | 1) => {
-    setSequence((prev) => moveSequenceClip(prev, id, delta));
+    editSequence(`${delta < 0 ? "前移" : "后移"}第 ${sequenceIndexOf(id)} 段`, (prev) =>
+      moveSequenceClip(prev, id, delta),
+    );
     setSequenceError("");
   };
 
   const toggleSequenceMute = (id: string) => {
-    setSequence((prev) =>
+    const muted = sequence.find((clip) => clip.id === id)?.muted === true;
+    editSequence(`${muted ? "恢复" : "静音"}第 ${sequenceIndexOf(id)} 段声音`, (prev) =>
       prev.map((clip) => (clip.id === id ? { ...clip, muted: !clip.muted } : clip)),
     );
     setSequenceError("");
@@ -828,9 +897,8 @@ export function App() {
 
   const updateSequenceRange = (id: string, patch: { start?: string; duration?: string }) => {
     try {
-      setSequence((prev) =>
-        prev.map((clip) => (clip.id === id ? changeSequenceRange(clip, patch) : clip)),
-      );
+      const next = sequence.map((clip) => (clip.id === id ? changeSequenceRange(clip, patch) : clip));
+      editSequence(`改第 ${sequenceIndexOf(id)} 段区间`, next, `range:${id}`);
       setSequenceError("");
     } catch (err) {
       setSequenceError(formatError(err));
@@ -838,14 +906,16 @@ export function App() {
   };
 
   const setSequenceCaption = (id: string, caption: string) => {
-    setSequence((prev) =>
-      prev.map((clip) => (clip.id === id ? { ...clip, caption } : clip)),
+    editSequence(
+      `改第 ${sequenceIndexOf(id)} 段字幕`,
+      (prev) => prev.map((clip) => (clip.id === id ? { ...clip, caption } : clip)),
+      `caption:${id}`,
     );
     setSequenceError("");
   };
 
   const cycleSequenceGain = (id: string) => {
-    setSequence((prev) =>
+    editSequence(`改第 ${sequenceIndexOf(id)} 段增益`, (prev) =>
       prev.map((clip) =>
         clip.id === id ? { ...clip, gainMilli: nextSequenceGain(clip.gainMilli) } : clip,
       ),
@@ -855,7 +925,7 @@ export function App() {
 
   const cycleSequenceSpeed = (id: string) => {
     try {
-      setSequence((prev) =>
+      editSequence(`改第 ${sequenceIndexOf(id)} 段速度`, (prev) =>
         prev.map((clip) => {
           if (clip.id !== id) return clip;
           const next = nextSequenceSpeed(clip.speed);
@@ -1459,6 +1529,20 @@ export function App() {
         setPaletteOpen((open) => !open);
         return;
       }
+      // Ctrl/Cmd+Z unwinds the band's last named edit; inside a text field the
+      // browser's own text undo stays in charge, as an editor should.
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        e.key.toLowerCase() === "z" &&
+        !paletteOpen &&
+        resolveFocusScope(e.target, paletteOpen) !== "editable"
+      ) {
+        e.preventDefault();
+        if (e.shiftKey) redoSequence();
+        else undoSequence();
+        return;
+      }
       if (e.altKey && e.key.toLowerCase() === "k" && selectedAsset && !paletteOpen) {
         e.preventDefault();
         playInToOut();
@@ -1528,6 +1612,8 @@ export function App() {
     playInToOut,
     addMarkerAtPlayhead,
     toggleMaximizePane,
+    undoSequence,
+    redoSequence,
   ]);
 
   const latestRenderJob = useMemo(
@@ -1822,35 +1908,43 @@ export function App() {
                 onSequenceCaptionChange={setSequenceCaption}
                 onSequenceRangeChange={updateSequenceRange}
                 onSequenceFramingChange={(id, aspect) =>
-                  setSequence((current) =>
-                    current.map((clip) =>
-                      clip.id === id
-                        ? {
-                            ...clip,
-                            framing: {
-                              aspect,
-                              rotation: clip.framing?.rotation ?? "0",
-                            },
-                          }
-                        : clip,
-                    ),
+                  editSequence(
+                    `改第 ${sequenceIndexOf(id)} 段画幅`,
+                    (current) =>
+                      current.map((clip) =>
+                        clip.id === id
+                          ? {
+                              ...clip,
+                              framing: {
+                                aspect,
+                                rotation: clip.framing?.rotation ?? "0",
+                              },
+                            }
+                          : clip,
+                      ),
                   )
                 }
                 onCycleSequenceRotation={(id) =>
-                  setSequence((current) =>
-                    current.map((clip) =>
-                      clip.id === id
-                        ? {
-                            ...clip,
-                            framing: {
-                              aspect: clip.framing?.aspect ?? "source",
-                              rotation: nextSequenceRotation(clip.framing?.rotation),
-                            },
-                          }
-                        : clip,
-                    ),
+                  editSequence(
+                    `改第 ${sequenceIndexOf(id)} 段旋转`,
+                    (current) =>
+                      current.map((clip) =>
+                        clip.id === id
+                          ? {
+                              ...clip,
+                              framing: {
+                                aspect: clip.framing?.aspect ?? "source",
+                                rotation: nextSequenceRotation(clip.framing?.rotation),
+                              },
+                            }
+                          : clip,
+                      ),
                   )
                 }
+                onUndoSequence={undoSequence}
+                onRedoSequence={redoSequence}
+                sequenceUndoLabel={sequenceHistoryInfo.undoLabel}
+                sequenceRedoLabel={sequenceHistoryInfo.redoLabel}
                 burnInSubtitles={Boolean(
                   capabilities?.features.includes("burn-in-subtitles"),
                 )}

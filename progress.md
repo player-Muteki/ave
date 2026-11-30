@@ -72,7 +72,11 @@
 - **两处校验补洞**：提示词一写就把领域层的两个洞暴露出来——转场此前只在工作台夹到「任一邻段的一半」，手写或模型方案可以更长（`xfade` 的 offset 会变成负数）；静帧此前只是不显示变速按钮，方案里仍可写 `speed`。`validateEditPlanSemantics` 现在拒绝「转场长于任一侧片段」与「静帧带播放倍率」，两者都是 `PLAN_SEMANTIC_INVALID`。
 - **提示词证据**：`planner-worker` 11 项通过（提示词签名仍是 64 位十六进制、6 个旋钮名与 4 条规则文案齐备）；`domain` 单测新增「2.0s 转场去衔接 1.4s 邻段」被 `/cannot be longer than either clip/` 拒绝、静帧 2.0s 单独合法而带 `speed = 2×` 被 `/still picture cannot carry a playback speed/` 拒绝。
 - **门禁（静帧迭代后）**：`npm test`（23 文件 / 122 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
+- **序列带撤销/重做**：序列带的每次编辑此前都是直接改状态——「移除 / 清空 / 切开 / 重排」点错就没有回头路。参照 FilmCraft `History`（`undo: Vec<(label, 编辑前工程)>`、`redo` 存编辑后、`edit_merged` 只在 key 与栈顶标签都相同时并步、`undo/redo` 清 `merge_key`、撤销后 `fix_state`，详见 [`findings.md` §33](findings.md)），`workbench-state` 新增 `recordSequenceEdit / undoSequenceEdit / redoSequenceEdit / describeSequenceHistory`：一步 = 一份片段列表快照 + 操作者能读的标签（`追加「a.mp4」`、`移除第 2 段`、`清空序列`），连续输入按 `range:<id>` / `transition-length:<id>` / `caption:<id>` 合成一步，空操作（含仅键序不同）不入栈，上限 50 步，新编辑丢弃 redo 分支。
+- **撤销入口的位置**：按钮挂在**时间线工具栏**而不是序列带里——清空序列会把带从 DOM 移除，挂在带里恰好是「最需要撤销的时候没有撤销键」（写 e2e 时发现）。按钮的 aria-label 保持「撤销上一步 / 重做一步」，把步骤名放在 `title` 与 `data-sequence-undo`：序列带的字段是按标签查询的（`第 2 段画幅`），标签里重复字段名会让这些查询全部歧义。快捷键 `Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z` 只在本带是焦点（不在输入框、不在命令面板）时接管，输入框里仍交给浏览器文本撤销。
+- **撤销证据**：`web` 单测（11 项）覆盖「追加是一步」「键序不同不算编辑」「同 key 两次输入合成一步并回到手势前的值」「undo→redo 往返、新编辑清空 redo」「空栈返回 null」「超过 50 步丢最旧」；Chromium 用例在真实工作台里走完 追加 → 撤销 → 重做 → 追加第二段 → 清空（带消失）→ 撤销恢复两段 → 逐段改时长（1.5s 落成 3.48s）→ `Ctrl+Z` 一步回 3s → `Ctrl+Shift+Z` 回 3.48s → 移除一段后重做键变灰。
 - **门禁（计划器迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 127 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
+- **门禁（撤销迭代后）**：`node apps/web/scripts/build.mjs && npm run typecheck`、`npm test`（23 文件 / 129 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
 
 ## 明确未验证项（诚实边界）
 

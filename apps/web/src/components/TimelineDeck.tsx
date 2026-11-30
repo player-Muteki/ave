@@ -122,6 +122,12 @@ interface TimelineDeckProps {
   /** Cycle a clip's playback speed (0.5× → 1× → 2×). */
   onCycleSequenceSpeed: (id: string) => void;
   onMoveSequenceClip: (id: string, delta: -1 | 1) => void;
+  /** Step the band back / forward one named edit (FilmCraft's History). */
+  onUndoSequence: () => void;
+  onRedoSequence: () => void;
+  /** Label of the step each button would apply, empty when the stack is empty. */
+  sequenceUndoLabel: string;
+  sequenceRedoLabel: string;
   /** Whether the per-clip source-window row is open. */
   sequenceRangesOpen: boolean;
   onToggleSequenceRanges: () => void;
@@ -374,6 +380,10 @@ export function TimelineDeck({
   onCycleSequenceGain,
   onCycleSequenceSpeed,
   onMoveSequenceClip,
+  onUndoSequence,
+  onRedoSequence,
+  sequenceUndoLabel,
+  sequenceRedoLabel,
   sequenceRangesOpen,
   onToggleSequenceRanges,
   sequenceFadesOpen,
@@ -658,6 +668,41 @@ export function TimelineDeck({
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+          {/* Undo lives in the toolbar, not in the band: clearing the band removes
+              its own buttons, and that is exactly when undo matters most. */}
+          {/* The step's name lives in the title, not in the aria-label: the band's
+              fields are queried by label ("第 2 段画幅"), and a label that repeats
+              them would make every one of those queries ambiguous. */}
+          <button
+            type="button"
+            className="secondary sm"
+            aria-label="撤销上一步"
+            data-sequence-undo={sequenceUndoLabel}
+            title={
+              sequenceUndoLabel
+                ? `撤销上一步：${sequenceUndoLabel} (Ctrl+Z)`
+                : "没有可撤销的序列编辑"
+            }
+            disabled={!sequenceUndoLabel}
+            onClick={onUndoSequence}
+          >
+            ↶ 撤销
+          </button>
+          <button
+            type="button"
+            className="secondary sm"
+            aria-label="重做一步"
+            data-sequence-redo={sequenceRedoLabel}
+            title={
+              sequenceRedoLabel
+                ? `重做一步：${sequenceRedoLabel} (Ctrl+Shift+Z)`
+                : "没有可重做的序列编辑"
+            }
+            disabled={!sequenceRedoLabel}
+            onClick={onRedoSequence}
+          >
+            ↷ 重做
+          </button>
           <button
             type="button"
             className={`secondary sm ${snapEnabled ? "active" : ""}`}

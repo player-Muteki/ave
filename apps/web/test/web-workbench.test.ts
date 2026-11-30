@@ -43,6 +43,13 @@ import {
   groupRunEvents,
   parseComposerCommand,
   readTrimRange,
+  describeSequenceHistory,
+  emptySequenceEditHistory,
+  recordSequenceEdit,
+  redoSequenceEdit,
+  sameSequenceClips,
+  undoSequenceEdit,
+  SEQUENCE_HISTORY_LIMIT,
   secondsToCleanString,
   sequenceRateFor,
   slideTrimWindow,
@@ -1470,5 +1477,89 @@ describe("@ave/web workbench", () => {
         { captions: { mode: "metadata" } },
       ).subtitleOperations,
     ).toEqual([]);
+  });
+
+  it("records a named undo step per band edit and folds a typed gesture into one", () => {
+    const clip = (id: string, duration: string) => ({
+      id,
+      assetId: "a-25",
+      assetName: "a.mp4",
+      range: readTrimRange("0", duration),
+    });
+    const only = clip("s1", "1");
+    let history = emptySequenceEditHistory();
+    expect(describeSequenceHistory(history)).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoLabel: "",
+      redoLabel: "",
+    });
+
+    // Appending a clip is a step named after the edit, not after the clip id.
+    history = recordSequenceEdit(history, [], [only], "追加「a.mp4」");
+    expect(describeSequenceHistory(history)).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoLabel: "追加「a.mp4」",
+      redoLabel: "",
+    });
+
+    // The same clips written with a different key order are not an edit: an
+    // accidental `{...clip}` copy must not fill the stack with no-ops.
+    const reordered = {
+      assetName: "a.mp4",
+      range: readTrimRange("0", "1"),
+      assetId: "a-25",
+      id: "s1",
+    };
+    expect(sameSequenceClips([only], [reordered])).toBe(true);
+    expect(recordSequenceEdit(history, [only], [reordered], "改画幅")).toBe(history);
+
+    // A typed field folds into one step: three keystrokes, one undo, and the
+    // snapshot it restores is the value before the gesture started.
+    history = recordSequenceEdit(history, [only], [clip("s1", "1.0")], "改第 1 段区间", "range:s1");
+    history = recordSequenceEdit(history, [clip("s1", "1.0")], [clip("s1", "1.2")], "改第 1 段区间", "range:s1");
+    expect(history.undo).toHaveLength(2);
+    expect(history.undo[1]!.label).toBe("改第 1 段区间");
+    const back = undoSequenceEdit(history, [clip("s1", "1.2")])!;
+    expect(back.label).toBe("改第 1 段区间");
+    expect(back.clips[0]!.range.duration).toEqual({ num: "1", den: "1" });
+    // Undo leaves a redo step, and a fresh edit drops that branch.
+    expect(describeSequenceHistory(back.history)).toMatchObject({
+      canUndo: true,
+      canRedo: true,
+      redoLabel: "改第 1 段区间",
+    });
+    const restored = redoSequenceEdit(back.history, back.clips)!;
+    // `readTrimRange` keeps the typed hundredths, unreduced — that is what redo returns.
+    expect(restored.clips[0]!.range.duration).toEqual({ num: "12", den: "10" });
+    expect(describeSequenceHistory(restored.history)).toMatchObject({
+      canRedo: false,
+      redoLabel: "",
+    });
+    // A real edit drops the redo branch; an edit that changes nothing keeps it
+    // (there is nothing to redo over).
+    expect(
+      recordSequenceEdit(back.history, back.clips, [clip("s1", "2")], "改第 1 段区间").redo,
+    ).toEqual([]);
+    expect(recordSequenceEdit(back.history, back.clips, back.clips, "改第 1 段区间").redo).toHaveLength(1);
+    // Undo past the first step is a no-op, not a crash.
+    expect(undoSequenceEdit(emptySequenceEditHistory(), [])).toBeNull();
+    expect(redoSequenceEdit(emptySequenceEditHistory(), [])).toBeNull();
+
+    // The stack is bounded: the oldest steps fall off, the newest stay undoable.
+    let bounded = emptySequenceEditHistory();
+    for (let index = 0; index < SEQUENCE_HISTORY_LIMIT + 8; index += 1) {
+      bounded = recordSequenceEdit(
+        bounded,
+        [clip("s1", String(index + 1))],
+        [clip("s1", String(index + 2))],
+        `改第 ${index + 1} 次`,
+      );
+    }
+    expect(bounded.undo).toHaveLength(SEQUENCE_HISTORY_LIMIT);
+    expect(bounded.undo[bounded.undo.length - 1]!.label).toBe(
+      `改第 ${SEQUENCE_HISTORY_LIMIT + 8} 次`,
+    );
   });
 });

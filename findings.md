@@ -481,3 +481,23 @@
   - **漂移自身变成用例**：`planner-worker` 新增守护测试，把 `submit_edit_plan` 的线格式里出现的每个旋钮名与提示词正文对齐（`sequenceRate`/`outputFrame`/`outputQuality`/`audioTrackOperations`/`transitionOperations`/`trimOperations.items.speed`），并要求提示词写出 `recordRange.duration × speed`、`整帧`、`sourceRange.start 必须是 0`、`省略即默认`——下次契约再长字段，这条测试会先红。
 - 未采用：让计划器读渲染器源码或跑 FFmpeg 试错（越权且不可复现）、把提示词做成运行时可配（`videoPlannerPromptSignature()` 进快照后，可变提示词会让同一方案的 `planHash` 失去意义）。
 - 实测：`planner-worker` 11 项通过（新增守护用例断言 64 位十六进制提示词签名、6 个旋钮名与 4 条规则文案）；`domain` 单测新增「转场 2.0s 去衔接 1.4s 邻段」被 `/cannot be longer than either clip/` 拒绝、静帧 2.0s 单独合法但带 `speed = 2×` 被 `/still picture cannot carry a playback speed/` 拒绝。
+
+## 33. FilmCraft `History` 到 AVE 序列带撤销/重做的收敛（2026-12-02）
+
+源码对象：`filmcraft/crates/engine/src/lib.rs`（`History { undo, redo, limit, merge_key }`、`UndoMark`、`Session::edit / edit_merged / undo / redo / undo_mark / revert_to`、`fix_state`）、`crates/engine/src/shortcuts.rs`（快捷键表的 snapshot undo/redo）、`crates/engine/src/history_tests.rs`。
+
+- 读出来的语义：
+  - **每一步是整份快照加一个标签**：`undo: Vec<(label, Arc<Project>, command_id)>` 存的是**编辑前**的工程，`redo` 存的是编辑后的；标签就是那条命令的名字，History 面板据此画出图标与文案；
+  - **合并不是去重**：`edit_merged(label, key, f)` 只有在「`merge_key` 相同**且**栈顶标签也相同」时才把这次编辑并进上一步，所以一次拖拽/连续输入是一步撤销，而两次不同操作即使复用同一个 key 也不会被吞；
+  - **撤销/重做都清 `merge_key`**，新编辑直接丢弃 `redo` 分支；
+  - **撤销后要修状态**（`fix_state`）：选中的 mask/effect 可能已经不在了。快照恢复不能只换数据，还得把指向旧数据的编辑器状态作废。
+- AVE 现状与差异：序列带的所有编辑都是 `setSequence(...)` 直接改 React 状态——移除、清空、切开、重排一旦点错就只能重新搭；`TimelineDeck` 里连"上一步"的概念都没有，侧车字幕、画幅、变速全都一样。另一方面 AVE 的可撤销对象比 FilmCraft 窄得多：一次编辑只动一个值（片段列表），没有选中态、没有 mask、没有跨对象引用。
+- 收敛方式：
+  - **一步 = 一份片段列表快照 + 标签**：`recordSequenceEdit(history, before, after, label, mergeKey?)` 把 `before` 压进 `undo`、丢弃 `redo`；标签由调用点写成操作者能读的话（`追加「a.mp4」`、`移除第 2 段`、`清空序列`），撤销按钮直接显示「撤销上一步：移除第 2 段」；
+  - **合取条件照抄参考**：`mergeKey === history.mergeKey && 栈顶 label === label`，配合 `transition-length:<id>` / `range:<id>` / `caption:<id>` 三个 key，连续输入是一步，换字段就另起一步；`undo/redo` 丢掉 `mergeKey`；
+  - **空操作不入栈**：`sameSequenceClips` 做按键名排序后的结构比较——`{ ...clip, x }` 会改变键序，用 `JSON.stringify` 直接比会把"什么都没改"记成一步；
+  - **上限 50 步**（参考有 `limit`，超出丢最旧）；撤销一个不存在的东西返回 `null` 而不是抛错；
+  - **按钮放在时间线工具栏而不是序列带里**：清空序列会把带本身从 DOM 里去掉，按钮挂在带里就等于"最该撤销的那一刻正好没有撤销键"——这条是写 e2e 时才发现的真实缺陷；
+  - **不改 RPC**：撤销只作用于工作台内存里的片段列表，方案仍然只在「提交」时生成，所有审批/Revision 语义不变。
+- 未采用：FilmCraft 的 History 面板（列出全部历史步骤并跳转、`revert_to(mark)` 取消一次手势）、`command_id` 图标、在 daemon 侧做 undo（AVE 的工程事实源是 Revision + 审批，客户端撤销不应改写已提交的 Revision）；画中画/成片尺寸/画质/转场带开关这些**不在片段列表里**的状态暂不进历史，边界写在 progress。
+- 实测：`web` 单测（11 项）覆盖「追加是一步」「键序不同不算编辑」「两次同 key 输入合成一步且撤回手势前的值」「undo 后 redo 可回来、新编辑清空 redo」「空栈 undo/redo 返回 null」「超过 50 步丢最旧」；Chromium 用例在真机工作台里：追加 → 撤销（带名字）→ 重做 → 追加第二段 → 清空（带消失）→ 工具栏撤销恢复两段 → 在「逐段」改时长两次后 `Ctrl+Z` 一步回到 3s → `Ctrl+Shift+Z` 回到 3.48s → 移除一段后重做键变灰。
