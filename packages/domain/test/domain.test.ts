@@ -376,6 +376,56 @@ describe("@ave/domain", () => {
         cfr,
       ),
     ).toThrow(/still picture cannot carry a playback speed/);
+    // Reverse is FilmCraft's own column next to speed: the window is read forwards
+    // and played back from its end, so the same still cannot turn around either.
+    expect(() =>
+      validateEditPlanSemantics(
+        draftOf([{ ...segment("c1", "stillimg", "1", "0", { num: "2", den: "1" }), reverse: true }]),
+        assets,
+        cfr,
+      ),
+    ).toThrow(/still picture cannot play backwards/);
+    // `reverse` buffers the whole segment before it can emit a frame, so a long
+    // one is refused rather than silently eating the host's memory.
+    expect(() =>
+      validateEditPlanSemantics(
+        draftOf([{ ...segment("c1", "a25", "1", "0", { num: "31", den: "1" }), reverse: true }]),
+        assets,
+        cfr,
+      ),
+    ).toThrow(/cannot be longer than 30 seconds/);
+    expect(() =>
+      validateEditPlanSemantics(
+        draftOf([{ ...segment("c1", "a25", "1", "0", { num: "2", den: "1" }), reverse: true }]),
+        assets,
+        cfr,
+      ),
+    ).not.toThrow();
+    // One decision lives on the trim: a reverse flag on the audio operation would
+    // be ignored by the renderer, so the plan is refused instead.
+    expect(() =>
+      validateEditPlanSemantics(
+        {
+          ...draftOf([segment("c1", "a25", "1", "0", { num: "2", den: "1" })]),
+          audioOperations: [
+            {
+              opId: "audio-1",
+              order: "1",
+              trackId: "v1" as const,
+              clipId: "c1",
+              source: { assetId: "a25", assetContentHash: hash, streamUid: "stream:1", probeRevision: "1" },
+              sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+              recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+              gainMilli: "0",
+              mute: false,
+              reverse: true,
+            },
+          ],
+        },
+        assets,
+        cfr,
+      ),
+    ).toThrow(/Put reverse on the trim operation/);
 
     // Clip gain is bounded before it becomes a `volume=<dB>` filter.
     const gainOp = (gainMilli: string) => ({

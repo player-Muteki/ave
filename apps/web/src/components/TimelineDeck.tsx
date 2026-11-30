@@ -121,6 +121,8 @@ interface TimelineDeckProps {
   onCycleSequenceGain: (id: string) => void;
   /** Cycle a clip's playback speed (0.5× → 1× → 2×). */
   onCycleSequenceSpeed: (id: string) => void;
+  /** Flip a clip's playback direction (FilmCraft's `TrackItem.reverse`). */
+  onToggleSequenceReverse: (id: string) => void;
   onMoveSequenceClip: (id: string, delta: -1 | 1) => void;
   /** Step the band back / forward one named edit (FilmCraft's History). */
   onUndoSequence: () => void;
@@ -379,6 +381,7 @@ export function TimelineDeck({
   onToggleSequenceMute,
   onCycleSequenceGain,
   onCycleSequenceSpeed,
+  onToggleSequenceReverse,
   onMoveSequenceClip,
   onUndoSequence,
   onRedoSequence,
@@ -429,6 +432,8 @@ export function TimelineDeck({
     (entry) => entry.speed.num !== "1" || entry.speed.den !== "1",
   ).length;
   const speedSummary = speedCount ? ` · ${speedCount} 段变速` : "";
+  const reverseCount = sequence.filter((entry) => entry.clip.reverse).length;
+  const reverseSummary = reverseCount ? ` · ${reverseCount} 段倒放` : "";
   // The applied length floors to the grid and halves at the shortest neighbour;
   // the summary shows that number, not the raw keystroke.
   const requestedTransition = Math.max(
@@ -792,6 +797,7 @@ export function TimelineDeck({
               {framingSummary}
               {fadeSummary}
               {speedSummary}
+              {reverseSummary}
               {captionSummary ? ` · ${captionSummary}` : ""}
             </span>
           </div>
@@ -1191,6 +1197,18 @@ export function TimelineDeck({
                 >
                   {`${entry.clip.framing?.rotation ?? "0"}°`}
                 </button>
+                {!entry.still && (
+                  <button
+                    type="button"
+                    className={`ave-seq-rotate ${entry.clip.reverse ? "on" : ""}`}
+                    aria-label={`反向序列第 ${index + 1} 段`}
+                    aria-pressed={entry.clip.reverse === true}
+                    title="倒放这一段：画面与声音都从素材窗口的末尾往回走（静帧没有时间轴，不提供）"
+                    onClick={() => onToggleSequenceReverse(entry.clip.id)}
+                  >
+                    ⇄
+                  </button>
+                )}
                 {index > 0 && (
                   <select
                     className="ave-seq-framing"

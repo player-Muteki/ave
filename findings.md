@@ -501,3 +501,20 @@
   - **不改 RPC**：撤销只作用于工作台内存里的片段列表，方案仍然只在「提交」时生成，所有审批/Revision 语义不变。
 - 未采用：FilmCraft 的 History 面板（列出全部历史步骤并跳转、`revert_to(mark)` 取消一次手势）、`command_id` 图标、在 daemon 侧做 undo（AVE 的工程事实源是 Revision + 审批，客户端撤销不应改写已提交的 Revision）；画中画/成片尺寸/画质/转场带开关这些**不在片段列表里**的状态暂不进历史，边界写在 progress。
 - 实测：`web` 单测（11 项）覆盖「追加是一步」「键序不同不算编辑」「两次同 key 输入合成一步且撤回手势前的值」「undo 后 redo 可回来、新编辑清空 redo」「空栈 undo/redo 返回 null」「超过 50 步丢最旧」；Chromium 用例在真机工作台里：追加 → 撤销（带名字）→ 重做 → 追加第二段 → 清空（带消失）→ 工具栏撤销恢复两段 → 在「逐段」改时长两次后 `Ctrl+Z` 一步回到 3s → `Ctrl+Shift+Z` 回到 3.48s → 移除一段后重做键变灰。
+
+## 34. FilmCraft `TrackItem.reverse` 到 AVE 逐段倒放的收敛（2026-12-02）
+
+源码对象：`filmcraft/crates/project/src/track.rs`（`TrackItem { source_in, duration, speed, reverse, frame_hold }`、`moving_source_time_at`：`source_in + duration × |speed| − scaled − 1`、`source_out = source_in + duration × |speed|`）、`crates/project/src/track.rs::TransitionAlign`（同文件里与倒放并列的另一个"时间方向"概念）。
+
+- 读出来的语义：
+  - **`reverse` 是一列布尔，不是负 `speed`**：注释写着"Negative = reverse"，但真正被读取的是独立的 `reverse`，`speed` 只取 `abs()`——所以倒放与变速可以同时成立（2× 倒放 = 以两倍速回放同一窗口）；
+  - **倒放不改素材窗口**：`source_out()` 与正向完全相同，`moving_source_time_at` 只是把时间线时间**从窗口末尾往回数**，并 `− 1` 让最后一帧正好落在出点上（其 tick 是左闭右开，不减就会越界一帧）；
+  - **与 `frame_hold` 正交**：`frame_hold` 是冻结某一帧，`effect_time_at` 只在 Hold Filters 时受影响；倒放完全不碰它。
+- AVE 现状与差异：契约里只有 `speed`（正有理数）与 `reverse: false` 的缺省；渲染器一律从 `sourceRange.start` 正向读窗口，`setpts` 只做压/拉时间戳。用户想倒放只能先在外面转码再导入，且导入后素材哈希、入点、变速全部重算。
+- 收敛方式：
+  - **契约**：`trimOperations[].reverse?: boolean`（FilmCraft 的同名列），缺省即正向；`sourceRange` 语义不变——仍然正向声明"读哪一段素材"，`recordRange.duration` 仍是时间线长度；
+  - **领域**：三条不变量——静帧不能倒放（没有时间轴可倒）、单段倒放不超过 30 秒（`reverse` 必须先缓冲整段，边界写进契约）、`reverse` 只写在 trim 上（写在 `audioOperations` 上会被拒，因为渲染器只看 trim 的旗标，写错地方等于静默失效）；
+  - **渲染器**：画面链在 `trim` 之后插 `reverse`、在 `setpts/speed` **之前**，于是"倒着播的窗口"再被变速压进槽位；声音链在 `atrim` 之后插 `areverse`，`atempo` 依旧保音高。参考里那个 `− 1` tick 不需要移植：FFmpeg 的 `reverse` 缓冲后自己重新打时间戳，窗口仍是左闭右开，不存在半帧越界；
+  - **工作台**：逐段行的 `⇄` 按钮（静帧不出现），摘要显示「N 段倒放」；方案里只在为真时写 `reverse: true`，正向不写字段，旧方案哈希不变。
+- 未采用：`speed` 取负数表达倒放（参考自己的读取路径都只看 `reverse`，两套表达会分叉）、`frame_hold` 定格（另一件事，见 §31 的未采用清单）、对整条序列一次性倒放（那是"倒放成片"，应在导出层做，而不是逐段旗标）。
+- 实测：`daemon.e2e` 用红/柠檬/蓝各一秒的素材渲染同一段 1.4 s 窗口两次——第一段正向 `[0,1.4)`、第二段倒放 `[1.4,2.8)`：0.2 s 红（`YAVG` < 110）、1.3 s 柠檬（110–190）、**1.5 s 蓝（< 70）**、**2.7 s 柠檬（> 110）**；后两条正是"从窗口末尾往回播"的唯一解，正向渲染会把它们对调；成片仍 25fps / 70 帧 / 2.8 s，说明倒放只改帧序。`domain` 单测覆盖「静帧倒放被拒」「31 s 倒放被拒」「2 s 倒放通过」「audioOperations 带 reverse 被拒」；`web` 单测覆盖「倒放不改 sourceRange.duration」「方案写 `reverse: true`」「正向不写字段」；`planner-worker` 的旋钮守护断言提示词里出现 `trimOperations[].reverse` 与「静帧不能倒放」。

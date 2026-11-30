@@ -174,6 +174,15 @@ const TrimOperationSchema = z
      * are the factors `atempo` applies in one stage without changing pitch.
      */
     speed: RationalSchema.optional(),
+    /**
+     * Play the segment's picture and sound backwards, as FilmCraft's
+     * `TrackItem.reverse` does (it is a separate column from `speed`, so a clip
+     * can be reversed *and* re-timed). The source range is still read forwards
+     * from `sourceRange.start`; the renderer buffers that window and plays it
+     * back from its end, which is why the plan cannot promise more than
+     * `MAX_REVERSE_SECONDS` of reversed media per segment.
+     */
+    reverse: z.boolean().optional(),
   })
   .strict();
 const TransformOperationSchema = TrimOperationSchema.extend({

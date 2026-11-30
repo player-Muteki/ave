@@ -16,6 +16,12 @@ export const DEFAULT_CAPTION_STYLE: CaptionStyle = { anchor: "bottom", size: "me
 /** Playback speeds the preview profile can render; absent means 1×. */
 export const MIN_CLIP_SPEED = { num: "1", den: "4" } as const;
 export const MAX_CLIP_SPEED = { num: "4", den: "1" } as const;
+/**
+ * Longest single segment the preview profile will play backwards. FFmpeg's
+ * `reverse` buffers the whole segment before it can emit the first frame, so a
+ * bound is part of the contract: at 25 fps this is ~750 frames of raw picture.
+ */
+export const MAX_REVERSE_SECONDS = { num: "30", den: "1" } as const;
 
 /**
  * The source a segment consumes at its authored speed: FilmCraft reads
@@ -112,6 +118,14 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
     audioByClip.set(op.clipId, 1);
     const trim = draft.trimOperations.find((t) => t.clipId === op.clipId);
     if (!trim) editorFailure("CAPABILITY_UNAVAILABLE", "Audio operations must target trim clips");
+    // `reverse` is one decision for the segment, carried by its trim: a flag on
+    // the audio operation would be ignored, so it is refused instead.
+    if (op.reverse) {
+      editorFailure(
+        "CAPABILITY_UNAVAILABLE",
+        "Put reverse on the trim operation, not on its audio operation",
+      );
+    }
     if (trim.trackId !== "v1") editorFailure("CAPABILITY_UNAVAILABLE", "Audio operations must target the main track");
     if (
       !rationalEquals(op.recordRange.start, trim.recordRange.start) ||
@@ -229,6 +243,16 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
       }
       if (op.speed && !isRenderableSpeed(op.speed)) {
         editorFailure("CAPABILITY_UNAVAILABLE", "Clip speed must stay between 0.25x and 4x");
+      }
+      if (
+        op.reverse &&
+        BigInt(op.recordRange.duration.num) * BigInt(MAX_REVERSE_SECONDS.den) >
+          BigInt(MAX_REVERSE_SECONDS.num) * BigInt(op.recordRange.duration.den)
+      ) {
+        editorFailure(
+          "CAPABILITY_UNAVAILABLE",
+          "A reversed segment cannot be longer than 30 seconds",
+        );
       }
       // The source a segment consumes is its timeline length times its speed; at
       // 1x that is exactly the old "no retiming" rule.
@@ -479,6 +503,9 @@ export function validateEditPlanSemantics(
     const speed = op.speed ?? { num: "1", den: "1" };
     if (videoOf(op).video?.still && (speed.num !== "1" || speed.den !== "1")) {
       editorFailure("PLAN_SEMANTIC_INVALID", "A still picture cannot carry a playback speed");
+    }
+    if (videoOf(op).video?.still && op.reverse) {
+      editorFailure("PLAN_SEMANTIC_INVALID", "A still picture cannot play backwards");
     }
   }
   // An authored rate outranks every clip: it is the grid the operator chose, and

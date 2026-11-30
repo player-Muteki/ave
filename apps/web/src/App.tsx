@@ -923,6 +923,17 @@ export function App() {
     setSequenceError("");
   };
 
+  const toggleSequenceReverse = (id: string) => {
+    editSequence(
+      `改第 ${sequenceIndexOf(id)} 段反向`,
+      (prev) =>
+        prev.map((clip) =>
+          clip.id === id ? { ...clip, reverse: clip.reverse ? undefined : true } : clip,
+        ),
+    );
+    setSequenceError("");
+  };
+
   const cycleSequenceSpeed = (id: string) => {
     try {
       editSequence(`改第 ${sequenceIndexOf(id)} 段速度`, (prev) =>
@@ -1888,6 +1899,7 @@ export function App() {
                 onToggleSequenceMute={toggleSequenceMute}
                 onCycleSequenceGain={cycleSequenceGain}
                 onCycleSequenceSpeed={cycleSequenceSpeed}
+                onToggleSequenceReverse={toggleSequenceReverse}
                 onMoveSequenceClip={moveSequenceClipSlot}
                 sequenceRangesOpen={sequenceRangesOpen}
                 onToggleSequenceRanges={() => setSequenceRangesOpen((v) => !v)}

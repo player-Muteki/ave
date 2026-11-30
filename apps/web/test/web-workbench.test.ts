@@ -421,6 +421,19 @@ describe("@ave/web workbench", () => {
       buildSequenceDraft(project, [{ ...fast, speed: undefined }], "原速").trimOperations[0]!.speed,
     ).toBeUndefined();
 
+    // Reverse is its own flag, not a negative speed: the window is unchanged and
+    // the plan carries one boolean the renderer turns into `reverse`.
+    const flipped = { ...fast, reverse: true };
+    expect(describeSequence(project, [flipped]).clips[0]!.sourceRange.duration).toEqual({
+      num: "4",
+      den: "1",
+    });
+    expect(buildSequenceDraft(project, [flipped], "倒放").trimOperations[0]!.reverse).toBe(true);
+    // Forward playback leaves the field out, so an untouched plan keeps its hash.
+    expect(
+      buildSequenceDraft(project, [{ ...fast, reverse: undefined }], "正向").trimOperations[0]!.reverse,
+    ).toBeUndefined();
+
     // The razor splits the media at the speed: 1 s of a 2× clip consumes 2 s.
     const razor = splitSequenceAt(describeSequence(project, [fast]), [], 1)!;
     expect(razor.sequence[0]!.range.duration).toEqual({ num: "1", den: "1" });

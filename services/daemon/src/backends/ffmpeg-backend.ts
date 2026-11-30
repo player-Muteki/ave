@@ -1058,6 +1058,11 @@ export class FfmpegBackend implements DeterministicBackend {
       let vchain = shot?.patch ? this.repairFilter(shot, filters, i, video.streamIndex, generatedIndex)
         : shot ? "[" + generatedIndex + ":v:0]setpts=PTS-STARTPTS"
         : `[${i}:${video.streamIndex}]trim=${range},setpts=PTS-STARTPTS`;
+      // FilmCraft's `TrackItem.reverse`: the same source window, played from its
+      // end. `reverse` buffers the segment before it can emit a frame, so the
+      // domain caps the length; it sits before the speed stage, which then plays
+      // that backwards window inside the slot the plan declared.
+      if (!shot && op.reverse) vchain += ",reverse";
       // A 2x segment consumed twice the source above; dividing the timestamps back
       // plays that window inside the slot the plan declared.
       if (!shot && speed !== 1) vchain += `,setpts=(PTS-STARTPTS)/${speed.toFixed(6)}`;
@@ -1116,6 +1121,8 @@ export class FfmpegBackend implements DeterministicBackend {
         }
         audioSegments.push(i);
         let chain = `[${audioIdx}:${stream.streamIndex}]aresample=48000,atrim=${audioRange},asetpts=PTS-STARTPTS`;
+        // The sound turns around with the picture; the flag lives on the trim.
+        if (op.reverse) chain += ",areverse";
         // The sound is re-timed with it, so a sped-up clip keeps its slot: `atempo`
         // changes duration without changing pitch.
         if (speed !== 1) chain += atempoChain(speed);

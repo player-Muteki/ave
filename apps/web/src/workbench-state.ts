@@ -448,6 +448,12 @@ export interface SequenceClip {
    */
   speed?: string;
   /**
+   * Play this segment backwards. FilmCraft keeps `reverse` as its own column
+   * next to `speed`, so the two compose: the source window is unchanged and the
+   * renderer plays it from its end before the speed stage.
+   */
+  reverse?: boolean;
+  /**
    * The transition's own length at this cut, in seconds as typed. FilmCraft
    * keeps `duration` on each `Transition` asset, so one sequence can dissolve
    * slowly at one join and quickly at the next; `undefined` follows the band's
@@ -1889,6 +1895,7 @@ export function buildSequenceDraft(
         recordRange: entry.recordRange,
         // 1× is the default and stays absent, like every other authored knob.
         ...(entry.speed.num === "1" && entry.speed.den === "1" ? {} : { speed: entry.speed }),
+        ...(entry.clip.reverse ? { reverse: true } : {}),
         ...fadeFields(entry, view.rate),
         };
       }),

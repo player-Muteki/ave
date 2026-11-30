@@ -2432,6 +2432,169 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("plays one segment forwards and the next backwards, proven by the colours they reach", async () => {
+    const mediaDir = await makeTempDir("ave-reverse-");
+    const stripes = path.join(mediaDir, "stripes.mp4");
+    await execFileAsync("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "color=c=red:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "color=c=lime:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=25:d=1",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:d=3",
+      "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+      "-map", "[v]", "-map", "3:a",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", stripes,
+    ]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "rev-proj-1", title: "Reverse" });
+    const bytes = await readFile(stripes);
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "stripes.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "reverse-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "rev-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const source = {
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    // The same 1.4 s window twice: forwards at [0, 1.4) and backwards at
+    // [1.4, 2.8). One render therefore contains both directions, and the colour at
+    // each end says which one is which.
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "一段正向一段倒放",
+      trimOperations: [
+        {
+          opId: "trim-rev-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-rev-1",
+          source,
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "7", den: "5" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "7", den: "5" } },
+        },
+        {
+          opId: "trim-rev-2",
+          order: "2",
+          trackId: "v1",
+          clipId: "clip-rev-2",
+          source,
+          sourceRange: { start: { num: "7", den: "5" }, duration: { num: "7", den: "5" } },
+          recordRange: { start: { num: "7", den: "5" }, duration: { num: "7", den: "5" } },
+          reverse: true,
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    const { approval } = await client.submitPlan({
+      requestId: "rev-plan-1",
+      runId: "rev-run-1",
+      toolCallId: "rev-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "rev-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "rev-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      {
+        projectId: project.projectId,
+        assetId: candidate.artifactId,
+        revision: candidate.revision,
+      },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "reverse-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    const luma = async (seconds: number) => {
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-v", "info", "-nostdin", "-y", "-ss", String(seconds), "-i", outPath,
+        "-vf", "signalstats,metadata=mode=print:file=-", "-frames:v", "1", "-an", "-f", "null", "-",
+      ]);
+      return Number(/lavfi\.signalstats\.YAVG=([0-9.]+)/.exec(stdout)?.[1]);
+    };
+
+    // Segment 1 forwards: red, then lime at its tail (source 1.4 s is the lime card).
+    expect(await luma(0.2)).toBeLessThan(110);
+    const firstTail = await luma(1.3);
+    expect(firstTail).toBeGreaterThan(110);
+    expect(firstTail).toBeLessThan(190);
+    // Segment 2 backwards: it starts on the window's *end* (source 2.7 s = blue)
+    // and finishes on its start (source 1.5 s = lime). Forwards, both readings
+    // would be swapped — that is the whole proof.
+    expect(await luma(1.5)).toBeLessThan(70);
+    expect(await luma(2.7)).toBeGreaterThan(110);
+
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    // Reversing changes the order of the frames, not their number or the program.
+    expect(probed.streams[0]!.avg_frame_rate).toBe("25/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("70");
+    expect(Number(probed.format.duration)).toBeCloseTo(2.8, 2);
+    client.close();
+  }, 120_000);
+
   it("encodes on an authored sequence rate instead of the footage's", async () => {
     const mediaDir = await makeTempDir("ave-rate-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
