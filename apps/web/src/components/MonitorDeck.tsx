@@ -1,6 +1,7 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { AveClient } from "@ave/client-sdk";
 import type {
+  AcceptedEditPlan,
   AssetMetadata,
   EstimateTimelineResult,
   JobSnapshot,
@@ -12,6 +13,7 @@ import type {
   SourceAsset,
 } from "@ave/contracts";
 import { ObjectEditPanel } from "../ObjectEditPanel.js";
+import { canPreviewJob } from "../review-model.js";
 import { SourcePreview } from "../SourcePreview.js";
 import {
   describeAssetMeta,
@@ -19,12 +21,19 @@ import {
   formatTimecode,
   secondsToCleanString,
 } from "../workbench-state.js";
+import { Icon } from "./Icon.js";
 import { AudioMeter } from "./AudioMeter.js";
 import { HotNumberInput } from "./HotNumberInput.js";
 
 export type RightMonitorTab = "program" | "object" | "qa";
 
 interface MonitorDeckProps {
+  sourceRequest: number;
+  inspectionTime?: number;
+  onThumbnail: (assetId: string, url: string) => void;
+  onImport: () => void;
+  onShowModels: () => void;
+  previewPlan?: AcceptedEditPlan;
   client: AveClient | null;
   snapshot: ProjectSnapshot | null;
   selectedAsset: SourceAsset | undefined;
@@ -82,628 +91,675 @@ interface MonitorDeckProps {
   focusRight: boolean;
 }
 
-export function MonitorDeck({
-  client,
-  snapshot,
-  selectedAsset,
-  selectedMetadata,
-  sourceVideoRef,
-  programVideoRef,
-  focusedPane,
-  onFocusPane,
-  maximizedPane,
-  sourceMuted,
-  sourcePlaying,
-  programPlaying,
-  onSourcePlayState,
-  onProgramPlayState,
-  sourceMediaUrl,
-  onSourceMediaUrlChange,
-  shuttleSpeed,
-  playheadSec,
-  mediaDurationSec,
-  onPlayheadChange,
-  onSeek,
-  onDurationChange,
-  trimIntent,
-  startSec,
-  durSec,
-  onTrimIntentChange,
-  onStartSecChange,
-  onDurSecChange,
-  onMarkIn,
-  onMarkOut,
-  onPlayInToOut,
-  onAddMarker,
-  onStepFrame,
-  onTogglePlay,
-  submittingTrim,
-  trimFeedback,
-  timelineEstimate,
-  onEstimateTimeline,
-  onSubmitTrimPlan,
-  sceneCuts,
-  onSelectCut,
-  rightTab,
-  onRightTabChange,
-  previewUrl,
-  previewLabel,
-  objectEdits,
-  onOpenObjectEdit,
-  onRefreshProject,
-  onStatus,
-  latestRenderJob,
-  onLoadArtifact,
-  qaSummary,
-  artifactsResult,
-  onLoadQa,
-  focusRight,
-}: MonitorDeckProps) {
+export function MonitorDeck(p: MonitorDeckProps) {
+  const [view, setView] = useState<"source" | RightMonitorTab>("source");
+  useEffect(() => {
+    setView("source");
+  }, [p.sourceRequest]);
   const [compareMode, setCompareMode] = useState(false);
   const [splitPct, setSplitPct] = useState(50);
-  const compareRef = useRef<HTMLDivElement>(null);
-
-  const assetInfo = selectedAsset ? describeAssetMeta(selectedAsset, selectedMetadata) : null;
-  const effectiveDuration = Math.max(
-    assetInfo?.durationSec ?? 0,
-    mediaDurationSec > 0 ? mediaDurationSec : 0,
-    Number.parseFloat(startSec) + Number.parseFloat(durSec) || 0,
-    1,
+  const comparison = useRef<HTMLVideoElement>(null);
+  const split = useRef<HTMLDivElement>(null);
+  const info = p.selectedAsset
+    ? describeAssetMeta(p.selectedAsset, p.selectedMetadata)
+    : null;
+  const fps = info?.fps ?? 25;
+  const duration = Math.max(info?.durationSec ?? p.mediaDurationSec, 1);
+  const trim = p.previewPlan?.trimOperations[0];
+  const canCompare = Boolean(
+    trim &&
+    p.previewPlan?.trimOperations.length === 1 &&
+    trim.source.assetId === p.selectedAsset?.assetId &&
+    !p.previewPlan.transformOperations.length &&
+    !p.previewPlan.transitionOperations.length,
   );
-  const fps = assetInfo?.fps ?? 25;
-  const parsedStart = Math.max(0, Number.parseFloat(startSec) || 0);
-  const parsedDur = Math.max(0.04, Number.parseFloat(durSec) || 2);
-
-  const monitorsClass =
-    maximizedPane === "source"
-      ? "ave-monitors max-source"
-      : maximizedPane === "program"
-        ? "ave-monitors max-program"
-        : focusRight
-          ? "ave-monitors single-right"
-          : "ave-monitors";
-
-  const onDragSplit = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const update = (clientX: number) => {
-      const box = compareRef.current?.getBoundingClientRect();
-      if (!box) return;
-      const pct = Math.max(8, Math.min(92, ((clientX - box.left) / Math.max(1, box.width)) * 100));
-      setSplitPct(pct);
-    };
-    const onMove = (ev: PointerEvent) => update(ev.clientX);
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+  const sourceOffset = trim
+    ? Number(trim.sourceRange.start.num) / Number(trim.sourceRange.start.den)
+    : 0;
+  const syncComparison = () => {
+    const source = comparison.current,
+      program = p.programVideoRef.current;
+    if (!source || !program || !source.readyState) return;
+    const position = sourceOffset + program.currentTime;
+    if (Math.abs(source.currentTime - position) > 0.06)
+      source.currentTime = position;
+    source.playbackRate = program.playbackRate;
+    if (program.paused) source.pause();
+    else void source.play().catch(() => {});
   };
-
+  useEffect(() => {
+    if (p.rightTab !== "program") setView(p.rightTab);
+  }, [p.rightTab]);
+  useEffect(() => {
+    if (p.previewUrl) {
+      setView("program");
+      setCompareMode(false);
+    }
+  }, [p.previewUrl]);
+  useEffect(() => {
+    if (p.maximizedPane !== "none")
+      setView(p.maximizedPane === "source" ? "source" : "program");
+  }, [p.maximizedPane]);
+  useEffect(() => {
+    if (p.focusRight) setView("object");
+  }, [p.focusRight]);
+  useEffect(() => {
+    if (!canCompare) setCompareMode(false);
+  }, [canCompare]);
+  const changeView = (next: typeof view) => {
+    p.sourceVideoRef.current?.pause();
+    p.programVideoRef.current?.pause();
+    comparison.current?.pause();
+    setView(next);
+    if (next !== "source") p.onRightTabChange(next);
+  };
+  const dragSplit = (event: React.PointerEvent) => {
+    event.preventDefault();
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+  };
+  const playableJob =
+    p.snapshot?.jobs.find(
+      (job) => job.kind === "export" && canPreviewJob(job),
+    ) ?? p.snapshot?.jobs.findLast(canPreviewJob);
   return (
-    <section className={monitorsClass} aria-label="双监视器工作区" data-focus-scope="monitor">
-      {/* Left: Source Monitor */}
-      <div
-        className={`ave-panel-frame ${focusedPane === "source" ? "focused" : ""}`}
-        aria-label="源监视器"
-        onPointerDown={() => onFocusPane("source")}
-      >
-        <div className="ave-pane-header">
-          <div className="ave-pane-tabs">
-            <span className="ave-pane-tab active">源监视器 Source</span>
-            {selectedAsset && (
-              <span className="ave-badge" title={selectedAsset.displayName}>
-                {selectedAsset.displayName}
-              </span>
-            )}
-          </div>
-          <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-            {shuttleSpeed !== 0 && (
-              <span className="ave-badge accent" aria-label="穿梭倍速">
-                {shuttleSpeed > 0 ? `+${shuttleSpeed}×` : `${shuttleSpeed}×`}
-              </span>
-            )}
-            {assetInfo?.width && assetInfo?.height && (
-              <span className="ave-badge">
-                {assetInfo.width}×{assetInfo.height}
-              </span>
-            )}
-            {assetInfo && <span className="ave-badge">{assetInfo.fps}fps</span>}
-          </div>
+    <section
+      className="ave-monitors"
+      aria-label="视频预览工作区"
+      data-focus-scope="monitor"
+    >
+      <header className="ave-pane-header ave-monitor-nav">
+        <div className="ave-pane-tabs" role="tablist" aria-label="监视器视图">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "source"}
+            className={`ave-pane-tab ${view === "source" ? "active" : ""}`}
+            onClick={() => changeView("source")}
+          >
+            源素材
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "program"}
+            className={`ave-pane-tab ${view === "program" ? "active" : ""}`}
+            onClick={() => changeView("program")}
+          >
+            成片
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "object"}
+            className={`ave-pane-tab ${view === "object" ? "active" : ""}`}
+            onClick={() => changeView("object")}
+          >
+            对象编辑{" "}
+            {p.objectEdits.length > 0 ? `(${p.objectEdits.length})` : ""}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "qa"}
+            className={`ave-pane-tab ${view === "qa" ? "active" : ""}`}
+            onClick={() => {
+              changeView("qa");
+              if (p.latestRenderJob) p.onLoadQa(p.latestRenderJob);
+            }}
+          >
+            QA 与产物
+          </button>
         </div>
-
+        <span className="ave-monitor-meta" title={p.selectedAsset?.displayName}>
+          {p.selectedAsset?.displayName ?? "未选择素材"}
+          {info?.width ? ` · ${info.width} × ${info.height}` : ""}
+        </span>
+      </header>
+      <div
+        className="ave-monitor-view"
+        hidden={view !== "source"}
+        aria-label="源监视器"
+        onPointerDown={() => p.onFocusPane("source")}
+      >
         <div className="ave-monitor-stage">
-          {snapshot && selectedAsset && client ? (
+          {p.snapshot && p.selectedAsset && p.client ? (
             <SourcePreview
-              key={`${snapshot.projectId}/${selectedAsset.assetId}`}
-              client={client}
-              projectId={snapshot.projectId}
-              revision={snapshot.revision}
-              asset={selectedAsset}
-              videoRef={sourceVideoRef}
-              muted={sourceMuted}
-              onTimeUpdate={onPlayheadChange}
-              onDurationChange={onDurationChange}
-              onPlayStateChange={onSourcePlayState}
-              onMediaUrlChange={onSourceMediaUrlChange}
+              key={`${p.snapshot.projectId}/${p.selectedAsset.assetId}`}
+              client={p.client}
+              projectId={p.snapshot.projectId}
+              revision={p.snapshot.revision}
+              asset={p.selectedAsset}
+              videoRef={p.sourceVideoRef}
+              muted={p.sourceMuted}
+              onTimeUpdate={p.onPlayheadChange}
+              onDurationChange={p.onDurationChange}
+              onPlayStateChange={p.onSourcePlayState}
+              onMediaUrlChange={p.onSourceMediaUrlChange}
+              onThumbnail={p.onThumbnail}
+              seekRequest={
+                p.inspectionTime === undefined
+                  ? undefined
+                  : { sequence: p.sourceRequest, seconds: p.inspectionTime }
+              }
             />
           ) : (
             <div className="ave-monitor-empty">
-              <strong>源监视器就绪</strong>
-              <span>在左侧素材箱导入或选择一个源视频，支持 J/K/L 穿梭、逐帧步进与三点标记。</span>
+              <Icon name="film" />
+              <h1>{p.snapshot ? "导入你的第一段视频" : "从一个项目开始"}</h1>
+              <p>
+                {p.snapshot
+                  ? "选择本地视频，查看画面，再告诉 AVE 你想怎么改。"
+                  : "在左侧输入项目名称并创建项目，素材和编辑过程会保存在本机。"}
+              </p>
+              <button type="button" disabled={!p.snapshot} onClick={p.onImport}>
+                <Icon name="plus" />
+                导入视频
+              </button>
+              <span>原片保留 · 所有执行由你确认</span>
             </div>
           )}
         </div>
-
-        <div className="ave-transport">
-          {selectedAsset && (
+        {p.selectedAsset && (
+          <div className="ave-transport">
             <div
               className="ave-mini-timeline"
+              role="slider"
+              tabIndex={0}
               aria-label="源监视器迷你时间轴"
-              title="点击定位播放头，蓝色区间为当前入出点"
+              aria-valuemin={0}
+              aria-valuemax={duration}
+              aria-valuenow={p.playheadSec}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  p.onStepFrame(e.key === "ArrowRight" ? 1 : -1);
+                }
+              }}
               onClick={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-                onSeek(ratio * effectiveDuration);
+                const box = e.currentTarget.getBoundingClientRect();
+                p.onSeek(
+                  Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)) *
+                    duration,
+                );
               }}
             >
               <div
                 className="ave-mini-range"
                 style={{
-                  left: `${Math.min(100, (parsedStart / effectiveDuration) * 100)}%`,
-                  width: `${Math.max(1.5, Math.min(100, (parsedDur / effectiveDuration) * 100))}%`,
+                  left: `${(Number(p.startSec) / duration) * 100}%`,
+                  width: `${Math.min(100, (Number(p.durSec) / duration) * 100)}%`,
                 }}
               />
               <div
                 className="ave-mini-playhead"
-                style={{ left: `${Math.min(100, (playheadSec / effectiveDuration) * 100)}%` }}
+                style={{ left: `${(p.playheadSec / duration) * 100}%` }}
               />
             </div>
-          )}
-
-          <div className="ave-transport-row">
-            <div style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
-              <span className="ave-timecode" title="当前播放头 SMPTE 时间码">
-                {formatTimecode(playheadSec, fps)}
+            <div className="ave-transport-row">
+              <span className="ave-timecode">
+                {formatTimecode(p.playheadSec, fps)}{" "}
+                <span className="muted">/ {formatTimecode(duration, fps)}</span>
               </span>
-              <span className="ave-timecode muted" title="素材总时长">
-                / {formatTimecode(assetInfo?.durationSec ?? mediaDurationSec, fps)}
-              </span>
-            </div>
-
-            <div style={{ display: "flex", gap: 3, alignItems: "center" }}>
-              <button
-                type="button"
-                className="secondary sm"
-                disabled={!selectedAsset}
-                onClick={onMarkIn}
-                title="设为入点 (I)"
-              >
-                [ 入点
-              </button>
-              <button
-                type="button"
-                className="secondary sm"
-                disabled={!selectedAsset}
-                onClick={() => onStepFrame(-1)}
-                title="后退一帧 (←)"
-              >
-                -1f
-              </button>
-              <button
-                type="button"
-                className="secondary sm"
-                disabled={!selectedAsset}
-                onClick={onTogglePlay}
-                title="播放/暂停 (Space / J K L)"
-              >
-                {sourcePlaying ? "❚❚" : "▶"}
-              </button>
-              <button
-                type="button"
-                className="secondary sm"
-                disabled={!selectedAsset}
-                onClick={() => onStepFrame(1)}
-                title="前进一帧 (→)"
-              >
-                +1f
-              </button>
-              <button
-                type="button"
-                className="secondary sm"
-                disabled={!selectedAsset}
-                onClick={onMarkOut}
-                title="设为出点 (O)"
-              >
-                出点 ]
-              </button>
-            </div>
-          </div>
-
-          {selectedAsset && (
-            <>
-              <div className="ave-trim-bar">
-                <input
-                  className="intent-input"
-                  value={trimIntent}
-                  onChange={(e) => onTrimIntentChange(e.target.value)}
-                  placeholder="剪辑意图（如：保留前 2 秒）"
-                />
-                <button type="button" disabled={submittingTrim} onClick={onSubmitTrimPlan}>
-                  提交裁剪方案
-                </button>
-              </div>
-              <div className="ave-trim-bar">
-                <HotNumberInput
-                  label="起(s)"
-                  ariaLabel="开始秒数"
-                  value={startSec}
-                  onChange={onStartSecChange}
-                  min={0}
-                  max={effectiveDuration}
-                  step={1 / fps}
-                />
-                <HotNumberInput
-                  label="长(s)"
-                  ariaLabel="时长秒数"
-                  value={durSec}
-                  onChange={onDurSecChange}
-                  min={0.04}
-                  max={effectiveDuration}
-                  step={1 / fps}
-                />
+              <div className="ave-play-controls">
                 <button
                   type="button"
-                  className="secondary sm"
-                  disabled={submittingTrim}
-                  onClick={onEstimateTimeline}
-                  title="调用 video.v1.estimate_timeline 预估输出时长"
+                  className="ghost sm"
+                  title="设为入点 · I"
+                  onClick={p.onMarkIn}
                 >
-                  预估时长
+                  [ 入点
+                </button>
+                <button
+                  type="button"
+                  className="ghost icon-button"
+                  aria-label="后退一帧"
+                  onClick={() => p.onStepFrame(-1)}
+                >
+                  <Icon name="previous" />
+                </button>
+                <button
+                  type="button"
+                  className="ghost icon-button"
+                  aria-label={p.sourcePlaying ? "暂停源视频" : "播放源视频"}
+                  onClick={p.onTogglePlay}
+                >
+                  <Icon name={p.sourcePlaying ? "pause" : "play"} />
+                </button>
+                <button
+                  type="button"
+                  className="ghost icon-button"
+                  aria-label="前进一帧"
+                  onClick={() => p.onStepFrame(1)}
+                >
+                  <Icon name="next" />
                 </button>
                 <button
                   type="button"
                   className="ghost sm"
-                  disabled={!selectedAsset}
-                  onClick={onPlayInToOut}
-                  title="试看入点到出点 (Alt+K)"
+                  title="设为出点 · O"
+                  onClick={p.onMarkOut}
                 >
-                  In→Out
+                  出点 ]
                 </button>
-                <button
-                  type="button"
-                  className="ghost sm"
-                  disabled={!selectedAsset}
-                  onClick={onAddMarker}
-                  title="在当前位置添加标记 (M)"
-                >
-                  +M
-                </button>
-                {sceneCuts && sceneCuts.cuts.length > 0 && (
-                  <div className="ave-chips" style={{ marginLeft: "auto" }}>
-                    <span className="ave-status-msg">切点:</span>
-                    {sceneCuts.cuts.slice(0, 4).map((c) => {
-                      const sec = Number(c.ptsTime);
-                      return (
-                        <button
-                          key={`${c.frameIndex}-${c.ptsTime}`}
-                          type="button"
-                          className="secondary sm"
-                          onClick={() => onSelectCut(sec)}
-                          title={`帧 ${c.frameIndex} · 分数 ${c.score}，点击设为入点`}
-                        >
-                          {secondsToCleanString(sec, 2)}s
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
-
-              {trimFeedback.assetId === selectedAsset.assetId && trimFeedback.message && (
-                <p role="status" className="ave-status-msg">
-                  {trimFeedback.message}
-                </p>
-              )}
-
-              {timelineEstimate && (
-                <div className="ave-chips">
-                  <span className={`ave-badge ${timelineEstimate.valid ? "ok" : "danger"}`}>
-                    预估 {timelineEstimate.effectiveMainDurationSeconds}s ·{" "}
-                    {timelineEstimate.mainTrackSegments} 段
+              <details className="ave-playback-settings">
+                <summary aria-label="播放设置">
+                  <Icon name="settings" />
+                </summary>
+                <div className="ave-menu-content">
+                  <span className="ave-status-msg">
+                    {fps} fps · {p.sourceMuted ? "试听已静音" : "试听开启"}
                   </span>
-                  {timelineEstimate.warnings?.map((w) => (
-                    <span key={w} className="ave-badge warn">
-                      {w}
-                    </span>
+                  <label>
+                    试听音量
+                    <input
+                      type="range"
+                      aria-label="试听音量"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      defaultValue="1"
+                      disabled={p.sourceMuted}
+                      onChange={(e) => {
+                        if (p.sourceVideoRef.current)
+                          p.sourceVideoRef.current.volume = Number(
+                            e.target.value,
+                          );
+                      }}
+                    />
+                  </label>
+                  <label>
+                    播放速度
+                    <select
+                      aria-label="播放速度"
+                      defaultValue="1"
+                      onChange={(e) => {
+                        if (p.sourceVideoRef.current)
+                          p.sourceVideoRef.current.playbackRate = Number(
+                            e.target.value,
+                          );
+                      }}
+                    >
+                      <option value="0.25">0.25×</option>
+                      <option value="0.5">0.5×</option>
+                      <option value="1">1×</option>
+                      <option value="1.5">1.5×</option>
+                      <option value="2">2×</option>
+                      <option value="4">4×</option>
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => {
+                      const video = p.sourceVideoRef.current;
+                      if (!video) return;
+                      video.controls = true;
+                      const reset = () => {
+                        video.controls = Boolean(document.fullscreenElement);
+                        if (!document.fullscreenElement)
+                          document.removeEventListener(
+                            "fullscreenchange",
+                            reset,
+                          );
+                      };
+                      document.addEventListener("fullscreenchange", reset);
+                      void video.requestFullscreen().catch(() => {
+                        video.controls = false;
+                        document.removeEventListener("fullscreenchange", reset);
+                      });
+                    }}
+                  >
+                    全屏观看
+                  </button>
+                </div>
+              </details>
+            </div>
+            <div className="ave-range-editor">
+              <HotNumberInput
+                label="起点"
+                ariaLabel="开始秒数"
+                value={p.startSec}
+                onChange={p.onStartSecChange}
+                min={0}
+                max={duration}
+                step={1 / fps}
+              />
+              <HotNumberInput
+                label="时长"
+                ariaLabel="时长秒数"
+                value={p.durSec}
+                onChange={p.onDurSecChange}
+                min={1 / fps}
+                max={duration}
+                step={1 / fps}
+              />
+              <button
+                type="button"
+                className="secondary sm"
+                onClick={p.onPlayInToOut}
+              >
+                试看选区
+              </button>
+              <button
+                type="button"
+                disabled={p.submittingTrim}
+                onClick={p.onSubmitTrimPlan}
+              >
+                提交裁剪方案
+              </button>
+              <details className="ave-edit-options">
+                <summary>更多</summary>
+                <div className="ave-menu-content">
+                  <label>
+                    方案说明
+                    <input
+                      aria-label="裁剪方案说明"
+                      value={p.trimIntent}
+                      onChange={(e) => p.onTrimIntentChange(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={p.onEstimateTimeline}
+                  >
+                    预估时长
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={p.onAddMarker}
+                  >
+                    在此添加标记
+                  </button>
+                  {p.sceneCuts?.cuts.slice(0, 12).map((c) => (
+                    <button
+                      key={c.frameIndex}
+                      type="button"
+                      className="ghost"
+                      onClick={() => p.onSelectCut(Number(c.ptsTime))}
+                    >
+                      切点 {secondsToCleanString(Number(c.ptsTime), 2)}s
+                    </button>
                   ))}
                 </div>
+              </details>
+            </div>
+            {p.trimFeedback.assetId === p.selectedAsset.assetId &&
+              p.trimFeedback.message && (
+                <p role="status" className="ave-trim-feedback">
+                  {p.trimFeedback.message}
+                </p>
               )}
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Right: Program Monitor + Comparison View + AudioMeter + Object Edit + QA */}
-      <div
-        className={`ave-panel-frame ${focusedPane === "program" ? "focused" : ""}`}
-        aria-label="成片与对象审片监视器"
-        onPointerDown={() => onFocusPane("program")}
-      >
-        <div className="ave-pane-header">
-          <div className="ave-pane-tabs" role="tablist" aria-label="右监视器视图">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={rightTab === "program"}
-              className={`ave-pane-tab ${rightTab === "program" ? "active" : ""}`}
-              onClick={() => onRightTabChange("program")}
-            >
-              成片 Program
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={rightTab === "object"}
-              className={`ave-pane-tab ${rightTab === "object" ? "active" : ""}`}
-              onClick={() => onRightTabChange("object")}
-            >
-              对象编辑 ({objectEdits.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={rightTab === "qa"}
-              className={`ave-pane-tab ${rightTab === "qa" ? "active" : ""}`}
-              onClick={() => {
-                onRightTabChange("qa");
-                if (latestRenderJob) onLoadQa(latestRenderJob);
-              }}
-            >
-              QA 与产物
-            </button>
-          </div>
-
-          <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-            {selectedAsset && (
-              <button type="button" className="secondary sm" onClick={onOpenObjectEdit}>
-                新建去人/对象编辑
-              </button>
+            {p.timelineEstimate && (
+              <p className="ave-status-msg">
+                预计 {p.timelineEstimate.effectiveMainDurationSeconds} 秒 ·{" "}
+                {p.timelineEstimate.mainTrackSegments} 段{" "}
+                {p.timelineEstimate.warnings?.join(" · ")}
+              </p>
             )}
           </div>
-        </div>
-
-        <div
-          className="ave-monitor-stage"
-          style={rightTab !== "program" ? { justifyContent: "flex-start" } : undefined}
-        >
-          {rightTab === "program" &&
-            (previewUrl ? (
-              <div className="ave-program-deck">
-                <div className="ave-program-main">
-                  {compareMode && sourceMediaUrl ? (
-                    <div
-                      ref={compareRef}
-                      className="ave-compare-wrap"
-                      aria-label="原片与成片分屏对比"
-                    >
-                      <video
-                        ref={programVideoRef}
-                        src={previewUrl}
-                        controls
-                        onPlay={() => onProgramPlayState(true)}
-                        onPause={() => onProgramPlayState(false)}
-                        onEnded={() => onProgramPlayState(false)}
-                        style={{ width: "100%", maxHeight: 268 }}
-                      />
+        )}
+      </div>
+      <div
+        className="ave-monitor-view"
+        hidden={view !== "program"}
+        aria-label="成片审片"
+        onPointerDown={() => p.onFocusPane("program")}
+      >
+        <div className="ave-monitor-stage">
+          {p.previewUrl ? (
+            <div className="ave-program-deck">
+              <div className="ave-program-main">
+                <div ref={split} className="ave-compare-wrap">
+                  <video
+                    ref={p.programVideoRef}
+                    aria-label="成片预览"
+                    src={p.previewUrl}
+                    controls
+                    playsInline
+                    onTimeUpdate={syncComparison}
+                    onSeeked={syncComparison}
+                    onRateChange={syncComparison}
+                    onPlay={() => {
+                      p.onProgramPlayState(true);
+                      syncComparison();
+                    }}
+                    onPause={() => {
+                      p.onProgramPlayState(false);
+                      syncComparison();
+                    }}
+                    onEnded={() => {
+                      p.onProgramPlayState(false);
+                      comparison.current?.pause();
+                    }}
+                  />
+                  {compareMode && canCompare && (
+                    <>
                       <div
                         className="ave-compare-overlay"
                         style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
                       >
                         <video
-                          src={sourceMediaUrl}
+                          ref={comparison}
+                          aria-label="同步原片对比"
+                          src={p.sourceMediaUrl}
                           muted
                           playsInline
-                          style={{ width: "100%", maxHeight: 268 }}
+                          onLoadedData={syncComparison}
                         />
                       </div>
-                      <span className="ave-compare-tag" style={{ left: 8 }}>
-                        SOURCE
-                      </span>
-                      <span className="ave-compare-tag" style={{ right: 8 }}>
-                        PROGRAM
-                      </span>
+                      <span className="ave-compare-tag">原片</span>
+                      <span className="ave-compare-tag program">成片</span>
                       <div
                         className="ave-compare-divider"
+                        role="slider"
+                        tabIndex={0}
+                        aria-label="原片与成片分屏对比"
+                        aria-valuemin={8}
+                        aria-valuemax={92}
+                        aria-valuenow={splitPct}
                         style={{ left: `${splitPct}%` }}
-                        role="separator"
-                        aria-label="拖动对比分割线"
-                        onPointerDown={onDragSplit}
+                        onKeyDown={(e) => {
+                          if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                            e.preventDefault();
+                            setSplitPct((v) =>
+                              Math.max(
+                                8,
+                                Math.min(
+                                  92,
+                                  v + (e.key === "ArrowRight" ? 2 : -2),
+                                ),
+                              ),
+                            );
+                          }
+                        }}
+                        onPointerDown={dragSplit}
+                        onPointerMove={(e) => {
+                          if (
+                            !e.currentTarget.hasPointerCapture(e.pointerId) ||
+                            !split.current
+                          )
+                            return;
+                          const box = split.current.getBoundingClientRect();
+                          setSplitPct(
+                            Math.max(
+                              8,
+                              Math.min(
+                                92,
+                                ((e.clientX - box.left) / box.width) * 100,
+                              ),
+                            ),
+                          );
+                        }}
+                        onPointerUp={(e) => {
+                          if (e.currentTarget.hasPointerCapture(e.pointerId))
+                            e.currentTarget.releasePointerCapture(e.pointerId);
+                        }}
                       />
-                    </div>
-                  ) : (
-                    <video
-                      ref={programVideoRef}
-                      src={previewUrl}
-                      controls
-                      onPlay={() => onProgramPlayState(true)}
-                      onPause={() => onProgramPlayState(false)}
-                      onEnded={() => onProgramPlayState(false)}
-                      style={{ width: "100%", maxHeight: 268, borderRadius: 3 }}
-                    />
+                    </>
                   )}
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                    <span className="ave-badge ok">SHA-256 已校验</span>
-                    <span
-                      className="ave-status-msg"
-                      title={previewLabel}
-                      style={{
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                        flex: 1,
-                      }}
-                    >
-                      {previewLabel}
-                    </span>
-                    {sourceMediaUrl && (
-                      <button
-                        type="button"
-                        className={`secondary sm ${compareMode ? "active" : ""}`}
-                        onClick={() => setCompareMode((v) => !v)}
-                        title="开启/关闭 50-50 原片与成片对比视图"
-                      >
-                        对比 Split
-                      </button>
-                    )}
-                  </div>
                 </div>
-                <AudioMeter
-                  qaSummary={qaSummary}
-                  playing={sourcePlaying || programPlaying}
-                  muted={sourceMuted && !programPlaying}
-                />
               </div>
-            ) : (
-              <div className="ave-program-deck" style={{ justifyContent: "center" }}>
-                <div className="ave-monitor-empty" style={{ flex: 1 }}>
-                  <strong>成片审片监视器</strong>
-                  <span>提交方案并在右侧审批执行后，可在此 SHA-256 校验播放，或开启 50/50 原片对比视图。</span>
-                  {latestRenderJob &&
-                    latestRenderJob.artifacts.some(
-                      (a) => a.kind === "export" || a.kind === "candidate",
-                    ) &&
-                    (latestRenderJob.state === "awaiting_review" ||
-                      latestRenderJob.state === "awaiting_delivery_approval" ||
-                      latestRenderJob.state === "completed") && (
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => onLoadArtifact(latestRenderJob)}
-                      >
-                        加载最新成片 ({latestRenderJob.kind})
-                      </button>
-                    )}
-                </div>
-                <AudioMeter
-                  qaSummary={qaSummary}
-                  playing={sourcePlaying || programPlaying}
-                  muted={sourceMuted}
-                />
-              </div>
-            ))}
-
-          {rightTab === "object" && (
-            <div className="ave-object-wrap">
-              {objectEdits.length === 0 ? (
-                <div className="ave-monitor-empty" style={{ margin: "24px auto" }}>
-                  <strong>对象编辑工作流（6 态闭环）</strong>
-                  <span>
-                    选择源素材与入出点范围后，点击右上角「新建去人/对象编辑」启动人物检测、掩码审片与生成闭环。
-                  </span>
-                </div>
-              ) : (
-                client &&
-                snapshot &&
-                objectEdits.map((oe) => (
-                  <ObjectEditPanel
-                    key={oe.workflowId}
-                    client={client}
-                    snapshot={snapshot}
-                    workflow={oe}
-                    refresh={onRefreshProject}
-                    status={onStatus}
-                  />
-                ))
-              )}
             </div>
-          )}
-
-          {rightTab === "qa" && (
-            <div className="ave-object-wrap">
-              {!latestRenderJob ? (
-                <div className="ave-monitor-empty" style={{ margin: "24px auto" }}>
-                  <strong>尚无渲染任务</strong>
-                  <span>完成一次预览或成片渲染后，可在此查看响度、流参数、QA 门禁与 CAS 产物哈希。</span>
-                </div>
-              ) : (
-                <>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span className="ave-status-msg">
-                      任务 {latestRenderJob.kind} · {latestRenderJob.state}
-                    </span>
-                    <button
-                      type="button"
-                      className="secondary sm"
-                      onClick={() => onLoadQa(latestRenderJob)}
-                    >
-                      刷新 QA & 产物
-                    </button>
-                  </div>
-
-                  {qaSummary && (
-                    <div className="ave-stream-card">
-                      <div className="ave-stream-head">
-                        <strong>QA 门禁摘要</strong>
-                        <span className="ave-badge">rev {qaSummary.revision}</span>
-                      </div>
-                      <div className="ave-chips">
-                        {qaSummary.durationSeconds && (
-                          <span className="ave-badge accent">时长 {qaSummary.durationSeconds}s</span>
-                        )}
-                        {qaSummary.audioLoudness && (
-                          <span className="ave-badge ok">
-                            响度 {qaSummary.audioLoudness.meanVolumeDb} dB / 峰值{" "}
-                            {qaSummary.audioLoudness.maxVolumeDb} dB
-                          </span>
-                        )}
-                      </div>
-                      {qaSummary.gates.map((g) => (
-                        <div
-                          key={g.gate}
-                          style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}
-                        >
-                          <span>{g.gate}</span>
-                          <span className={`ave-badge ${g.status === "pass" ? "ok" : "warn"}`}>
-                            {g.status}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {artifactsResult && (
-                    <div className="ave-stream-card">
-                      <div className="ave-stream-head">
-                        <strong>产物清单 ({artifactsResult.artifactCount})</strong>
-                      </div>
-                      {artifactsResult.artifacts.map((art) => (
-                        <div
-                          key={art.artifactId}
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            gap: 8,
-                            fontSize: 11,
-                            fontFamily: "var(--font-mono)",
-                          }}
-                        >
-                          <span>
-                            {art.kind} · {art.mediaType}
-                          </span>
-                          <span style={{ color: "var(--text-muted)" }}>
-                            {formatBytes(art.sizeBytes)} · {art.sha256.slice(0, 10)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </>
+          ) : (
+            <div className="ave-monitor-empty">
+              <Icon name="play" />
+              <h2>在这里审查修改结果</h2>
+              <p>提交剪辑方案并批准执行后，加载预览，确认画面和声音。</p>
+              {playableJob && (
+                <button
+                  type="button"
+                  onClick={() => p.onLoadArtifact(playableJob)}
+                >
+                  加载可用预览
+                </button>
               )}
             </div>
           )}
         </div>
+        <div className="ave-review-toolbar">
+          <span className="ave-status-msg">
+            {p.previewUrl ? "文件完整性已校验" : "尚未加载成片"}
+          </span>
+          <button
+            type="button"
+            className="secondary sm"
+            disabled={!p.previewUrl || !p.sourceMediaUrl || !canCompare}
+            title={
+              canCompare
+                ? "按方案源时间同步播放"
+                : "单一片段、相同素材且无几何变换的方案才支持同步对比"
+            }
+            aria-pressed={compareMode}
+            onClick={() => setCompareMode((v) => !v)}
+          >
+            对比 Split
+          </button>
+          <details>
+            <summary>文件与声音检查</summary>
+            <p className="ave-status-msg">{p.previewLabel || "尚无产物"}</p>
+            <AudioMeter
+              qaSummary={p.qaSummary}
+              playing={p.programPlaying}
+              muted={false}
+            />
+          </details>
+        </div>
       </div>
+      {view === "object" && (
+        <div className="ave-monitor-view">
+          <div className="ave-object-toolbar">
+            <div>
+              <strong>对象与局部编辑</strong>
+              <p>单目标 · 连续九帧 · 需要视觉依赖、权重与兼容硬件</p>
+            </div>
+            <button
+              type="button"
+              disabled={!p.selectedAsset}
+              onClick={p.onOpenObjectEdit}
+            >
+              新建去人/对象编辑
+            </button>
+          </div>
+          <div className="ave-object-wrap">
+            {p.objectEdits.length ? (
+              p.client &&
+              p.snapshot &&
+              p.objectEdits.map((workflow) => (
+                <ObjectEditPanel
+                  key={workflow.workflowId}
+                  client={p.client!}
+                  snapshot={p.snapshot!}
+                  workflow={workflow}
+                  refresh={p.onRefreshProject}
+                  status={p.onStatus}
+                />
+              ))
+            ) : (
+              <div className="ave-monitor-empty">
+                <h2>先确定要修改的画面范围</h2>
+                <p>
+                  启动检测后，依次确认人物、掩码与追踪结果。模型配置存在不代表本机已经具备生成能力。
+                </p>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={p.onShowModels}
+                >
+                  查看模型配置
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {view === "qa" && (
+        <div className="ave-object-wrap">
+          <div className="ave-object-toolbar">
+            <div>
+              <strong>质量检查与产物</strong>
+              <p>技术校验结果来自处理后台，画面效果仍需人工审片。</p>
+            </div>
+            <button
+              type="button"
+              className="secondary sm"
+              disabled={!p.latestRenderJob}
+              onClick={() => p.latestRenderJob && p.onLoadQa(p.latestRenderJob)}
+            >
+              刷新 QA & 产物
+            </button>
+          </div>
+          {!p.latestRenderJob && (
+            <p className="ave-empty-hint">
+              完成一次渲染后，可在这里检查输出时长、音视频参数和文件完整性。
+            </p>
+          )}
+          {p.qaSummary && (
+            <section className="ave-qa-summary">
+              <h3>QA 门禁摘要</h3>
+              <dl className="ave-facts">
+                <div>
+                  <dt>时长</dt>
+                  <dd>{p.qaSummary.durationSeconds ?? "未报告"} 秒</dd>
+                </div>
+                {p.qaSummary.audioLoudness && (
+                  <div>
+                    <dt>平均 / 峰值</dt>
+                    <dd>
+                      {p.qaSummary.audioLoudness.meanVolumeDb} /{" "}
+                      {p.qaSummary.audioLoudness.maxVolumeDb} dB
+                    </dd>
+                  </div>
+                )}
+                {p.qaSummary.gates.map((g) => (
+                  <div key={g.gate}>
+                    <dt>{g.gate}</dt>
+                    <dd>{g.status === "pass" ? "通过" : g.status}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
+          {p.artifactsResult && (
+            <section className="ave-qa-summary">
+              <h3>产物清单 ({p.artifactsResult.artifactCount})</h3>
+              {p.artifactsResult.artifacts.map((a) => (
+                <details key={a.artifactId}>
+                  <summary>
+                    {a.kind} · {formatBytes(a.sizeBytes)}
+                  </summary>
+                  <p className="ave-hash">
+                    {a.mediaType} · SHA-256 {a.sha256}
+                  </p>
+                </details>
+              ))}
+            </section>
+          )}
+        </div>
+      )}
     </section>
   );
 }

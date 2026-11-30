@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AveClient,
   SourceImport,
@@ -7,6 +13,7 @@ import {
   sha256HexBrowserSafe,
 } from "@ave/client-sdk";
 import type {
+  AcceptedEditPlan,
   ApprovalRequest,
   AssetMetadata,
   CapabilitySet,
@@ -25,19 +32,34 @@ import type {
 } from "@ave/contracts";
 import type { z } from "zod";
 import type { ChatGptBridge } from "./ChatGptPanel.js";
+import { selectedPlanningModel, startPlanning } from "./planning-model.js";
+import { canPreviewJob } from "./review-model.js";
 import {
   AgentDock,
   type AgentDockTab,
   type LocalAgentMessage,
   type QueuedFollowUp,
 } from "./components/AgentDock.js";
-import { CommandPalette, type PaletteCommand } from "./components/CommandPalette.js";
+import {
+  CommandPalette,
+  type PaletteCommand,
+} from "./components/CommandPalette.js";
 import { MonitorDeck, type RightMonitorTab } from "./components/MonitorDeck.js";
 import { ProjectRail } from "./components/ProjectRail.js";
 import { ResizeHandle } from "./components/ResizeHandle.js";
-import { TimelineDeck, type TimelineMarker } from "./components/TimelineDeck.js";
+import {
+  TimelineDeck,
+  type TimelineMarker,
+} from "./components/TimelineDeck.js";
 import { TopBar, type WorkspaceMode } from "./components/TopBar.js";
-import { nextShuttleSpeed, shouldIgnoreSingleKeyShortcut } from "./keyboard-scope.js";
+import {
+  SettingsDialog,
+  DeliveryDialog,
+} from "./components/WorkbenchDialogs.js";
+import {
+  nextShuttleSpeed,
+  shouldIgnoreSingleKeyShortcut,
+} from "./keyboard-scope.js";
 import {
   buildSingleTrimDraft,
   clampTrimWindow,
@@ -54,7 +76,11 @@ type ModelPolicies = z.infer<typeof ModelPolicyListResultSchema>;
 declare global {
   interface Window {
     aveDesktop?: ChatGptBridge & {
-      getDaemonConfig(): Promise<{ wsUrl: string; ownerToken: string; aveHome: string }>;
+      getDaemonConfig(): Promise<{
+        wsUrl: string;
+        ownerToken: string;
+        aveHome: string;
+      }>;
       pickSourceFile(): Promise<string | null>;
     };
   }
@@ -68,7 +94,12 @@ function nowTime(): string {
   return new Date().toLocaleTimeString("zh-CN", { hour12: false });
 }
 
-function readStoredPx(key: string, fallback: number, min: number, max: number): number {
+function readStoredPx(
+  key: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
   try {
     const raw = Number(localStorage.getItem(key));
     if (Number.isFinite(raw) && raw >= min && raw <= max) return raw;
@@ -88,14 +119,20 @@ export function App() {
     Array<{ projectId: string; title: string; revision: string }>
   >([]);
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
-  const [newTitle, setNewTitle] = useState("原生桌面剪辑项目");
+  const [newTitle, setNewTitle] = useState("未命名项目");
   const [selectedAssetId, setSelectedAssetId] = useState<string>("");
-  const [assetMetadataMap, setAssetMetadataMap] = useState<Record<string, AssetMetadata>>({});
-  const [sceneCutsMap, setSceneCutsMap] = useState<Record<string, SceneCuts>>({});
-  const [waveformMap, setWaveformMap] = useState<Record<string, WaveformSummary>>({});
+  const [assetMetadataMap, setAssetMetadataMap] = useState<
+    Record<string, AssetMetadata>
+  >({});
+  const [sceneCutsMap, setSceneCutsMap] = useState<Record<string, SceneCuts>>(
+    {},
+  );
+  const [waveformMap, setWaveformMap] = useState<
+    Record<string, WaveformSummary>
+  >({});
   const [analyzingMedia, setAnalyzingMedia] = useState(false);
 
-  const [trimIntent, setTrimIntent] = useState("保留前 2 秒");
+  const [trimIntent, setTrimIntent] = useState("保留选中片段");
   const [startSec, setStartSec] = useState("0");
   const [durSec, setDurSec] = useState("2");
   const [dirtyTrim, setDirtyTrim] = useState(false);
@@ -105,7 +142,8 @@ export function App() {
   const [sourcePlaying, setSourcePlaying] = useState(false);
   const [programPlaying, setProgramPlaying] = useState(false);
   const [sourceMediaUrl, setSourceMediaUrl] = useState("");
-  const [timelineEstimate, setTimelineEstimate] = useState<EstimateTimelineResult | null>(null);
+  const [timelineEstimate, setTimelineEstimate] =
+    useState<EstimateTimelineResult | null>(null);
 
   // Timeline NLE state
   const [timelineZoom, setTimelineZoom] = useState(1);
@@ -119,41 +157,66 @@ export function App() {
   const [uploadProgress, setUploadProgress] = useState<string>("");
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [trimFeedback, setTrimFeedback] = useState<{ assetId: string; message: string }>({
+  const [trimFeedback, setTrimFeedback] = useState<{
+    assetId: string;
+    message: string;
+  }>({
     assetId: "",
     message: "",
   });
 
   const [previewUrl, setPreviewUrl] = useState<string>("");
   const [previewLabel, setPreviewLabel] = useState<string>("");
+  const [previewJob, setPreviewJob] = useState<JobSnapshot | null>(null);
   const [objectEdits, setObjectEdits] = useState<ObjectEditWorkflow[]>([]);
   const [qaSummary, setQaSummary] = useState<QaSummary | null>(null);
-  const [artifactsResult, setArtifactsResult] = useState<ListArtifactsResult | null>(null);
+  const [artifactsResult, setArtifactsResult] =
+    useState<ListArtifactsResult | null>(null);
 
   // Resizable studio layout & focus
   const [workspace, setWorkspace] = useState<WorkspaceMode>("edit");
   const [rightTab, setRightTab] = useState<RightMonitorTab>("program");
   const [agentTab, setAgentTab] = useState<AgentDockTab>("stream");
-  const [showRail, setShowRail] = useState(true);
+  const [showRail, setShowRail] = useState(() => window.innerWidth >= 1100);
   const [showTimeline, setShowTimeline] = useState(true);
-  const [showAgent, setShowAgent] = useState(true);
+  const [showAgent, setShowAgent] = useState(() => window.innerWidth >= 1000);
   const [focusedPane, setFocusedPane] = useState<
     "rail" | "source" | "program" | "timeline" | "agent"
   >("source");
-  const [maximizedPane, setMaximizedPane] = useState<"none" | "source" | "program">("none");
-  const [railWidth, setRailWidth] = useState(() => readStoredPx("ave.railWidth", 256, 200, 420));
+  const [maximizedPane, setMaximizedPane] = useState<
+    "none" | "source" | "program"
+  >("none");
+  const [railWidth, setRailWidth] = useState(() =>
+    readStoredPx("ave.railWidth", 220, 180, 360),
+  );
   const [agentWidth, setAgentWidth] = useState(() =>
-    readStoredPx("ave.agentWidth", 386, 300, 560),
+    readStoredPx("ave.agentWidth", 330, 300, 500),
   );
   const [timelineHeight, setTimelineHeight] = useState(() =>
-    readStoredPx("ave.timelineHeight", 232, 170, 400),
+    readStoredPx("ave.timelineHeight", 208, 170, 400),
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [sourceRequest, setSourceRequest] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deliveryOpen, setDeliveryOpen] = useState(false);
+  const [reviewPlan, setReviewPlan] = useState<{
+    plan: AcceptedEditPlan;
+    approvalId: string;
+  } | null>(null);
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
+  const captureThumbnail = useCallback(
+    (assetId: string, url: string) =>
+      setThumbnails((prev) =>
+        prev[assetId] ? prev : { ...prev, [assetId]: url },
+      ),
+    [],
+  );
 
   // Agent stream & planning run state
   const [messages, setMessages] = useState<LocalAgentMessage[]>([]);
   const [queuedMessages, setQueuedMessages] = useState<QueuedFollowUp[]>([]);
   const [policies, setPolicies] = useState<ModelPolicies | null>(null);
+  const [planningModel, setPlanningModel] = useState("");
   const [activeRunId, setActiveRunId] = useState("");
   const [activeRunState, setActiveRunState] = useState("");
   const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
@@ -168,25 +231,34 @@ export function App() {
     try {
       localStorage.setItem("ave.railWidth", String(Math.round(railWidth)));
       localStorage.setItem("ave.agentWidth", String(Math.round(agentWidth)));
-      localStorage.setItem("ave.timelineHeight", String(Math.round(timelineHeight)));
+      localStorage.setItem(
+        "ave.timelineHeight",
+        String(Math.round(timelineHeight)),
+      );
     } catch {}
   }, [railWidth, agentWidth, timelineHeight]);
 
-  const pushMessage = useCallback((role: LocalAgentMessage["role"], text: string) => {
-    setMessages((prev) => [
-      ...prev.slice(-60),
-      { id: nextReqId("msg"), role, text, timestamp: nowTime() },
-    ]);
-  }, []);
+  const pushMessage = useCallback(
+    (role: LocalAgentMessage["role"], text: string) => {
+      setMessages((prev) => [
+        ...prev.slice(-60),
+        { id: nextReqId("msg"), role, text, timestamp: nowTime() },
+      ]);
+    },
+    [],
+  );
 
   const refreshPolicies = useCallback(async (projId: string) => {
     const client = clientRef.current;
     if (!client) return;
     try {
-      const res = await client.call<ModelPolicies>("video.v1.get_model_policies", {
-        projectId: projId,
-        requestId: nextReqId("pol"),
-      });
+      const res = await client.call<ModelPolicies>(
+        "video.v1.get_model_policies",
+        {
+          projectId: projId,
+          requestId: nextReqId("pol"),
+        },
+      );
       if (selectedProject.current === projId) setPolicies(res);
     } catch {}
   }, []);
@@ -197,9 +269,12 @@ export function App() {
     const version = ++refreshSequence.current;
     const [snap, edits] = await Promise.all([
       client.getProject(projId),
-      client.call<{ workflows: ObjectEditWorkflow[] }>("video.v1.list_object_edits", {
-        projectId: projId,
-      }),
+      client.call<{ workflows: ObjectEditWorkflow[] }>(
+        "video.v1.list_object_edits",
+        {
+          projectId: projId,
+        },
+      ),
     ]);
     if (
       version !== refreshSequence.current ||
@@ -211,12 +286,16 @@ export function App() {
     setSnapshot(snap);
     setProjects((prev) =>
       prev.map((p) =>
-        p.projectId === snap.projectId ? { ...p, title: snap.title, revision: snap.revision } : p,
+        p.projectId === snap.projectId
+          ? { ...p, title: snap.title, revision: snap.revision }
+          : p,
       ),
     );
     setObjectEdits(edits.workflows);
     setSelectedAssetId((id) =>
-      snap.assets.some((a) => a.assetId === id) ? id : (snap.assets[0]?.assetId ?? ""),
+      snap.assets.some((a) => a.assetId === id)
+        ? id
+        : (snap.assets[0]?.assetId ?? ""),
     );
   }, []);
 
@@ -225,9 +304,12 @@ export function App() {
       if (selectedProject.current !== projId) {
         selectedProject.current = projId;
         setSnapshot(null);
+        setReviewPlan(null);
+        setThumbnails({});
         setObjectEdits([]);
         setPreviewUrl("");
         setPreviewLabel("");
+        setPreviewJob(null);
         setSourceMediaUrl("");
         setUploadProgress("");
         setTrimFeedback({ assetId: "", message: "" });
@@ -262,7 +344,8 @@ export function App() {
                 new URLSearchParams(window.location.search).get("wsUrl") ??
                 "ws://127.0.0.1:4789/ws",
               ownerToken:
-                new URLSearchParams(window.location.search).get("token") ?? "dev-token",
+                new URLSearchParams(window.location.search).get("token") ??
+                "dev-token",
               aveHome: "browser",
             };
         if (!active) return;
@@ -280,7 +363,7 @@ export function App() {
         if (!active) return;
         setConnected(true);
         setProjects((prev) => (prev.length > 0 ? prev : list.projects));
-        setStatus(`已连接 (${cfg.aveHome})`);
+        setStatus("已连接本地项目后台");
         if (list.projects[0] && !selectedProject.current) {
           await selectProject(list.projects[0].projectId);
         }
@@ -337,7 +420,9 @@ export function App() {
   );
 
   const selectedAsset = useMemo(
-    () => snapshot?.assets.find((a) => a.assetId === selectedAssetId) ?? snapshot?.assets[0],
+    () =>
+      snapshot?.assets.find((a) => a.assetId === selectedAssetId) ??
+      snapshot?.assets[0],
     [snapshot, selectedAssetId],
   );
 
@@ -354,7 +439,10 @@ export function App() {
       })
       .then((meta) => {
         if (active) {
-          setAssetMetadataMap((prev) => ({ ...prev, [selectedAsset.assetId]: meta }));
+          setAssetMetadataMap((prev) => ({
+            ...prev,
+            [selectedAsset.assetId]: meta,
+          }));
         }
       })
       .catch(() => {});
@@ -377,17 +465,23 @@ export function App() {
             projectId,
             runId: activeRunId,
           }),
-          client!.call<{ events: EditorEvent[]; latestSeq: string }>("video.v1.get_run_events", {
-            requestId: nextReqId("revt"),
-            projectId,
-            runId: activeRunId,
-            afterSeq,
-          }),
-          client!.call<{ questions: RunQuestion[] }>("video.v1.get_run_questions", {
-            requestId: nextReqId("rq"),
-            projectId,
-            runId: activeRunId,
-          }),
+          client!.call<{ events: EditorEvent[]; latestSeq: string }>(
+            "video.v1.get_run_events",
+            {
+              requestId: nextReqId("revt"),
+              projectId,
+              runId: activeRunId,
+              afterSeq,
+            },
+          ),
+          client!.call<{ questions: RunQuestion[] }>(
+            "video.v1.get_run_questions",
+            {
+              requestId: nextReqId("rq"),
+              projectId,
+              runId: activeRunId,
+            },
+          ),
         ]);
         if (disposed) return;
         setActiveRunState(runStatus.state);
@@ -396,7 +490,10 @@ export function App() {
           setRunEvents((prev) => [...prev, ...page.events].slice(-80));
         }
         setRunQuestions(qPage.questions);
-        if (runStatus.state === "running" || runStatus.state === "awaiting_input") {
+        if (
+          runStatus.state === "running" ||
+          runStatus.state === "awaiting_input"
+        ) {
           timer = setTimeout(poll, 900);
         } else {
           await refreshProject(projectId!);
@@ -460,11 +557,61 @@ export function App() {
     }
   };
 
+  const inspectApproval = async (approval: ApprovalRequest, adjust = false) => {
+    const client = clientRef.current;
+    if (!client || !snapshot) return;
+    const project = snapshot.projectId;
+    try {
+      const plan =
+        snapshot.plans.find(
+          (p) =>
+            p.planHash === approval.planHash || p.planId === approval.subjectId,
+        ) ??
+        (await client.call<AcceptedEditPlan>("video.v1.get_plan", {
+          projectId: project,
+          planId: approval.subjectId,
+        }));
+      if (selectedProject.current !== project) return;
+      setReviewPlan({ plan, approvalId: approval.approvalId });
+      const trim = plan.trimOperations[0];
+      if (trim) {
+        setSelectedAssetId(trim.source.assetId);
+        const start =
+          Number(trim.sourceRange.start.num) /
+          Number(trim.sourceRange.start.den);
+        seekSource(start);
+        if (adjust) {
+          setStartSec(secondsToCleanString(start, 6));
+          setDurSec(
+            secondsToCleanString(
+              Number(trim.sourceRange.duration.num) /
+                Number(trim.sourceRange.duration.den),
+              6,
+            ),
+          );
+          setDirtyTrim(true);
+        }
+      }
+      setWorkspace("edit");
+      setSourceRequest((v) => v + 1);
+      setStatus(
+        adjust
+          ? "已载入方案范围到草稿；修改后需重新提交审批，原方案保持不变。"
+          : "已定位方案素材与范围；时间线上虚线表示待确认修改。",
+      );
+    } catch (error) {
+      setStatus(formatError(error));
+    }
+  };
+
   const handleCreateProject = async () => {
     const client = clientRef.current;
     if (!client) return;
     try {
-      const snap = await client.createProject({ requestId: nextReqId("proj"), title: newTitle });
+      const snap = await client.createProject({
+        requestId: nextReqId("proj"),
+        title: newTitle,
+      });
       const list = await client.listProjects();
       setProjects(list.projects);
       await selectProject(snap.projectId);
@@ -500,9 +647,13 @@ export function App() {
       if (selectedProject.current !== proj) return;
       setSelectedAssetId(asset.assetId);
       setUploadProgress(`已导入 ${asset.displayName}`);
-      pushMessage("system", `已导入不可变源素材 ${asset.displayName} (${asset.original.bytes} B)。`);
+      pushMessage(
+        "system",
+        `已导入不可变源素材 ${asset.displayName} (${asset.original.bytes} B)。`,
+      );
     } catch (err) {
-      if (selectedProject.current === proj) setUploadProgress(`导入失败 · ${formatError(err)}`);
+      if (selectedProject.current === proj)
+        setUploadProgress(`导入失败 · ${formatError(err)}`);
     } finally {
       setUploading(false);
     }
@@ -513,11 +664,19 @@ export function App() {
     if (!client || !snapshot || !selectedAsset) return;
     try {
       const range = readTrimRange(startSec, durSec);
-      const draft = buildSingleTrimDraft(snapshot, selectedAsset, range, trimIntent);
-      const est = await client.call<EstimateTimelineResult>("video.v1.estimate_timeline", {
-        requestId: nextReqId("est"),
-        draft,
-      });
+      const draft = buildSingleTrimDraft(
+        snapshot,
+        selectedAsset,
+        range,
+        trimIntent,
+      );
+      const est = await client.call<EstimateTimelineResult>(
+        "video.v1.estimate_timeline",
+        {
+          requestId: nextReqId("est"),
+          draft,
+        },
+      );
       setTimelineEstimate(est);
       setStatus(`预估输出时长 ${est.effectiveMainDurationSeconds} 秒`);
     } catch (err) {
@@ -525,7 +684,11 @@ export function App() {
     }
   };
 
-  const submitTrimWithValues = async (startStr: string, durStr: string, intentStr: string) => {
+  const submitTrimWithValues = async (
+    startStr: string,
+    durStr: string,
+    intentStr: string,
+  ) => {
     const client = clientRef.current;
     if (!client || !snapshot || !selectedAsset || submitting) return;
     const assetId = selectedAsset.assetId;
@@ -533,19 +696,30 @@ export function App() {
     setTrimFeedback({ assetId, message: "正在核对素材时间并提交方案…" });
     try {
       const requestedTrimRange = readTrimRange(startStr, durStr);
-      const metadata = await client.call<AssetMetadata>("video.v1.get_asset_metadata", {
-        requestId: nextReqId("trim-range"),
-        projectId: snapshot.projectId,
-        assetId,
-        requestedTrimRange,
-      });
+      const metadata = await client.call<AssetMetadata>(
+        "video.v1.get_asset_metadata",
+        {
+          requestId: nextReqId("trim-range"),
+          projectId: snapshot.projectId,
+          assetId,
+          requestedTrimRange,
+        },
+      );
       if (selectedProject.current !== snapshot.projectId) return;
       setAssetMetadataMap((prev) => ({ ...prev, [assetId]: metadata }));
-      if (metadata.contentHash !== selectedAsset.original.sha256 || !metadata.resolvedTrimRange) {
+      if (
+        metadata.contentHash !== selectedAsset.original.sha256 ||
+        !metadata.resolvedTrimRange
+      ) {
         throw new Error("素材时间信息已变化，请重新选择素材。");
       }
       const range = metadata.resolvedTrimRange;
-      const draft = buildSingleTrimDraft(snapshot, selectedAsset, range, intentStr);
+      const draft = buildSingleTrimDraft(
+        snapshot,
+        selectedAsset,
+        range,
+        intentStr,
+      );
       await client.submitPlan({
         requestId: nextReqId("plan"),
         runId: nextReqId("run"),
@@ -558,30 +732,37 @@ export function App() {
         const seconds = Number(range.duration.num) / Number(range.duration.den);
         const msg = `裁剪方案已提交 · 实际时长 ${Number(seconds.toFixed(6))} 秒，请在审批队列确认。`;
         setTrimFeedback({ assetId, message: msg });
-        pushMessage("assistant", `已提交 FFmpeg 裁剪方案「${intentStr}」至审批队列。`);
+        pushMessage(
+          "assistant",
+          `已提交 FFmpeg 裁剪方案「${intentStr}」至审批队列。`,
+        );
       }
     } catch (err) {
       if (selectedProject.current === snapshot.projectId) {
-        setTrimFeedback({ assetId, message: `裁剪方案提交失败 · ${formatError(err)}` });
+        setTrimFeedback({
+          assetId,
+          message: `裁剪方案提交失败 · ${formatError(err)}`,
+        });
       }
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleSubmitTrimPlan = () => submitTrimWithValues(startSec, durSec, trimIntent);
+  const handleSubmitTrimPlan = () =>
+    submitTrimWithValues(startSec, durSec, trimIntent);
 
   const ensureAssetAnalyzed = async (projId: string, assetId: string) => {
     const client = clientRef.current;
     if (!client) return;
-    const created = await client.call<{ job: JobSnapshot; deduplicated: boolean }>(
-      "video.v1.analyze_asset",
-      {
-        requestId: nextReqId("analyze"),
-        projectId: projId,
-        assetId,
-      },
-    );
+    const created = await client.call<{
+      job: JobSnapshot;
+      deduplicated: boolean;
+    }>("video.v1.analyze_asset", {
+      requestId: nextReqId("analyze"),
+      projectId: projId,
+      assetId,
+    });
     let current = created.job;
     const deadline = Date.now() + 25_000;
     while (
@@ -594,7 +775,9 @@ export function App() {
       current = await client.getJob(projId, current.jobId);
     }
     if (current.state !== "completed") {
-      throw new Error(current.error?.sanitizedDetail ?? `素材分析未完成 (${current.state})`);
+      throw new Error(
+        current.error?.sanitizedDetail ?? `素材分析未完成 (${current.state})`,
+      );
     }
     await refreshProject(projId);
   };
@@ -622,7 +805,10 @@ export function App() {
       }
       setSceneCutsMap((prev) => ({ ...prev, [selectedAsset.assetId]: cuts }));
       setStatus(`场景切点分析完成：共 ${cuts.cutCount} 个切点`);
-      pushMessage("assistant", `已提取 ${selectedAsset.displayName} 场景切点：${cuts.cutCount} 处。`);
+      pushMessage(
+        "assistant",
+        `已提取 ${selectedAsset.displayName} 场景切点：${cuts.cutCount} 处。`,
+      );
     } catch (err) {
       setStatus(`场景切点分析失败: ${formatError(err)}`);
     } finally {
@@ -653,7 +839,10 @@ export function App() {
       }
       setWaveformMap((prev) => ({ ...prev, [selectedAsset.assetId]: wf }));
       setStatus(`音频波形提取完成：${wf.bucketCount} 采样桶`);
-      pushMessage("assistant", `已提取 ${selectedAsset.displayName} 音频波形（${wf.bucketCount} 采样桶）。`);
+      pushMessage(
+        "assistant",
+        `已提取 ${selectedAsset.displayName} 音频波形（${wf.bucketCount} 采样桶）。`,
+      );
     } catch (err) {
       setStatus(`音频波形提取失败: ${formatError(err)}`);
     } finally {
@@ -673,10 +862,15 @@ export function App() {
         approvalId: approval.approvalId,
         expectedRevision: snapshot.revision,
         decision,
-        ...(decision === "approve" && approval.purpose !== "input" ? { startJob: true } : {}),
+        ...(decision === "approve" && approval.purpose !== "input"
+          ? { startJob: true }
+          : {}),
       });
       await refreshProject(snapshot.projectId);
-      const msg = decision === "approve" ? `已批准 ${approval.purpose} 并创建任务` : "已拒绝审批";
+      const msg =
+        decision === "approve"
+          ? `已批准 ${approval.purpose} 并创建任务`
+          : "已拒绝审批";
       setStatus(msg);
       pushMessage("system", msg);
     } catch (err) {
@@ -700,7 +894,10 @@ export function App() {
     }
   };
 
-  const handleJobControl = async (job: JobSnapshot, action: "cancel" | "retry") => {
+  const handleJobControl = async (
+    job: JobSnapshot,
+    action: "cancel" | "retry",
+  ) => {
     const client = clientRef.current;
     if (!client || !snapshot) return;
     try {
@@ -711,7 +908,9 @@ export function App() {
         action,
       });
       await refreshProject(snapshot.projectId);
-      setStatus(`已请求${action === "cancel" ? "取消" : "重试"}任务 ${job.jobId.slice(0, 8)}`);
+      setStatus(
+        `已请求${action === "cancel" ? "取消" : "重试"}任务 ${job.jobId.slice(0, 8)}`,
+      );
     } catch (err) {
       setStatus(formatError(err));
     }
@@ -747,17 +946,29 @@ export function App() {
   const handleDownloadJobArtifact = async (job: JobSnapshot, save = false) => {
     const client = clientRef.current;
     if (!client || !snapshot) return;
+    if (!canPreviewJob(job)) {
+      setStatus(
+        "此产物尚不可读取；请查看已生成的预览，或批准交付后再下载成片。",
+      );
+      return;
+    }
     const artifact =
       job.artifacts.find((a) => a.kind === "export") ??
       job.artifacts.find((a) => a.kind === "candidate");
-    if (!artifact || (save && (job.kind !== "export" || artifact.kind !== "export"))) return;
+    if (
+      !artifact ||
+      (save && (job.kind !== "export" || artifact.kind !== "export"))
+    )
+      return;
     try {
       const { bytes } = await downloadArtifactBytes(client, {
         projectId: snapshot.projectId,
         assetId: artifact.artifactId,
         revision: artifact.revision,
       });
-      const blob = new Blob([bytes.slice().buffer], { type: artifact.blob.mediaType });
+      const blob = new Blob([bytes.slice().buffer], {
+        type: artifact.blob.mediaType,
+      });
       const url = URL.createObjectURL(blob);
       if (save) {
         const link = document.createElement("a");
@@ -770,6 +981,8 @@ export function App() {
         setStatus("已校验成片并发起保存");
         return;
       }
+      setPreviewJob(job);
+      setMaximizedPane("none");
       setPreviewUrl(url);
       setPreviewLabel(`${artifact.artifactId} · ${bytes.byteLength} B`);
       setRightTab("program");
@@ -794,7 +1007,10 @@ export function App() {
       await refreshProject(snapshot.projectId);
       setRightTab("object");
       setStatus("已开启对象编辑工作流");
-      pushMessage("assistant", `已为 ${selectedAsset.displayName} 开启 6 态对象编辑工作流。`);
+      pushMessage(
+        "assistant",
+        `已为 ${selectedAsset.displayName} 开启 6 态对象编辑工作流。`,
+      );
     } catch (err) {
       setStatus(formatError(err));
     }
@@ -809,7 +1025,9 @@ export function App() {
               wf.maskApprovalId &&
               (wf.maskApprovalId === a.approvalId ||
                 a.requiredInputs.some(
-                  (input) => input.type === "anchor_approval" && input.id === wf.maskApprovalId,
+                  (input) =>
+                    input.type === "anchor_approval" &&
+                    input.id === wf.maskApprovalId,
                 )),
           ),
       ),
@@ -834,7 +1052,11 @@ export function App() {
         setStartSec(parsed.start);
         setDurSec(parsed.duration);
         setTrimIntent(parsed.intent);
-        await submitTrimWithValues(parsed.start, parsed.duration, parsed.intent);
+        await submitTrimWithValues(
+          parsed.start,
+          parsed.duration,
+          parsed.intent,
+        );
         return;
       }
       if (parsed.kind === "cuts") {
@@ -859,12 +1081,7 @@ export function App() {
         return;
       }
 
-      const enabledPolicy = policies?.policies.find(
-        (p) =>
-          p.enabled &&
-          p.stages.includes("planning") &&
-          (p.location === "local" || policies.allowCloudModels),
-      );
+      const enabledPolicy = selectedPlanningModel(policies, planningModel);
       if (!enabledPolicy && !selectedAsset) {
         pushMessage(
           "system",
@@ -874,21 +1091,43 @@ export function App() {
         return;
       }
       try {
-        const runStatus = await client.call<PlanningRunStatus>("video.v1.start_planning_run", {
-          requestId: nextReqId("planrun"),
-          projectId: snapshot.projectId,
-          ...(enabledPolicy ? { model: { provider: enabledPolicy.provider, id: enabledPolicy.modelId } } : {}),
-          ...(selectedAsset ? { objectEditScope: {
-            assetId: selectedAsset.assetId,
-            expectedRevision: snapshot.revision,
-            sourceRange: readTrimRange(startSec, durSec),
-          } } : {}),
-          prompt: parsed.text,
-        });
+        const runStatus = await startPlanning(
+          {
+            requestId: nextReqId("planrun"),
+            projectId: snapshot.projectId,
+            ...(enabledPolicy
+              ? {
+                  model: {
+                    provider: enabledPolicy.provider,
+                    id: enabledPolicy.modelId,
+                  },
+                }
+              : {}),
+            ...(selectedAsset
+              ? {
+                  objectEditScope: {
+                    assetId: selectedAsset.assetId,
+                    expectedRevision: snapshot.revision,
+                    sourceRange: readTrimRange(startSec, durSec),
+                  },
+                }
+              : {}),
+            prompt: parsed.text,
+          },
+          (input) =>
+            client.call<PlanningRunStatus>(
+              "video.v1.start_planning_run",
+              input,
+            ),
+          window.aveDesktop?.accountPlan,
+        );
         if (runStatus.objectWorkflowId) {
           await refreshProject(snapshot.projectId);
           setRightTab("object");
-          pushMessage("assistant", "正在分析人物。请在对象编辑面板确认要移除和保留的人。");
+          pushMessage(
+            "assistant",
+            "正在分析人物。请在对象编辑面板确认要移除和保留的人。",
+          );
           return;
         }
         if (!enabledPolicy) return;
@@ -907,12 +1146,22 @@ export function App() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [snapshot, selectedAsset, startSec, durSec, policies, queue, refreshProject],
+    [
+      snapshot,
+      selectedAsset,
+      startSec,
+      durSec,
+      policies,
+      planningModel,
+      queue,
+      refreshProject,
+    ],
   );
 
   // Flush first queued follow-up automatically once active run finishes
   useEffect(() => {
-    const active = activeRunState === "running" || activeRunState === "awaiting_input";
+    const active =
+      activeRunState === "running" || activeRunState === "awaiting_input";
     if (!active && queuedMessages.length > 0) {
       const [next, ...rest] = queuedMessages;
       setQueuedMessages(rest);
@@ -938,12 +1187,18 @@ export function App() {
   };
 
   // Transport, markers, audio exclusivity & FocusScope shortcuts
-  const selectedMetadata = selectedAsset ? (assetMetadataMap[selectedAsset.assetId] ?? null) : null;
+  const selectedMetadata = selectedAsset
+    ? (assetMetadataMap[selectedAsset.assetId] ?? null)
+    : null;
   const assetMetaSummary = selectedAsset
     ? describeAssetMeta(selectedAsset, selectedMetadata)
     : null;
   const currentFps = assetMetaSummary?.fps ?? 25;
-  const totalMediaSec = Math.max(assetMetaSummary?.durationSec ?? 0, mediaDurationSec, 0);
+  const totalMediaSec = Math.max(
+    assetMetaSummary?.durationSec ?? 0,
+    mediaDurationSec,
+    0,
+  );
 
   const seekSource = useCallback((sec: number) => {
     const safe = Math.max(0, sec);
@@ -983,7 +1238,11 @@ export function App() {
     const curStart = Number.parseFloat(startSec) || 0;
     const curDur = Number.parseFloat(durSec) || 2;
     const curEnd = Math.max(playheadSec + 0.04, curStart + curDur);
-    const clamped = clampTrimWindow(playheadSec, curEnd - playheadSec, totalMediaSec || curEnd);
+    const clamped = clampTrimWindow(
+      playheadSec,
+      curEnd - playheadSec,
+      totalMediaSec || curEnd,
+    );
     setStartSec(secondsToCleanString(clamped.start));
     setDurSec(secondsToCleanString(clamped.duration));
     setDirtyTrim(true);
@@ -992,13 +1251,22 @@ export function App() {
 
   const markOut = useCallback(() => {
     if (v1Locked) return;
-    const curStart = Math.min(Number.parseFloat(startSec) || 0, Math.max(0, playheadSec - 0.04));
+    const curStart = Math.min(
+      Number.parseFloat(startSec) || 0,
+      Math.max(0, playheadSec - 0.04),
+    );
     const nextDur = Math.max(0.04, playheadSec - curStart);
-    const clamped = clampTrimWindow(curStart, nextDur, totalMediaSec || playheadSec);
+    const clamped = clampTrimWindow(
+      curStart,
+      nextDur,
+      totalMediaSec || playheadSec,
+    );
     setStartSec(secondsToCleanString(clamped.start));
     setDurSec(secondsToCleanString(clamped.duration));
     setDirtyTrim(true);
-    setStatus(`已将出点设为 ${secondsToCleanString(clamped.start + clamped.duration)}s`);
+    setStatus(
+      `已将出点设为 ${secondsToCleanString(clamped.start + clamped.duration)}s`,
+    );
   }, [v1Locked, playheadSec, startSec, totalMediaSec]);
 
   const playInToOut = useCallback(() => {
@@ -1019,7 +1287,11 @@ export function App() {
   const addMarkerAtPlayhead = useCallback(() => {
     setMarkers((prev) => [
       ...prev,
-      { id: nextReqId("mk"), sec: Number(playheadSec.toFixed(3)), label: `M${prev.length + 1}` },
+      {
+        id: nextReqId("mk"),
+        sec: Number(playheadSec.toFixed(3)),
+        label: `M${prev.length + 1}`,
+      },
     ]);
     setStatus(`已在 ${secondsToCleanString(playheadSec, 2)}s 添加标记`);
   }, [playheadSec]);
@@ -1040,7 +1312,12 @@ export function App() {
         setPaletteOpen((open) => !open);
         return;
       }
-      if (e.altKey && e.key.toLowerCase() === "k" && selectedAsset && !paletteOpen) {
+      if (
+        e.altKey &&
+        e.key.toLowerCase() === "k" &&
+        selectedAsset &&
+        !paletteOpen
+      ) {
         e.preventDefault();
         playInToOut();
         return;
@@ -1051,7 +1328,10 @@ export function App() {
       if (e.code === "Space" && selectedAsset) {
         e.preventDefault();
         togglePlay();
-      } else if ((lower === "j" || lower === "k" || lower === "l") && selectedAsset) {
+      } else if (
+        (lower === "j" || lower === "k" || lower === "l") &&
+        selectedAsset
+      ) {
         e.preventDefault();
         if (lower === "k") {
           sourceVideoRef.current?.pause();
@@ -1066,7 +1346,11 @@ export function App() {
         else markIn();
       } else if (lower === "o" && selectedAsset) {
         e.preventDefault();
-        if (e.shiftKey) seekSource((Number.parseFloat(startSec) || 0) + (Number.parseFloat(durSec) || 0));
+        if (e.shiftKey)
+          seekSource(
+            (Number.parseFloat(startSec) || 0) +
+              (Number.parseFloat(durSec) || 0),
+          );
         else markOut();
       } else if (e.key === "ArrowLeft" && selectedAsset) {
         e.preventDefault();
@@ -1115,7 +1399,10 @@ export function App() {
     () =>
       [...(snapshot?.jobs ?? [])]
         .reverse()
-        .find((j) => j.kind === "export" || j.kind === "final" || j.kind === "preview"),
+        .find(
+          (j) =>
+            j.kind === "export" || j.kind === "final" || j.kind === "preview",
+        ),
     [snapshot?.jobs],
   );
 
@@ -1126,22 +1413,112 @@ export function App() {
 
   const paletteCommands: PaletteCommand[] = useMemo(() => {
     const cmds: PaletteCommand[] = [
-      { id: "new-proj", label: "新建项目", category: "actions", hint: "Project", run: () => void handleCreateProject() },
-      { id: "trim", label: "提交当前裁剪方案", category: "actions", hint: "FFmpeg", run: () => void handleSubmitTrimPlan() },
-      { id: "estimate", label: "预估时间线输出时长", category: "actions", hint: "Estimate", run: () => void handleEstimateTimeline() },
-      { id: "cuts", label: "分析源素材场景切点", category: "actions", hint: "/cuts", run: () => void handleAnalyzeCuts() },
-      { id: "wave", label: "提取源素材音频波形", category: "actions", hint: "/waveform", run: () => void handleAnalyzeWaveform() },
-      { id: "obj", label: "新建去人/对象编辑工作流", category: "actions", hint: "/object", run: () => void handleOpenObjectEdit() },
-      { id: "marker", label: "在当前播放头添加标记", category: "actions", hint: "M", run: addMarkerAtPlayhead },
-      { id: "play-io", label: "试看入点到出点", category: "actions", hint: "Alt+K", run: playInToOut },
-      { id: "ws-edit", label: "切换到剪辑工作区 (Edit)", category: "views", run: () => handleWorkspaceChange("edit") },
-      { id: "ws-obj", label: "切换到对象编辑工作区 (Object)", category: "views", run: () => handleWorkspaceChange("object") },
-      { id: "ws-del", label: "切换到交付审片工作区 (Delivery)", category: "views", run: () => handleWorkspaceChange("delivery") },
-      { id: "max-pane", label: "最大化/还原当前监视器", category: "views", hint: "`", run: toggleMaximizePane },
-      { id: "toggle-snap", label: "切换时间线磁吸开关", category: "views", hint: "S", run: () => setSnapEnabled((v) => !v) },
-      { id: "toggle-rail", label: "显示/隐藏左侧项目与素材栏", category: "views", run: () => setShowRail((v) => !v) },
-      { id: "toggle-tl", label: "显示/隐藏底部多轨时间线", category: "views", run: () => setShowTimeline((v) => !v) },
-      { id: "toggle-agent", label: "显示/隐藏右侧 Agent 栏", category: "views", run: () => setShowAgent((v) => !v) },
+      {
+        id: "new-proj",
+        label: "新建项目",
+        category: "actions",
+        hint: "Project",
+        run: () => void handleCreateProject(),
+      },
+      {
+        id: "trim",
+        label: "提交当前裁剪方案",
+        category: "actions",
+        hint: "FFmpeg",
+        run: () => void handleSubmitTrimPlan(),
+      },
+      {
+        id: "estimate",
+        label: "预估时间线输出时长",
+        category: "actions",
+        hint: "Estimate",
+        run: () => void handleEstimateTimeline(),
+      },
+      {
+        id: "cuts",
+        label: "分析源素材场景切点",
+        category: "actions",
+        hint: "/cuts",
+        run: () => void handleAnalyzeCuts(),
+      },
+      {
+        id: "wave",
+        label: "提取源素材音频波形",
+        category: "actions",
+        hint: "/waveform",
+        run: () => void handleAnalyzeWaveform(),
+      },
+      {
+        id: "obj",
+        label: "新建去人/对象编辑工作流",
+        category: "actions",
+        hint: "/object",
+        run: () => void handleOpenObjectEdit(),
+      },
+      {
+        id: "marker",
+        label: "在当前播放头添加标记",
+        category: "actions",
+        hint: "M",
+        run: addMarkerAtPlayhead,
+      },
+      {
+        id: "play-io",
+        label: "试看入点到出点",
+        category: "actions",
+        hint: "Alt+K",
+        run: playInToOut,
+      },
+      {
+        id: "ws-edit",
+        label: "切换到剪辑工作区 (Edit)",
+        category: "views",
+        run: () => handleWorkspaceChange("edit"),
+      },
+      {
+        id: "ws-obj",
+        label: "切换到对象编辑工作区 (Object)",
+        category: "views",
+        run: () => handleWorkspaceChange("object"),
+      },
+      {
+        id: "ws-del",
+        label: "切换到交付审片工作区 (Delivery)",
+        category: "views",
+        run: () => handleWorkspaceChange("delivery"),
+      },
+      {
+        id: "max-pane",
+        label: "最大化/还原当前监视器",
+        category: "views",
+        hint: "`",
+        run: toggleMaximizePane,
+      },
+      {
+        id: "toggle-snap",
+        label: "切换时间线磁吸开关",
+        category: "views",
+        hint: "S",
+        run: () => setSnapEnabled((v) => !v),
+      },
+      {
+        id: "toggle-rail",
+        label: "显示/隐藏左侧项目与素材栏",
+        category: "views",
+        run: () => setShowRail((v) => !v),
+      },
+      {
+        id: "toggle-tl",
+        label: "显示/隐藏底部多轨时间线",
+        category: "views",
+        run: () => setShowTimeline((v) => !v),
+      },
+      {
+        id: "toggle-agent",
+        label: "显示/隐藏右侧 Agent 栏",
+        category: "views",
+        run: () => setShowAgent((v) => !v),
+      },
     ];
     for (const asset of snapshot?.assets ?? []) {
       cmds.push({
@@ -1154,11 +1531,22 @@ export function App() {
     }
     return cmds;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [snapshot, selectedAsset, startSec, durSec, trimIntent, addMarkerAtPlayhead, playInToOut, toggleMaximizePane]);
+  }, [
+    snapshot,
+    selectedAsset,
+    startSec,
+    durSec,
+    trimIntent,
+    addMarkerAtPlayhead,
+    playInToOut,
+    toggleMaximizePane,
+  ]);
 
   return (
-    <div className="ave-studio">
+    <div className="ave-studio" data-focus-preview={maximizedPane !== "none"}>
       <TopBar
+        onSettings={() => setSettingsOpen(true)}
+        onExport={() => setDeliveryOpen(true)}
         workspace={workspace}
         onWorkspaceChange={handleWorkspaceChange}
         connected={connected}
@@ -1199,6 +1587,7 @@ export function App() {
                 setShuttleSpeed(0);
                 setTimelineEstimate(null);
               }}
+              thumbnails={thumbnails}
               assetMetadataMap={assetMetadataMap}
               uploading={uploading}
               uploadProgress={uploadProgress}
@@ -1210,14 +1599,40 @@ export function App() {
             <ResizeHandle
               axis="x"
               ariaLabel="调整左侧素材栏宽度"
-              onDelta={(dx) => setRailWidth((w) => Math.max(200, Math.min(420, w + dx)))}
-              onReset={() => setRailWidth(256)}
+              onDelta={(dx) =>
+                setRailWidth((w) => Math.max(180, Math.min(360, w + dx)))
+              }
+              onReset={() => setRailWidth(220)}
             />
           </>
         )}
 
         <div className="ave-center">
           <MonitorDeck
+            inspectionTime={
+              reviewPlan?.plan.trimOperations[0]
+                ? Number(
+                    reviewPlan.plan.trimOperations[0].sourceRange.start.num,
+                  ) /
+                  Number(
+                    reviewPlan.plan.trimOperations[0].sourceRange.start.den,
+                  )
+                : undefined
+            }
+            sourceRequest={sourceRequest}
+            previewPlan={snapshot?.plans.find(
+              (plan) => plan.planHash === previewJob?.planHash,
+            )}
+            onThumbnail={captureThumbnail}
+            onImport={() =>
+              document
+                .querySelector<HTMLInputElement>('input[type="file"]')
+                ?.click()
+            }
+            onShowModels={() => {
+              setShowAgent(true);
+              setAgentTab("models");
+            }}
             client={clientRef.current}
             snapshot={snapshot}
             selectedAsset={selectedAsset}
@@ -1272,7 +1687,11 @@ export function App() {
             timelineEstimate={timelineEstimate}
             onEstimateTimeline={() => void handleEstimateTimeline()}
             onSubmitTrimPlan={() => void handleSubmitTrimPlan()}
-            sceneCuts={selectedAsset ? (sceneCutsMap[selectedAsset.assetId] ?? null) : null}
+            sceneCuts={
+              selectedAsset
+                ? (sceneCutsMap[selectedAsset.assetId] ?? null)
+                : null
+            }
             onSelectCut={(ptsSec) => {
               seekSource(ptsSec);
               setStartSec(secondsToCleanString(ptsSec));
@@ -1305,6 +1724,12 @@ export function App() {
                 onReset={() => setTimelineHeight(232)}
               />
               <TimelineDeck
+                reviewPlan={reviewPlan?.plan}
+                reviewStatus={
+                  snapshot?.approvals.find(
+                    (a) => a.approvalId === reviewPlan?.approvalId,
+                  )?.status
+                }
                 height={timelineHeight}
                 focused={focusedPane === "timeline"}
                 onFocus={() => setFocusedPane("timeline")}
@@ -1320,8 +1745,16 @@ export function App() {
                   setDurSec(d);
                   setDirtyTrim(true);
                 }}
-                sceneCuts={selectedAsset ? (sceneCutsMap[selectedAsset.assetId] ?? null) : null}
-                waveform={selectedAsset ? (waveformMap[selectedAsset.assetId] ?? null) : null}
+                sceneCuts={
+                  selectedAsset
+                    ? (sceneCutsMap[selectedAsset.assetId] ?? null)
+                    : null
+                }
+                waveform={
+                  selectedAsset
+                    ? (waveformMap[selectedAsset.assetId] ?? null)
+                    : null
+                }
                 objectEdits={objectEdits}
                 renderBarState={renderBarState}
                 zoom={timelineZoom}
@@ -1352,10 +1785,15 @@ export function App() {
             <ResizeHandle
               axis="x"
               ariaLabel="调整右侧 Agent 栏宽度"
-              onDelta={(dx) => setAgentWidth((w) => Math.max(300, Math.min(560, w - dx)))}
-              onReset={() => setAgentWidth(386)}
+              onDelta={(dx) =>
+                setAgentWidth((w) => Math.max(300, Math.min(500, w - dx)))
+              }
+              onReset={() => setAgentWidth(330)}
             />
             <AgentDock
+              onInspectApproval={(approval, adjust) =>
+                void inspectApproval(approval, adjust)
+              }
               width={agentWidth}
               focused={focusedPane === "agent"}
               onFocus={() => setFocusedPane("agent")}
@@ -1414,7 +1852,10 @@ export function App() {
               onSteerRun={(text) => void handleSteerRun(text)}
               queuedMessages={queuedMessages}
               onQueueFollowUp={(text) =>
-                setQueuedMessages((prev) => [...prev, { id: nextReqId("q"), text }])
+                setQueuedMessages((prev) => [
+                  ...prev,
+                  { id: nextReqId("q"), text },
+                ])
               }
               onSendQueuedNow={(id) => {
                 const target = queuedMessages.find((m) => m.id === id);
@@ -1427,6 +1868,12 @@ export function App() {
               }
               onSendComposer={(text) => void handleSendComposer(text)}
               policies={policies}
+              planningModel={planningModel}
+              onPlanningModelChange={setPlanningModel}
+              onPoliciesChange={(next) => {
+                if (next.projectId === selectedProject.current)
+                  setPolicies(next);
+              }}
               onSavePolicy={async (provider, modelId, location) => {
                 const client = clientRef.current;
                 if (!client || !snapshot) return;
@@ -1465,7 +1912,9 @@ export function App() {
                   allowCloudModels: allow,
                 });
                 await refreshPolicies(snapshot.projectId);
-                setStatus(allow ? "已允许此项目使用云模型" : "已关闭此项目云模型许可");
+                setStatus(
+                  allow ? "已允许此项目使用云模型" : "已关闭此项目云模型许可",
+                );
               }}
             />
           </>
@@ -1473,11 +1922,32 @@ export function App() {
       </main>
 
       <footer className="ave-statusbar">
-        <span>
-          Space 播停 · J/K/L 变速穿梭 · I/O 设入出点 · Alt+K 试看区间 · M 标记 · S 吸附 · ` 专注 · ⌘K 命令
+        <span className="ave-shortcuts">
+          Space 播放 · I / O 入出点 · ← / → 逐帧 · ⌘K 命令
         </span>
-        <span>{status}</span>
+        <span role="status" className="ave-live-status" title={status}>
+          {status}
+        </span>
       </footer>
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        connected={connected}
+        capabilities={capabilities}
+        onModels={() => {
+          setSettingsOpen(false);
+          setShowAgent(true);
+          setAgentTab("models");
+        }}
+      />
+      <DeliveryDialog
+        open={deliveryOpen}
+        onClose={() => setDeliveryOpen(false)}
+        snapshot={snapshot}
+        onDecide={(a, decision) => void handleDecideApproval(a, decision)}
+        onPreview={(j) => void handleDownloadJobArtifact(j)}
+        onSave={(j) => void handleDownloadJobArtifact(j, true)}
+      />
 
       <CommandPalette
         open={paletteOpen}

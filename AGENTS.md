@@ -34,3 +34,12 @@
 
 - `DIVISION.svg` 只能由 `python3 scripts/update_division.py` 生成；人员职责与任务状态改 `research/team.json`。
 - 功能提交后单独提交统计刷新，提交主题使用 `chore(stats): refresh division`。
+
+## 长期前端开发规范
+
+- 新增或重构界面前先读 `DESIGN.md`；统一使用 `apps/web/src/workbench.css` 中的语义 tokens、共享 `Icon` 与原生 `Modal`，不增加独立色板或层叠 CSS 补丁。
+- 视频是工作台中心。区域用背景层级、留白与细分隔组织；独立审批、异常才使用有边界的对象。禁止装饰性假数据、模拟电平、以模型注册项冒充 GPU 环境实测。
+- 方案、审批、执行、产物状态均以 daemon 为准；定位方案读取真实 Plan，调整范围生成独立草稿，执行仍需现有审批/Revision 校验。试听静音不得表示为输出静音，不制作不可工作的剪刀、多轨或撤销控件。
+- 保留长列表的分页、memo 分块、搜索完整性和 content-visibility 的 flex-shrink 防护。涉及素材/助手/时间线改动，运行 `bench/studio/run.ts` 的完整性门禁；性能比较必须注明机器和工作负载。
+- 交付前真实检查 1280×800、1440×900、1920×1080、高 DPI 和收起侧栏的窄窗口；检查 Dialog 的 Escape、焦点回归、键盘访问和 reduced-motion。截图不得使用 mock 业务结果替代真实流程。
+- 运行 web 构建、类型检查、相关浏览器回归及现有全量测试；区分生产 daemon/FFmpeg 验收、录制视觉 Worker 测试和真实 GPU/账号验收。截图与源媒体、缓存、凭据、安装包放在工作区验收目录或 `.tools/`，不提交源素材。

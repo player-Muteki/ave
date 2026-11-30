@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import type {
+  AcceptedEditPlan,
   AssetMetadata,
   ObjectEditWorkflow,
   SceneCuts,
@@ -24,6 +25,8 @@ export interface TimelineMarker {
 }
 
 interface TimelineDeckProps {
+  reviewPlan?: AcceptedEditPlan;
+  reviewStatus?: string;
   height: number;
   focused: boolean;
   onFocus: () => void;
@@ -77,7 +80,8 @@ const RulerMarks = React.memo(function RulerMarks({
   totalSec: number;
   onSeek: (sec: number) => void;
 }) {
-  const pct = (sec: number) => `${Math.max(0, Math.min(100, (sec / totalSec) * 100))}%`;
+  const pct = (sec: number) =>
+    `${Math.max(0, Math.min(100, (sec / totalSec) * 100))}%`;
   return (
     <>
       {ticks.map((t, idx) => (
@@ -144,8 +148,8 @@ const WaveformLayer = React.memo(function WaveformLayer({
           height: 30,
           margin: "0 4px",
           borderRadius: 3,
-          background: "rgba(45, 157, 120, 0.08)",
-          border: "1px dashed rgba(45, 157, 120, 0.28)",
+          background: "var(--bg-elevated)",
+          border: "1px dashed var(--border-strong)",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
@@ -153,7 +157,9 @@ const WaveformLayer = React.memo(function WaveformLayer({
         }}
       >
         <span className="ave-status-msg">
-          {audioCodec ? `音轨 (${audioCodec}) · 尚未提取真实波形` : "当前素材无音轨或未分析"}
+          {audioCodec
+            ? `音轨 (${audioCodec}) · 尚未提取真实波形`
+            : "当前素材无音轨或未分析"}
         </span>
         <button
           type="button"
@@ -184,7 +190,7 @@ const WaveformLayer = React.memo(function WaveformLayer({
             width={2.5}
             height={h}
             rx={1}
-            fill="#2d9d78"
+            fill="var(--waveform)"
             fillOpacity={0.85}
           />
         );
@@ -194,6 +200,8 @@ const WaveformLayer = React.memo(function WaveformLayer({
 });
 
 export function TimelineDeck({
+  reviewPlan,
+  reviewStatus,
   height,
   focused,
   onFocus,
@@ -238,9 +246,14 @@ export function TimelineDeck({
   const onAnalyzeWaveformRef = useRef(onAnalyzeWaveform);
   onAnalyzeWaveformRef.current = onAnalyzeWaveform;
   const seekStable = useCallback((sec: number) => onSeekRef.current(sec), []);
-  const analyzeWaveformStable = useCallback(() => onAnalyzeWaveformRef.current(), []);
+  const analyzeWaveformStable = useCallback(
+    () => onAnalyzeWaveformRef.current(),
+    [],
+  );
 
-  const info = selectedAsset ? describeAssetMeta(selectedAsset, selectedMetadata) : null;
+  const info = selectedAsset
+    ? describeAssetMeta(selectedAsset, selectedMetadata)
+    : null;
   const parsedStart = Math.max(0, Number.parseFloat(startSec) || 0);
   const parsedDur = Math.max(0.04, Number.parseFloat(durSec) || 2);
   const totalSec = Math.max(
@@ -251,7 +264,8 @@ export function TimelineDeck({
   );
   const fps = info?.fps ?? 25;
 
-  const pct = (sec: number) => `${Math.max(0, Math.min(100, (sec / totalSec) * 100))}%`;
+  const pct = (sec: number) =>
+    `${Math.max(0, Math.min(100, (sec / totalSec) * 100))}%`;
 
   const snapTargets = useMemo(() => {
     const pts = [0, totalSec, playheadSec];
@@ -277,7 +291,10 @@ export function TimelineDeck({
     const el = trackAreaRef.current;
     if (!el) return 0;
     const rect = el.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const ratio = Math.max(
+      0,
+      Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)),
+    );
     return ratio * totalSec;
   };
 
@@ -292,7 +309,10 @@ export function TimelineDeck({
     return snapped;
   };
 
-  const startTrimDrag = (mode: "in" | "out" | "slide", event: React.PointerEvent) => {
+  const startTrimDrag = (
+    mode: "in" | "out" | "slide",
+    event: React.PointerEvent,
+  ) => {
     if (v1Locked) return;
     event.preventDefault();
     event.stopPropagation();
@@ -307,7 +327,11 @@ export function TimelineDeck({
       if (mode === "in") {
         const sec = applySnap(rawSec);
         const nextStart = Math.max(0, Math.min(sec, origEnd - 0.04));
-        const clamped = clampTrimWindow(nextStart, origEnd - nextStart, totalSec);
+        const clamped = clampTrimWindow(
+          nextStart,
+          origEnd - nextStart,
+          totalSec,
+        );
         onTrimRangeChange(
           secondsToCleanString(clamped.start),
           secondsToCleanString(clamped.duration),
@@ -315,7 +339,11 @@ export function TimelineDeck({
       } else if (mode === "out") {
         const sec = applySnap(rawSec);
         const nextEnd = Math.max(origStart + 0.04, Math.min(sec, totalSec));
-        const clamped = clampTrimWindow(origStart, nextEnd - origStart, totalSec);
+        const clamped = clampTrimWindow(
+          origStart,
+          nextEnd - origStart,
+          totalSec,
+        );
         onTrimRangeChange(
           secondsToCleanString(clamped.start),
           secondsToCleanString(clamped.duration),
@@ -324,7 +352,12 @@ export function TimelineDeck({
         const delta = rawSec - dragOriginSec;
         const slid = slideTrimWindow(origStart, parsedDur, delta, totalSec);
         const snappedStart = applySnap(slid.start);
-        const finalSlide = slideTrimWindow(snappedStart, parsedDur, 0, totalSec);
+        const finalSlide = slideTrimWindow(
+          snappedStart,
+          parsedDur,
+          0,
+          totalSec,
+        );
         onTrimRangeChange(
           secondsToCleanString(finalSlide.start),
           secondsToCleanString(finalSlide.duration),
@@ -350,7 +383,9 @@ export function TimelineDeck({
 
   const waveformBars = useMemo(() => {
     if (waveform && waveform.buckets.length > 0) {
-      const values = waveform.buckets.map((b) => Math.max(0.06, Math.min(1, Number(b) || 0.08)));
+      const values = waveform.buckets.map((b) =>
+        Math.max(0.06, Math.min(1, Number(b) || 0.08)),
+      );
       const maxVal = Math.max(...values, 0.1);
       return values.map((v) => v / maxVal);
     }
@@ -370,14 +405,18 @@ export function TimelineDeck({
     <section
       className={`ave-panel-frame ave-timeline ${focused ? "focused" : ""}`}
       style={{ height }}
-      aria-label="多轨非线性时间线"
+      aria-label="素材范围时间线"
       data-focus-scope="timeline"
       onPointerDown={onFocus}
     >
       <div className="ave-timeline-toolbar">
-        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-          <span style={{ fontWeight: 600, fontSize: 11.5 }}>时间线 Timeline</span>
-          <span className="ave-timecode">{formatTimecode(playheadSec, fps)}</span>
+        <div
+          style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}
+        >
+          <span style={{ fontWeight: 600, fontSize: 11.5 }}>时间线</span>
+          <span className="ave-timecode">
+            {formatTimecode(playheadSec, fps)}
+          </span>
           {selectedAsset && (
             <span className="ave-badge accent">
               入 {secondsToCleanString(parsedStart, 2)}s → 出{" "}
@@ -439,17 +478,25 @@ export function TimelineDeck({
           <div className="ave-segmented" aria-label="时间线缩放">
             <button
               type="button"
-              onClick={() => onZoomChange(Math.max(1, Number((zoom / 1.5).toFixed(2))))}
+              onClick={() =>
+                onZoomChange(Math.max(1, Number((zoom / 1.5).toFixed(2))))
+              }
               title="缩小时间线 (-)"
             >
               −
             </button>
-            <button type="button" onClick={() => onZoomChange(1)} title="适配全长 (\)">
+            <button
+              type="button"
+              onClick={() => onZoomChange(1)}
+              title="适配全长 (\)"
+            >
               {Math.round(zoom * 100)}%
             </button>
             <button
               type="button"
-              onClick={() => onZoomChange(Math.min(6, Number((zoom * 1.5).toFixed(2))))}
+              onClick={() =>
+                onZoomChange(Math.min(6, Number((zoom * 1.5).toFixed(2))))
+              }
               title="放大时间线 (=)"
             >
               +
@@ -472,7 +519,7 @@ export function TimelineDeck({
                 className={`ave-track-btn ${v1Visible ? "on" : ""}`}
                 aria-pressed={v1Visible}
                 onClick={onToggleV1Visible}
-                title="切换 V1 视频轨可见性"
+                title="切换素材参考条显示，不改变输出画面"
               >
                 显
               </button>
@@ -495,7 +542,7 @@ export function TimelineDeck({
                 className={`ave-track-btn ${a1Muted ? "warn" : ""}`}
                 aria-pressed={a1Muted}
                 onClick={onToggleA1Muted}
-                title="A1 音频静音 (Mute)"
+                title="试听静音：仅影响源视频监听，不改变导出声音"
               >
                 M
               </button>
@@ -504,7 +551,8 @@ export function TimelineDeck({
                 className={`ave-track-btn ${a1Solo ? "on" : ""}`}
                 aria-pressed={a1Solo}
                 onClick={onToggleA1Solo}
-                title="A1 音频独奏 (Solo)"
+                title="当前只有单一源音轨，暂不提供独立混音独奏"
+                disabled
               >
                 S
               </button>
@@ -512,7 +560,9 @@ export function TimelineDeck({
           </div>
           <div className="ave-track-head">
             <span className="ave-track-tag fx">FX</span>
-            <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>对象掩码</span>
+            <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+              对象掩码
+            </span>
           </div>
         </div>
 
@@ -522,7 +572,9 @@ export function TimelineDeck({
             if (e.altKey) {
               e.preventDefault();
               const factor = e.deltaY < 0 ? 1.25 : 0.8;
-              onZoomChange(Math.max(1, Math.min(6, Number((zoom * factor).toFixed(2)))));
+              onZoomChange(
+                Math.max(1, Math.min(6, Number((zoom * factor).toFixed(2)))),
+              );
             }
           }}
         >
@@ -537,15 +589,26 @@ export function TimelineDeck({
               flexDirection: "column",
             }}
           >
-            {/* 3px FilmCraft Render Status Bar */}
-            <div className={`ave-render-bar ${renderBarState}`} aria-hidden="true" />
+            {/* Daemon render status */}
+            <div
+              className={`ave-render-bar ${renderBarState}`}
+              aria-hidden="true"
+            />
 
             {/* Playhead indicator */}
-            <div className="ave-playhead" style={{ left: pct(playheadSec) }} aria-hidden="true" />
+            <div
+              className="ave-playhead"
+              style={{ left: pct(playheadSec) }}
+              aria-hidden="true"
+            />
 
             {/* Live Snap Guide */}
             {snapGuideSec !== null && (
-              <div className="ave-snap-line" style={{ left: pct(snapGuideSec) }} aria-hidden="true" />
+              <div
+                className="ave-snap-line"
+                style={{ left: pct(snapGuideSec) }}
+                aria-hidden="true"
+              />
             )}
 
             {/* Timecode ruler */}
@@ -557,6 +620,21 @@ export function TimelineDeck({
               aria-valuemax={Number(totalSec.toFixed(2))}
               aria-valuenow={Number(playheadSec.toFixed(2))}
               tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onSeek(
+                    Math.max(
+                      0,
+                      Math.min(
+                        totalSec,
+                        playheadSec + (e.key === "ArrowRight" ? 1 : -1) / fps,
+                      ),
+                    ),
+                  );
+                }
+              }}
               onClick={(e) => {
                 const sec = applySnap(clientXToSeconds(e.clientX));
                 setSnapGuideSec(null);
@@ -576,6 +654,28 @@ export function TimelineDeck({
             <div className={`ave-track-lane ${v1Visible ? "" : "dimmed"}`}>
               {selectedAsset ? (
                 <>
+                  {reviewPlan?.trimOperations
+                    .filter((op) => op.source.assetId === selectedAsset.assetId)
+                    .map((op) => {
+                      const start = rationalToSeconds(op.sourceRange.start),
+                        length = rationalToSeconds(op.sourceRange.duration);
+                      return (
+                        <button
+                          type="button"
+                          key={op.clipId}
+                          className={`ave-plan-range ${reviewStatus === "approved" ? "confirmed" : ""}`}
+                          aria-label={`${reviewStatus === "approved" ? "已批准" : "方案"}范围 ${start.toFixed(2)} 至 ${(start + length).toFixed(2)} 秒`}
+                          style={{
+                            left: pct(start),
+                            width: `${Math.min(100, (length / totalSec) * 100)}%`,
+                          }}
+                          onClick={() => onSeek(start)}
+                          title="方案引用范围；当前选区为实线，待确认方案为虚线"
+                        >
+                          {reviewStatus === "approved" ? "已批准" : "方案范围"}
+                        </button>
+                      );
+                    })}
                   <div
                     className="ave-clip-bar"
                     title={`${selectedAsset.displayName} · ${secondsToCleanString(totalSec, 2)}s`}
@@ -600,7 +700,8 @@ export function TimelineDeck({
                       onPointerDown={(e) => startTrimDrag("in", e)}
                     />
                     <div className="ave-clip-label">
-                      {selectedAsset.displayName} · {secondsToCleanString(parsedDur, 2)}s
+                      {selectedAsset.displayName} ·{" "}
+                      {secondsToCleanString(parsedDur, 2)}s
                     </div>
                     <div
                       className="ave-trim-handle right"
