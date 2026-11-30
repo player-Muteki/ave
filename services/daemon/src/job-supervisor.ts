@@ -251,15 +251,28 @@ export class AveJobSupervisor {
 
     const renderBackend = this.backends.get(plan.deterministicBackendId);
     const assets = new Map(project.assets.map((a) => [a.assetId, a]));
-    // The first main-track segment defines the sequence frame grid. A single VFR
-    // segment keeps its timestamps, but any concatenation is encoded on that grid
-    // so every segment's recorded duration stays exact.
-    const mainFirst = plan.trimOperations.find((op) => op.trackId === "v1") ?? plan.trimOperations[0];
-    const source = mainFirst && assets.get(mainFirst.source.assetId);
-    const stream = source?.streams.find(s => s.streamUid === mainFirst!.source.streamUid);
-    const constantRate = source && stream
-      && this.store.projects.hasConstantRate(source.presentationIndex.sha256, stream.streamUid)
-      ? stream.averageRate : undefined;
+    // The first main-track segment with a constant rate defines the sequence frame
+    // grid. A still has no rate of its own — it is authored onto whatever grid it
+    // is placed on — so it never establishes one, exactly like FilmCraft, where the
+    // sequence's `frame_rate` outranks the still. A single VFR segment keeps its
+    // timestamps, but any concatenation is encoded on that grid so every segment's
+    // recorded duration stays exact.
+    const mainOps = plan.trimOperations.filter((op) => op.trackId === "v1");
+    const gridOp = [...mainOps, ...plan.trimOperations].find((op) => {
+      const asset = assets.get(op.source.assetId);
+      const video = asset?.streams.find(
+        (s) => s.streamUid === op.source.streamUid && s.kind === "video",
+      );
+      return Boolean(
+        asset && video && !video.still
+          && this.store.projects.hasConstantRate(asset.presentationIndex.sha256, video.streamUid),
+      );
+    });
+    const gridAsset = gridOp && assets.get(gridOp.source.assetId);
+    const gridVideo = gridAsset?.streams.find(
+      (s) => s.streamUid === gridOp!.source.streamUid && s.kind === "video",
+    );
+    const constantRate = gridVideo?.averageRate;
     const rendered = await renderBackend.renderPlan({
       job,
       plan,

@@ -2097,6 +2097,366 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("leads with a still on a 30 fps grid and dissolves out of it", async () => {
+    const mediaDir = await makeTempDir("ave-still-lead-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+    // The still is read by an image demuxer, whose own time base is 1/25. The
+    // sequence runs at the 30 fps its footage brings, so the picture has to be
+    // looped on the grid's time base or the dissolve meets two time bases.
+    const cardPath = path.join(mediaDir, "lead.png");
+    await execFileAsync("ffmpeg", [
+      "-v", "error", "-f", "lavfi", "-i", "color=c=teal:s=320x180:d=1",
+      "-frames:v", "1", "-y", cardPath,
+    ]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "lead-proj-1", title: "Still lead" });
+    const upload = async (name: string, type: string, bytes: Uint8Array, requestId: string) =>
+      new SourceImport(
+        project.projectId,
+        {
+          name,
+          size: bytes.byteLength,
+          type,
+          slice: (s = 0, e = bytes.byteLength) => ({
+            arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+          }),
+        },
+        requestId,
+      ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+
+    const card = await upload("lead.png", "image/png", await readFile(cardPath), "lead-up-1");
+    const clip = await upload(
+      "cfr_30fps_av.mp4",
+      "video/mp4",
+      await readFile(path.join(mediaDir, "cfr_30fps_av.mp4")),
+      "lead-up-2",
+    );
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "lead-an-1",
+      projectId: project.projectId,
+      assetId: clip.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = clip.streams.find((stream) => stream.kind === "video")!;
+    const cardVideo = card.streams.find((stream) => stream.kind === "video")!;
+    expect(video.averageRate).toEqual({ num: "30", den: "1" });
+    const sourceOf = (asset: SourceAsset, streamUid: string) => ({
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid,
+      probeRevision: "1",
+    });
+    // 2 s of photograph, then 1 s of 30 fps footage, dissolved for 0.4 s.
+    const cardRange = {
+      start: { num: "0", den: "1" },
+      duration: { num: "2", den: "1" },
+    };
+    const clipRange = {
+      start: { num: "0", den: "1" },
+      duration: { num: "1", den: "1" },
+    };
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "静帧起头并化出",
+      trimOperations: [
+        {
+          opId: "trim-lead-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-lead-1",
+          source: sourceOf(card, cardVideo.streamUid),
+          sourceRange: cardRange,
+          recordRange: cardRange,
+        },
+        {
+          opId: "trim-lead-2",
+          order: "2",
+          trackId: "v1",
+          clipId: "clip-lead-2",
+          source: sourceOf(clip, video.streamUid),
+          sourceRange: clipRange,
+          recordRange: { start: { num: "2", den: "1" }, duration: { num: "1", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [
+        {
+          opId: "tr-lead-2",
+          order: "2",
+          trackId: "v1",
+          clipId: "clip-lead-2",
+          leftClipId: "clip-lead-1",
+          rightClipId: "clip-lead-2",
+          kind: "crossfade",
+          duration: { num: "2", den: "5" },
+        },
+      ],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    const { approval } = await client.submitPlan({
+      requestId: "lead-plan-1",
+      runId: "lead-run-1",
+      toolCallId: "lead-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "lead-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "lead-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      {
+        projectId: project.projectId,
+        assetId: candidate.artifactId,
+        revision: candidate.revision,
+      },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "lead-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    const luma = async (file: string, seconds: number) => {
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-v", "info", "-nostdin", "-y", "-ss", String(seconds), "-i", file,
+        "-vf", "signalstats,metadata=mode=print:file=-", "-frames:v", "1", "-an", "-f", "null", "-",
+      ]);
+      return Number(/lavfi\.signalstats\.YAVG=([0-9.]+)/.exec(stdout)?.[1]);
+    };
+
+    // Program = 2 s + 1 s − 0.4 s of dissolve = 2.6 s of 30 fps program.
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    expect(probed.streams[0]!.avg_frame_rate).toBe("30/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("78");
+    expect(Number(probed.format.duration)).toBeCloseTo(2.6, 3);
+
+    // The photograph opens the program, and the last second is footage again.
+    const cardLuma = await luma(cardPath, 0);
+    expect(Math.abs((await luma(outPath, 0.4)) - cardLuma)).toBeLessThan(4);
+    expect(Math.abs((await luma(outPath, 2.4)) - cardLuma)).toBeGreaterThan(20);
+    client.close();
+  }, 120_000);
+
+  it("holds an imported still picture for its whole segment on the sequence grid", async () => {
+    const mediaDir = await makeTempDir("ave-still-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+    // One orange frame. A still has no duration of its own, so the only thing
+    // that can give it one is the length of the clip that placed it.
+    const cardPath = path.join(mediaDir, "card.png");
+    await execFileAsync("ffmpeg", [
+      "-v", "error", "-f", "lavfi", "-i", "color=c=orange:s=320x180:d=1",
+      "-frames:v", "1", "-y", cardPath,
+    ]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "still-proj-1", title: "Stills" });
+    const upload = async (name: string, type: string, bytes: Uint8Array, requestId: string) =>
+      new SourceImport(
+        project.projectId,
+        {
+          name,
+          size: bytes.byteLength,
+          type,
+          slice: (s = 0, e = bytes.byteLength) => ({
+            arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+          }),
+        },
+        requestId,
+      ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+
+    const videoBytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const clip = await upload("cfr_25fps_av.mp4", "video/mp4", videoBytes, "still-up-1");
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "still-an-1",
+      projectId: project.projectId,
+      assetId: clip.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const cardBytes = await readFile(cardPath);
+    const card = await upload("card.png", "image/png", cardBytes, "still-up-2");
+    const cardVideo = card.streams.find((stream) => stream.kind === "video")!;
+    // The probe records the still at import: the file is read by an image demuxer,
+    // so it holds one picture and no rate, and the asset says so.
+    expect(cardVideo.still).toBe(true);
+    expect(cardVideo.averageRate).toBeUndefined();
+    expect(cardVideo.width).toBe(320);
+    expect(cardVideo.height).toBe(180);
+    expect(clip.streams.find((stream) => stream.kind === "video")!.still).toBeUndefined();
+    // A still offers no sound, and a proxy is still made so the pool can show it.
+    expect(card.streams.filter((stream) => stream.kind === "audio")).toHaveLength(0);
+    expect(card.proxy).toBeDefined();
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = clip.streams.find((stream) => stream.kind === "video")!;
+    const sourceOf = (asset: SourceAsset, streamUid: string) => ({
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid,
+      probeRevision: "1",
+    });
+    // 1 s of real 25 fps footage, then the photograph held for 2 s. The still's
+    // source range starts at zero and matches its record range, so the renderer
+    // has to loop one frame into two seconds of program.
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "视频接静帧",
+      trimOperations: [
+        {
+          opId: "trim-still-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-still-1",
+          source: sourceOf(clip, video.streamUid),
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "1", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "1", den: "1" } },
+        },
+        {
+          opId: "trim-still-2",
+          order: "2",
+          trackId: "v1",
+          clipId: "clip-still-2",
+          source: sourceOf(card, cardVideo.streamUid),
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "1", den: "1" }, duration: { num: "2", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    const { approval } = await client.submitPlan({
+      requestId: "still-plan-1",
+      runId: "still-run-1",
+      toolCallId: "still-tc-1",
+      draft,
+    });
+    const decided = await client.decideApproval({
+      requestId: "still-dec-1",
+      approvalId: approval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const jobRes = await client.createJob({
+      requestId: "still-job-1",
+      projectId: project.projectId,
+      approvalId: approval.approvalId,
+      grantId: decided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+      "awaiting_review",
+    ]);
+    const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      {
+        projectId: project.projectId,
+        assetId: candidate.artifactId,
+        revision: candidate.revision,
+      },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "still-preview.mp4");
+    await writeFile(outPath, downloaded.bytes);
+
+    /** Average luma of one frame, the same measure for the source and the render. */
+    const luma = async (file: string, seconds: number) => {
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-v", "info", "-nostdin", "-y", "-ss", String(seconds), "-i", file,
+        "-vf", "signalstats,metadata=mode=print:file=-", "-frames:v", "1", "-an", "-f", "null", "-",
+      ]);
+      return Number(/lavfi\.signalstats\.YAVG=([0-9.]+)/.exec(stdout)?.[1]);
+    };
+
+    // The program is 1 s + 2 s at the grid rate, not one frame of still.
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=width,height,avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ width: number; height: number; avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    expect(probed.streams[0]!.avg_frame_rate).toBe("25/1");
+    expect(probed.streams[0]!.width).toBe(640);
+    expect(probed.streams[0]!.height).toBe(360);
+    expect(probed.streams[0]!.nb_read_frames).toBe("75");
+    expect(Number(probed.format.duration)).toBeCloseTo(3, 3);
+
+    // The photograph is what covers the last two seconds, and it holds the same
+    // picture for both of them.
+    const cardLuma = await luma(cardPath, 0);
+    expect(cardLuma).toBeGreaterThan(60);
+    const halfwayThrough = await luma(outPath, 1.5);
+    const lateInTheHold = await luma(outPath, 2.9);
+    expect(Math.abs(halfwayThrough - cardLuma)).toBeLessThan(4);
+    expect(Math.abs(lateInTheHold - cardLuma)).toBeLessThan(4);
+    // …and the footage before it is not the photograph.
+    expect(Math.abs((await luma(outPath, 0.5)) - cardLuma)).toBeGreaterThan(20);
+    client.close();
+  }, 120_000);
+
   it("renders each clip from its own source in-point, proven against the source frames", async () => {
     const mediaDir = await makeTempDir("ave-inpoint-");
     // One second each of red / lime / blue: an in-point mistake changes the colour,

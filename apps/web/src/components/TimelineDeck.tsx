@@ -734,8 +734,8 @@ export function TimelineDeck({
                   data-testid="sequence-clip"
                   style={{ flexGrow: Math.max(1, seconds) }}
                   title={`#${index + 1} ${entry.clip.assetName} · ${secondsToCleanString(seconds, 2)}s${
-                    entry.aligned ? "（已对齐到序列帧栅格）" : ""
-                  }${framingNote(entry.clip)}`}
+                    entry.still ? "（静帧）" : ""
+                  }${entry.aligned ? "（已对齐到序列帧栅格）" : ""}${framingNote(entry.clip)}`}
                 >
                   <span className="ave-seq-index">{index + 1}</span>
                   <button
@@ -760,6 +760,14 @@ export function TimelineDeck({
                   </button>
                   <span className="ave-seq-name">{entry.clip.assetName}</span>
                   <span className="ave-seq-dur">{secondsToCleanString(seconds, 2)}s</span>
+                  {entry.still && (
+                    <span
+                      className="ave-badge"
+                      title="静态图：一个画面按序列栅格循环播放整段时长"
+                    >
+                      静帧
+                    </span>
+                  )}
                   <button
                     type="button"
                     className={`ave-seq-gain ${entry.muted ? "muted" : ""}`}
@@ -1011,22 +1019,34 @@ export function TimelineDeck({
             {sequence.map((entry, index) => (
               <label key={entry.clip.id} className="ave-seq-caption-item">
                 <span className="ave-seq-caption-index">{index + 1}</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  aria-label={`第 ${index + 1} 段入点`}
-                  key={`in-${entry.clip.id}-${rangeSeconds(entry.clip.range.start)}`}
-                  defaultValue={Number(rangeSeconds(entry.clip.range.start))}
-                  title="源素材入点（秒）"
-                  style={{ width: 64 }}
-                  onBlur={(e) => {
-                    const value = e.target.value;
-                    if (value && value !== rangeSeconds(entry.clip.range.start)) {
-                      onSequenceRangeChange(entry.clip.id, { start: value });
-                    }
-                  }}
-                />
+                {entry.still ? (
+                  // A still has no in-point: it has one picture, and every segment
+                  // cut out of it holds that picture from zero. Saying so is more
+                  // honest than offering a field the renderer ignores.
+                  <span
+                    className="ave-badge"
+                    title="静态图没有入点：整段都从同一张画面开始，时长即为画面停留时间"
+                  >
+                    静帧
+                  </span>
+                ) : (
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    aria-label={`第 ${index + 1} 段入点`}
+                    key={`in-${entry.clip.id}-${rangeSeconds(entry.clip.range.start)}`}
+                    defaultValue={Number(rangeSeconds(entry.clip.range.start))}
+                    title="源素材入点（秒）"
+                    style={{ width: 64 }}
+                    onBlur={(e) => {
+                      const value = e.target.value;
+                      if (value && value !== rangeSeconds(entry.clip.range.start)) {
+                        onSequenceRangeChange(entry.clip.id, { start: value });
+                      }
+                    }}
+                  />
+                )}
                 <input
                   type="number"
                   step="0.01"

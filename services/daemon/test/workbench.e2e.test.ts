@@ -440,3 +440,42 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByText(/awaiting_review/).waitFor();
   });
 }, 60_000);
+
+it("places an imported still picture for the still default duration, without an in-point", async () => {
+  await withWorkbench(async (page, home) => {
+    const card = path.join(home, "card.png");
+    await promisify(execFile)("ffmpeg", [
+      "-v", "error", "-f", "lavfi", "-i", "color=c=orange:s=320x180:d=1",
+      "-frames:v", "1", "-y", card,
+    ]);
+    await page.locator('input[type="file"]').setInputFiles(card);
+    await page.getByText("已导入 card.png", { exact: true }).waitFor();
+
+    // A still has no window to trim: the band places FilmCraft's still default
+    // (five seconds) on the grid, and a slideshow has no footage to borrow a rate
+    // from, so the shared still grid is what the summary reports.
+    await page.getByRole("button", { name: "+序列" }).click();
+    const summary = page.getByTestId("sequence-summary");
+    await summary.filter({ hasText: "1 段 · 总时长 5s" }).waitFor();
+    await summary.filter({ hasText: "30/1 fps 栅格" }).waitFor();
+    await page.getByText(/已加入序列第 1 段静态图 · 停 5 秒/).first().waitFor();
+    expect(await page.getByTestId("sequence-clip").first().getAttribute("title")).toContain(
+      "#1 card.png · 5s（静帧）",
+    );
+
+    // The per-segment row says 静帧 where a clip would offer a source in-point.
+    await page.getByRole("button", { name: "逐段", exact: true }).click();
+    await page.getByTestId("sequence-ranges").waitFor();
+    expect(await page.getByLabel("第 1 段入点").count()).toBe(0);
+    await page.getByTestId("sequence-ranges").getByText("静帧", { exact: true }).waitFor();
+    // The length is still authored, so a still can be held for any slot.
+    await page.getByLabel("第 1 段时长").fill("2");
+    await page.getByLabel("第 1 段时长").blur();
+    await summary.filter({ hasText: "1 段 · 总时长 2s" }).waitFor();
+
+    // Two stills are already a submittable program on the shared grid.
+    await page.getByRole("button", { name: "+序列" }).click();
+    await summary.filter({ hasText: "2 段 · 总时长 7s" }).waitFor();
+    expect(await page.getByRole("button", { name: /提交序列/ }).isDisabled()).toBe(false);
+  });
+}, 60_000);

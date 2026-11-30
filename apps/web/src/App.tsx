@@ -58,9 +58,12 @@ import {
   describeAssetMeta,
   describeSequence,
   formatError,
+  isStillAsset,
   parseComposerCommand,
+  rationalToSeconds,
   readTrimRange,
   secondsToCleanString,
+  stillClipRange,
   DEFAULT_SEQUENCE_CAPTION_STYLE,
   type SequenceCaptionMode,
   type SequenceCaptionStyle,
@@ -656,18 +659,26 @@ export function App() {
   const addSequenceClip = () => {
     if (!snapshot || !selectedAsset) return;
     try {
+      // A still has no window of its own to trim: it is placed for the still
+      // default duration on the grid the sequence is already on.
+      const still = isStillAsset(selectedAsset);
       const next: SequenceClip = {
         id: nextReqId("seq"),
         assetId: selectedAsset.assetId,
         assetName: selectedAsset.displayName,
-        range: readTrimRange(startSec, durSec),
+        range: still ? stillClipRange(sequenceView.view.rate) : readTrimRange(startSec, durSec),
       };
       const nextSequence = [...sequence, next];
       const view = describeSequence(snapshot, nextSequence);
       setSequence(nextSequence);
       setSequenceError("");
       setStatus(
-        `已加入序列第 ${view.clips.length} 段 · 序列总时长 ${secondsToCleanString(view.totalSec, 2)} 秒`,
+        still
+          ? `已加入序列第 ${view.clips.length} 段静态图 · 停 ${secondsToCleanString(
+              rationalToSeconds(view.clips[view.clips.length - 1]!.recordRange.duration),
+              2,
+            )} 秒（可在逐段改时长）`
+          : `已加入序列第 ${view.clips.length} 段 · 序列总时长 ${secondsToCleanString(view.totalSec, 2)} 秒`,
       );
     } catch (err) {
       setSequenceError(formatError(err));
@@ -682,7 +693,9 @@ export function App() {
           id: prev?.clip.id ?? nextReqId("pip"),
           assetId: selectedAsset.assetId,
           assetName: selectedAsset.displayName,
-          range: readTrimRange(startSec, durSec),
+          range: isStillAsset(selectedAsset)
+            ? stillClipRange(sequenceView.view.rate)
+            : readTrimRange(startSec, durSec),
         },
         corner: prev?.corner ?? "br",
         sizePercent: prev?.sizePercent ?? 33,

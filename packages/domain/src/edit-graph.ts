@@ -1,4 +1,5 @@
 import {
+  STILL_ONLY_SEQUENCE_RATE,
   VACE_MODEL,
   VACE_PROFILE,
   editorFailure,
@@ -403,24 +404,40 @@ export function validateEditPlanSemantics(
   }
 
   // A concatenated sequence is encoded on one frame grid: the first main-track
-  // segment defines it (the sequence rate), and the renderer conforms every later
-  // segment to it. Each main-track duration must therefore be a whole number of
-  // frames on that grid, otherwise the recorded timeline would drift away from
-  // the durations the plan approved.
+  // segment that brings a constant rate defines it (the sequence rate), and the
+  // renderer conforms every other segment to it. A still brings no rate — it is
+  // authored onto whatever grid it is placed on — so a still-led sequence uses
+  // the shared still grid, exactly as the workbench lays it out. Each main-track
+  // duration must be a whole number of frames on that grid, otherwise the
+  // recorded timeline would drift away from the durations the plan approved.
   const mainTrims = draft.trimOperations.filter((op) => op.trackId === "v1");
-  if (mainTrims.length > 1) {
-    const first = mainTrims[0]!;
-    const firstAsset = assets.get(first.source.assetId);
-    const firstVideo = firstAsset?.streams.find(
-      (stream) => stream.streamUid === first.source.streamUid && stream.kind === "video",
+  const videoOf = (op: (typeof mainTrims)[number]) => {
+    const asset = assets.get(op.source.assetId);
+    const video = asset?.streams.find(
+      (stream) => stream.streamUid === op.source.streamUid && stream.kind === "video",
     );
-    if (!firstAsset || !firstVideo?.averageRate || !hasConstantRate(firstAsset.presentationIndex.sha256, firstVideo.streamUid)) {
+    return { asset, video };
+  };
+  const constantRateOf = (op: (typeof mainTrims)[number]): Rational | undefined => {
+    const { asset, video } = videoOf(op);
+    if (!asset || !video || video.still || !video.averageRate) return undefined;
+    return hasConstantRate(asset.presentationIndex.sha256, video.streamUid)
+      ? video.averageRate
+      : undefined;
+  };
+  const holdsStill = mainTrims.some((op) => videoOf(op).video?.still === true);
+  const sequenceRate: Rational | undefined =
+    mainTrims.length > 1
+      ? mainTrims.map(constantRateOf).find((rate) => rate !== undefined) ??
+        (holdsStill ? { ...STILL_ONLY_SEQUENCE_RATE } : undefined)
+      : undefined;
+  if (mainTrims.length > 1) {
+    if (!sequenceRate) {
       editorFailure(
         "PLAN_SEMANTIC_INVALID",
-        "A multi-segment sequence needs a constant-frame-rate first segment to define its frame grid",
+        "A multi-segment sequence needs a constant-frame-rate segment to define its frame grid",
       );
     }
-    const sequenceRate = firstVideo.averageRate;
     for (const op of mainTrims) {
       const dur = op.recordRange.duration;
       if ((BigInt(dur.num) * BigInt(sequenceRate.num)) % (BigInt(dur.den) * BigInt(sequenceRate.den)) !== 0n) {
@@ -450,23 +467,24 @@ export function validateEditPlanSemantics(
             (stream) => stream.streamUid === right.source.streamUid && stream.kind === "video",
           )
         : undefined;
-    if (videoStream?.averageRate) {
-      const rate = videoStream.averageRate;
-      if ((BigInt(tr.duration.num) * BigInt(rate.num)) % (BigInt(tr.duration.den) * BigInt(rate.den)) !== 0n) {
+    // A still has no rate to align to: it is already generated on the sequence
+    // grid, so the grid rate is what its transition has to land on.
+    const leftRate = videoStream?.still ? sequenceRate : videoStream?.averageRate;
+    const rightRate = rightVideo?.still ? sequenceRate : rightVideo?.averageRate;
+    if (leftRate) {
+      if ((BigInt(tr.duration.num) * BigInt(leftRate.num)) % (BigInt(tr.duration.den) * BigInt(leftRate.den)) !== 0n) {
         editorFailure("PLAN_SEMANTIC_INVALID", "Transition duration must align to whole frames");
       }
     }
     // The preview profile crossfades with xfade/acrossfade, which need one rate on
     // both sides; a mixed-rate cut has to stay a hard cut.
-    const leftRate = videoStream?.averageRate;
-    const rightRate = rightVideo?.averageRate;
     const bothConstantRate =
       Boolean(leftRate) &&
       Boolean(rightRate) &&
       Boolean(asset) &&
       Boolean(rightAsset) &&
-      hasConstantRate(asset!.presentationIndex.sha256, videoStream!.streamUid) &&
-      hasConstantRate(rightAsset!.presentationIndex.sha256, rightVideo!.streamUid);
+      (videoStream!.still || hasConstantRate(asset!.presentationIndex.sha256, videoStream!.streamUid)) &&
+      (rightVideo!.still || hasConstantRate(rightAsset!.presentationIndex.sha256, rightVideo!.streamUid));
     if (bothConstantRate && JSON.stringify(leftRate) !== JSON.stringify(rightRate)) {
       editorFailure(
         "PLAN_SEMANTIC_INVALID",
@@ -480,6 +498,9 @@ export function validateEditPlanSemantics(
     // every main-track segment has to carry an audio stream, not just the two cut sides.
     for (const op of mainTrims) {
       const asset = assets.get(op.source.assetId);
+      // A still has no sound at all; the renderer pads its segment with silence,
+      // so it can sit inside a dissolved program like any other clip.
+      if (videoOf(op).video?.still) continue;
       if (!asset?.streams.some((stream) => stream.kind === "audio")) {
         editorFailure(
           "PLAN_SEMANTIC_INVALID",

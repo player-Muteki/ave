@@ -218,7 +218,8 @@ describe("@ave/domain", () => {
       ),
     ).toThrow(/sequence frame grid/);
 
-    // Without a constant-rate first segment there is no grid to conform later clips to.
+    // With no constant-rate segment anywhere there is no grid to conform to: the
+    // grid comes from the first segment that has one, and a still brings none.
     expect(() =>
       validateEditPlanSemantics(
         draftOf([
@@ -228,7 +229,7 @@ describe("@ave/domain", () => {
         assets,
         (indexSha, streamUid) => cfr(indexSha, streamUid) && indexSha !== hash,
       ),
-    ).toThrow(/constant-frame-rate first segment/);
+    ).toThrow(/constant-frame-rate segment/);
 
     // A single VFR segment keeps its own timestamps: the existing preview profile.
     expect(() =>

@@ -25,8 +25,10 @@ import {
   deriveProjectHealth,
   deriveRenderBarStatus,
   describeAssetMeta,
+  defaultStillDuration,
   describeSequence,
   formatGainDb,
+  isStillAsset,
   moveSequenceClip,
   nextSequenceGain,
   findActiveMention,
@@ -38,6 +40,7 @@ import {
   secondsToCleanString,
   slideTrimWindow,
   stepPromptHistory,
+  stillClipRange,
 } from "../src/workbench-state.js";
 
 describe("@ave/web workbench", () => {
@@ -331,6 +334,145 @@ describe("@ave/web workbench", () => {
     expect(grouped[1]!.terminal).toBe(true);
   });
 
+  it("holds a still picture for the still default duration on the sequence grid", () => {
+    const hash = "d".repeat(64);
+    const video = (uid: string, rate: { num: string; den: string } | null, still = false) => ({
+      streamUid: uid,
+      streamIndex: 0,
+      kind: "video" as const,
+      codec: still ? "png" : "h264",
+      width: 640,
+      height: 360,
+      ...(rate ? { averageRate: rate } : {}),
+      timeBase: { num: "1", den: "25" },
+      ...(still ? { still: true as const } : {}),
+      disposition: {},
+    });
+    const audio = {
+      streamUid: "a0",
+      streamIndex: 1,
+      kind: "audio" as const,
+      codec: "aac",
+      channels: 2,
+      timeBase: { num: "1", den: "48000" },
+      disposition: {},
+    };
+    const asset = (
+      assetId: string,
+      name: string,
+      rate: { num: string; den: string } | null,
+      still = false,
+    ) => ({
+      assetId,
+      original: { sha256: hash, bytes: "100", mediaType: still ? "image/png" : "video/mp4" },
+      displayName: name,
+      streams: [video("v0", rate, still), ...(still ? [] : [audio])],
+      presentationIndex: { sha256: hash, bytes: "10", mediaType: "application/json" },
+      probe: { sha256: hash, bytes: "10", mediaType: "application/json" },
+      sourceNeverWritable: true as const,
+    });
+    const still = asset("still-1", "frame.png", null, true);
+    const clip = asset("a-25", "a.mp4", { num: "25", den: "1" });
+    const project = {
+      protocolVersion: "1",
+      projectId: "proj-still",
+      title: "Stills",
+      revision: "4",
+      baseAssetManifestHash: hash,
+      assets: [clip, still],
+      plans: [],
+      approvals: [],
+      jobs: [],
+      objectEdits: [],
+      latestSeq: "0",
+    };
+
+    expect(isStillAsset(still)).toBe(true);
+    expect(isStillAsset(clip)).toBe(false);
+    // FilmCraft's still default is five seconds; the band floors it to whole
+    // frames of whatever grid the sequence is on.
+    expect(defaultStillDuration({ num: "25", den: "1" })).toEqual({ num: "5", den: "1" });
+    expect(stillClipRange({ num: "24000", den: "1001" })).toEqual({
+      start: { num: "0", den: "1" },
+      duration: { num: "119119", den: "24000" },
+    });
+    // A still brings no rate: the grid still comes from the first clip that has
+    // one, whichever side of the still it sits on.
+    const videoThenStill = describeSequence(project, [
+      { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+      { id: "s2", assetId: "still-1", assetName: "frame.png", range: stillClipRange({ num: "25", den: "1" }) },
+    ]);
+    expect(videoThenStill.rate).toEqual({ num: "25", den: "1" });
+    expect(videoThenStill.clips[1]!.still).toBe(true);
+    expect(videoThenStill.clips[1]!.recordRange).toEqual({
+      start: { num: "2", den: "1" },
+      duration: { num: "5", den: "1" },
+    });
+    expect(videoThenStill.totalSec).toBe(7);
+    const stillFirst = describeSequence(project, [
+      { id: "s1", assetId: "still-1", assetName: "frame.png", range: { start: { num: "3", den: "2" }, duration: { num: "1", den: "2" } } },
+      { id: "s2", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+    ]);
+    expect(stillFirst.rate).toEqual({ num: "25", den: "1" });
+    // A still has no in-point to honour: it is held from zero, and its 0.5 s is
+    // floored to the 12 whole frames of the grid.
+    expect(stillFirst.clips[0]!.sourceRange).toEqual({
+      start: { num: "0", den: "1" },
+      duration: { num: "12", den: "25" },
+    });
+    // A slideshow has no rate of its own, so it is laid out on the shared still
+    // grid the renderer loops the picture at.
+    const slideshow = describeSequence(project, [
+      { id: "s1", assetId: "still-1", assetName: "frame.png", range: stillClipRange({ num: "30", den: "1" }) },
+      { id: "s2", assetId: "still-1", assetName: "frame.png", range: stillClipRange({ num: "30", den: "1" }) },
+    ]);
+    expect(slideshow.rate).toEqual({ num: "30", den: "1" });
+    expect(slideshow.totalSec).toBe(10);
+    expect(slideshow.clips.map((entry) => entry.frameCount)).toEqual(["150", "150"]);
+
+    // The plan the band submits: the still is one trim carrying its own record
+    // range and a source range that starts at zero, no audio operation (a still
+    // has no sound) and a dissolve across its cut.
+    const draft = buildSequenceDraft(
+      project,
+      [
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2") },
+        {
+          id: "s2",
+          assetId: "still-1",
+          assetName: "frame.png",
+          range: stillClipRange({ num: "25", den: "1" }),
+          fadeIn: "0.5",
+          gainMilli: "-6000",
+        },
+      ],
+      "视频接静帧",
+      { transition: { kind: "crossfade", duration: { num: "2", den: "5" } } },
+    );
+    expect(draft.trimOperations.map((op) => [op.clipId, op.sourceRange, op.recordRange])).toEqual([
+      [
+        "clip-seq-1",
+        { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+        { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+      ],
+      [
+        "clip-seq-2",
+        { start: { num: "0", den: "1" }, duration: { num: "5", den: "1" } },
+        { start: { num: "2", den: "1" }, duration: { num: "5", den: "1" } },
+      ],
+    ]);
+    // The picture fade stays on the trim even though the still has no audio (and
+    // the 0.5 s typed length is the 12 frames the grid can hold).
+    expect(draft.trimOperations[1]!.fadeIn).toEqual({ num: "12", den: "25" });
+    expect(draft.audioOperations).toEqual([]);
+    // A slow dissolve out of a photograph is allowed: the still never blocks the
+    // transition with a missing rate or a missing audio stream.
+    expect(draft.transitionOperations.map((op) => [op.clipId, op.kind])).toEqual([
+      ["clip-seq-2", "crossfade"],
+    ]);
+    expect(draft.transitionOperations[0]!.leftClipId).toBe("clip-seq-1");
+  });
+
   it("lays sequence clips on one frame grid and builds a dense multi-segment plan", () => {
     const hash = "c".repeat(64);
     const video = (uid: string, rate: { num: string; den: string }) => ({
@@ -440,12 +582,26 @@ describe("@ave/web workbench", () => {
     }
 
     expect(() => buildSequenceDraft(project, [], "空序列")).toThrow();
+    // Any clip can establish the grid, not just the first one: a VFR head is
+    // conformed onto the grid the next clip brings, which is the whole point of
+    // naming a sequence frame rate (the renderer re-times it with `fps`).
+    const vfrLed = describeSequence(
+      { ...project, assets: [asset("vfr", "vfr.mp4", null), asset("b-30", "b.mp4", { num: "30", den: "1" })] },
+      [
+        { id: "s1", assetId: "vfr", assetName: "vfr.mp4", range: readTrimRange("0", "1") },
+        { id: "s2", assetId: "b-30", assetName: "b.mp4", range: readTrimRange("0", "1") },
+      ],
+    );
+    expect(vfrLed.rate).toEqual({ num: "30", den: "1" });
+    expect(vfrLed.totalSec).toBe(2);
+    // A sequence with no rated clip and no still still refuses: there is nothing
+    // to lay the segments on.
     expect(() =>
       describeSequence(
-        { ...project, assets: [asset("vfr", "vfr.mp4", null), asset("b-30", "b.mp4", { num: "30", den: "1" })] },
+        { ...project, assets: [asset("vfr", "vfr.mp4", null)] },
         [
           { id: "s1", assetId: "vfr", assetName: "vfr.mp4", range: readTrimRange("0", "1") },
-          { id: "s2", assetId: "b-30", assetName: "b.mp4", range: readTrimRange("0", "1") },
+          { id: "s2", assetId: "vfr", assetName: "vfr.mp4", range: readTrimRange("0", "1") },
         ],
       ),
     ).toThrow(/恒定帧率/);

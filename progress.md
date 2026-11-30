@@ -58,6 +58,11 @@
 - **入点证据**：`daemon.e2e` 用红/绿/蓝各一秒的素材，两段取源 [0.5,1.5) 与 [1.0,2.4)，成片 0.2s/1.2s 分别与源 0.7s/1.2s 帧差 ≤ 20，与「错入点」的源 1.2s 帧差 73，成片 60 帧 / 2.4s；Chromium 用例在「逐段」行把两段改成 1.0s + 1.4s，断言摘要 `总时长 2.4s` 与提交状态 `2 段 / 2.4 秒`。
 - **门禁**：`npm test`（22 文件 / 95 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`、`check_native_rpc_surface.py`、`verify_r0_baseline.py`、`check_project.py` 全通过。`vitest.config.ts` 将 `maxWorkers` 固定为 2：在默认 fan-out 下本机（14GB，另有桌面进程占用）会让 FFmpeg 的 `pthread_create` 返回 EAGAIN，改动前的同一份代码同样复现，属宿主资源上限而非本轮功能回归。
 
+- **静帧导入**：参考 FilmCraft `Settings ▸ Timeline ▸ Still Image Default Duration` 与 `MediaKind::Still`（详见 [`findings.md` §28](findings.md)）。`StreamDescriptor` 新增 `still: true`，由 `isStillDemuxer()` 在导入时认出 image2 系列图片读取器（`png_pipe`/`jpeg_pipe`/`bmp_pipe`/`tiff_pipe`/`webp_pipe`/`image2`…），并丢掉解复用器默认的 25/1 假帧率——静帧没有帧率，假装有会让栅格与同帧率校验走错分支。序列帧栅格改为「第一个带恒定帧率的片段」，静帧与 VFR 片段被 `fps` 重采样到它；整条序列只有静帧时用契约里的 `STILL_ONLY_SEQUENCE_RATE`（30/1）。静帧默认停留 `STILL_DEFAULT_SECONDS`（5 秒，FilmCraft 同值）并向下对齐栅格，入点恒为 0；渲染器用 `-loop 1 -framerate <栅格> -t <窗口+1s>` 把一张图铺成一段，静帧为主的序列 `settb` 用栅格自身时基，混音用既有的 `anullsrc` 补齐，因此静帧能淡入淡出也能交叉淡化。
+- **静帧证据**：`daemon.e2e` 真实渲染「1s 视频 + 2s 橙图」为 640×360 / 25fps / 75 帧 / 3.0s，静帧窗口内 1.5s 与 2.9s 的 `YAVG` 与橙图原图差 ≤ 4、前段 0.5s 差 > 20（证明是一张图铺满整段而不是一帧）；「2s 图 + 1s 30fps 视频 + 0.4s 交叉淡化」为 30fps / 78 帧 / 2.6s，0.4s 仍是图、2.4s 已不是（证明静帧起头时按栅格时基循环、并参与 xfade）；`workbench.e2e` 在真实 Chromium 里导入 PNG 后 `+序列` 得到「1 段 · 总时长 5s · 30/1 fps 栅格」、状态栏「已加入序列第 1 段静态图 · 停 5 秒」、片段块标题 `#1 card.png · 5s（静帧）`、逐段行没有入点输入框而只有「静帧」徽标，改时长到 2s 后摘要随之更新、两段静帧即可提交；`web` 单测固定 `isStillAsset`/`defaultStillDuration`（25fps → 5s，23.976 → 119/24000 帧）、静帧不建立栅格、静帧起头时入点归零、纯静帧序列 30/1 与每段 150 帧、静帧的 `audioOperations` 为空但 `fadeIn` 留在 trim 上、以及跨静帧剪辑点的交叉淡化仍生成一条 `crossfade`。
+
+- **门禁（静帧迭代后）**：`npm test`（23 文件 / 122 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`（150 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）、`check_project.py` 全通过。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。

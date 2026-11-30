@@ -1,12 +1,14 @@
-import type {
-  AssetMetadata,
-  EditPlanDraftV1,
-  EditorEvent,
-  JobSnapshot,
-  ProjectSnapshot,
-  Rational,
-  SourceAsset,
-  TimeRange,
+import {
+  STILL_DEFAULT_SECONDS,
+  STILL_ONLY_SEQUENCE_RATE,
+  type AssetMetadata,
+  type EditPlanDraftV1,
+  type EditorEvent,
+  type JobSnapshot,
+  type ProjectSnapshot,
+  type Rational,
+  type SourceAsset,
+  type TimeRange,
 } from "@ave/contracts";
 
 function parseSeconds(value: string): Rational {
@@ -757,6 +759,8 @@ export interface SequenceClipView {
   /** Effective clip gain in thousandths of a dB; muted clips report "0". */
   gainMilli: string;
   muted: boolean;
+  /** True when the clip is one still picture held for its whole slot. */
+  still: boolean;
   /** Whole frames on the sequence grid, or null when the grid is unknown. */
   frameCount: string | null;
   /** True when the grid floored the requested duration to a whole frame count. */
@@ -861,6 +865,32 @@ export function assetSequenceRate(asset: SourceAsset): Rational | null {
 }
 
 /**
+ * True when the asset is one still picture (`stream.still`, set by the daemon's
+ * probe when the file is read by an image demuxer). FilmCraft calls the same
+ * thing `MediaKind::Still`. A still has no rate and no length of its own: it is
+ * authored onto the sequence grid and runs for the still default duration.
+ */
+export function isStillAsset(asset: SourceAsset): boolean {
+  return asset.streams.some((stream) => stream.kind === "video" && stream.still === true);
+}
+
+/**
+ * The window a still occupies when it is placed: FilmCraft's still default
+ * duration, floored to whole frames of the grid the sequence is on, because the
+ * daemon refuses a segment shorter than one frame and wants the range the plan
+ * declares to be the range it renders.
+ */
+export function defaultStillDuration(rate: Rational | null): Rational {
+  const seconds: Rational = { num: String(STILL_DEFAULT_SECONDS), den: "1" };
+  return rate ? alignDurationToGrid(seconds, rate) : seconds;
+}
+
+/** The window a still is placed with: from zero, for the still default duration. */
+export function stillClipRange(rate: Rational | null): TimeRange {
+  return { start: { num: "0", den: "1" }, duration: defaultStillDuration(rate) };
+}
+
+/**
  * Conform a requested duration to whole frames of the sequence grid (floor, at
  * least one frame), the same rule the daemon enforces on a concatenated plan.
  */
@@ -900,17 +930,27 @@ export function describeSequence(
     return { rate: null, clips: [], totalSec: 0, totalDuration: { num: "0", den: "1" } };
   }
   const ids = new Set<string>();
-  const firstAsset = requireSequenceAsset(project, clips[0]!);
-  const rate = assetSequenceRate(firstAsset);
+  const clipAssets = clips.map((clip) => requireSequenceAsset(project, clip));
+  const holdsStill = clipAssets.some(isStillAsset);
+  // The grid is the first clip that brings one: a still cannot, because it has no
+  // rate of its own and is authored onto whatever grid it lands on (FilmCraft's
+  // sequence `frame_rate` outranks a still the same way). A sequence made only of
+  // stills takes the shared still grid, so the band and the renderer loop the
+  // picture at the same rate.
+  const rated = clipAssets
+    .map((asset) => (isStillAsset(asset) ? null : assetSequenceRate(asset)))
+    .find((candidate) => candidate !== null);
+  const rate: Rational | null = rated ?? (holdsStill ? { ...STILL_ONLY_SEQUENCE_RATE } : null);
   if (clips.length > 1 && !rate) {
-    throw new Error("首段素材没有恒定帧率，无法建立序列帧栅格；请先用恒定帧率素材起头。");
+    throw new Error("序列里没有带恒定帧率的片段，无法建立序列帧栅格；请先用恒定帧率素材起头。");
   }
   let cursor: Rational = { num: "0", den: "1" };
-  const views: SequenceClipView[] = clips.map((clip) => {
+  const views: SequenceClipView[] = clips.map((clip, index) => {
     if (ids.has(clip.id)) throw new Error(`序列片段 ID 重复：${clip.id}`);
     ids.add(clip.id);
-    requireSequenceAsset(project, clip);
-    if (!isNonNegativeRational(clip.range.start)) {
+    const asset = clipAssets[index]!;
+    const still = isStillAsset(asset);
+    if (!still && !isNonNegativeRational(clip.range.start)) {
       throw new Error(`序列片段「${clip.assetName}」的起始时间必须是非负有理数。`);
     }
     if (!isPositiveRational(clip.range.duration)) {
@@ -930,10 +970,13 @@ export function describeSequence(
       : null;
     return {
       clip,
-      sourceRange: { start: clip.range.start, duration: gridDuration },
+      // A still has no in-point: every segment cut out of it starts at zero and
+      // simply holds the same picture for its own length.
+      sourceRange: { start: still ? { num: "0", den: "1" } : clip.range.start, duration: gridDuration },
       recordRange,
       gainMilli: clip.muted ? "0" : clip.gainMilli ?? "0",
       muted: Boolean(clip.muted),
+      still,
       frameCount,
       aligned,
     };
@@ -1092,6 +1135,10 @@ function sequenceTransitions(
   const rate = view.rate;
   const audioChannels = new Set<number>();
   for (const entry of view.clips) {
+    // A still carries neither a rate of its own (it is already authored onto this
+    // grid) nor sound (the mix pads it with silence), so it never blocks a
+    // transition: a slow dissolve out of a photograph is the usual case.
+    if (entry.still) continue;
     const asset = project.assets.find((candidate) => candidate.assetId === entry.clip.assetId)!;
     const video = asset.streams.find((stream) => stream.kind === "video");
     if (!video?.averageRate || video.averageRate.num !== rate.num || video.averageRate.den !== rate.den) {
@@ -1360,6 +1407,9 @@ function sequenceAudioOperations(
 ): EditPlanDraftV1["audioOperations"] {
   const operations: EditPlanDraftV1["audioOperations"] = [];
   view.clips.forEach((entry, index) => {
+    // A still has no sound to gain or fade; its picture fade already rides on the
+    // trim operation, so there is nothing to author on the audio track.
+    if (entry.still) return;
     const fade = resolveSequenceFade(entry, view.rate);
     const faded = fade.inSec.num !== "0" || fade.outSec.num !== "0";
     const changed = entry.muted || (entry.gainMilli !== "0" && entry.gainMilli !== "");

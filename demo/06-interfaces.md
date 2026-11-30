@@ -131,6 +131,8 @@ type DerivedMask = {
 
 `StreamDescriptor` 至少记录 codec、codec profile、time_base、帧率模式、尺寸、色彩、音频 sample rate/channel layout、字幕类型、语言、disposition。presentation index 记录 decoded presentation PTS/duration/time_base，而不是仅 packet 平均帧率。
 
+`StreamDescriptor.still` 为 `true` 表示该视频流只有一张静止画面：导入时的解复用器是 image2 系列图片读取器，文件不含时长，也没有作者帧率（解复用器默认的 25/1 不算帧率，探测时被丢弃）。客户端据此把片段时长交给作者（工作台默认 `STILL_DEFAULT_SECONDS` = 5 秒，向下对齐帧栅格），渲染器按 `-loop 1` 循环画面；整条序列只有静帧时用 `STILL_ONLY_SEQUENCE_RATE`（30/1）建栅格。这两个常量与 `still` 字段同源于 `packages/contracts`，避免工作台与 daemon 各自发明默认值。
+
 规划工具 `get_asset_metadata` 按项目、资产 ID 和内容哈希读取导入时保存的探测结果。返回的 `PlannerAssetMetadata` 可包含各流的 `startPts` 和 `durationTicks`，均为整数字符串，乘以该流的 `timeBase` 即为秒。音视频流头缺少时长时，工具可从同一源和时基的 v2 显示索引读取每帧 PTS 和时长，按最早起点到最晚终点计算范围。索引时间缺失或与已知起点不一致时省略时长。可选的 `averageRate` 表示平均帧率。可选的 `inputStartTime` 是容器报告的起始时间（有理数秒）。FFmpeg 确定性裁剪使用输入播放时间：将源 PTS 乘以时基后减去该输入的 `inputStartTime`。音频、视频分别保留相对同一输入起点的偏移。此读取方式也适用于已有资产。
 
 ## 4. EditPlan 与 EditGraph

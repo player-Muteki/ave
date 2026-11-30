@@ -5,6 +5,25 @@ export const VIDEO_PLUGIN_ID = "video-editor" as const;
 export const VACE_PROFILE = "vace-local-9f-480p-v1";
 export const VACE_MODEL = "ec4d2cb062b548996b179d493fdd05340de702a1";
 
+/**
+ * How long a still picture runs when it is placed on the timeline: FilmCraft's
+ * `default_still_duration` (Project Settings) and "Still Image Default
+ * Duration" (Settings ▸ Timeline) both default to five seconds. A still has no
+ * length of its own, so this is the only place a length comes from; the workbench
+ * then floors it to the sequence frame grid.
+ */
+export const STILL_DEFAULT_SECONDS = 5;
+
+/**
+ * The frame grid a still-led sequence is authored on when no clip in it has a
+ * constant rate of its own. FilmCraft's `SequenceSettings.frame_rate` always
+ * exists (23.976 for a new sequence); AVE derives the grid from the first clip
+ * that has one, so a slideshow needs this stated default instead. Both the
+ * workbench and the renderer read it from here, because they must agree: the
+ * still is looped at exactly the rate the band laid it out on.
+ */
+export const STILL_ONLY_SEQUENCE_RATE = { num: "30", den: "1" } as const;
+
 export const AnalysisRateSchema = z.string().regex(/^[1-9][0-9]*\/[1-9][0-9]*$/);
 export const ModelRefSchema = z.object({ provider: z.string().min(1).max(128), id: z.string().min(1).max(256) }).strict();
 export type ModelRef = z.infer<typeof ModelRefSchema>;
@@ -85,6 +104,17 @@ export const StreamDescriptorSchema = z
     color: z.record(z.string(), z.string()).optional(),
     sampleAspectRatio: z.string().optional(),
     rotation: z.string().optional(),
+    /**
+     * Set when the stream is one still picture, not a timed video: the import
+     * demuxer is an image reader (`png_pipe`, `jpeg_pipe`, `image2`, …), so the
+     * file holds exactly one frame and carries no duration of its own. FilmCraft
+     * records the same fact as `MediaKind::Still` on the media item; the
+     * descriptor is where AVE can state it once for every client. A still has no
+     * timeline length: its clips take the authored still duration, snapped to the
+     * sequence frame grid (`describeSequence` in the workbench), and the renderer
+     * loops the picture with `-loop 1 -framerate <grid>`.
+     */
+    still: z.literal(true).optional(),
   })
   .strict();
 export type StreamDescriptor = z.infer<typeof StreamDescriptorSchema>;

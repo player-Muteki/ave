@@ -409,3 +409,21 @@
 - 未采用：按目标轨/选区区分（AVE 只有一条主轨 + 一条叠加轨，且叠加轨不参与 razor）、切点联动全部轨（叠加轨的片段没有与主轨对齐的语义）、撤销栈（本项目的工作台状态在会话内，提交前可反复调整）。
 - 实测：4 s 片段在 1.5 s 切开得到 38/25 s 与 62/25 s 两段且源起点接续；带 0.4 s 交叉淡化时成片 2.0 s 落在第 2 段 0.4 s 处；Chromium 里切开后的三段方案 2.4 s 走完审批并真实渲染。
 
+## 28. FilmCraft 静帧（`MediaKind::Still`）到 AVE 静帧导入的收敛（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/settings.rs`（`ProjectSettings.default_still_duration = 5s`）、`crates/engine/src/settings/prefs.rs`（`TimelinePrefs::still_duration(rate)` 经 `duration_in` 换算并向下取整到整帧、至少一帧）、`crates/engine/src/commands.rs`（`full_duration` / `source_range`：静帧没有入出点时长为 Still Image Default Duration）、`crates/engine/src/clip_ops/common.rs`（`source_view` 与 `subclip` 把 `MediaKind::Still` 或 `duration <= 0` 一律按时长偏好的窗口看待）、`crates/engine/src/clip_ops/file.rs`（静帧忽略 `m.info.duration`，用 `still` 时长）、`crates/engine/src/media_pool.rs`（`still_geometry` 只读文件头拿尺寸与 EXIF 朝向，从不为一张图把解码帧留在池里）。
+
+- 读出来的四条语义：
+  - **静帧没有自己的时长**：`m.info.duration.0 <= 0` 与 `MediaKind::Still` 等价处理，放置时长为偏好值；改变的是「在时间线上停多久」，不是素材属性；
+  - **时长对齐的是序列帧率**，不是静帧的（静帧根本没有帧率）：`still_duration(s.sequence_rate())`；
+  - **静帧不提供帧率**：`SequenceSettings.frame_rate` 永远存在，静帧被排在它上面；
+  - **几何探测不解码**：尺寸/朝向只读文件头。
+- AVE 现状与差异：导入一张 PNG 以前会得到一条 `avg_frame_rate = 25/1`、无时长的视频流——那是 image2 解复用器的默认帧步，不是作者帧率；序列带不接受静帧（首段没有恒定帧率就拒绝建栅格），渲染器把一段 5 秒的「静帧片段」渲成一帧。
+- 收敛方式：
+  - **探测即定性**：`isStillDemuxer()` 认 `image2` / `image2pipe` / 一切 `*_pipe`（FFmpeg 里只有这些解复用器把文件读成「一张图」，也只有它们接受 `-loop 1`），命中时给视频流打 `still: true` 并**丢掉**解复用器自报的 25/1——理由与 FilmCraft 一致：静帧没有帧率，假装有 25fps 会让栅格选择、同帧率校验、时长对齐全部走错分支；
+  - **栅格来自第一个带帧率的片段**（原先要求首段）：静帧与 VFR 片段都被 `fps` 重采样到该栅格；整条序列只有静帧时用 `STILL_ONLY_SEQUENCE_RATE`（30/1，FilmCraft 的 `SequenceSettings.frame_rate` 总有值，AVE 必须给幻灯片一个默认值），工作台与渲染器读同一个常量；
+  - **默认停留 5 秒**（`STILL_DEFAULT_SECONDS`，FilmCraft 的 `default_still_duration` 同值），向下对齐栅格；静帧片段入点恒为 0，界面用「静帧」徽标替代入点输入框；
+  - **渲染用 `-loop 1 -framerate <栅格> -t <窗口 + 1s>`** 把一张图铺成一段再走普通 trim；静帧为主的序列 `settb` 用栅格自身时基（图片解复用器自报 1/25，与 30fps 栅格混用会让 `xfade` 撞上两个时基）；
+  - **静帧没有音轨**：混音走既有的 `anullsrc` 静音补位，所以静帧既能淡入淡出也能参与交叉淡化；`validateEditPlanSemantics` 不再要求静帧段带音轨，但非静帧段的要求不变。
+- 未采用：项目级「静帧默认时长」设置（AVE 目前是契约里的共享常量，FilmCraft 存在 Project Settings / 用户偏好两处）、EXIF 朝向迁移、图片序列（编号文件按动画读入）、动画 GIF（`gif` 解复用器自带时长，仍当普通视频）。静帧的代理文件是一帧 mp4：时间线预览与缩略图仍按时间轴取帧，这条路径未单独验证。
+- 实测：真实 FFmpeg 双段渲染（1s 视频 + 2s 橙图）成片 640×360 / 25fps / 75 帧 / 3.0s，静帧窗口内 1.5s 与 2.9s 的 `YAVG` 与橙图原图差 ≤ 4、前段 0.5s 差 > 20；静帧起头（2s 图 + 1s 30fps 视频 + 0.4s 交叉淡化）成片 30fps / 78 帧 / 2.6s，0.4s 仍是图、2.4s 已不是；Chromium 里导入 PNG 后 `+序列` 直接得到「1 段 · 总时长 5s · 30/1 fps 栅格」，逐段行没有入点输入框。

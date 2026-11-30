@@ -9,6 +9,7 @@ import {
   BlobRefSchema,
   EditorError,
   SourceAssetSchema,
+  STILL_ONLY_SEQUENCE_RATE,
   StreamDescriptorSchema,
   editorFailure,
   type AcceptedEditPlan,
@@ -21,7 +22,7 @@ import {
 } from "@ave/contracts";
 import { assertRenderablePreview, sha256Json } from "@ave/domain";
 import { captionAssScript } from "./caption-ass.js";
-import { ffmpegOutputTimingArgs } from "../media-flags.js";
+import { ffmpegOutputTimingArgs, isStillDemuxer } from "../media-flags.js";
 import type {
   AnalysisArtifactsResult,
   ContactSheetData,
@@ -707,6 +708,10 @@ export class FfmpegBackend implements DeterministicBackend {
       source,
     ]);
     const document = JSON.parse(stdout) as ProbeDocument;
+    // A picture read by an image demuxer has no duration of its own: it runs for
+    // as long as the clip that placed it says. Marking it here means no client has
+    // to re-derive still-ness from a codec name or a missing format duration.
+    const stillImport = isStillDemuxer(document.format.format_name);
     const streams = document.streams.map((stream) => {
       if (!stream.time_base || !/^[1-9][0-9]*\/[1-9][0-9]*$/.test(stream.time_base)) {
         editorFailure("PLAN_SEMANTIC_INVALID", "The imported stream has no positive time base");
@@ -719,10 +724,14 @@ export class FfmpegBackend implements DeterministicBackend {
         codec: stream.codec_name ?? "unknown",
         codecProfile: stream.profile,
         timeBase: parseRational(stream.time_base ?? "1/1"),
+        // An image demuxer always reports 25 fps for a lone picture: that is the
+        // reader's default frame step, not a rate the file authored, so a still
+        // carries no rate at all. The picture is looped at the sequence grid
+        // instead, and `still` is what every client switches on.
         averageRate:
-          stream.avg_frame_rate && stream.avg_frame_rate !== "0/0"
-            ? parseRational(stream.avg_frame_rate)
-            : undefined,
+          stillImport || !stream.avg_frame_rate || stream.avg_frame_rate === "0/0"
+            ? undefined
+            : parseRational(stream.avg_frame_rate),
         width: stream.width,
         height: stream.height,
         sampleRate: stream.sample_rate ? Number(stream.sample_rate) : undefined,
@@ -737,6 +746,7 @@ export class FfmpegBackend implements DeterministicBackend {
         }),
         sampleAspectRatio: stream.sample_aspect_ratio,
         rotation: rotation === undefined ? undefined : String(rotation),
+        still: stillImport && stream.codec_type === "video" ? true : undefined,
       });
     });
     if (!streams.some((stream) => stream.kind === "video" || stream.kind === "audio")) {
@@ -940,11 +950,33 @@ export class FfmpegBackend implements DeterministicBackend {
       if (!trackTarget.has(op.trackId)) trackTarget.set(op.trackId, segGeo[ops.indexOf(op)]!);
     }
 
+    // A still holds one picture: it has no frame rate and no duration of its own,
+    // so its segment is built by looping the picture at the sequence grid for as
+    // long as the plan says. FilmCraft states the same rule as "a still runs for
+    // Settings ▸ Timeline ▸ Still Image Default Duration".
+    const stillOf = (op: (typeof ops)[number]) => {
+      const asset = assets.get(op.source.assetId)!;
+      const video = asset.streams.find(
+        (s) => s.streamUid === op.source.streamUid && s.kind === "video",
+      );
+      return video?.still ? video : undefined;
+    };
+    const hasStill = ops.some((op) => stillOf(op));
+    // The grid is what every still is authored against. A plan whose clips all are
+    // stills carries no rate of its own, so it falls back to the still grid the
+    // workbench lays it out on.
+    const gridRate = rate ?? (hasStill ? STILL_ONLY_SEQUENCE_RATE : undefined);
+    if (hasStill && !gridRate) editorFailure("CAPABILITY_UNAVAILABLE", "A still segment needs a frame grid");
+
     // Every segment is put on one time base before it can meet `concat` or
     // `xfade`: `setpts` keeps the source time base and `concat` re-bases its
     // output, so a mixed hard-cut/dissolve track would otherwise hand `xfade`
-    // two different time bases and FFmpeg refuses to configure it.
-    const sourceTimeBase = `${firstVideo.timeBase.num}/${firstVideo.timeBase.den}`;
+    // two different time bases and FFmpeg refuses to configure it. A still's
+    // container time base is the image reader's own guess, so a still-led plan
+    // takes the grid's time base instead.
+    const sourceTimeBase = stillOf(first) && gridRate
+      ? `${gridRate.den}/${gridRate.num}`
+      : `${firstVideo.timeBase.num}/${firstVideo.timeBase.den}`;
 
     const args = ["-v", "error", "-xerror", "-nostdin"];
     const filters: string[] = [];
@@ -954,7 +986,20 @@ export class FfmpegBackend implements DeterministicBackend {
     const audioProfile = [...assets.values()].flatMap((a) => a.streams).find((s) => s.kind === "audio");
 
     ops.forEach((op) => {
-      args.push("-i", cas.pathFor(assets.get(op.source.assetId)!.original));
+      const source = cas.pathFor(assets.get(op.source.assetId)!.original);
+      const still = stillOf(op);
+      if (still) {
+        // `-t` bounds the loop: the trim that follows keeps the window the plan
+        // asks for, and the loop never runs past the segment it was made for.
+        const span =
+          Number(rationalSecondsPrecise(op.sourceRange.start)) +
+          Number(rationalSecondsPrecise(op.sourceRange.duration)) +
+          1;
+        args.push("-loop", "1", "-framerate", `${gridRate!.num}/${gridRate!.den}`,
+          "-t", span.toFixed(6), "-i", source);
+        return;
+      }
+      args.push("-i", source);
     });
     const audioInput = new Map<string, number>();
     for (const op of ops) {
@@ -989,9 +1034,11 @@ export class FfmpegBackend implements DeterministicBackend {
       // the concat filter keeps whatever rate each input carries, so a 25 fps
       // sequence with a 30 fps (or VFR) segment would otherwise drift off the
       // durations the approved plan declares.
-      const segmentRate = video.averageRate ?? null;
-      if (rate && (!segmentRate || segmentRate.num !== rate.num || segmentRate.den !== rate.den)) {
-        vchain += `,fps=${rate.num}/${rate.den}`;
+      // A still is generated at the grid rate already, so it never needs the
+      // conforming `fps` stage a real clip gets.
+      const segmentRate = video.still ? gridRate ?? null : video.averageRate ?? null;
+      if (gridRate && (!segmentRate || segmentRate.num !== gridRate.num || segmentRate.den !== gridRate.den)) {
+        vchain += `,fps=${gridRate.num}/${gridRate.den}`;
       }
       vchain += transformFilterChain(video, transformOps.get(op.clipId));
       const vDurSec = Number(rationalSecondsPrecise(op.recordRange.duration));
@@ -1096,12 +1143,16 @@ export class FfmpegBackend implements DeterministicBackend {
           continue;
         }
         const firstOp = ops[indices[0]!]!;
-        const rate0 = assets
-          .get(firstOp.source.assetId)!
-          .streams.find((s) => s.streamUid === firstOp.source.streamUid)!.averageRate;
-        const vRate = assets
-          .get(ops[i]!.source.assetId)!
-          .streams.find((s) => s.streamUid === ops[i]!.source.streamUid)!.averageRate;
+        // A still has no rate to compare: it is already generated on the grid, so
+        // it can dissolve into any clip that sits on the same grid.
+        const effectiveRate = (op: (typeof ops)[number]) =>
+          stillOf(op)
+            ? gridRate
+            : assets
+              .get(op.source.assetId)!
+              .streams.find((s) => s.streamUid === op.source.streamUid)!.averageRate;
+        const rate0 = effectiveRate(firstOp);
+        const vRate = effectiveRate(ops[i]!);
         if (JSON.stringify(rate0 ?? null) !== JSON.stringify(vRate ?? null)) {
           editorFailure("CAPABILITY_UNAVAILABLE", "Crossfade requires equal segment frame rates");
         }
@@ -1295,8 +1346,8 @@ export class FfmpegBackend implements DeterministicBackend {
       filters.join(";"),
       "-map",
       vOut,
-      ...(await ffmpegOutputTimingArgs(this.tools.ffmpeg, rate ? "cfr" : "vfr")),
-      ...(rate ? ["-r:v", rate.num + "/" + rate.den, "-enc_time_base:v", rate.den + "/" + rate.num]
+      ...(await ffmpegOutputTimingArgs(this.tools.ffmpeg, gridRate ? "cfr" : "vfr")),
+      ...(gridRate ? ["-r:v", gridRate.num + "/" + gridRate.den, "-enc_time_base:v", gridRate.den + "/" + gridRate.num]
         : kind === "preview" ? ["-enc_time_base:v", previewClock] : []),
       "-c:v",
       "libx264",
