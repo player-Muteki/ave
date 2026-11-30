@@ -308,6 +308,17 @@ describe("@ave/domain", () => {
     expect(() =>
       validateEditPlanSemantics(withCue({ num: "31", den: "10" }), assets, cfr),
     ).toThrow(/past the output duration/);
+
+    // A caption style only exists in the burn-in filter graph; promising a
+    // placement to a mov_text cue the player styles itself would be a lie.
+    const styled = (mode: "metadata" | "burn-in") => ({
+      ...withTransition(pair("a25")),
+      subtitleOperations: [{ ...cue({ num: "3", den: "1" }), mode, style: { anchor: "top" as const, size: "large" as const } }],
+    });
+    expect(() => validateEditPlanSemantics(styled("metadata"), assets, cfr)).toThrow(
+      /Caption style needs mode=burn-in/,
+    );
+    expect(() => validateEditPlanSemantics(styled("burn-in"), assets, cfr)).not.toThrow();
   });
 
   it("enforces R0 authorization matrix for viewer, operator, owner and unauthenticated", () => {

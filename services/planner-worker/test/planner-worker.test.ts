@@ -19,6 +19,19 @@ describe("Native AVE planner-worker core", () => {
     expect(names).toEqual([...ALLOWED_PLANNER_TOOLS].sort());
   });
 
+  it("advertises caption placement and size tiers on the submit_edit_plan schema", () => {
+    const submit = PLANNER_OPENAI_TOOLS.find((tool) => tool.function.name === "submit_edit_plan")!;
+    // submit_edit_plan takes the draft itself, so the cue schema sits at the top.
+    const caption = (submit.function.parameters as any).properties.subtitleOperations.items;
+    // The style object is optional in the contract, so the provider-strict schema
+    // wraps it in anyOf[style, null] like every other optional field.
+    const style = caption.properties.style;
+    const fields = style.anyOf ? style.anyOf[0].properties : style.properties;
+    expect(Object.keys(fields).sort()).toEqual(["anchor", "size"]);
+    expect(fields.anchor.enum).toEqual(["bottom", "top"]);
+    expect(fields.size.enum).toEqual(["small", "medium", "large"]);
+  });
+
   it("rejects forbidden shell, approval, and job tools with PERMISSION_DENIED", () => {
     for (const forbidden of ["bash", "shell", "write_file", "decide_approval", "create_job"]) {
       expect(() => validateModelToolCall(forbidden, "tc-1", {})).toThrowError(

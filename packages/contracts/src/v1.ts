@@ -133,6 +133,19 @@ const TransitionOperationSchema = z
     duration: RationalSchema,
   })
   .strict();
+/**
+ * How a burned-in cue is drawn. `size` is a named tier rather than a pixel
+ * height because the renderer scales it with the delivered frame height (the
+ * libass script space is fixed at 288 lines), so the same plan reads the same
+ * at 320x180 and 1920x1080. `anchor` picks the vertical band.
+ */
+export const CaptionStyleSchema = z
+  .object({
+    anchor: z.enum(["bottom", "top"]),
+    size: z.enum(["small", "medium", "large"]),
+  })
+  .strict();
+export type CaptionStyle = z.infer<typeof CaptionStyleSchema>;
 const SubtitleOperationSchema = z
   .object({
     opId: id,
@@ -143,6 +156,8 @@ const SubtitleOperationSchema = z
     range: TimeRangeSchema,
     text: z.string().max(16_384),
     mode: z.enum(["metadata", "burn-in"]),
+    // Burn-in only: the mov_text sidecar is styled by the player, not by us.
+    style: CaptionStyleSchema.optional(),
   })
   .strict();
 const GenerationRequestSchema = z

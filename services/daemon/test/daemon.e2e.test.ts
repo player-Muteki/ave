@@ -14,7 +14,7 @@ import {
   downloadArtifactBytes,
   sha256HexBrowserSafe,
 } from "@ave/client-sdk";
-import type { EditPlanDraftV1, JobSnapshot, SourceAsset } from "@ave/contracts";
+import type { EditPlanDraftV1, JobSnapshot, Rational, SourceAsset } from "@ave/contracts";
 import { AveDaemon } from "../src/index.js";
 
 const execFileAsync = promisify(execFile);
@@ -961,6 +961,252 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", outPath, "-f", "null", "-"]);
     client.close();
   }, 60_000);
+
+  it("burns each cue into its own band and size, proven by pixels", async (ctx) => {
+    const mediaDir = await makeTempDir("ave-burn-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    // Burn-in needs libass plus fontconfig fonts; the plan says so on hosts that
+    // have neither, and the placement claim is only checkable where it can draw.
+    const capabilities = await client.getCapabilities();
+    if (!capabilities.features.includes("burn-in-subtitles")) {
+      client.close();
+      ctx.skip();
+      return;
+    }
+
+    const project = await client.createProject({ requestId: "burn-proj-1", title: "Burn-in" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "burn-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "burn-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const source = {
+      assetId: asset.assetId,
+      assetContentHash: asset.original.sha256,
+      streamUid: video.streamUid,
+      probeRevision: "1",
+    };
+    const segment = (index: number, start: Rational, duration: Rational) => ({
+      opId: `trim-burn-${index}`,
+      order: String(index),
+      trackId: "v1" as const,
+      clipId: `clip-burn-${index}`,
+      source,
+      sourceRange: { start: { num: "0", den: "1" }, duration },
+      recordRange: { start, duration },
+    });
+    const cue = (
+      index: number,
+      start: Rational,
+      duration: Rational,
+      text: string,
+      style?: { anchor: "bottom" | "top"; size: "small" | "medium" | "large" },
+    ) => ({
+      opId: `caption-burn-${index}`,
+      order: String(index),
+      trackId: "v1" as const,
+      clipId: `clip-burn-${index}`,
+      cueId: `cue-burn-${index}`,
+      range: { start, duration },
+      text,
+      mode: "burn-in" as const,
+      ...(style ? { style } : {}),
+    });
+    // 2.0 s + 1.6 s, no transition: cue 1 owns the bottom band of the first clip,
+    // cue 2 the top band of the second one at the large tier.
+    const plan = (subtitleOperations: EditPlanDraftV1["subtitleOperations"], tag: string) => {
+      const draft: EditPlanDraftV1 = {
+        schemaVersion: "video.edit-plan/v1",
+        projectId: project.projectId,
+        baseTimelineRevision: "1",
+        baseAssetManifestHash: "0".repeat(64),
+        preferredDeterministicBackendId: "ffmpeg",
+        intent: `Burn-in ${tag}`,
+        trimOperations: [
+          segment(1, { num: "0", den: "1" }, { num: "2", den: "1" }),
+          segment(2, { num: "2", den: "1" }, { num: "8", den: "5" }),
+        ],
+        transformOperations: [],
+        audioOperations: [],
+        transitionOperations: [],
+        subtitleOperations,
+        generationRequests: [],
+        qaRequirements: [],
+        externalDestinations: [],
+        maxCostMicros: "0",
+      };
+      return draft;
+    };
+
+    const render = async (draft: EditPlanDraftV1, tag: string) => {
+      const snapshot = await client.getProject(project.projectId);
+      const { approval } = await client.submitPlan({
+        requestId: `burn-plan-${tag}`,
+        runId: `burn-run-${tag}`,
+        toolCallId: `burn-tc-${tag}`,
+        draft: {
+          ...draft,
+          baseTimelineRevision: snapshot.revision,
+          baseAssetManifestHash: snapshot.baseAssetManifestHash,
+        },
+      });
+      const decided = await client.decideApproval({
+        requestId: `burn-dec-${tag}`,
+        approvalId: approval.approvalId,
+        expectedRevision: snapshot.revision,
+        decision: "approve",
+      });
+      const jobRes = await client.createJob({
+        requestId: `burn-job-${tag}`,
+        projectId: project.projectId,
+        approvalId: approval.approvalId,
+        grantId: decided.grant!.grantId,
+        expectedRevision: snapshot.revision,
+      });
+      const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
+        "awaiting_review",
+      ]);
+      const candidate = done.artifacts.find((artifact) => artifact.kind === "candidate")!;
+      const downloaded = await downloadArtifactBytes(
+        client,
+        {
+          projectId: project.projectId,
+          assetId: candidate.artifactId,
+          revision: candidate.revision,
+        },
+        sha256HexBrowserSafe,
+      );
+      const outPath = path.join(mediaDir, `${tag}.mp4`);
+      await writeFile(outPath, downloaded.bytes);
+      return outPath;
+    };
+
+    const plainPath = await render(plan([], "burn-plain"), "plain");
+    const styledPath = await render(
+      plan(
+        [
+          cue(1, { num: "0", den: "1" }, { num: "2", den: "1" }, "BOTTOM", {
+            anchor: "bottom",
+            size: "small",
+          }),
+          cue(2, { num: "2", den: "1" }, { num: "8", den: "5" }, "TOP", {
+            anchor: "top",
+            size: "large",
+          }),
+        ],
+        "styled",
+      ),
+      "styled",
+    );
+
+    // Burned text is pixels, not a stream: the candidate carries exactly the
+    // video and audio the plan's segments produce.
+    const { stdout: probed } = await execFileAsync("ffprobe", [
+      "-v",
+      "error",
+      "-show_entries",
+      "stream=codec_type",
+      "-of",
+      "json",
+      styledPath,
+    ]);
+    const kinds = (JSON.parse(probed) as { streams: Array<{ codec_type: string }> }).streams.map(
+      (stream) => stream.codec_type,
+    );
+    expect(kinds).not.toContain("subtitle");
+    expect(kinds.filter((kind) => kind === "video")).toHaveLength(1);
+
+    /** Pixel difference of two renders, restricted to one crop band. */
+    const bandDiff = async (crop: string, seconds: number) => {
+      const frames: string[] = [];
+      for (const [tag, sourcePath] of [
+        ["styled", styledPath],
+        ["plain", plainPath],
+      ] as const) {
+        const framePath = path.join(mediaDir, `${tag}-${seconds}.png`);
+        await execFileAsync("ffmpeg", [
+          "-v",
+          "error",
+          "-y",
+          "-ss",
+          String(seconds),
+          "-i",
+          sourcePath,
+          "-frames:v",
+          "1",
+          framePath,
+        ]);
+        frames.push(framePath);
+      }
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-v",
+        "info",
+        "-nostdin",
+        "-y",
+        "-i",
+        frames[0]!,
+        "-i",
+        frames[1]!,
+        "-filter_complex",
+        `[0:v][1:v]blend=all_mode=difference,format=gray,${crop},signalstats,metadata=mode=print:file=-`,
+        "-frames:v",
+        "1",
+        "-f",
+        "null",
+        "-",
+      ]);
+      const stat = (key: string) => Number(new RegExp(`lavfi\\.signalstats\\.${key}=([0-9.]+)`).exec(stdout)?.[1]);
+      return { max: stat("YMAX"), avg: stat("YAVG") };
+    };
+
+    // Two independent encodes of the same frames differ by rounding noise, so the
+    // oracle is relative: the band that carries the cue must stand an order of
+    // magnitude above the band that carries nothing.
+    const expectDrawnIn = (drawn: { max: number; avg: number }, clean: { max: number; avg: number }) => {
+      expect(drawn.max).toBeGreaterThan(100);
+      expect(drawn.max).toBeGreaterThan(clean.max * 8);
+      expect(drawn.avg).toBeGreaterThan(clean.avg * 4);
+    };
+
+    // Cue 1 is a small bottom-centre caption over the first clip.
+    const bottomFirstClip = await bandDiff("crop=iw:ih/3:0:ih*2/3", 1);
+    const topFirstClip = await bandDiff("crop=iw:ih/3:0:0", 1);
+    expectDrawnIn(bottomFirstClip, topFirstClip);
+
+    // Cue 2 moved to the top band at the large tier, and the bottom band is clean
+    // again — the first cue ended where the clips meet.
+    const topSecondClip = await bandDiff("crop=iw:ih/3:0:0", 2.6);
+    const bottomSecondClip = await bandDiff("crop=iw:ih/3:0:ih*2/3", 2.6);
+    expectDrawnIn(topSecondClip, bottomSecondClip);
+    client.close();
+  }, 120_000);
 
   it("enforces device pairing, RBAC, and immediate WebSocket disconnection on device revocation", async () => {
     const aveHome = await makeTempDir("ave-r2-rbac-");

@@ -25,6 +25,8 @@
 - **片段增益/静音**：`SequenceClip.gainMilli`/`muted` 编译为每段唯一 `audioOperations`，工作台块内提供 dB 阶梯与 M 按钮；daemon 增加 |gain| ≤ 60 dB 校验，daemon E2E 用 `volumedetect` 证明静音只作用于指定段（首段 > −40 dB，尾段 < −60 dB，85 帧 / 3.4s 不变）。
 - **片段重排**：`moveSequenceClip` 交换槽位（越界为 no-op），`order`/`clipId`/`recordRange` 由列表派生，工作台块内提供 ←/→，Chromium 用例验证重排后序号与时长标签同步。
 - **逐段字幕**：`SequenceClip.caption` 编译为每段一个 `subtitleOperations` cue，时间取成片时钟（交叉淡化后整体前移）；工作台字幕行支持侧车/烧录模式（缺字体自动禁用），daemon 的 cue 上界改为扣除转场；daemon E2E 用真实 FFmpeg 产出 `mov_text` 并回读 SRT 验证 0–1.6s / 1.6–3.2s。
+- **烧录字幕的位置与字号**：参照 FilmCraft `CaptionStyle`（`anchor`、按帧高等比的 `size`、`margin`），cue 新增可选 `style = { anchor: "bottom"|"top", size: "small"|"medium"|"large" }`，仅 `mode="burn-in"` 合法（`assertRenderablePreview` 拒绝 metadata 带样式）。渲染器不再给 SRT 传 `force_style`（按 filter 实例生效、无法逐 cue 变化），改为生成 ASS 脚本：固定 `PlayResX/Y = 384/288` 由 libass 按成片高度等比缩放（实测 18 号字在 180p/720p 都占约 4% 帧高），每个 (anchor,size) 组合一条 `Style:`（`Alignment` 2/8、`Fontsize` 14/18/26、安全边 8% 帧高），缺省仍是底部·中号。侧车 SRT 的时间戳改为整段毫秒一次取整，避免 `1.999s` 生成 `,1000`。工作台字幕行新增「位置 / 字号」下拉（仅烧录可用）并在序列摘要显示「烧录顶部大」。
+- **烧录字幕的像素证据**：`daemon.e2e` 用同一方案渲染两次（无字幕 / 有烧录），逐帧相减后比较同一时间点的三分带：首段底部小号 cue 所在下三分之一 `YMAX` 255、顶部三分之一 1；次段顶部大号 cue 所在上三分之一 `YMAX` 145、下三分之一 12（编码舍入噪声），且成片不含字幕流——即位置确实随 `style.anchor` 变化、cue 在剪辑点结束、字形只出现在声明的带内。`caption-ass.test.ts` 单测覆盖样式去重、对齐、`1.999s` 时间戳与 `{`/`\` 转义。
 - **门禁**：`npm test`（22 文件 / 95 用例）、`pytest`（7 通过 2 跳过）、`check_native_boundaries.py`、`check_native_rpc_surface.py`、`verify_r0_baseline.py`、`check_project.py` 全通过。`vitest.config.ts` 将 `maxWorkers` 固定为 2：在默认 fan-out 下本机（14GB，另有桌面进程占用）会让 FFmpeg 的 `pthread_create` 返回 EAGAIN，改动前的同一份代码同样复现，属宿主资源上限而非本轮功能回归。
 
 ## 明确未验证项（诚实边界）

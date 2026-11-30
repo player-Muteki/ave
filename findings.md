@@ -263,3 +263,14 @@
 - `Track::item_at` 用 `partition_point` 在有序 items 上定位；`Sequence::edit_points` 把所有 clip 起止点去重排序作为吸附点。AVE 的时间线吸附目前只用场景切点/标记/首尾，多片段下应把序列 edit points 也纳入（后续迭代项）。
 - FilmCraft 的序列有唯一 `SequenceSettings.frame_rate`，所有 clip 都向序列帧率归化；AVE 的等价约束此前缺失：`job-supervisor` 只在**单段**方案上设 `constantRate`，多段方案走 VFR，且 `ffmpeg` 的 `concat` 不做帧率整形。实测 25fps+30fps 两段 1s 在 `-r 25` 下得到 51 帧/2.04s（声明 2.0s），QA 直接失败。
 - 决定：AVE 采用「首段主轨片段定义序列帧栅格」的简化序列模型（不做完整 SequenceSettings 面板），daemon 侧强制整帧、渲染侧逐段 `fps=<序列帧率>` 归化，工作台提供序列带（追加/移除/清空/提交）作为作者化入口；VFR 单段仍保留原 PTS。
+
+## 15. FilmCraft 字幕样式到 AVE 烧录字幕的迁移（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/caption.rs`（`CaptionTrack` / `CaptionStyle` / `Caption`）、`filmcraft/crates/engine/src/captions.rs`。
+
+- FilmCraft 把字幕建模为独立**字幕轨**：`CaptionFormat`（Subtitle / CEA-608 / CEA-708 / Teletext）、轨道级 `CaptionStyle`、逐块 `Caption { start, duration, text, speaker, cue_id, settings }`，并保留 `<i>/<b>` 标记与 WebVTT cue settings 以便回写。同一轨道内 caption 不重叠，由 `CaptionTrack::check` 保证。
+- `CaptionStyle` 的关键设计是**与分辨率无关**：`size` 注释为「1080 行的像素，随帧高缩放」，`margin` 是帧高的比例，`anchor` 取 Top/Middle/Bottom。AVE 若要支持多分辨率下发（同一方案既用于 360p 预览又用于 1080p 成片），就必须沿用同一思路，否则固定像素字号会在预览和成片间明显不一致。
+- FilmCraft 用自带渲染器画字幕（`engine/src/captions.rs` 直接产出字形），AVE 走 FFmpeg/libass，因此等价手段是「自己生成 ASS 脚本 + 固定 `PlayResY`」：libass 按「成片高度 / PlayResY」缩放 `Fontsize`、`MarginV`。实测 `Fontsize=18`（PlayResY=288）在 180p 与 720p 下都渲染出约 4% 帧高的字形，验证了这一映射，可放心用档位而非像素。
+- `subtitles` filter 的 `force_style` 是 filter 实例级参数，无法表达逐 cue 不同位置/字号；因此 AVE 的烧录路径改为生成 ASS（每条 (anchor,size) 一条 `Style:`，逐 cue 引用），这也是 FilmCraft「轨道级样式 + 逐块覆盖」模型的最小可行子集：AVE 先只提供 anchor/size 两档，不做字体、颜色、描边、行距。
+- 侧车（`metadata`）模式对应 FilmCraft 的 Subtitle 格式输出：文本与时间进容器，样式交给播放器。因此 AVE 在领域层拒绝「metadata + style」，避免承诺一个渲染器永远不会画的样式。
+- 未迁移项：CEA-608/708/Teletext 格式、逐块 speaker / WebVTT settings 回写、字幕轨与视频轨解耦（AVE 仍是每段一个 cue，挂在 trim clip 上）。

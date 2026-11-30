@@ -1,0 +1,106 @@
+import { resolveCaptionStyle } from "@ave/domain";
+import type { CaptionStyle, EditPlanDraftV1 } from "@ave/contracts";
+
+/** One plan cue; burn-in and metadata cues share this shape. */
+export type CaptionCue = EditPlanDraftV1["subtitleOperations"][number];
+
+/**
+ * ASS script space. libass scales every style value by the delivered frame
+ * height over `PlayResY`, so a fixed script space is what makes one plan render
+ * the same relative text at 180p and 1080p.
+ */
+const PLAY_RES_X = 384;
+const PLAY_RES_Y = 288;
+
+/** Named size tiers as a fraction of the script space (≈4.9%, 6.25%, 9%). */
+const FONT_UNITS: Record<CaptionStyle["size"], number> = { small: 14, medium: 18, large: 26 };
+
+/** ASS numpad alignment: 2 = bottom centre, 8 = top centre. */
+const ALIGNMENT: Record<CaptionStyle["anchor"], number> = { bottom: 2, top: 8 };
+
+/** Safe-area insets, ≈8% of the frame height on every edge. */
+const MARGIN_V = Math.round(PLAY_RES_Y * 0.08);
+const MARGIN_H = Math.round(PLAY_RES_X * 0.06);
+
+function timestamp(seconds: number): string {
+  // ASS carries centiseconds; round once so 1.999 s cannot become 0:00:01.100.
+  const total = Math.max(0, Math.round(seconds * 100));
+  const cs = total % 100;
+  const s = Math.floor(total / 100) % 60;
+  const m = Math.floor(total / 6000) % 60;
+  const h = Math.floor(total / 360_000);
+  return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
+}
+
+/**
+ * ASS text is a control surface (`{...}` opens an override block, `\` starts an
+ * escape), so cue text is neutralised before it reaches the renderer: a caption
+ * that says `{bold}` must draw those glyphs, not switch styles.
+ */
+export function escapeAssText(text: string): string {
+  return text.replace(/\\/g, "\\\\").replace(/\{/g, "\\{").replace(/\}/g, "\\}");
+}
+
+/** Style name for one (anchor, size) pair, e.g. `AveBottomMedium`. */
+export function captionStyleName(style: CaptionStyle): string {
+  const size = style.size[0]!.toUpperCase() + style.size.slice(1);
+  const anchor = style.anchor === "top" ? "Top" : "Bottom";
+  return `Ave${anchor}${size}`;
+}
+
+/**
+ * Render the burn-in cues of a plan as an ASS script with one style per
+ * (anchor, size) pair. Generating the script ourselves — instead of feeding SRT
+ * to `force_style` — is what lets each cue carry its own placement and size,
+ * because `force_style` is per filter instance, not per event.
+ */
+export function captionAssScript(cues: readonly CaptionCue[]): string {
+  const sorted = cues.slice().sort((a, b) =>
+    BigInt(a.range.start.num) * BigInt(b.range.start.den) <
+    BigInt(b.range.start.num) * BigInt(a.range.start.den)
+      ? -1
+      : 1,
+  );
+
+  const styles = new Map<string, CaptionStyle>();
+  for (const cue of sorted) {
+    const style = resolveCaptionStyle(cue);
+    styles.set(captionStyleName(style), style);
+  }
+
+  const lines = [
+    "[Script Info]",
+    "ScriptType: v4.00+",
+    `PlayResX: ${PLAY_RES_X}`,
+    `PlayResY: ${PLAY_RES_Y}`,
+    "WrapStyle: 0",
+    "ScaledBorderAndShadow: yes",
+    "",
+    "[V4+ Styles]",
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+    // White text with a hairline black outline over a half-transparent black box,
+    // matching the look the SRT + force_style path produced before styles existed.
+    ...[...styles].map(
+      ([name, style]) =>
+        `Style: ${name},Arial,${FONT_UNITS[style.size]},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,1,0,${ALIGNMENT[style.anchor]},${MARGIN_H},${MARGIN_H},${MARGIN_V},1`,
+    ),
+    "",
+    "[Events]",
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+  ];
+
+  for (const cue of sorted) {
+    const start = Number(cue.range.start.num) / Number(cue.range.start.den);
+    const duration = Number(cue.range.duration.num) / Number(cue.range.duration.den);
+    const name = captionStyleName(resolveCaptionStyle(cue));
+    lines.push(
+      `Dialogue: 0,${timestamp(start)},${timestamp(start + duration)},${name},,0,0,0,,${escapeAssText(cue.text.trim())}`,
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/** Convenience for the renderer trace: the style pairs this plan actually uses. */
+export function captionStyleNames(cues: readonly CaptionCue[]): string[] {
+  return [...new Set(cues.map((cue) => captionStyleName(resolveCaptionStyle(cue))))];
+}

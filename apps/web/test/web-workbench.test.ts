@@ -551,6 +551,20 @@ describe("@ave/web workbench", () => {
       { start: { num: "2", den: "1" }, duration: { num: "1", den: "1" } },
     ]);
     expect(plainCues.subtitleOperations[0]!.mode).toBe("burn-in");
+    // A style rides only on burned-in cues; the metadata sidecar is styled by the
+    // player, and the plan schema rejects the combination.
+    expect(plainCues.subtitleOperations[0]!.style).toBeUndefined();
+    const styledCues = buildSequenceDraft(
+      project,
+      [
+        { id: "s1", assetId: "a-25", assetName: "a.mp4", range: readTrimRange("0", "2"), caption: "一" },
+      ],
+      "烧录样式",
+      undefined,
+      { mode: "burn-in", style: { anchor: "top", size: "large" } },
+    );
+    expect(styledCues.subtitleOperations[0]!.style).toEqual({ anchor: "top", size: "large" });
+    expect(captioned.subtitleOperations[0]!.style).toBeUndefined();
     expect(
       buildSequenceDraft(
         project,

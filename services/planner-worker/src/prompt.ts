@@ -27,7 +27,7 @@ export const VIDEO_PLANNER_PROMPT = `你是 AVE 原生视频编辑规划 Agent�
 - transitionOperations：crossfade 或 fade，连接相邻片段，时长不超过任一侧片段。
 - transformOperations：每片段至多一个 crop/scale/rotation，宽高为正偶数。
 - audioOperations：gainMilli / mute / fadeIn / fadeOut，recordRange 与对应片段一致。
-- subtitleOperations：burn-in 或 metadata，区间落在输出时间线内。
+- subtitleOperations：burn-in 或 metadata，区间落在输出时间线内；只有 burn-in 可带 style={anchor:"bottom"|"top",size:"small"|"medium"|"large"}（缺省为底部·中号，随成片高度等比缩放），metadata 带 style 会被拒绝。
 - get_scene_cuts / get_waveform：可辅助选择对齐整帧的场景切点与静音点。
 - get_qa_summary / get_qa_report / list_artifacts / diff_plans / estimate_timeline：用于规划检查与迭代对比。
 

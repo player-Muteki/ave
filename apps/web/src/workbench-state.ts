@@ -427,6 +427,27 @@ export interface SequenceClip {
 /** Sidecar (`mov_text`) or burned-in subtitles, mirroring the plan's cue mode. */
 export type SequenceCaptionMode = "metadata" | "burn-in";
 
+/**
+ * Where a burned-in cue is drawn and how large it is. `size` is a tier, not a
+ * pixel height: the renderer scales it with the delivered frame, so the preview
+ * and the exported cut read the same.
+ */
+export interface SequenceCaptionStyle {
+  anchor: "bottom" | "top";
+  size: "small" | "medium" | "large";
+}
+
+export const DEFAULT_SEQUENCE_CAPTION_STYLE: SequenceCaptionStyle = {
+  anchor: "bottom",
+  size: "medium",
+};
+
+/** What the caption row hands to the plan builder. */
+export interface SequenceCaptionSettings {
+  mode: SequenceCaptionMode;
+  style?: SequenceCaptionStyle;
+}
+
 export interface SequenceClipView {
   clip: SequenceClip;
   sourceRange: TimeRange;
@@ -741,8 +762,11 @@ function sequenceAudioOperations(
 function sequenceCaptionOperations(
   view: SequenceView,
   transitions: EditPlanDraftV1["transitionOperations"],
-  mode: SequenceCaptionMode,
+  settings: SequenceCaptionSettings,
 ): EditPlanDraftV1["subtitleOperations"] {
+  // The sidecar is styled by the player, so a style is only ever attached to
+  // burned-in cues; the plan schema refuses the combination outright.
+  const style = settings.mode === "burn-in" ? settings.style : undefined;
   const transitionByRight = new Map(transitions.map((tr) => [tr.clipId, tr.duration]));
   const starts: Rational[] = [];
   let shift: Rational = { num: "0", den: "1" };
@@ -773,7 +797,8 @@ function sequenceCaptionOperations(
       cueId: `cue-seq-${index + 1}`,
       range: { start, duration },
       text,
-      mode,
+      mode: settings.mode,
+      ...(style ? { style } : {}),
     });
   });
   return cues;
@@ -791,7 +816,7 @@ export function buildSequenceDraft(
   clips: readonly SequenceClip[],
   intent: string,
   crossfade?: Rational,
-  captions?: { mode: SequenceCaptionMode } | null,
+  captions?: SequenceCaptionSettings | null,
 ): EditPlanDraftV1 {
   if (clips.length === 0) throw new Error("序列至少需要一个片段。");
   const view = describeSequence(project, clips);
@@ -825,8 +850,9 @@ export function buildSequenceDraft(
     transformOperations: [],
     audioOperations: sequenceAudioOperations(project, view),
     transitionOperations,
-    subtitleOperations:
-      captions ? sequenceCaptionOperations(view, transitionOperations, captions.mode) : [],
+    subtitleOperations: captions
+      ? sequenceCaptionOperations(view, transitionOperations, captions)
+      : [],
     generationRequests: [],
     qaRequirements: [],
     externalDestinations: [],

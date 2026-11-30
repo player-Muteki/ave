@@ -149,7 +149,7 @@ type EditPlanDraftV1 = {
   transformOperations: TransformOperation[];
   audioOperations: AudioOperation[];
   transitionOperations: TransitionOperation[];
-  subtitleOperations: SubtitleOperation[];
+  subtitleOperations: SubtitleOperation[]; // cue.style 仅 burn-in 可选（anchor/size 档位）
   generationRequests: GenerationRequest[];
   qaRequirements: QaRequirement[];
   externalDestinations: string[];

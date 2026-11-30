@@ -17,6 +17,7 @@ import {
   slideTrimWindow,
   type RenderBarState,
   type SequenceCaptionMode,
+  type SequenceCaptionStyle,
   type SequenceClipView,
 } from "../workbench-state.js";
 
@@ -81,6 +82,8 @@ interface TimelineDeckProps {
   onToggleSequenceCaptions: () => void;
   sequenceCaptionMode: SequenceCaptionMode;
   onSequenceCaptionModeChange: (mode: SequenceCaptionMode) => void;
+  sequenceCaptionStyle: SequenceCaptionStyle;
+  onSequenceCaptionStyleChange: (style: SequenceCaptionStyle) => void;
   onSequenceCaptionChange: (id: string, caption: string) => void;
   /** burn-in needs fontconfig fonts; metadata mode always works. */
   burnInSubtitles: boolean;
@@ -279,10 +282,20 @@ export function TimelineDeck({
   onToggleSequenceCaptions,
   sequenceCaptionMode,
   onSequenceCaptionModeChange,
+  sequenceCaptionStyle,
+  onSequenceCaptionStyleChange,
   onSequenceCaptionChange,
   burnInSubtitles,
 }: TimelineDeckProps) {
   const trackAreaRef = useRef<HTMLDivElement>(null);
+  // What the band will actually submit: cue count plus the destination (sidecar
+  // or burned-in) and, for burn-in, the placement the renderer will draw.
+  const captionCount = sequence.filter((entry) => (entry.clip.caption ?? "").trim()).length;
+  const captionSummary = !sequenceCaptionsOpen
+    ? ""
+    : sequenceCaptionMode === "burn-in"
+      ? `字幕 ${captionCount} 条 · 烧录${sequenceCaptionStyle.anchor === "top" ? "顶部" : "底部"}${sequenceCaptionStyle.size === "large" ? "大" : sequenceCaptionStyle.size === "small" ? "小" : "中"}`
+      : `字幕 ${captionCount} 条 · 侧车`;
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
 
   // Identity-stable wrappers so the memoised layers below keep bailing out even
@@ -535,6 +548,7 @@ export function TimelineDeck({
               {sequence.length} 段 · 总时长 {secondsToCleanString(sequenceTotalSec, 2)}s
               {sequenceRate ? ` · ${sequenceRate.num}/${sequenceRate.den} fps 栅格` : " · 帧栅格未知"}
               {sequenceCrossfade && sequence.length > 1 ? ` · ${sequence.length - 1} 个 0.4s 交叉淡化` : ""}
+              {captionSummary ? ` · ${captionSummary}` : ""}
             </span>
           </div>
           <div className="ave-seq-strip" role="list" aria-label="序列片段">
@@ -675,6 +689,43 @@ export function TimelineDeck({
               <option value="burn-in" disabled={!burnInSubtitles}>
                 烧录{burnInSubtitles ? "" : "（缺少字体）"}
               </option>
+            </select>
+          </label>
+          <label className="ave-seq-caption-mode">
+            位置
+            <select
+              aria-label="字幕位置"
+              value={sequenceCaptionStyle.anchor}
+              disabled={sequenceCaptionMode !== "burn-in"}
+              title="烧录字幕在画面中的垂直位置"
+              onChange={(e) =>
+                onSequenceCaptionStyleChange({
+                  ...sequenceCaptionStyle,
+                  anchor: e.target.value as SequenceCaptionStyle["anchor"],
+                })
+              }
+            >
+              <option value="bottom">底部</option>
+              <option value="top">顶部</option>
+            </select>
+          </label>
+          <label className="ave-seq-caption-mode">
+            字号
+            <select
+              aria-label="字幕字号"
+              value={sequenceCaptionStyle.size}
+              disabled={sequenceCaptionMode !== "burn-in"}
+              title="烧录字幕的字号档位（随成片高度等比缩放）"
+              onChange={(e) =>
+                onSequenceCaptionStyleChange({
+                  ...sequenceCaptionStyle,
+                  size: e.target.value as SequenceCaptionStyle["size"],
+                })
+              }
+            >
+              <option value="small">小</option>
+              <option value="medium">中</option>
+              <option value="large">大</option>
             </select>
           </label>
           <div className="ave-seq-caption-list">

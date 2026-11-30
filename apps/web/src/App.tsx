@@ -51,7 +51,9 @@ import {
   parseComposerCommand,
   readTrimRange,
   secondsToCleanString,
+  DEFAULT_SEQUENCE_CAPTION_STYLE,
   type SequenceCaptionMode,
+  type SequenceCaptionStyle,
   type SequenceClip,
 } from "./workbench-state.js";
 
@@ -129,6 +131,9 @@ export function App() {
   const [sequenceCrossfade, setSequenceCrossfade] = useState(true);
   const [sequenceCaptionsOpen, setSequenceCaptionsOpen] = useState(false);
   const [sequenceCaptionMode, setSequenceCaptionMode] = useState<SequenceCaptionMode>("metadata");
+  const [sequenceCaptionStyle, setSequenceCaptionStyle] = useState<SequenceCaptionStyle>(
+    DEFAULT_SEQUENCE_CAPTION_STYLE,
+  );
   const [a1Muted, setA1Muted] = useState(false);
   const [a1Solo, setA1Solo] = useState(false);
 
@@ -260,6 +265,7 @@ export function App() {
         setSequenceCrossfade(true);
         setSequenceCaptionsOpen(false);
         setSequenceCaptionMode("metadata");
+        setSequenceCaptionStyle(DEFAULT_SEQUENCE_CAPTION_STYLE);
         setDirtyTrim(false);
         setActiveRunId("");
         setActiveRunState("");
@@ -705,7 +711,9 @@ export function App() {
         resolved,
         `多片段串联序列（${resolved.length} 段）`,
         sequenceCrossfade ? CROSSFADE_SECONDS : undefined,
-        sequenceCaptionsOpen ? { mode: sequenceCaptionMode } : null,
+        sequenceCaptionsOpen
+          ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
+          : null,
       );
       const view = describeSequence(snapshot, resolved);
       const est = await client.call<EstimateTimelineResult>("video.v1.estimate_timeline", {
@@ -736,7 +744,9 @@ export function App() {
         resolved,
         trimIntent.trim() || `多片段串联序列（${resolved.length} 段）`,
         sequenceCrossfade ? CROSSFADE_SECONDS : undefined,
-        sequenceCaptionsOpen ? { mode: sequenceCaptionMode } : null,
+        sequenceCaptionsOpen
+          ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
+          : null,
       );
       const view = describeSequence(snapshot, resolved);
       await client.submitPlan({
@@ -1553,6 +1563,8 @@ export function App() {
                 onToggleSequenceCaptions={() => setSequenceCaptionsOpen((v) => !v)}
                 sequenceCaptionMode={sequenceCaptionMode}
                 onSequenceCaptionModeChange={(mode) => setSequenceCaptionMode(mode)}
+                sequenceCaptionStyle={sequenceCaptionStyle}
+                onSequenceCaptionStyleChange={setSequenceCaptionStyle}
                 onSequenceCaptionChange={setSequenceCaption}
                 burnInSubtitles={Boolean(
                   capabilities?.features.includes("burn-in-subtitles"),

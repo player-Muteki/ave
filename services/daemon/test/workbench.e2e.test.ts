@@ -228,6 +228,22 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByLabel("第 1 段字幕").fill("开场白");
     await page.getByLabel("第 2 段字幕").fill("第二句");
     expect(await page.getByLabel("第 1 段字幕").inputValue()).toBe("开场白");
+    // Placement and size belong to the burn-in renderer only, so they stay
+    // disabled while the sidecar is the destination.
+    expect(await page.getByLabel("字幕位置").isDisabled()).toBe(true);
+    expect(await page.getByLabel("字幕字号").isDisabled()).toBe(true);
+    await summary.filter({ hasText: "字幕 2 条 · 侧车" }).waitFor();
+
+    if (!(await page.locator('option[value="burn-in"]').isDisabled())) {
+      await page.getByLabel("字幕模式").selectOption("burn-in");
+      expect(await page.getByLabel("字幕位置").isEnabled()).toBe(true);
+      await page.getByLabel("字幕位置").selectOption("top");
+      await page.getByLabel("字幕字号").selectOption("large");
+      await summary.filter({ hasText: "字幕 2 条 · 烧录顶部大" }).waitFor();
+      // Back to the sidecar: the style controls close again.
+      await page.getByLabel("字幕模式").selectOption("metadata");
+      expect(await page.getByLabel("字幕位置").isDisabled()).toBe(true);
+    }
 
     // Submission goes through the same approval gate as a single trim.
     await page.getByRole("button", { name: "提交序列 (2 段)" }).click();

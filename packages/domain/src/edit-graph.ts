@@ -2,11 +2,23 @@ import {
   VACE_MODEL,
   VACE_PROFILE,
   editorFailure,
+  type CaptionStyle,
   type EditPlanDraftV1,
   type Rational,
   type SourceAsset,
 } from "@ave/contracts";
 import { assertPositiveRange, rationalAdd, rationalEquals, rationalSeconds, rationalSub } from "./rational.js";
+
+/** Style used by a burned-in cue that does not state one: centred, bottom band, medium tier. */
+export const DEFAULT_CAPTION_STYLE: CaptionStyle = { anchor: "bottom", size: "medium" };
+
+/**
+ * Resolve the drawing style of one cue. Metadata cues never reach the burn-in
+ * filter, so the default style only ever describes a burned-in cue.
+ */
+export function resolveCaptionStyle(cue: { style?: CaptionStyle }): CaptionStyle {
+  return cue.style ?? DEFAULT_CAPTION_STYLE;
+}
 
 /**
  * Validate preview profile constraints for a draft plan before approval or dispatch.
@@ -167,6 +179,15 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
   for (const cue of draft.subtitleOperations) {
     if (!ops.some((op) => op.clipId === cue.clipId)) {
       editorFailure("CAPABILITY_UNAVAILABLE", "Subtitle cues must target trim clips");
+    }
+    // Style only exists in the burn-in filter graph; a mov_text sidecar carries
+    // plain text and the player owns its look, so accepting a style here would
+    // silently promise a placement the renderer never draws.
+    if (cue.style && cue.mode !== "burn-in") {
+      editorFailure(
+        "CAPABILITY_UNAVAILABLE",
+        "Caption style needs mode=burn-in; metadata cues are styled by the player",
+      );
     }
     if (cue.range.start.num.startsWith("-") || cue.range.duration.num.startsWith("-")) {
       editorFailure("CAPABILITY_UNAVAILABLE", "Subtitle ranges must be non-negative");

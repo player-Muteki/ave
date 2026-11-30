@@ -20,6 +20,7 @@ import {
   type StreamDescriptor,
 } from "@ave/contracts";
 import { assertRenderablePreview, sha256Json } from "@ave/domain";
+import { captionAssScript } from "./caption-ass.js";
 import { ffmpegOutputTimingArgs } from "../media-flags.js";
 import type {
   AnalysisArtifactsResult,
@@ -1168,21 +1169,27 @@ export class FfmpegBackend implements DeterministicBackend {
 
     let vOut = "[vout]";
     let subDir: string | undefined;
-    const cues = plan.subtitleOperations.slice().sort((a, b) =>
-      BigInt(a.range.start.num) * BigInt(b.range.start.den) <
-      BigInt(b.range.start.num) * BigInt(a.range.start.den)
-        ? -1
-        : 1,
-    );
+    const burnCues = plan.subtitleOperations.filter((c) => c.mode === "burn-in");
+    const metaCues = plan.subtitleOperations.filter((c) => c.mode === "metadata");
     const fmt = (s: number) => {
-      const h = Math.floor(s / 3600);
-      const m = Math.floor((s % 3600) / 60);
-      const sec = Math.floor(s % 60);
-      const ms = Math.round((s - Math.floor(s)) * 1000);
+      // Round the whole duration once: rounding only the sub-second part can
+      // turn 1.9996 s into "0:00:01,1000", which no SRT reader accepts.
+      const total = Math.max(0, Math.round(s * 1000));
+      const ms = total % 1000;
+      const sec = Math.floor(total / 1000) % 60;
+      const m = Math.floor(total / 60_000) % 60;
+      const h = Math.floor(total / 3_600_000);
       return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
     };
-    const toSrt = (list: typeof cues) =>
+    const toSrt = (list: typeof plan.subtitleOperations) =>
       list
+        .slice()
+        .sort((a, b) =>
+          BigInt(a.range.start.num) * BigInt(b.range.start.den) <
+          BigInt(b.range.start.num) * BigInt(a.range.start.den)
+            ? -1
+            : 1,
+        )
         .map((cue, i) => {
           const start = Number(rationalSecondsPrecise(cue.range.start));
           const end = start + Number(rationalSecondsPrecise(cue.range.duration));
@@ -1190,16 +1197,14 @@ export class FfmpegBackend implements DeterministicBackend {
         })
         .join("\n");
 
-    const burnCues = cues.filter((c) => c.mode === "burn-in");
-    const metaCues = cues.filter((c) => c.mode === "metadata");
     if (burnCues.length) {
+      // One ASS script with a style per (anchor, size) pair: `force_style` is
+      // per filter instance, so per-cue placement needs the script itself.
       subDir = await mkdtemp(path.join(tmpdir(), "ave-subs-"));
-      const srtPath = path.join(subDir, "cues.srt");
-      await writeFile(srtPath, toSrt(burnCues), "utf8");
-      const escaped = srtPath.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "'\\''");
-      filters.push(
-        `[vout]subtitles='${escaped}':force_style='FontSize=18,Outline=1,BackColour=&H80000000&'[vfinal]`,
-      );
+      const assPath = path.join(subDir, "captions.ass");
+      await writeFile(assPath, captionAssScript(burnCues), "utf8");
+      const escaped = assPath.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "'\\''");
+      filters.push(`[vout]ass='${escaped}'[vfinal]`);
       vOut = "[vfinal]";
     }
     let metaSrtIndex = -1;
