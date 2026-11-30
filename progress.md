@@ -129,6 +129,10 @@
 - **关键帧证据**：`daemon.e2e` 用黄金样片（源在 1.0s 有硬切）取前 2 秒、`outputKeyframeDistance="10"`，走完预览 → 成片 → 导出 → `verify_export` 后 `ffprobe -skip_frame nokey` 实测关键帧恰为 `0/0.4/0.8/1.2/1.6s`（硬切处没有多出 IDR），不写该字段的对照成片不落在这个栅格上（首帧 0、总数 < 5）。`web-workbench.test.ts` 钉住 `keyframeSecondsFor` 与 25 fps / 交付 30 fps 的帧换算；Chromium 用例在交付行选中「每 1 秒」后摘要出现 `关键帧 每 1 秒`，切纯音频后摘要消失、档位复位、`option[value="4"]` 带 `disabled`。
 - **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 150 用例全绿；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）全部 PASS。
 
+- **交付码率上限**：参照 FilmCraft `ExportSettings.max_bitrate_kbps`（"VBR maximum bitrate (None = 1.5 × target)"，`encoders.rs` 的 `RateControl::Vbr { target_kbps, max_kbps }`，`presets.rs` 的 1080p 10/24 Mbps 与 4K 50/65 Mbps），契约新增可选 `outputMaxBitrateKbps`（kbps 整数字符串、100–200000；99/200001 与「纯音频交付写上限」在 `submit_plan` 被拒）。AVE 只取「上界」这一半：交付仍是 `outputQuality` 的恒定质量，成片额外追加 `-maxrate Nk -bufsize 2Nk`，画面该花的照花、只压最坏的一秒；不写就没有上限，旧方案字节不变；预览不加。工作台交付行新增「码率上限」下拉（不限 / 4 / 8 / 12 / 20 Mbps），纯音频交付时与关键帧一起复位并禁用；planner 提示词补该字段。
+- **码率上限证据**：`daemon.e2e` 用 `testsrc2+noise` 的 640x360 噪声源（CRF 18，恒质量压不小）取 2 秒走完预览 → 成片 → 导出 → `verify_export`：写 `outputMaxBitrateKbps="500"` 的交付文件 `ffprobe stream=bit_rate` < 1.2 Mbps，同一方案不写上限时 > 4 倍于此；两份都是 50 帧且全片 `-xerror` 解码无错。`web-workbench.test.ts` 钉住 `bitrateCapFor` 与字段落地（纯音频不写、未选不写）；Chromium 用例选中 8 Mbps 后摘要出现 `码率上限 8 Mbps`，切纯音频后摘要消失、档位复位。
+- **门禁**：`node apps/web/scripts/build.mjs && npm run typecheck` 通过；`npm test` 24 文件 / 151 用例全绿；`pytest services/media-worker/tests` 7 通过 2 跳过；`check_native_boundaries.py`（152 文件）、`check_native_rpc_surface.py`（63 方法）、`verify_r0_baseline.py`（196 fixtures）全部 PASS。
+
 ## 明确未验证项（诚实边界）
 
 1. 真实 GPU 模型权重（SAM2.1 Tiny、Wan2.1-VACE-1.3B）与可选 Python ML 运行时（`scenedetect`、`cv2`、`onnxruntime`、`torch`、`sam2`、`diffusers`）未在当前无 GPU 环境端到端推理；未配置时系统正确返回 `CAPABILITY_UNAVAILABLE` 并按 `pytest.importorskip` 跳过可选测试。

@@ -60,6 +60,7 @@ import {
   outputFrameFor,
   captionSidecarFor,
   keyframeSecondsFor,
+  bitrateCapFor,
   outputLoudnessFor,
   outputQualityFor,
   outputScalingFor,
@@ -241,6 +242,7 @@ export function App() {
   const [sequenceCaptionSidecar, setSequenceCaptionSidecar] = useState("none");
   // FilmCraft's `keyframe_distance`, authored in seconds and converted at delivery.
   const [sequenceKeyframe, setSequenceKeyframe] = useState("auto");
+  const [sequenceBitrateCap, setSequenceBitrateCap] = useState("auto");
   // How the picture fills the authored delivery frame; "fit" is the daemon default.
   const [sequenceOutputScaling, setSequenceOutputScaling] = useState("fit");
   // Whether the delivery carries sound (FilmCraft's `include_audio`). On by default:
@@ -1247,6 +1249,7 @@ export function App() {
           loudness: outputLoudnessFor(sequenceOutputLoudness),
           captionSidecar: captionSidecarFor(sequenceCaptionSidecar),
           keyframeSeconds: keyframeSecondsFor(sequenceKeyframe),
+          maxBitrateKbps: bitrateCapFor(sequenceBitrateCap),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
@@ -1307,6 +1310,7 @@ export function App() {
           loudness: outputLoudnessFor(sequenceOutputLoudness),
           captionSidecar: captionSidecarFor(sequenceCaptionSidecar),
           keyframeSeconds: keyframeSecondsFor(sequenceKeyframe),
+          maxBitrateKbps: bitrateCapFor(sequenceBitrateCap),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
           deliveryRate: outputRateFor(sequenceDeliveryRate),
@@ -2205,7 +2209,10 @@ export function App() {
                   setSequenceOutputMedia(next);
                   // A sound-only file has no picture to key, so the band drops the
                   // interval instead of authoring a knob the delivery cannot honour.
-                  if (next === "audio") setSequenceKeyframe("auto");
+                  if (next === "audio") {
+                    setSequenceKeyframe("auto");
+                    setSequenceBitrateCap("auto");
+                  }
                 }}
                 sequenceRangeStart={sequenceRangeStart}
                 sequenceRangeLength={sequenceRangeLength}
@@ -2228,6 +2235,8 @@ export function App() {
                 onSequenceCaptionSidecarChange={setSequenceCaptionSidecar}
                 sequenceKeyframe={sequenceKeyframe}
                 onSequenceKeyframeChange={setSequenceKeyframe}
+                sequenceBitrateCap={sequenceBitrateCap}
+                onSequenceBitrateCapChange={setSequenceBitrateCap}
                 sequenceOverlay={sequenceOverlay}
                 onAddSequenceOverlay={addSequenceOverlay}
                 onRemoveSequenceOverlay={removeSequenceOverlay}

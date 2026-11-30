@@ -1130,6 +1130,33 @@ export function keyframeSecondsFor(key: string): number | null {
   return choice.seconds;
 }
 
+/**
+ * Video bitrate ceilings the band offers, in kbps. FilmCraft authors a target and
+ * a maximum together (`bitrate_kbps` + `max_bitrate_kbps`); AVE's delivery is
+ * constant quality, so only the ceiling is a choice and the picture keeps what it
+ * needs inside it.
+ */
+export interface SequenceBitrateCap {
+  key: string;
+  label: string;
+  /** kbps ceiling; `null` writes no cap and lets the CRF tier decide alone. */
+  kbps: number | null;
+}
+
+export const SEQUENCE_BITRATE_CAPS: readonly SequenceBitrateCap[] = [
+  { key: "auto", label: "不限", kbps: null },
+  { key: "4000", label: "4 Mbps", kbps: 4000 },
+  { key: "8000", label: "8 Mbps", kbps: 8000 },
+  { key: "12000", label: "12 Mbps", kbps: 12000 },
+  { key: "20000", label: "20 Mbps", kbps: 20000 },
+];
+
+export function bitrateCapFor(key: string): number | null {
+  const choice = SEQUENCE_BITRATE_CAPS.find((candidate) => candidate.key === key);
+  if (!choice) throw new Error(`未知的码率上限档位：${key}。`);
+  return choice.kbps;
+}
+
 export function captionSidecarFor(key: string): "srt" | "vtt" | null {
   const choice = SEQUENCE_CAPTION_SIDECARS.find((candidate) => candidate.key === key);
   if (!choice) throw new Error(`未知的字幕文件格式：${key}。`);
@@ -1197,6 +1224,8 @@ export interface SequenceDraftOptions {
   captionSidecar?: "srt" | "vtt" | null;
   /** Seconds between keyframes in the delivered file; absent keeps the default. */
   keyframeSeconds?: number | null;
+  /** kbps ceiling on the delivered picture; absent writes no cap. */
+  maxBitrateKbps?: number | null;
 }
 
 /**
@@ -2361,6 +2390,11 @@ export function buildSequenceDraft(
     // FilmCraft's `keyframe_distance` is counted in frames of the delivered stream,
     // so the authored seconds are converted at the delivery rate (not the grid).
     ...(keyframeFrames ? { outputKeyframeDistance: String(keyframeFrames) } : {}),
+    // FilmCraft's `max_bitrate_kbps`: a ceiling, not a target, and only for a
+    // delivery that has a picture to spend it on.
+    ...(options.maxBitrateKbps && options.media !== "audio"
+      ? { outputMaxBitrateKbps: String(options.maxBitrateKbps) }
+      : {}),
     // FilmCraft's `include_audio`: only a silent delivery writes the field, so every
     // earlier plan keeps the stream it always had.
     ...(options.audio === false ? { includeAudio: false } : {}),

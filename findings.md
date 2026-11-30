@@ -759,3 +759,18 @@
   - **提示词**：planner 的交付规格补上 `outputKeyframeDistance`（帧、1–600、缺省不改、纯音频不能写、写了关场景切换以严格等距）。
 - 未采用：照抄 `None ⇒ fps*2`（会把每个旧方案的字节换掉，且 2 秒并非所有平台的真要求）、用 `-force_key_frames expr:gte(t,n_forced*2)`（按时间而非帧数，交付帧率一变间距就不是整数帧，和契约的「帧」语义冲突）、把间隔也应用到预览（预览是廉价代理，改了只会让审片代理的判据跟着抖）、允许任意大间隔（600 帧已经覆盖 25/30/60p 的 10 秒档）。
 - 实测：`daemon.e2e` 用黄金样片（3.04s / 76 帧，源在 1.0s 有一处硬切）取前 2 秒、写 `outputKeyframeDistance="10"`，走完预览 → 成片 → 导出 → `verify_export` 后对交付文件跑 `ffprobe -skip_frame nokey -show_entries frame=pts_time`，关键帧恰为 `0, 0.4, 0.8, 1.2, 1.6`——1.0s 的硬切没有多出 IDR，`-sc_threshold 0` 确实生效；不写该字段的对照成片首帧仍是 0 但**不落在**这个栅格上（总数 < 5），所以「缺省不改编码」与「写了才等距」两条都被观测到。`"0"`、`"601"`、`outputMedia="audio"` 三例都在 `submit_plan` 被拒。`web-workbench.test.ts` 钉住 `keyframeSecondsFor`（`auto → null`、`"1" → 1`、未知档位抛错）与帧换算（25 fps → `"25"`、交付 30/1 → `"30"`、未写 → `undefined`）。Chromium 用例在交付行选中「每 1 秒」后摘要出现 `关键帧 每 1 秒`、切回默认消失；切到纯音频交付后摘要消失、档位复位为 `auto`、`option[value="4"]` 带 `disabled`。
+
+## 50. FilmCraft 的 `max_bitrate_kbps` → AVE 的交付码率上限（2026-12-01）
+
+源码对象：`filmcraft/crates/export/src/format.rs`（`ExportSettings { bitrate_mode: BitrateMode, max_bitrate_kbps: Option<u32> }`，"VBR maximum bitrate (None = 1.5 × target)"；`validate_bitrate_mode` 只对 `Crf` 校验 0–51 的 CRF 值）、`encoders.rs`（`let kbps = s.bitrate_kbps.max(100); let max = s.max_bitrate_kbps.filter(|m| *m >= kbps).unwrap_or_else(|| (u64::from(kbps) * 3 / 2)…)`，再落到 `RateControl::Vbr { target_kbps, max_kbps }`）、`presets.rs`（1080p 预设 10/24 Mbps、4K 50/65 Mbps）。
+
+- 读出来的语义：FilmCraft 的码率模型是「目标 + 上限」成对出现（CBR / VBR 1 pass / VBR 2 pass / CRF 四选一），上限必须 ≥ 目标，缺省是目标的 1.5 倍。上限不是画质旋钮，而是**上传/播放预算**：它保证最坏的那一秒不越过平台的限额。
+- AVE 现状与差异：交付一直是纯恒定质量（`outputQuality` → `-crf`），没有任何字段能约束最坏情况；一段噪声或快速摇镜可以把 8 Mbps 的限额顶到 20 Mbps，平台侧要么重转要么拒收。也缺少能让「画质档位」与「上传上限」正交表达的方式。
+- 收敛方式：
+  - **契约**：`outputMaxBitrateKbps?: uint`（kbps 的整数字符串）。语义只取 FilmCraft 的**上界**那一半：AVE 没有码率目标（那会与 `outputQuality` 打架），所以这是恒质量之上的天花板。
+  - **域校验**：`MIN_DELIVERY_KBPS = 100`（低于此画面没有意义，FilmCraft 的 `max(100)` 是同一个直觉）/ `MAX_DELIVERY_KBPS = 200_000`（8K 中间片量级），越界 → `PLAN_SEMANTIC_INVALID`；`outputMedia="audio"` 时写它 → `CAPABILITY_UNAVAILABLE`（"An audio-only delivery has no picture bitrate to cap"）。
+  - **后端**：成片渲染在 `-crf` 之后追加 `-maxrate Nk -bufsize 2Nk`（两秒缓冲，就是 FilmCraft 预设里 `target`/`max` 的那对节奏）；预览不加——审片代理是廉价代理，给它加天花板只会让判据跟着抖，也让「预览不改字节」这条不变量破掉。
+  - **工作台**：交付行新增「码率上限」下拉（不限 / 4 / 8 / 12 / 20 Mbps），摘要写 `码率上限 8 Mbps`；纯音频交付时与关键帧一起复位为不限并禁用、摘要隐藏。
+  - **提示词**：planner 的交付规格补上 `outputMaxBitrateKbps`（kbps、100–200000、缺省不限、只压最坏一秒、纯音频不能写）。
+- 未采用：把 `BitrateMode` 整个搬过来（AVE 只有 libx264 + 恒定质量一条路，CBR / 2-pass 需要两趟渲染与码率目标，属于另一件事）、`None ⇒ 1.5 × target`（AVE 没有 target 可乘）、`-b:v` 目标码率（会和 `outputQuality` 的 CRF 语义冲突：同一份方案里两个来源决定画质）、给预览也加限制（预览的判据按 CRF 23 校准，改了会让全量像素判据一起动）。
+- 实测：`daemon.e2e` 用 `testsrc2+noise` 生成的 640x360 噪声源（CRF 18，码率极高，是「恒质量压不小」的最坏情况），取 2 秒走完预览 → 成片 → 导出 → `verify_export`：写 `outputMaxBitrateKbps="500"` 的交付文件 `ffprobe stream=bit_rate` < 1.2 Mbps（含封装开销），同一方案不写上限时 > 4 倍于此，两份都是 50 帧、全片 `-xerror` 解码无错。`"99"`、`"200001"`、`outputMedia="audio"` 三例都在 `submit_plan` 被拒。`web-workbench.test.ts` 钉住 `bitrateCapFor`（`auto → null`、`"8000" → 8000`、未知档位抛错）与字段落地（8000 → `"8000"`、纯音频 → 不写、未选 → 不写）。Chromium 用例选中 8 Mbps 后摘要出现 `码率上限 8 Mbps`、切回不限消失；切到纯音频交付后摘要消失、档位复位为 `auto`。

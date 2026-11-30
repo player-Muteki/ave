@@ -374,6 +374,16 @@ export const EditPlanDraftV1Schema = z
      */
     outputKeyframeDistance: uint.optional(),
     /**
+     * Ceiling on the video bitrate of the delivered file, in kbps — FilmCraft's
+     * `ExportSettings.max_bitrate_kbps` (its VBR presets write one next to the
+     * target, and `encoders.rs` clamps the maximum up to at least the target).
+     * AVE encodes at constant quality, so this is a *cap* on top of the CRF tier
+     * (`-maxrate`/`-bufsize`), not a bitrate target: the picture still gets what
+     * it needs, it just cannot spend more than this on a busy second.
+     * Absent writes no cap, which is what every earlier plan did.
+     */
+    outputMaxBitrateKbps: uint.optional(),
+    /**
      * The frame grid this sequence is authored and delivered on, when the
      * operator picked one instead of following the clips. FilmCraft keeps the
      * same number in `SequenceSettings.frame_rate` (the working grid its ticks,

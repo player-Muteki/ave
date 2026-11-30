@@ -15,6 +15,11 @@ export const MIN_DELIVERY_KEYFRAMES = 1;
 /** Longest keyframe interval worth authoring (20 s of 30 fps). */
 export const MAX_DELIVERY_KEYFRAMES = 600;
 
+/** Lowest video bitrate cap worth writing (below this the picture has nothing). */
+export const MIN_DELIVERY_KBPS = 100;
+/** Highest video bitrate cap worth writing (an 8K intermediate stream). */
+export const MAX_DELIVERY_KBPS = 200_000;
+
 /** Quietest delivery target a programme could need (a very dynamic film trailer). */
 export const MIN_DELIVERY_LUFS = -36;
 /** Loudest delivery target worth writing (anything above −9 pins the mix to 0 dBFS). */
@@ -645,6 +650,23 @@ export function validateEditPlanSemantics(
       editorFailure(
         "CAPABILITY_UNAVAILABLE",
         "An audio-only delivery has no keyframes to space",
+      );
+    }
+  }
+  // A bitrate cap bounds the picture stream, so it is a number a delivery can only
+  // honour with a picture: an audio-only file has nothing to cap.
+  if (draft.outputMaxBitrateKbps !== undefined) {
+    const kbps = Number(draft.outputMaxBitrateKbps);
+    if (!Number.isInteger(kbps) || kbps < MIN_DELIVERY_KBPS || kbps > MAX_DELIVERY_KBPS) {
+      editorFailure(
+        "PLAN_SEMANTIC_INVALID",
+        `The bitrate cap must be ${MIN_DELIVERY_KBPS}–${MAX_DELIVERY_KBPS} kbps`,
+      );
+    }
+    if (draft.outputMedia === "audio") {
+      editorFailure(
+        "CAPABILITY_UNAVAILABLE",
+        "An audio-only delivery has no picture bitrate to cap",
       );
     }
   }

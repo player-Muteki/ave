@@ -357,6 +357,20 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     ).not.toBeNull();
     await page.getByLabel("交付介质").selectOption("video");
 
+    // A bitrate ceiling is the upload budget of the file (FilmCraft's
+    // `max_bitrate_kbps`): 不限 writes nothing, a chosen one shows in the band,
+    // and a sound-only delivery drops it like it drops the keyframe interval.
+    await page.getByLabel("交付码率上限").selectOption("8000");
+    await summary.filter({ hasText: "码率上限 8 Mbps" }).waitFor();
+    await page.getByLabel("交付码率上限").selectOption("auto");
+    await summary.filter({ hasText: "码率上限 8 Mbps" }).waitFor({ state: "hidden" });
+    await page.getByLabel("交付码率上限").selectOption("4000");
+    await summary.filter({ hasText: "码率上限 4 Mbps" }).waitFor();
+    await page.getByLabel("交付介质").selectOption("audio");
+    await summary.filter({ hasText: "码率上限 4 Mbps" }).waitFor({ state: "hidden" });
+    expect(await page.getByLabel("交付码率上限").inputValue()).toBe("auto");
+    await page.getByLabel("交付介质").selectOption("video");
+
     // The encoder tier is authored next to the delivery size; "默认" leaves the
     // plan without a tier, so the daemon's own default stands.
     await page.getByLabel("画质").selectOption("high");

@@ -9,6 +9,7 @@ import {
   buildSequenceDraft,
   captionSidecarFor,
   keyframeSecondsFor,
+  bitrateCapFor,
   centeredAspectCrop,
   describeDelivery,
   rangeSeconds,
@@ -1852,6 +1853,21 @@ describe("@ave/web workbench", () => {
       }).outputKeyframeDistance,
     ).toBe("30");
     expect(buildSequenceDraft(project, twoClips, "默认关键帧").outputKeyframeDistance).toBeUndefined();
+
+    // A bitrate ceiling is a delivery choice in kbps, written as a string and
+    // dropped for a sound-only file, which has no picture to spend it on.
+    expect(bitrateCapFor("auto")).toBeNull();
+    expect(bitrateCapFor("8000")).toBe(8000);
+    expect(() => bitrateCapFor("9")).toThrow(/未知的码率上限档位/);
+    expect(
+      buildSequenceDraft(project, twoClips, "上限 8M", { maxBitrateKbps: 8000 })
+        .outputMaxBitrateKbps,
+    ).toBe("8000");
+    expect(
+      buildSequenceDraft(project, twoClips, "纯音频上限", { maxBitrateKbps: 8000, media: "audio" })
+        .outputMaxBitrateKbps,
+    ).toBeUndefined();
+    expect(buildSequenceDraft(project, twoClips, "不设上限").outputMaxBitrateKbps).toBeUndefined();
 
     // A cut with less than one frame of room is refused, not silently skipped.
     expect(() =>

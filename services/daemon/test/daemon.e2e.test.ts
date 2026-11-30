@@ -3368,13 +3368,18 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
       .map((value) => Math.round(Number(value) * 1000) / 1000);
   };
 
-  /** Imports the golden 2 s clip and returns what a plan needs to address it. */
-  const importGolden = async (client: AveClient, projectId: string, mediaDir: string, tag: string) => {
-    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+  /** Imports a local file and returns what a plan needs to address it. */
+  const importMedia = async (
+    client: AveClient,
+    projectId: string,
+    file: string,
+    tag: string,
+  ) => {
+    const bytes = await readFile(file);
     const asset = await new SourceImport(
       projectId,
       {
-        name: "cfr_25fps_av.mp4",
+        name: path.basename(file),
         size: bytes.byteLength,
         type: "video/mp4",
         slice: (s = 0, e = bytes.byteLength) => ({
@@ -3390,6 +3395,77 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     });
     await waitForJobTerminal(client, projectId, analyzed.job.jobId, ["completed"]);
     return asset;
+  };
+
+  /** Imports the golden 2 s clip. */
+  const importGolden = (client: AveClient, projectId: string, mediaDir: string, tag: string) =>
+    importMedia(client, projectId, path.join(mediaDir, "cfr_25fps_av.mp4"), tag);
+
+  /** Bitrate of the delivered picture stream, in kbps. */
+  const videoBitrateKbps = async (file: string) => {
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-select_streams", "v:0",
+      "-show_entries", "stream=bit_rate", "-of", "csv=p=0", file,
+    ]);
+    return Number(stdout.trim().replace(/,$/, "")) / 1000;
+  };
+
+  /** One 2 s clip of the imported asset, ready to be delivered. */
+  const clipDraft = (
+    project: { projectId: string; revision: string; baseAssetManifestHash: string },
+    asset: Awaited<ReturnType<typeof importMedia>>,
+    ids: { tag: string; intent: string },
+  ): EditPlanDraftV1 => {
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    return {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: project.revision,
+      baseAssetManifestHash: project.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: ids.intent,
+      trimOperations: [
+        {
+          opId: `trim-${ids.tag}-1`,
+          order: "1",
+          trackId: "v1",
+          clipId: `clip-${ids.tag}-1`,
+          source: {
+            assetId: asset.assetId,
+            assetContentHash: asset.original.sha256,
+            streamUid: video.streamUid,
+            probeRevision: "1",
+          },
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+  };
+
+  /** Starts a daemon and a connected client for a test in its own temp home. */
+  const openWorkbench = async (prefix: string) => {
+    const mediaDir = await makeTempDir(prefix);
+    const aveHome = await makeTempDir(`${prefix}home-`);
+    const daemon = await AveDaemon.create({ aveHome });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    return { mediaDir, client };
   };
 
   /** Runs an approved plan all the way to the delivered file and returns its bytes. */
@@ -3600,6 +3676,72 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     expect(times[0]).toBe(0);
     expect(times).not.toEqual([0, 0.4, 0.8, 1.2, 1.6]);
     expect(times.length).toBeLessThan(5);
+    client.close();
+  }, 180_000);
+
+  it("caps the delivered picture at the authored bitrate", async () => {
+    const { mediaDir, client } = await openWorkbench("ave-bitrate-");
+    // Noise at 640x360 is the one picture a CRF encoder cannot buy cheaply, so a
+    // ceiling that is written and a ceiling that is missing look nothing alike.
+    const noisy = path.join(mediaDir, "noisy.mp4");
+    await execFileAsync("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=2,noise=alls=40:allf=t",
+      "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-an", noisy,
+    ]);
+
+    const project = await client.createProject({ requestId: "kb-proj", title: "Bitrate cap" });
+    const asset = await importMedia(client, project.projectId, noisy, "kb");
+    const snapshot = await client.getProject(project.projectId);
+    const draft: EditPlanDraftV1 = {
+      ...clipDraft(snapshot, asset, { tag: "kb", intent: "上传上限 500 kbps" }),
+      outputMaxBitrateKbps: "500",
+    };
+    // A cap below any usable picture, one above any platform, and one asked of a
+    // delivery with no picture are all refused before anything renders.
+    for (const [tag, patch, expected] of [
+      ["tiny", { outputMaxBitrateKbps: "99" }, /must be 100–200000 kbps/i],
+      ["huge", { outputMaxBitrateKbps: "200001" }, /must be 100–200000 kbps/i],
+      ["audio", { outputMedia: "audio" }, /no picture bitrate to cap/i],
+    ] as const) {
+      await expect(
+        client.submitPlan({
+          requestId: `kb-plan-${tag}`,
+          runId: `kb-run-${tag}`,
+          toolCallId: `kb-tc-${tag}`,
+          draft: { ...draft, ...patch },
+        }),
+      ).rejects.toThrow(expected);
+    }
+
+    const cappedFile = await deliver(client, draft, mediaDir, "kb");
+    const capped = await videoBitrateKbps(cappedFile);
+    // The ceiling holds with room for the muxer's overhead on a two-second file,
+    // and the picture still decodes: this is a cap, not a broken stream.
+    expect(capped).toBeLessThan(1_200);
+    const probed = JSON.parse(
+      (
+        await execFileAsync("ffprobe", [
+          "-v", "error", "-count_frames", "-select_streams", "v:0",
+          "-show_entries", "stream=nb_read_frames", "-of", "json", cappedFile,
+        ])
+      ).stdout,
+    ) as { streams: Array<{ nb_read_frames: string }> };
+    expect(probed.streams[0]!.nb_read_frames).toBe("50");
+    await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", cappedFile, "-f", "null", "-"]);
+
+    // The same plan without the ceiling spends what the picture asks for.
+    const other = await client.createProject({ requestId: "kn-proj", title: "No cap" });
+    const otherAsset = await importMedia(client, other.projectId, noisy, "kn");
+    const otherSnapshot = await client.getProject(other.projectId);
+    const uncappedFile = await deliver(
+      client,
+      clipDraft(otherSnapshot, otherAsset, { tag: "kn", intent: "不限码率" }),
+      mediaDir,
+      "kn",
+    );
+    const uncapped = await videoBitrateKbps(uncappedFile);
+    expect(uncapped).toBeGreaterThan(capped * 4);
     client.close();
   }, 180_000);
 

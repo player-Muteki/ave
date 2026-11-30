@@ -18,6 +18,7 @@ import {
   SEQUENCE_FRAME_RATES,
   SEQUENCE_CAPTION_SIDECARS,
   SEQUENCE_KEYFRAME_CHOICES,
+  SEQUENCE_BITRATE_CAPS,
   SEQUENCE_OUTPUT_LOUDNESS,
   SEQUENCE_OUTPUT_QUALITIES,
   SEQUENCE_TRANSITION_LABEL,
@@ -118,6 +119,7 @@ interface TimelineDeckProps {
   sequenceOutputLoudness: string;
   sequenceCaptionSidecar: string;
   sequenceKeyframe: string;
+  sequenceBitrateCap: string;
   onSequenceQualityChange: (key: string) => void;
   /** Target integrated loudness of the delivery (`off` leaves the mix alone). */
   onSequenceOutputLoudnessChange: (key: string) => void;
@@ -125,6 +127,8 @@ interface TimelineDeckProps {
   onSequenceCaptionSidecarChange: (key: string) => void;
   /** Seconds between keyframes in the delivered file (`auto` = encoder default). */
   onSequenceKeyframeChange: (key: string) => void;
+  /** kbps ceiling on the delivered picture (`auto` writes no cap). */
+  onSequenceBitrateCapChange: (key: string) => void;
   /** How the picture fills the delivery frame ("fit" letterboxes, the default). */
   sequenceOutputScaling: string;
   onSequenceOutputScalingChange: (key: string) => void;
@@ -439,6 +443,8 @@ export function TimelineDeck({
   onSequenceCaptionSidecarChange,
   sequenceKeyframe,
   onSequenceKeyframeChange,
+  sequenceBitrateCap,
+  onSequenceBitrateCapChange,
   sequenceRangeStart,
   sequenceRangeLength,
   onSequenceRangeStartChange,
@@ -568,6 +574,9 @@ export function TimelineDeck({
   )?.label;
   const keyframeLabel = SEQUENCE_KEYFRAME_CHOICES.find(
     (choice) => choice.key === sequenceKeyframe,
+  )?.label;
+  const bitrateCapLabel = SEQUENCE_BITRATE_CAPS.find(
+    (choice) => choice.key === sequenceBitrateCap,
   )?.label;
   const scalingLabel = SEQUENCE_OUTPUT_SCALINGS.find(
     (choice) => choice.key === sequenceOutputScaling,
@@ -943,6 +952,9 @@ export function TimelineDeck({
               {sequenceKeyframe !== "auto" && keyframeLabel && sequenceOutputMedia !== "audio"
                 ? ` · 关键帧 ${keyframeLabel}`
                 : ""}
+              {sequenceBitrateCap !== "auto" && bitrateCapLabel && sequenceOutputMedia !== "audio"
+                ? ` · 码率上限 ${bitrateCapLabel}`
+                : ""}
               {sequenceOutputFrame !== "source" && sequenceOutputScaling !== "fit" && scalingLabel
                 ? ` · 铺满 ${scalingLabel}`
                 : ""}
@@ -1227,6 +1239,27 @@ export function TimelineDeck({
                 onChange={(e) => onSequenceKeyframeChange(e.target.value)}
               >
                 {SEQUENCE_KEYFRAME_CHOICES.map((choice) => (
+                  <option
+                    key={choice.key}
+                    value={choice.key}
+                    disabled={sequenceOutputMedia === "audio" && choice.key !== "auto"}
+                  >
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label
+              className="ave-seq-output"
+              title="交付码率上限（FilmCraft 的 ExportSettings.max_bitrate_kbps）：成片仍按画质档位恒定质量编码，但任何一秒的画面码率都不越过这条上限，给有上传限额的平台用；预览不受影响"
+            >
+              码率上限
+              <select
+                aria-label="交付码率上限"
+                value={sequenceBitrateCap}
+                onChange={(e) => onSequenceBitrateCapChange(e.target.value)}
+              >
+                {SEQUENCE_BITRATE_CAPS.map((choice) => (
                   <option
                     key={choice.key}
                     value={choice.key}

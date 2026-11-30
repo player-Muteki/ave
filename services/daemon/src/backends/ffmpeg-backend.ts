@@ -1552,6 +1552,18 @@ export class FfmpegBackend implements DeterministicBackend {
         ...(kind !== "preview" && plan.outputKeyframeDistance
           ? ["-g", plan.outputKeyframeDistance, "-keyint_min", plan.outputKeyframeDistance, "-sc_threshold", "0"]
           : []),
+        // FilmCraft's `max_bitrate_kbps` is a ceiling on the stream, not a target:
+        // constant quality still decides what each frame costs, and a busy second
+        // is not allowed to spend more than the operator's upload can take. The
+        // buffer is two seconds of the ceiling, the order FilmCraft's presets use.
+        ...(kind !== "preview" && plan.outputMaxBitrateKbps
+          ? [
+              "-maxrate",
+              `${plan.outputMaxBitrateKbps}k`,
+              "-bufsize",
+              `${Number(plan.outputMaxBitrateKbps) * 2}k`,
+            ]
+          : []),
       );
     }
     if (withAudio && audioSegments.length) {
