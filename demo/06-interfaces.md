@@ -145,6 +145,7 @@ type EditPlanDraftV1 = {
   baseAssetManifestHash: string;
   preferredDeterministicBackendId?: string; // 仅限 capabilities 注册表；daemon 可拒绝/另选
   intent: string;
+  outputFrame?: { width: number; height: number }; // 成片画幅（偶数、64–3840），缺省沿用主轨片段几何
   trimOperations: TrimOperation[];
   transformOperations: TransformOperation[];
   audioOperations: AudioOperation[];

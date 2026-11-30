@@ -550,11 +550,41 @@ export interface SequenceAudioTrackSetting {
   mute: boolean;
 }
 
+/**
+ * Delivery sizes the band offers. FilmCraft keeps width/height in
+ * `SequenceSettings`, so the frame is a property of the sequence rather than of
+ * whichever clip happens to be first; `null` keeps the daemon's default (the
+ * geometry the main-track segments already carry).
+ */
+export interface SequenceOutputFrame {
+  key: string;
+  label: string;
+  width: number | null;
+  height: number | null;
+}
+
+export const SEQUENCE_OUTPUT_FRAMES: readonly SequenceOutputFrame[] = [
+  { key: "source", label: "原素材", width: null, height: null },
+  { key: "1080p", label: "1920×1080", width: 1920, height: 1080 },
+  { key: "720p", label: "1280×720", width: 1280, height: 720 },
+  { key: "portrait", label: "1080×1920", width: 1080, height: 1920 },
+  { key: "square", label: "1080×1080", width: 1080, height: 1080 },
+];
+
+export function outputFrameFor(key: string): { width: number; height: number } | null {
+  const frame = SEQUENCE_OUTPUT_FRAMES.find((candidate) => candidate.key === key);
+  if (!frame) throw new Error(`未知的成片尺寸：${key}。`);
+  return frame.width === null || frame.height === null
+    ? null
+    : { width: frame.width, height: frame.height };
+}
+
 /** What the band hands to the plan builder. */
 export interface SequenceDraftOptions {
   transition?: { kind: SequenceTransitionKind; duration: Rational } | null;
   captions?: SequenceCaptionSettings | null;
   audioTrack?: SequenceAudioTrackSetting | null;
+  outputFrame?: { width: number; height: number } | null;
 }
 
 /**
@@ -1069,6 +1099,7 @@ export function buildSequenceDraft(
     baseAssetManifestHash: project.baseAssetManifestHash,
     preferredDeterministicBackendId: "ffmpeg",
     intent: intent.trim() || "工作台多片段串联序列",
+    ...(options.outputFrame ? { outputFrame: options.outputFrame } : {}),
     trimOperations: view.clips.map((entry, index) => {
       const asset = requireSequenceAsset(project, entry.clip);
       const video = asset.streams.find((stream) => stream.kind === "video")!;

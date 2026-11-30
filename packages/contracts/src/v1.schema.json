@@ -35,6 +35,9 @@
           "minLength": 1,
           "maxLength": 16384
         },
+        "outputFrame": {
+          "$ref": "urn:video-editor:v1:OutputFrame"
+        },
         "trimOperations": {
           "maxItems": 1024,
           "type": "array",
@@ -276,6 +279,13 @@
             "additionalProperties": false
           }
         },
+        "audioTrackOperations": {
+          "maxItems": 2,
+          "type": "array",
+          "items": {
+            "$ref": "urn:video-editor:v1:AudioTrackOperation"
+          }
+        },
         "transitionOperations": {
           "maxItems": 1024,
           "type": "array",
@@ -369,6 +379,9 @@
                   "metadata",
                   "burn-in"
                 ]
+              },
+              "style": {
+                "$ref": "urn:video-editor:v1:CaptionStyle"
               }
             },
             "required": [
@@ -1227,6 +1240,40 @@
       ],
       "additionalProperties": false
     },
+    "AudioTrackOperation": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:AudioTrackOperation",
+      "type": "object",
+      "properties": {
+        "opId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "order": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "trackId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "gainMilli": {
+          "type": "string",
+          "pattern": "^-?(0|[1-9][0-9]*)$"
+        },
+        "mute": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "opId",
+        "order",
+        "trackId",
+        "gainMilli",
+        "mute"
+      ],
+      "additionalProperties": false
+    },
     "BlobRef": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:video-editor:v1:BlobRef",
@@ -1370,6 +1417,33 @@
         "operations",
         "deterministicBackends",
         "workerProfiles"
+      ],
+      "additionalProperties": false
+    },
+    "CaptionStyle": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:CaptionStyle",
+      "type": "object",
+      "properties": {
+        "anchor": {
+          "type": "string",
+          "enum": [
+            "bottom",
+            "top"
+          ]
+        },
+        "size": {
+          "type": "string",
+          "enum": [
+            "small",
+            "medium",
+            "large"
+          ]
+        }
+      },
+      "required": [
+        "anchor",
+        "size"
       ],
       "additionalProperties": false
     },
@@ -1744,6 +1818,9 @@
           "minLength": 1,
           "maxLength": 16384
         },
+        "outputFrame": {
+          "$ref": "urn:video-editor:v1:OutputFrame"
+        },
         "trimOperations": {
           "maxItems": 1024,
           "type": "array",
@@ -1985,6 +2062,13 @@
             "additionalProperties": false
           }
         },
+        "audioTrackOperations": {
+          "maxItems": 2,
+          "type": "array",
+          "items": {
+            "$ref": "urn:video-editor:v1:AudioTrackOperation"
+          }
+        },
         "transitionOperations": {
           "maxItems": 1024,
           "type": "array",
@@ -2078,6 +2162,9 @@
                   "metadata",
                   "burn-in"
                 ]
+              },
+              "style": {
+                "$ref": "urn:video-editor:v1:CaptionStyle"
               }
             },
             "required": [
@@ -3442,6 +3529,9 @@
           "minLength": 1,
           "maxLength": 16384
         },
+        "outputFrame": {
+          "$ref": "urn:video-editor:v1:OutputFrame"
+        },
         "trimOperations": {
           "maxItems": 1024,
           "type": "array",
@@ -3683,6 +3773,13 @@
             "additionalProperties": false
           }
         },
+        "audioTrackOperations": {
+          "maxItems": 2,
+          "type": "array",
+          "items": {
+            "$ref": "urn:video-editor:v1:AudioTrackOperation"
+          }
+        },
         "transitionOperations": {
           "maxItems": 1024,
           "type": "array",
@@ -3776,6 +3873,9 @@
                   "metadata",
                   "burn-in"
                 ]
+              },
+              "style": {
+                "$ref": "urn:video-editor:v1:CaptionStyle"
               }
             },
             "required": [
@@ -6051,6 +6151,28 @@
         "assetId",
         "expectedRevision",
         "sourceRange"
+      ],
+      "additionalProperties": false
+    },
+    "OutputFrame": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:OutputFrame",
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 3840
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 3840
+        }
+      },
+      "required": [
+        "width",
+        "height"
       ],
       "additionalProperties": false
     },

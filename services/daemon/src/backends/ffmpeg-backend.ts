@@ -1173,9 +1173,18 @@ export class FfmpegBackend implements DeterministicBackend {
       }
     }
 
+    // Preview is a fixed 640x360 proxy; the final render is delivered at the
+    // authored frame (or, when none was authored, at the geometry the v1
+    // segments already carry). Fitting every segment into the same frame with
+    // `decrease`+`pad` keeps a mixed-aspect sequence at one delivery size.
+    const delivery = kind === "preview"
+      ? { width: 640, height: 360 }
+      : plan.outputFrame
+        ? { width: plan.outputFrame.width, height: plan.outputFrame.height }
+        : null;
     filters.push(
-      kind === "preview"
-        ? "[vcat]scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2,setsar=1[vout]"
+      delivery
+        ? `[vcat]scale=${delivery.width}:${delivery.height}:force_original_aspect_ratio=decrease,pad=${delivery.width}:${delivery.height}:(ow-iw)/2:(oh-ih)/2,setsar=1[vout]`
         : "[vcat]null[vout]",
     );
 
@@ -1652,8 +1661,8 @@ function checkCandidate(
   const candidateTransforms = new Map(plan.transformOperations.map((t) => [t.clipId, t]));
   const v1First = plan.trimOperations.find((op) => op.trackId === "v1") ?? plan.trimOperations[0]!;
   const outGeo = segmentGeometry(source ?? {}, candidateTransforms.get(v1First.clipId));
-  const width = kind === "final" ? outGeo.width || source?.width : 640;
-  const height = kind === "final" ? outGeo.height || source?.height : 360;
+  const width = kind === "final" ? plan.outputFrame?.width ?? (outGeo.width || source?.width) : 640;
+  const height = kind === "final" ? plan.outputFrame?.height ?? (outGeo.height || source?.height) : 360;
   const metaSubs = plan.subtitleOperations.some((op) => op.mode === "metadata") ? 1 : 0;
   const expectedStreams = 1 + (audioProfile ? 1 : 0) + metaSubs;
   if (

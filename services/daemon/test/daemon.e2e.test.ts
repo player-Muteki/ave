@@ -964,6 +964,178 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 120_000);
 
+  it("delivers the final render at the authored output frame", async () => {
+    const mediaDir = await makeTempDir("ave-outframe-");
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);
+
+    const daemon = await AveDaemon.create({ aveHome: mediaDir });
+    daemons.push(daemon);
+    const addr = await daemon.start();
+    const client = new AveClient({
+      url: addr.wsUrl,
+      auth: { kind: "localOwner", token: addr.ownerToken },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+    });
+    await client.connect();
+    const project = await client.createProject({ requestId: "of-proj-1", title: "Output frame" });
+    const bytes = await readFile(path.join(mediaDir, "cfr_25fps_av.mp4"));
+    const asset = await new SourceImport(
+      project.projectId,
+      {
+        name: "cfr_25fps_av.mp4",
+        size: bytes.byteLength,
+        type: "video/mp4",
+        slice: (s = 0, e = bytes.byteLength) => ({
+          arrayBuffer: async () => new Uint8Array(bytes.subarray(s, e)).buffer,
+        }),
+      },
+      "of-up-1",
+    ).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const analyzed = await client.call<{ job: JobSnapshot }>("video.v1.analyze_asset", {
+      requestId: "of-an-1",
+      projectId: project.projectId,
+      assetId: asset.assetId,
+    });
+    await waitForJobTerminal(client, project.projectId, analyzed.job.jobId, ["completed"]);
+
+    const snapshot = await client.getProject(project.projectId);
+    const video = asset.streams.find((stream) => stream.kind === "video")!;
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: project.projectId,
+      baseTimelineRevision: snapshot.revision,
+      baseAssetManifestHash: snapshot.baseAssetManifestHash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "指定成片尺寸",
+      // The golden sample is 320x180; asking for 640x360 proves the authored
+      // frame reaches the encoder instead of the first segment's geometry.
+      outputFrame: { width: 640, height: 360 },
+      trimOperations: [
+        {
+          opId: "trim-of-1",
+          order: "1",
+          trackId: "v1",
+          clipId: "clip-of-1",
+          source: {
+            assetId: asset.assetId,
+            assetContentHash: asset.original.sha256,
+            streamUid: video.streamUid,
+            probeRevision: "1",
+          },
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+    // Cell 641 is not encodeable at 4:2:0: the domain refuses it before any render.
+    await expect(
+      client.submitPlan({
+        requestId: "of-plan-odd",
+        runId: "of-run-odd",
+        toolCallId: "of-tc-odd",
+        draft: { ...draft, outputFrame: { width: 641, height: 360 } },
+      }),
+    ).rejects.toThrow(/even/);
+
+    const { approval: previewApproval } = await client.submitPlan({
+      requestId: "of-plan-1",
+      runId: "of-run-1",
+      toolCallId: "of-tc-1",
+      draft,
+    });
+    const previewDecided = await client.decideApproval({
+      requestId: "of-dec-prev",
+      approvalId: previewApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const previewJob = await client.createJob({
+      requestId: "of-job-prev",
+      projectId: project.projectId,
+      approvalId: previewApproval.approvalId,
+      grantId: previewDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    await waitForJobTerminal(client, project.projectId, previewJob.job.jobId, ["awaiting_review"]);
+
+    const afterPreview = await client.getProject(project.projectId);
+    const finalApproval = afterPreview.approvals.find(
+      (a) => a.purpose === "final" && a.status === "pending",
+    )!;
+    const finalDecided = await client.decideApproval({
+      requestId: "of-dec-final",
+      approvalId: finalApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const finalJob = await client.createJob({
+      requestId: "of-job-final",
+      projectId: project.projectId,
+      approvalId: finalApproval.approvalId,
+      grantId: finalDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    await waitForJobTerminal(client, project.projectId, finalJob.job.jobId, [
+      "awaiting_delivery_approval",
+    ]);
+    // The final candidate is only readable through a review proxy, so the proof
+    // comes from the delivered file: approve the export stage and probe it.
+    const afterFinal = await client.getProject(project.projectId);
+    const exportApproval = afterFinal.approvals.find(
+      (a) => a.purpose === "export" && a.status === "pending",
+    )!;
+    const exportDecided = await client.decideApproval({
+      requestId: "of-dec-export",
+      approvalId: exportApproval.approvalId,
+      expectedRevision: snapshot.revision,
+      decision: "approve",
+    });
+    const exportJob = await client.createJob({
+      requestId: "of-job-export",
+      projectId: project.projectId,
+      approvalId: exportApproval.approvalId,
+      grantId: exportDecided.grant!.grantId,
+      expectedRevision: snapshot.revision,
+    });
+    const exportDone = await waitForJobTerminal(client, project.projectId, exportJob.job.jobId, [
+      "completed",
+    ]);
+    const verified = await client.verifyExport("of-verify-1", project.projectId, exportDone.jobId);
+    expect(verified.verified).toBe(true);
+    const delivered = exportDone.artifacts.find((artifact) => artifact.kind === "export")!;
+    const downloaded = await downloadArtifactBytes(
+      client,
+      { projectId: project.projectId, assetId: delivered.artifactId, revision: delivered.revision },
+      sha256HexBrowserSafe,
+    );
+    const outPath = path.join(mediaDir, "output-frame.mp4");
+    await writeFile(outPath, downloaded.bytes);
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=width,height,avg_frame_rate,nb_read_frames",
+      "-show_entries", "format=duration", "-of", "json", outPath,
+    ]);
+    const probed = JSON.parse(stdout) as {
+      format: { duration: string };
+      streams: Array<{ width: number; height: number; avg_frame_rate: string; nb_read_frames: string }>;
+    };
+    expect(probed.streams[0]!.width).toBe(640);
+    expect(probed.streams[0]!.height).toBe(360);
+    expect(probed.streams[0]!.avg_frame_rate).toBe("25/1");
+    expect(probed.streams[0]!.nb_read_frames).toBe("50");
+    expect(Number(probed.format.duration)).toBeCloseTo(2, 3);
+    client.close();
+  }, 120_000);
+
   it("honours an authored transition length and refuses one that is not whole frames", async () => {
     const mediaDir = await makeTempDir("ave-trdur-");
     await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", mediaDir]);

@@ -318,6 +318,13 @@ describe("@ave/domain", () => {
       validateEditPlanSemantics(withCue({ num: "31", den: "10" }), assets, cfr),
     ).toThrow(/past the output duration/);
 
+    // The delivery frame is the one size every segment is fitted into; sides must
+    // be even because the encoder is 4:2:0, and the bounds match the RPC schema.
+    const framed = (width: number, height: number) => ({ ...draftOf(pair("a25")), outputFrame: { width, height } });
+    expect(() => validateEditPlanSemantics(framed(640, 360), assets, cfr)).not.toThrow();
+    expect(() => validateEditPlanSemantics(framed(641, 360), assets, cfr)).toThrow(/even/);
+    expect(() => validateEditPlanSemantics(framed(3842, 2160), assets, cfr)).toThrow(/64-3840/);
+
     // The A1 strip is a single fader/mute on the main track, applied after the
     // segment mix; it names the only track that carries program audio.
     const trackOp = (trackId: string, gainMilli: string) => ({

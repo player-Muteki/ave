@@ -284,6 +284,15 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByLabel("转场时长").fill("0.4");
     await summary.filter({ hasText: "1 个 0.4s 交叉淡化" }).waitFor();
 
+    // The delivery frame is authored in the band, not implied by clip order:
+    // "原素材" leaves the plan untouched, a preset lands in the summary.
+    await page.getByLabel("成片尺寸").selectOption("720p");
+    await summary.filter({ hasText: "成片 1280×720" }).waitFor();
+    await page.getByLabel("成片尺寸").selectOption("portrait");
+    await summary.filter({ hasText: "成片 1080×1920" }).waitFor();
+    await page.getByLabel("成片尺寸").selectOption("source");
+    await summary.filter({ hasText: "成片 " }).waitFor({ state: "hidden" });
+
     // Reordering swaps the two clips and the band relabels them in record order.
     await page.getByRole("button", { name: "前移序列第 2 段" }).click();
     expect(await page.getByTestId("sequence-clip").first().getAttribute("title")).toContain("#1 sequence-demo.mp4 · 1s");

@@ -45,6 +45,7 @@ import {
   updateSequenceRange as changeSequenceRange,
   nextSequenceGain,
   parseTransitionSeconds,
+  outputFrameFor,
   nextSequenceRotation,
   buildSingleTrimDraft,
   clampTrimWindow,
@@ -136,6 +137,8 @@ export function App() {
   // 0.4 s is a whole frame count on 25/30 fps and stays inside any 0.8 s+ clip.
   const [sequenceTransition, setSequenceTransition] = useState<SequenceTransitionChoice>("crossfade");
   const [sequenceTransitionSeconds, setSequenceTransitionSeconds] = useState("0.4");
+  // Delivery frame: "source" keeps the daemon default (the main-track geometry).
+  const [sequenceOutputFrame, setSequenceOutputFrame] = useState("source");
   const [sequenceRangesOpen, setSequenceRangesOpen] = useState(false);
   const [sequenceCaptionsOpen, setSequenceCaptionsOpen] = useState(false);
   const [sequenceCaptionMode, setSequenceCaptionMode] = useState<SequenceCaptionMode>("metadata");
@@ -274,6 +277,7 @@ export function App() {
         setSequenceBusy(false);
         setSequenceTransition("crossfade");
         setSequenceTransitionSeconds("0.4");
+        setSequenceOutputFrame("source");
         setSequenceRangesOpen(false);
         setSequenceCaptionsOpen(false);
         setSequenceCaptionMode("metadata");
@@ -744,6 +748,7 @@ export function App() {
           captions: sequenceCaptionsOpen
             ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
             : null,
+          outputFrame: outputFrameFor(sequenceOutputFrame),
           audioTrack: { gainMilli: a1GainMilli, mute: a1Muted },
         },
       );
@@ -786,6 +791,7 @@ export function App() {
           captions: sequenceCaptionsOpen
             ? { mode: sequenceCaptionMode, style: sequenceCaptionStyle }
             : null,
+          outputFrame: outputFrameFor(sequenceOutputFrame),
           audioTrack: { gainMilli: a1GainMilli, mute: a1Muted },
         },
       );
@@ -1602,6 +1608,8 @@ export function App() {
                 sequenceTransition={sequenceTransition}
                 sequenceTransitionSeconds={sequenceTransitionSeconds}
                 onSequenceTransitionSecondsChange={setSequenceTransitionSeconds}
+                sequenceOutputFrame={sequenceOutputFrame}
+                onSequenceOutputFrameChange={setSequenceOutputFrame}
                 onSequenceTransitionChange={setSequenceTransition}
                 onToggleSequenceMute={toggleSequenceMute}
                 onCycleSequenceGain={cycleSequenceGain}

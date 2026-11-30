@@ -26,6 +26,21 @@ export const TimeRangeSchema = z
   .strict();
 export type TimeRange = z.infer<typeof TimeRangeSchema>;
 
+/**
+ * The frame the final render is delivered at (FilmCraft `SequenceSettings`
+ * width/height). Segments are fitted into it — letterboxed or pillarboxed by
+ * their own aspect — so a mixed-aspect sequence still delivers one size. Sides
+ * are even because the encoder is 4:2:0, and the preview stays a 640x360 proxy
+ * regardless of what is asked for here.
+ */
+export const OutputFrameSchema = z
+  .object({
+    width: z.number().int().min(64).max(3840),
+    height: z.number().int().min(64).max(3840),
+  })
+  .strict();
+export type OutputFrame = z.infer<typeof OutputFrameSchema>;
+
 export const BlobRefSchema = z
   .object({ sha256, bytes: uint, mediaType: z.string().min(1).max(128) })
   .strict();
@@ -209,6 +224,8 @@ export const EditPlanDraftV1Schema = z
     baseAssetManifestHash: sha256,
     preferredDeterministicBackendId: z.enum(["ffmpeg", "filmcraft"]).optional(),
     intent: z.string().min(1).max(16_384),
+    // Optional so every plan written before delivery sizes existed stays valid.
+    outputFrame: OutputFrameSchema.optional(),
     trimOperations: z.array(TrimOperationSchema).max(1024),
     transformOperations: z.array(TransformOperationSchema).max(1024),
     audioOperations: z.array(AudioOperationSchema).max(1024),

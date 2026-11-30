@@ -117,6 +117,20 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
     }
   }
 
+  // The delivery frame is the one geometry every segment is fitted into; the
+  // encoder is 4:2:0, so an odd side cannot be encoded at all. The bounds match
+  // `OutputFrameSchema` — a plan may also arrive from the database, not only
+  // from the RPC schema.
+  if (draft.outputFrame) {
+    const { width, height } = draft.outputFrame;
+    if (width % 2 !== 0 || height % 2 !== 0) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "Output frame sides must be even for 4:2:0");
+    }
+    if (width < 64 || height < 64 || width > 3840 || height > 3840) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "Output frame sides must stay within 64-3840 pixels");
+    }
+  }
+
   if (draft.subtitleOperations.length > 64) {
     editorFailure("CAPABILITY_UNAVAILABLE", "At most 64 subtitle cues per plan");
   }

@@ -334,3 +334,15 @@
 - 采纳了 FilmCraft 的「不足一帧就拒绝」：此前 `frames <= 0n` 会静默 `continue`，用户花一次完整渲染才发现某个剪辑点没有淡化。现在抛「…剪辑点余量不足一帧」并点出两侧片段名，错误照样走界面的 `sequenceError` 通道。
 - 未采用：`align` 三选一（AVE 只有 `EndAtCut`，即 `xfade offset = 左段 − 时长`）、`reverse`、单侧转场（片段级 `fadeIn`/`fadeOut` 已覆盖）、按秒存储（FilmCraft 用 `Tick`，AVE 存 `Rational` 秒并在栅格上取整）。扩展路径是给 `transitionOperations` 增加 `align` 枚举，渲染器换 `xfade offset` 公式即可。
 - 实测：2.0s + 1.6s 双段方案写 0.6s（15 帧）→ 75 帧 / 3.0s；写 0.5s（12.5 帧）在 `submit_plan` 被 `Transition duration must align to whole frames` 拒绝；Chromium 里把输入框改成 0.6 时摘要显示 `1 个 0.5s 交叉淡化`，因为 1.6s 段的一半是 0.5s——夹紧在界面上是可见的。
+
+## 22. FilmCraft `SequenceSettings` 到 AVE 可写成片画幅的收敛（2026-12-01）
+
+源码对象：`filmcraft/crates/project/src/sequence.rs`（`SequenceSettings { width, height, frame_rate, par, sample_rate, drop_frame, preset, … }`）、`filmcraft/crates/project/src/settings.rs`（`ProjectSettings` 只管默认转场时长、ingest、scratch 等项目级偏好）。
+
+- 关键分层：**画幅与帧率属于 sequence，不属于 clip**。FilmCraft 的 `SequenceSettings::default()` 是 1920x1080 / 23.976 / `par = (1,1)`，导入的素材按自己的尺寸被放进这个固定画布；`ProjectSettings.default_transition_duration_frames` 这样的「默认值」又单独放在项目偏好里，不和时间线几何混在一起。
+- AVE 的对照：帧栅格其实早就是序列属性（`sequenceRate` 取自主轨首段，并据此整帧取整所有片段），但**交付画幅仍是隐含的**——`segmentGeometry()` 把首段的裁剪/旋转结果当成成片尺寸，`checkCandidate()` 也据此断言。结果是：320x180 的素材只能交付 320x180，横屏素材无法交付成竖屏画幅，而这两件事在真实交付里是最常见的需求（平台规格）。
+- 收敛方式：给 draft 增加可选 `outputFrame { width, height }`，语义是「每段裁剪/旋转后等比装入这个画幅，不足处补黑边」，渲染上就是 `[vcat]` 之后一次 `scale=W:H:force_original_aspect_ratio=decrease,pad=W:H:(ow-iw)/2:(oh-ih)/2,setsar=1`——和预览档对小代理做的完全同一个滤镜，只是尺寸由作者给。这样多段混合画幅（竖屏段 + 横屏段）也只有一个交付尺寸。
+- 为什么约束在 **偶数** 与 **64–3840**：编码是 4:2:0，奇数边根本编不出来（与 `crop` 的偶数约束同源）；上下界是为了挡住 1x1 与 8K 这类无法在预览档兑现的请求。校验同时放在 zod 与 `validateEditPlanSemantics`，因为已批准方案会从数据库读回来，不一定再过 RPC。
+- 没有采用的部分：`par`（非方形像素）、`frame_rate` 可写（改帧率等于重定时，需要重采样音频与逐帧插值）、`preset` 命名、`drop_frame` 时间码显示、色彩管线。扩展路径是先把 `outputFrame` 扩展成完整 `sequenceSettings`，再让 `constantRate` 变为可写。
+- 实测：320x180 样片 + `outputFrame = 640x360`，三级审批后交付文件 `ffprobe` 为 640x360 / 25fps / 50 帧 / 2.0s；`641` 宽在 `submit_plan` 被 `Output frame sides must be even for 4:2:0` 拒绝。
+

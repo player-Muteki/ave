@@ -9,6 +9,7 @@ import type {
 import { snapToTargets } from "../keyboard-scope.js";
 import {
   SEQUENCE_ASPECT_LABEL,
+  SEQUENCE_OUTPUT_FRAMES,
   SEQUENCE_TRANSITION_LABEL,
   clampTrimWindow,
   describeAssetMeta,
@@ -89,6 +90,9 @@ interface TimelineDeckProps {
   /** Authored transition length in seconds, clamped to the shortest neighbour. */
   sequenceTransitionSeconds: string;
   onSequenceTransitionSecondsChange: (value: string) => void;
+  /** Delivery frame key (see `SEQUENCE_OUTPUT_FRAMES`); "source" = no override. */
+  sequenceOutputFrame: string;
+  onSequenceOutputFrameChange: (key: string) => void;
   onToggleSequenceMute: (id: string) => void;
   onCycleSequenceGain: (id: string) => void;
   onMoveSequenceClip: (id: string, delta: -1 | 1) => void;
@@ -313,6 +317,8 @@ export function TimelineDeck({
   onSequenceTransitionChange,
   sequenceTransitionSeconds,
   onSequenceTransitionSecondsChange,
+  sequenceOutputFrame,
+  onSequenceOutputFrameChange,
   onToggleSequenceMute,
   onCycleSequenceGain,
   onMoveSequenceClip,
@@ -356,6 +362,9 @@ export function TimelineDeck({
     : MAX_TRANSITION_SECONDS;
   const transitionApplied = Math.min(requestedTransition, transitionMaxSeconds);
   const transitionLabelSeconds = Number(transitionApplied.toFixed(2));
+  const outputFrameLabel = SEQUENCE_OUTPUT_FRAMES.find(
+    (frame) => frame.key === sequenceOutputFrame,
+  )?.label;
   const captionSummary = !sequenceCaptionsOpen
     ? ""
     : sequenceCaptionMode === "burn-in"
@@ -617,6 +626,9 @@ export function TimelineDeck({
               {sequenceTransition !== "none" && sequence.length > 1
                 ? ` · ${sequence.length - 1} 个 ${transitionLabelSeconds}s ${SEQUENCE_TRANSITION_LABEL[sequenceTransition]}`
                 : ""}
+              {sequenceOutputFrame !== "source" && outputFrameLabel
+                ? ` · 成片 ${outputFrameLabel}`
+                : ""}
               {framingSummary}
               {captionSummary ? ` · ${captionSummary}` : ""}
             </span>
@@ -723,6 +735,21 @@ export function TimelineDeck({
                 title="转场时长（秒）：提交时向下对齐到序列帧栅格，并夹到两侧片段各一半以内"
                 onChange={(e) => onSequenceTransitionSecondsChange(e.target.value)}
               />
+            </label>
+            <label className="ave-seq-output">
+              成片
+              <select
+                aria-label="成片尺寸"
+                value={sequenceOutputFrame}
+                title="成片尺寸：每段裁剪/旋转后等比装入该画幅（不足处补黑边），预览始终是 640x360 代理"
+                onChange={(e) => onSequenceOutputFrameChange(e.target.value)}
+              >
+                {SEQUENCE_OUTPUT_FRAMES.map((frame) => (
+                  <option key={frame.key} value={frame.key}>
+                    {frame.label}
+                  </option>
+                ))}
+              </select>
             </label>
             <button
               type="button"

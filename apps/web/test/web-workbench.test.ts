@@ -13,6 +13,7 @@ import {
   updateSequenceRange,
   nextSequenceRotation,
   parseTransitionSeconds,
+  outputFrameFor,
   buildSingleTrimDraft,
   clampTrimWindow,
   deriveProjectHealth,
@@ -733,6 +734,19 @@ describe("@ave/web workbench", () => {
     });
     // 0.5 s is 12.5 frames at 25 fps: the band floors it to 12 frames (0.48 s).
     expect(shortTransition.transitionOperations[0]!.duration).toEqual({ num: "12", den: "25" });
+    // Delivery size is a sequence property, not a side effect of clip order;
+    // "原素材" keeps the daemon default so no plan grows an empty field.
+    const portrait = buildSequenceDraft(project, twoClips, "竖屏", {
+      outputFrame: outputFrameFor("portrait"),
+    });
+    expect(portrait.outputFrame).toEqual({ width: 1080, height: 1920 });
+    expect(
+      buildSequenceDraft(project, twoClips, "原素材", { outputFrame: outputFrameFor("source") })
+        .outputFrame,
+    ).toBeUndefined();
+    expect(outputFrameFor("1080p")).toEqual({ width: 1920, height: 1080 });
+    expect(() => outputFrameFor("70mm")).toThrow(/未知的成片尺寸/);
+
     // A cut with less than one frame of room is refused, not silently skipped.
     expect(() =>
       buildSequenceDraft(
