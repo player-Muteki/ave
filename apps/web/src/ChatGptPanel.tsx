@@ -34,6 +34,7 @@ export function ChatGptPanel({
   projectRevision,
   startSec,
   durSec,
+  onPoliciesChange,
 }: {
   bridge: ChatGptBridge;
   client: AveClient | null;
@@ -42,6 +43,7 @@ export function ChatGptPanel({
   projectRevision?: string;
   startSec: string;
   durSec: string;
+  onPoliciesChange?: (policies: Policies) => void;
 }) {
   const [account, setAccount] = useState<AccountStatus>();
   const [models, setModels] = useState<Array<{ id: string; name: string }>>([]);
@@ -82,6 +84,7 @@ export function ChatGptPanel({
       requestId: requestId(),
     });
     if (alive.current) setPolicies(result);
+    return result;
   }, [client, projectId]);
   const error = (err: unknown) => {
     if (alive.current)
@@ -183,15 +186,8 @@ export function ChatGptPanel({
         p.stages.includes("planning"),
     );
   return (
-    <section
-      style={{
-        background: "var(--panel)",
-        padding: 14,
-        marginBottom: 14,
-        borderRadius: 10,
-      }}
-    >
-      <h3>设置 · AI 模型</h3>
+    <section className="ave-account-panel">
+      <h3>ChatGPT 账号授权</h3>
       <p>
         {account?.account ?? "尚未登录 ChatGPT"}
         {account?.account &&
@@ -283,7 +279,8 @@ export function ChatGptPanel({
                       location: "cloud",
                     },
                   });
-                  await syncPolicy();
+                  const updated = await syncPolicy();
+                  if (updated) onPoliciesChange?.(updated);
                 })
               }
             >
@@ -329,9 +326,15 @@ export function ChatGptPanel({
                   projectId,
                   model: { provider: "chatgpt", id: model },
                   prompt: prompt.trim(),
-                  ...(assetId && projectRevision ? { objectEditScope: {
-                    assetId, expectedRevision: projectRevision, sourceRange: readTrimRange(startSec, durSec),
-                  } } : {}),
+                  ...(assetId && projectRevision
+                    ? {
+                        objectEditScope: {
+                          assetId,
+                          expectedRevision: projectRevision,
+                          sourceRange: readTrimRange(startSec, durSec),
+                        },
+                      }
+                    : {}),
                 });
                 sessionStorage.setItem(runKey, result.runId);
                 pendingRequest.current = undefined;
@@ -357,7 +360,10 @@ export function ChatGptPanel({
             </button>
           )}
           {account?.enabled && (
-            <p>可接着上次的方案提要求。AVE 会向模型发送本项目最近 8 轮已完成的对话、当前指令、项目元数据与工具结果。源视频留在本机。</p>
+            <p>
+              可接着上次的方案提要求。AVE 会向模型发送本项目最近 8
+              轮已完成的对话、当前指令、项目元数据与工具结果。源视频留在本机。
+            </p>
           )}
           {runText && <p role="status">{runText}</p>}
         </div>

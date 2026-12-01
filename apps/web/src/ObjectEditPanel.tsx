@@ -55,9 +55,9 @@ function ReviewMedia({ client, projectId, id, kind, sourceHash, streamUid, index
   const ready = () => onViewed?.(id);
   return kind === "sequence"
     ? <video aria-label="追踪掩码审片" controls src={media.url} onLoadedData={ready} style={{ width: "100%" }} />
-    : <div style={{ position: "relative", maxWidth: kind === "frame" ? 220 : "100%" }}>
+    : <div style={{ position: "relative", maxWidth: kind === "frame" ? 560 : "100%" }}>
         <img src={media.url} alt={kind === "anchor" ? "待审核的掩码叠加图" : "人物候选证据帧"} onLoad={ready} style={{ display: "block", width: "100%" }} />
-        {box && <div aria-hidden style={{ position: "absolute", border: "2px solid #ffcf42", boxSizing: "border-box",
+        {box && <div aria-hidden style={{ position: "absolute", border: "2px solid var(--warn)", boxSizing: "border-box",
           left: box.x * 100 + "%", top: box.y * 100 + "%", width: box.width * 100 + "%", height: box.height * 100 + "%" }} />}
       </div>;
 }
@@ -106,7 +106,7 @@ export function ObjectEditPanel({ client, snapshot, workflow: wf, refresh, statu
     return act(() => client.call<{ job: JobSnapshot }>("video.v1.track_mask", { projectId, expectedRevision,
       requestId: crypto.randomUUID(), anchorApprovalId: anchor.approvalId, anchorHash: anchor.subjectHash, firstFrame, frameCount: 9 }));
   }
-  return <fieldset disabled={busy || stale} style={{ marginTop: 12, border: "1px solid var(--border)" }}>
+  return <fieldset disabled={busy || stale} className="ave-object-review">
     <legend>{asset?.displayName} · {stageNames[wf.state]}</legend>
     {stale && <p>项目版本已更新，请重新选择素材并开启对象编辑。</p>}
     {!wf.workerJobId && ["analyzing", "awaiting_mask_review", "awaiting_generation_review"].includes(wf.state) && !wf.maskApprovalId &&

@@ -1,3 +1,4 @@
+import { Modal } from "./Modal.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 
 export type PaletteCategory = "all" | "actions" | "views" | "assets";
@@ -23,19 +24,25 @@ const CATEGORIES: Array<{ id: PaletteCategory; label: string }> = [
   { id: "assets", label: "素材" },
 ];
 
-export function CommandPalette({ open, onClose, commands }: CommandPaletteProps) {
+export function CommandPalette({
+  open,
+  onClose,
+  commands,
+}: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<PaletteCategory>("all");
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const previousFocus = useRef<HTMLElement | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return commands.filter((c) => {
       if (category !== "all" && c.category !== category) return false;
       if (!q) return true;
-      return c.label.toLowerCase().includes(q) || (c.hint ?? "").toLowerCase().includes(q);
+      return (
+        c.label.toLowerCase().includes(q) ||
+        (c.hint ?? "").toLowerCase().includes(q)
+      );
     });
   }, [commands, query, category]);
 
@@ -45,8 +52,6 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
 
   useEffect(() => {
     if (!open) return;
-    previousFocus.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery("");
     setCategory("all");
     setSelectedIdx(0);
@@ -68,13 +73,11 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
-      previousFocus.current?.focus?.();
     };
   }, [open, onClose]);
 
-  if (!open) return null;
-
-  const activeIndex = filtered.length > 0 ? Math.min(selectedIdx, filtered.length - 1) : -1;
+  const activeIndex =
+    filtered.length > 0 ? Math.min(selectedIdx, filtered.length - 1) : -1;
 
   const runSelected = (idx: number) => {
     const cmd = filtered[idx];
@@ -84,15 +87,8 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
   };
 
   return (
-    <div
-      className="ave-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="命令面板"
-      data-focus-scope="palette"
-      onClick={onClose}
-    >
-      <div className="ave-palette" onClick={(e) => e.stopPropagation()}>
+    <Modal open={open} title="命令面板" onClose={onClose}>
+      <div className="ave-palette" data-focus-scope="palette">
         <div className="ave-palette-tabs" role="tablist" aria-label="命令分类">
           {CATEGORIES.map((tab) => (
             <button
@@ -115,11 +111,15 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
             if (e.nativeEvent.isComposing) return;
             if (e.key === "ArrowDown") {
               e.preventDefault();
-              setSelectedIdx((i) => (filtered.length ? (i + 1) % filtered.length : 0));
+              setSelectedIdx((i) =>
+                filtered.length ? (i + 1) % filtered.length : 0,
+              );
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
               setSelectedIdx((i) =>
-                filtered.length ? (i - 1 + filtered.length) % filtered.length : 0,
+                filtered.length
+                  ? (i - 1 + filtered.length) % filtered.length
+                  : 0,
               );
             } else if (e.key === "Enter" && activeIndex >= 0) {
               e.preventDefault();
@@ -151,6 +151,6 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
           )}
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

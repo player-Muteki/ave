@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 interface ResizeHandleProps {
   axis: "x" | "y";
@@ -7,9 +7,20 @@ interface ResizeHandleProps {
   onReset?: () => void;
 }
 
-export function ResizeHandle({ axis, ariaLabel, onDelta, onReset }: ResizeHandleProps) {
+export function ResizeHandle({
+  axis,
+  ariaLabel,
+  onDelta,
+  onReset,
+}: ResizeHandleProps) {
   const [dragging, setDragging] = useState(false);
   const lastPos = useRef(0);
+  useEffect(
+    () => () => {
+      document.body.style.cursor = "";
+    },
+    [],
+  );
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -41,10 +52,28 @@ export function ResizeHandle({ axis, ariaLabel, onDelta, onReset }: ResizeHandle
   return (
     <div
       role="separator"
+      tabIndex={0}
       aria-label={ariaLabel}
       aria-orientation={axis === "x" ? "vertical" : "horizontal"}
       className={`ave-resize-handle ${axis} ${dragging ? "dragging" : ""}`}
-      title={`${ariaLabel}（拖拽调整，双击重置）`}
+      title={`${ariaLabel}（拖拽或方向键调整，双击或 Home 重置）`}
+      onKeyDown={(event) => {
+        const negative = axis === "x" ? "ArrowLeft" : "ArrowUp";
+        const positive = axis === "x" ? "ArrowRight" : "ArrowDown";
+        if (
+          event.key === negative ||
+          event.key === positive ||
+          event.key === "Home"
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === "Home") onReset?.();
+          else
+            onDelta(
+              (event.key === negative ? -1 : 1) * (event.shiftKey ? 50 : 10),
+            );
+        }
+      }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}

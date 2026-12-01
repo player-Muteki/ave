@@ -1,5 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { AveClient, downloadArtifactBytes, MAX_DESK_SOURCE_BYTES } from "@ave/client-sdk";
+import {
+  AveClient,
+  downloadArtifactBytes,
+  MAX_DESK_SOURCE_BYTES,
+} from "@ave/client-sdk";
 import type { SourceAsset } from "@ave/contracts";
 import { formatError } from "./workbench-state.js";
 
@@ -13,6 +17,8 @@ interface Props {
   onTimeUpdate?: (currentTime: number) => void;
   onDurationChange?: (duration: number) => void;
   onPlayStateChange?: (playing: boolean) => void;
+  seekRequest?: { sequence: number; seconds: number };
+  onThumbnail?: (assetId: string, url: string) => void;
   onMediaUrlChange?: (url: string) => void;
 }
 
@@ -27,12 +33,15 @@ export function SourcePreview({
   onDurationChange,
   onPlayStateChange,
   onMediaUrlChange,
+  onThumbnail,
+  seekRequest,
 }: Props) {
   const large = BigInt(asset.original.bytes) > BigInt(MAX_DESK_SOURCE_BYTES);
   const [proxy, setProxy] = useState(
     () =>
       Boolean(asset.proxy) &&
-      (large || !document.createElement("video").canPlayType(asset.original.mediaType)),
+      (large ||
+        !document.createElement("video").canPlayType(asset.original.mediaType)),
   );
   const [loadOriginal, setLoadOriginal] = useState(false);
   const [media, setMedia] = useState<{ hash: string; url: string }>();
@@ -54,7 +63,9 @@ export function SourcePreview({
       });
       if (controller.signal.aborted) return;
       if (result.sha256 !== blob.sha256) throw new Error("素材预览校验失败。");
-      const video = new Blob([result.bytes.slice().buffer], { type: blob.mediaType });
+      const video = new Blob([result.bytes.slice().buffer], {
+        type: blob.mediaType,
+      });
       const url = URL.createObjectURL(video);
       setMedia({ hash: result.sha256, url });
       onMediaUrlChange?.(url);
@@ -62,7 +73,17 @@ export function SourcePreview({
       if (!controller.signal.aborted) setError(formatError(reason));
     });
     return () => controller.abort();
-  }, [client, projectId, id, revision, blob.sha256, blob.mediaType, deferred, media?.hash, onMediaUrlChange]);
+  }, [
+    client,
+    projectId,
+    id,
+    revision,
+    blob.sha256,
+    blob.mediaType,
+    deferred,
+    media?.hash,
+    onMediaUrlChange,
+  ]);
 
   useEffect(
     () => () => {
@@ -73,6 +94,21 @@ export function SourcePreview({
     },
     [media, onMediaUrlChange],
   );
+
+  useEffect(() => {
+    const video = videoRef?.current;
+    if (!video || !seekRequest || !media) return;
+    const seek = () => {
+      if (!Number.isFinite(seekRequest.seconds)) return;
+      video.currentTime = Math.max(
+        0,
+        Math.min(video.duration || seekRequest.seconds, seekRequest.seconds),
+      );
+    };
+    if (video.readyState >= 1) seek();
+    else video.addEventListener("loadedmetadata", seek, { once: true });
+    return () => video.removeEventListener("loadedmetadata", seek);
+  }, [seekRequest?.sequence, media?.hash, videoRef]);
 
   if (deferred) {
     return (
@@ -96,16 +132,33 @@ export function SourcePreview({
     );
   }
   return (
-    <figure style={{ margin: 0, width: "100%", display: "flex", flexDirection: "column", gap: 5 }}>
+    <figure className="ave-source-figure">
       <video
         ref={videoRef}
         aria-label="素材预览"
         src={media.url}
-        controls
         playsInline
         muted={muted}
         preload="auto"
-        style={{ display: "block", width: "100%", maxHeight: 256, background: "#000", borderRadius: 3 }}
+        className="ave-source-video"
+        onLoadedData={(event) => {
+          const video = event.currentTarget;
+          if (!onThumbnail || !video.videoWidth) return;
+          try {
+            const canvas = document.createElement("canvas");
+            canvas.width = 240;
+            canvas.height = Math.max(
+              1,
+              Math.round((240 * video.videoHeight) / video.videoWidth),
+            );
+            canvas
+              .getContext("2d")
+              ?.drawImage(video, 0, 0, canvas.width, canvas.height);
+            onThumbnail(asset.assetId, canvas.toDataURL("image/jpeg", 0.75));
+          } catch {
+            /* Thumbnail failure never blocks playback. */
+          }
+        }}
         onPlay={() => onPlayStateChange?.(true)}
         onPause={() => onPlayStateChange?.(false)}
         onEnded={() => onPlayStateChange?.(false)}
@@ -116,11 +169,12 @@ export function SourcePreview({
           }
         }}
         onError={() => {
-          if (!proxy && asset.proxy && asset.proxy.sha256 !== blob.sha256) setProxy(true);
+          if (!proxy && asset.proxy && asset.proxy.sha256 !== blob.sha256)
+            setProxy(true);
           else setError("播放器不支持此视频编码。");
         }}
       />
-      <figcaption className="ave-status-msg" style={{ fontSize: 10.5, textAlign: "center" }}>
+      <figcaption className="ave-source-caption">
         {asset.displayName}
         {proxy && " · 无声代理预览"}
       </figcaption>

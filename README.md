@@ -59,4 +59,4 @@ node scripts/migrate_legacy_project.mjs import --manifest ./migration.json --leg
 
 - [架构图 SVG](ARCHITECTURE.svg) · [团队分工与实时统计 SVG](DIVISION.svg)
 - [ADR 012：原生 AVE 架构](docs/adr/0012-native-ave-architecture.md) · [R0–R5 迁移计划](demo/11-native-migration-plan.md)
-- [设计总览](demo.md) · [路线图](ROADMAP.md) · [调研证据](findings.md) · [执行记录](progress.md)
+- [设计总览](demo.md) · [前端设计系统](DESIGN.md) · [路线图](ROADMAP.md) · [调研证据](findings.md) · [执行记录](progress.md)

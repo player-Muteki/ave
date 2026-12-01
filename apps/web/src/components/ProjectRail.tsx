@@ -1,5 +1,10 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import type { AssetMetadata, ProjectSnapshot, SourceAsset } from "@ave/contracts";
+import type {
+  AssetMetadata,
+  ProjectSnapshot,
+  SourceAsset,
+} from "@ave/contracts";
+import { Icon } from "./Icon.js";
 import {
   deriveProjectHealth,
   describeAssetMeta,
@@ -27,6 +32,7 @@ interface ProjectRailProps {
   onSelectProject: (projectId: string) => void;
   selectedAssetId: string;
   onSelectAsset: (assetId: string) => void;
+  thumbnails?: Record<string, string>;
   assetMetadataMap: Record<string, AssetMetadata>;
   uploading: boolean;
   uploadProgress: string;
@@ -53,11 +59,13 @@ const HEALTH_LABEL: Record<ProjectHealthBucket, string> = {
 const AssetCard = React.memo(function AssetCard({
   asset,
   metadata,
+  thumbnail,
   selected,
   onSelect,
 }: {
   asset: SourceAsset;
   metadata: AssetMetadata | undefined;
+  thumbnail?: string;
   selected: boolean;
   onSelect: (assetId: string) => void;
 }) {
@@ -74,15 +82,22 @@ const AssetCard = React.memo(function AssetCard({
       className={`ave-asset-card ${selected ? "selected" : ""}`}
       onClick={() => onSelect(asset.assetId)}
     >
-      <span className="ave-asset-card-name">
-        {asset.displayName} ({asset.original.bytes} B)
+      <span className="ave-asset-poster">
+        {thumbnail ? (
+          <img src={thumbnail} alt="" loading="lazy" />
+        ) : (
+          <Icon name="film" />
+        )}
       </span>
-      <div className="ave-asset-card-meta">
-        <span>{formatBytes(asset.original.bytes)}</span>
-        {tags.map((t) => (
-          <span key={t}>· {t}</span>
-        ))}
-      </div>
+      <span className="ave-asset-info">
+        <span className="ave-asset-card-name">{asset.displayName}</span>
+        <div className="ave-asset-card-meta">
+          <span>{formatBytes(asset.original.bytes)}</span>
+          {tags.map((t) => (
+            <span key={t}>· {t}</span>
+          ))}
+        </div>
+      </span>
     </button>
   );
 });
@@ -101,6 +116,7 @@ export function ProjectRail({
   onSelectProject,
   selectedAssetId,
   onSelectAsset,
+  thumbnails,
   assetMetadataMap,
   uploading,
   uploadProgress,
@@ -120,21 +136,26 @@ export function ProjectRail({
 
   const activeHealth = useMemo(() => deriveProjectHealth(snapshot), [snapshot]);
 
-
   const filteredAssets = useMemo(() => {
     const assets = snapshot?.assets ?? [];
     const q = binQuery.trim().toLowerCase();
     if (!q) return assets;
     return assets.filter((a) => a.displayName.toLowerCase().includes(q));
   }, [snapshot?.assets, binQuery]);
-  const visibleAssets = filteredAssets.length > assetPage ? filteredAssets.slice(0, assetPage) : filteredAssets;
+  const visibleAssets =
+    filteredAssets.length > assetPage
+      ? filteredAssets.slice(0, assetPage)
+      : filteredAssets;
   const hiddenAssets = filteredAssets.length - visibleAssets.length;
 
   // Keep the card callback identity-stable so memoised cards keep bailing out
   // even though callers pass inline handlers on every studio render.
   const onSelectAssetRef = useRef(onSelectAsset);
   onSelectAssetRef.current = onSelectAsset;
-  const selectAsset = useCallback((assetId: string) => onSelectAssetRef.current(assetId), []);
+  const selectAsset = useCallback(
+    (assetId: string) => onSelectAssetRef.current(assetId),
+    [],
+  );
 
   return (
     <aside
@@ -143,20 +164,26 @@ export function ProjectRail({
       aria-label="项目与素材栏"
       onPointerDown={onFocus}
     >
-      <div className="ave-rail-section">
-        <div className="ave-section-head">
-          <span>工作区项目</span>
-          <span className="ave-badge">{projects.length}</span>
-        </div>
+      <details
+        className="ave-rail-section ave-project-manager"
+        open={!snapshot}
+      >
+        <summary className="ave-section-head">
+          <span>
+            <Icon name="folder" /> 项目
+          </span>
+          <span>{projects.length}</span>
+        </summary>
         <div className="ave-project-create">
           <input
             aria-label="项目名称"
             value={newTitle}
             onChange={(e) => onNewTitleChange(e.target.value)}
             onKeyDown={(e) => {
-              if (!e.nativeEvent.isComposing && e.key === "Enter") onCreateProject();
+              if (!e.nativeEvent.isComposing && e.key === "Enter")
+                onCreateProject();
             }}
-            placeholder="输入项目名称..."
+            placeholder="项目名称…"
           />
           <button type="button" onClick={onCreateProject}>
             新建项目
@@ -170,7 +197,9 @@ export function ProjectRail({
           ) : (
             projects.map((p) => {
               const active = snapshot?.projectId === p.projectId;
-              const health: ProjectHealthBucket = active ? activeHealth : "done";
+              const health: ProjectHealthBucket = active
+                ? activeHealth
+                : "done";
               return (
                 <button
                   key={p.projectId}
@@ -179,8 +208,19 @@ export function ProjectRail({
                   onClick={() => onSelectProject(p.projectId)}
                   title={`${p.title} · ${HEALTH_LABEL[health]}`}
                 >
-                  <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: 1 }}>
-                    <span className={`ave-status-dot ${health}`} aria-hidden="true" />
+                  <span
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                      minWidth: 0,
+                      flex: 1,
+                    }}
+                  >
+                    <span
+                      className={`ave-status-dot ${health}`}
+                      aria-hidden="true"
+                    />
                     <span className="title">{p.title}</span>
                   </span>
                   <span className="ave-badge">rev {p.revision}</span>
@@ -189,11 +229,11 @@ export function ProjectRail({
             })
           )}
         </div>
-      </div>
+      </details>
 
       <div className="ave-rail-section grow">
         <div className="ave-section-head">
-          <span>素材箱 · 不可变 CAS</span>
+          <span>素材库</span>
           <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
             <span className="ave-badge">{snapshot?.assets.length ?? 0}</span>
             <div className="ave-segmented" aria-label="素材箱视图">
@@ -209,9 +249,9 @@ export function ProjectRail({
                 type="button"
                 className={binView === "grid" ? "active" : ""}
                 onClick={() => setBinView("grid")}
-                title="卡片网格"
+                title="缩略图视图"
               >
-                网格
+                缩略图
               </button>
             </div>
           </div>
@@ -251,7 +291,9 @@ export function ProjectRail({
               {uploading ? "正在导入…" : "导入视频"}
             </button>
             <span className="ave-dropzone-hint">
-              {snapshot ? "或拖拽 MP4 / MOV / MKV / WebM 到此处" : "先新建或选择一个项目"}
+              {snapshot
+                ? "或拖拽 MP4 / MOV / MKV / WebM 到此处"
+                : "先新建或选择一个项目"}
             </span>
             <input
               ref={fileInput}
@@ -286,6 +328,7 @@ export function ProjectRail({
                   <AssetCard
                     key={asset.assetId}
                     asset={asset}
+                    thumbnail={thumbnails?.[asset.assetId]}
                     metadata={assetMetadataMap[asset.assetId]}
                     selected={asset.assetId === selectedAssetId}
                     onSelect={selectAsset}
@@ -296,7 +339,8 @@ export function ProjectRail({
               {hiddenAssets > 0 && (
                 <div className="ave-conn-line" style={{ marginTop: 2, gap: 6 }}>
                   <span className="ave-status-msg">
-                    已显示 {visibleAssets.length} / {filteredAssets.length} 个素材
+                    已显示 {visibleAssets.length} / {filteredAssets.length}{" "}
+                    个素材
                   </span>
                   <button
                     type="button"
@@ -335,10 +379,14 @@ export function ProjectRail({
 
       <div className="ave-rail-footer">
         <div className="ave-conn-line" title={status}>
-          <span className={`ave-status-dot ${connected ? "attention" : "needs_input"}`} />
+          <span
+            className={`ave-status-dot ${connected ? "attention" : "needs_input"}`}
+          />
           <span>{connected ? "在线" : "离线"}</span>
           <span>·</span>
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{status}</span>
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+            {status}
+          </span>
         </div>
       </div>
     </aside>

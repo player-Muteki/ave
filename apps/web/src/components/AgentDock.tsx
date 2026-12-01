@@ -1,6 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { AveClient } from "@ave/client-sdk";
 import type {
+  AcceptedEditPlan,
   ApprovalRequest,
   EditorEvent,
   JobSnapshot,
@@ -11,6 +18,20 @@ import type {
 } from "@ave/contracts";
 import type { z } from "zod";
 import { ChatGptPanel, type ChatGptBridge } from "../ChatGptPanel.js";
+import {
+  describeEditPlan,
+  APPROVAL_LABELS,
+  PURPOSE_LABELS,
+  JOB_LABELS,
+  jobProgress,
+  canPreviewJob,
+} from "../review-model.js";
+import { Icon } from "./Icon.js";
+import {
+  availablePlanningModels,
+  planningModelKey,
+  selectedPlanningModel,
+} from "../planning-model.js";
 import {
   findActiveMention,
   groupRunEvents,
@@ -41,46 +62,129 @@ export interface QueuedFollowUp {
 // bundle, and the rows keep React's default shallow prop comparison.
 const ApprovalCard = React.memo(function ApprovalCard({
   approval: a,
+  plan,
+  assets,
   onDecide,
   onRevoke,
+  onInspect,
 }: {
   approval: ApprovalRequest;
+  plan?: AcceptedEditPlan;
+  assets: readonly SourceAsset[];
   onDecide: (approval: ApprovalRequest, decision: "approve" | "reject") => void;
   onRevoke: (approval: ApprovalRequest) => void;
+  onInspect: (approval: ApprovalRequest, adjust?: boolean) => void;
 }) {
+  const operations = plan ? describeEditPlan(plan, assets) : [];
+  const canLocate = a.subjectType === "edit_plan";
   return (
-    <div className={`ave-stream-card approval ${a.status === "approved" ? "approved" : ""}`}>
+    <article
+      className={`ave-stream-card approval ${a.status === "approved" ? "approved" : ""}`}
+      aria-label={`${PURPOSE_LABELS[a.purpose]} · ${APPROVAL_LABELS[a.status]}`}
+    >
       <div className="ave-stream-head">
-        <span>审批门禁 · {a.approvalId.slice(0, 8)}</span>
+        <strong>{PURPOSE_LABELS[a.purpose]}</strong>
         <span
-          className={`ave-badge ${
-            a.status === "approved" ? "ok" : a.status === "pending" ? "warn" : "danger"
-          }`}
+          className={`ave-badge ${a.status === "pending" ? "warn" : a.status === "approved" ? "ok" : ""}`}
         >
-          {a.status}
+          {APPROVAL_LABELS[a.status]}
         </span>
       </div>
-      <div>
-        <strong>{a.purpose}</strong> · {a.status} · {a.diffSummary.summary}
-      </div>
+      <p className="ave-plan-intent">{plan?.intent ?? a.diffSummary.intent}</p>
+      {operations.length ? (
+        <ol className="ave-plan-operations">
+          {operations.slice(0, 6).map((op, index) => (
+            <li key={`${index}-${op.label}`}>
+              <span className="ave-operation-index">
+                {String(index + 1).padStart(2, "0")}
+              </span>
+              <div>
+                <strong>{op.label}</strong>
+                <p>{op.detail}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="ave-status-msg">{a.diffSummary.summary}</p>
+      )}
+      {operations.length > 6 && (
+        <details>
+          <summary>其余 {operations.length - 6} 项修改</summary>
+          {operations.slice(6).map((op, i) => (
+            <p key={i}>
+              {op.label} · {op.detail}
+            </p>
+          ))}
+        </details>
+      )}
+      {a.externalDestinations.length > 0 && (
+        <p className="ave-warning">
+          本方案涉及外发：{a.externalDestinations.join("、")}
+        </p>
+      )}
+      {plan?.generationRequests.length ? (
+        <p className="ave-warning">
+          包含生成任务，需要权重和兼容硬件；请确认选区和运行条件。
+        </p>
+      ) : null}
+      {canLocate && (
+        <div className="ave-plan-locate">
+          <button
+            type="button"
+            className="ghost sm"
+            onClick={() => onInspect(a)}
+          >
+            定位修改
+          </button>
+          {a.status === "pending" && a.purpose === "preview" && (
+            <button
+              type="button"
+              className="ghost sm"
+              onClick={() => onInspect(a, true)}
+            >
+              调整范围
+            </button>
+          )}
+        </div>
+      )}
       <div className="ave-card-actions">
         {a.status === "pending" && (
           <>
             <button type="button" onClick={() => onDecide(a, "approve")}>
               批准并执行
             </button>
-            <button type="button" className="secondary" onClick={() => onDecide(a, "reject")}>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => onDecide(a, "reject")}
+            >
               拒绝
             </button>
           </>
         )}
         {a.status === "approved" && (
-          <button type="button" className="ghost sm" onClick={() => onRevoke(a)}>
+          <button
+            type="button"
+            className="ghost sm"
+            onClick={() => onRevoke(a)}
+          >
             撤销审批
           </button>
         )}
       </div>
-    </div>
+      <details className="ave-technical">
+        <summary>方案详情</summary>
+        <p>{a.diffSummary.summary}</p>
+        <p>
+          审批 {a.approvalId} · 版本 {a.baseTimelineRevision}
+        </p>
+        <p>费用上限（方案微单位）：{a.generationCostCapMicros}</p>
+        {operations.length > 0 && (
+          <p>调整范围会载入首段裁剪草稿；原方案不变，修改后需重新提交。</p>
+        )}
+      </details>
+    </article>
   );
 });
 
@@ -100,7 +204,7 @@ const DELIVERY_TONE: Record<DeliveryStep["state"], string> = {
  * them (审批), on the daemon (渲染), or on nobody (已就绪) without reading the job
  * cards. States come from `describeDelivery`, never from local optimism.
  */
-const DeliveryStrip = React.memo(function DeliveryStrip({
+const DeliveryChainStrip = React.memo(function DeliveryChainStrip({
   delivery,
   onSave,
   onSaveCaptions,
@@ -157,17 +261,29 @@ const JobCard = React.memo(function JobCard({
   onDownload: (job: JobSnapshot) => void;
   onInspectQa: (job: JobSnapshot) => void;
 }) {
-  const hasPlayableArtifact = j.artifacts.some((a) => a.kind === "export" || a.kind === "candidate");
-  const canLoad =
+  const hasPlayableArtifact = j.artifacts.some(
+    (a) => a.kind === "export" || a.kind === "candidate",
+  );
+  const canLoad = canPreviewJob(j);
+  const canInspect =
     hasPlayableArtifact &&
-    (j.state === "awaiting_review" ||
-      j.state === "awaiting_delivery_approval" ||
-      j.state === "completed");
+    ["awaiting_review", "awaiting_delivery_approval", "completed"].includes(
+      j.state,
+    );
   const canCancel = ACTIVE_JOB_STATES.has(j.state);
+  const progress = jobProgress(j);
   return (
-    <div className="ave-stream-card job">
+    <div
+      className="ave-stream-card job"
+      data-testid={`job-${j.jobId}`}
+      data-state={j.state}
+      data-kind={j.kind}
+    >
       <div className="ave-stream-head">
-        <span>Daemon 任务 · {j.jobId.slice(0, 8)}</span>
+        <span>
+          {PURPOSE_LABELS[j.kind] ??
+            (j.kind === "analysis" ? "素材分析" : "媒体处理")}
+        </span>
         <span
           className={`ave-badge ${
             j.state === "completed" || j.state === "awaiting_review"
@@ -181,31 +297,68 @@ const JobCard = React.memo(function JobCard({
         </span>
       </div>
       <div>
-        <strong>{j.kind}</strong> · {j.state} ({j.phaseDetail ?? ""})
+        <strong>{JOB_LABELS[j.state] ?? j.state}</strong>
+        {progress !== null && (
+          <progress aria-label="任务进度" max={100} value={progress} />
+        )}
+        {j.error && (
+          <p className="ave-error-msg" role="alert">
+            {j.error.sanitizedDetail}
+          </p>
+        )}
+        <details className="ave-technical">
+          <summary>处理详情</summary>
+          <p>{j.phaseDetail}</p>
+          <p>
+            {j.jobId} · {j.state}
+          </p>
+        </details>
       </div>
       <div className="ave-card-actions">
         {canLoad && (
-          <button type="button" className="secondary sm" onClick={() => onDownload(j)}>
+          <button
+            type="button"
+            className="secondary sm"
+            onClick={() => onDownload(j)}
+          >
             校验并加载成片
           </button>
         )}
-        {canLoad && (
-          <button type="button" className="ghost sm" onClick={() => onInspectQa(j)}>
+        {canInspect && (
+          <button
+            type="button"
+            className="ghost sm"
+            onClick={() => onInspectQa(j)}
+          >
             QA 摘要
           </button>
         )}
-        {j.kind === "export" && j.state === "completed" && j.artifacts.some((a) => a.kind === "export") && (
-          <button type="button" className="secondary sm" onClick={() => onSave(j)}>
-            保存导出文件
-          </button>
-        )}
+        {j.kind === "export" &&
+          j.state === "completed" &&
+          j.artifacts.some((a) => a.kind === "export") && (
+            <button
+              type="button"
+              className="secondary sm"
+              onClick={() => onSave(j)}
+            >
+              保存导出文件
+            </button>
+          )}
         {j.state === "failed" && j.error?.retryable && (
-          <button type="button" className="secondary sm" onClick={() => onRetry(j)}>
+          <button
+            type="button"
+            className="secondary sm"
+            onClick={() => onRetry(j)}
+          >
             重试任务
           </button>
         )}
         {canCancel && (
-          <button type="button" className="danger sm" onClick={() => onCancel(j)}>
+          <button
+            type="button"
+            className="danger sm"
+            onClick={() => onCancel(j)}
+          >
             取消任务
           </button>
         )}
@@ -214,11 +367,21 @@ const JobCard = React.memo(function JobCard({
   );
 });
 
-const MessageRow = React.memo(function MessageRow({ message: m }: { message: LocalAgentMessage }) {
+const MessageRow = React.memo(function MessageRow({
+  message: m,
+}: {
+  message: LocalAgentMessage;
+}) {
   return (
     <div className={`ave-stream-card ${m.role}`}>
       <div className="ave-stream-head">
-        <span>{m.role === "user" ? "你" : m.role === "assistant" ? "AVE Planner" : "工作台"}</span>
+        <span>
+          {m.role === "user"
+            ? "你"
+            : m.role === "assistant"
+              ? "AVE Planner"
+              : "工作台"}
+        </span>
         <span>{m.timestamp}</span>
       </div>
       <div style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>{m.text}</div>
@@ -251,8 +414,11 @@ const JOB_PAGE = 100;
 // Approval cards mounted per page in the approvals tab.
 const APPROVAL_PAGE = 100;
 
-
-const RowsChunk = React.memo(function RowsChunk({ rows }: { rows: React.ReactNode }) {
+const RowsChunk = React.memo(function RowsChunk({
+  rows,
+}: {
+  rows: React.ReactNode;
+}) {
   return <>{rows}</>;
 });
 
@@ -267,7 +433,9 @@ function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
 // re-renders the trailing chunk, so unchanged rows of the stream are handed back
 // to React as a handful of stable boundary elements.
 function chunkedRows<T>(
-  cache: React.RefObject<Map<string, { items: readonly T[]; rows: React.ReactElement[] }>>,
+  cache: React.RefObject<
+    Map<string, { items: readonly T[]; rows: React.ReactElement[] }>
+  >,
   items: readonly T[],
   size: number,
   stateKey: (item: T) => string,
@@ -302,7 +470,13 @@ function chunkedRows<T>(
   return elements;
 }
 
-const SettledRow = React.memo(function SettledRow({ label, seq }: { label: string; seq: string }) {
+const SettledRow = React.memo(function SettledRow({
+  label,
+  seq,
+}: {
+  label: string;
+  seq: string;
+}) {
   return (
     <div className="ave-status-msg">
       ● {label} (#{seq})
@@ -325,7 +499,12 @@ interface AgentDockProps {
   queue: ApprovalRequest[];
   /** Derived preview → final → export chain of the open project. */
   delivery: DeliveryState;
-  onDecideApproval: (approval: ApprovalRequest, decision: "approve" | "reject") => void;
+  /** Open a plan's source range in the monitors before deciding on it. */
+  onInspectApproval?: (approval: ApprovalRequest, adjust?: boolean) => void;
+  onDecideApproval: (
+    approval: ApprovalRequest,
+    decision: "approve" | "reject",
+  ) => void;
   onRevokeApproval: (approval: ApprovalRequest) => void;
   onCancelJob: (job: JobSnapshot) => void;
   onRetryJob: (job: JobSnapshot) => void;
@@ -349,13 +528,24 @@ interface AgentDockProps {
   onRemoveQueued: (id: string) => void;
   onSendComposer: (text: string) => void;
   policies: ModelPolicies | null;
-  onSavePolicy: (provider: string, modelId: string, location: "local" | "cloud") => Promise<void>;
+  planningModel?: string;
+  onPlanningModelChange?: (key: string) => void;
+  onPoliciesChange?: (policies: ModelPolicies) => void;
+  onSavePolicy: (
+    provider: string,
+    modelId: string,
+    location: "local" | "cloud",
+  ) => Promise<void>;
   onRemovePolicy: (provider: string, modelId: string) => Promise<void>;
   onToggleCloudModels: (allow: boolean) => Promise<void>;
 }
 
 const SLASH_HINTS = [
-  { cmd: "/trim 0 2 保留前2秒", key: "trim", desc: "按起止秒数提交确定性 FFmpeg 裁剪方案" },
+  {
+    cmd: "/trim 0 2 保留前2秒",
+    key: "trim",
+    desc: "按起止秒数提交确定性 FFmpeg 裁剪方案",
+  },
   { cmd: "/cuts", key: "cuts", desc: "分析当前素材的场景切点" },
   { cmd: "/waveform", key: "waveform", desc: "提取当前素材的音频波形" },
   { cmd: "/object", key: "object", desc: "开启当前片段的去人/对象编辑闭环" },
@@ -395,6 +585,7 @@ export function AgentDock({
   durSec,
   queue,
   delivery,
+  onInspectApproval,
   onDecideApproval,
   onRevokeApproval,
   onCancelJob,
@@ -418,6 +609,9 @@ export function AgentDock({
   onRemoveQueued,
   onSendComposer,
   policies,
+  planningModel = "",
+  onPlanningModelChange,
+  onPoliciesChange,
   onSavePolicy,
   onRemovePolicy,
   onToggleCloudModels,
@@ -428,8 +622,12 @@ export function AgentDock({
   const [promptHistory, setPromptHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [draftBackup, setDraftBackup] = useState("");
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
-  const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
+    {},
+  );
+  const [customAnswers, setCustomAnswers] = useState<Record<string, string>>(
+    {},
+  );
   const [elapsedSec, setElapsedSec] = useState(0);
 
   // Sticky-bottom scroll controller (Paseo bottom-anchor pattern)
@@ -438,13 +636,16 @@ export function AgentDock({
   const [nearBottom, setNearBottom] = useState(true);
 
   const [providerInput, setProviderInput] = useState("openai-compatible");
-  const [modelInput, setModelInput] = useState("gpt-4.1-mini");
-  const [locationInput, setLocationInput] = useState<"local" | "cloud">("local");
+  const [modelInput, setModelInput] = useState("");
+  const [locationInput, setLocationInput] = useState<"local" | "cloud">(
+    "local",
+  );
   const [savingPolicy, setSavingPolicy] = useState(false);
 
   // Stable handler bundle: memoised rows keep their identity across studio
   // re-renders even though the parent passes fresh inline callbacks each time.
   const rowHandlerRef = useRef({
+    onInspectApproval,
     onDecideApproval,
     onRevokeApproval,
     onCancelJob,
@@ -453,6 +654,7 @@ export function AgentDock({
     onDownloadJobArtifact,
     onInspectQa,
   });
+  rowHandlerRef.current.onInspectApproval = onInspectApproval;
   rowHandlerRef.current.onDecideApproval = onDecideApproval;
   rowHandlerRef.current.onRevokeApproval = onRevokeApproval;
   rowHandlerRef.current.onCancelJob = onCancelJob;
@@ -462,13 +664,17 @@ export function AgentDock({
   rowHandlerRef.current.onInspectQa = onInspectQa;
   const rows = useMemo(
     () => ({
+      onInspect: (a: ApprovalRequest, adjust?: boolean) =>
+        rowHandlerRef.current.onInspectApproval?.(a, adjust),
       onDecide: (a: ApprovalRequest, decision: "approve" | "reject") =>
         rowHandlerRef.current.onDecideApproval(a, decision),
-      onRevoke: (a: ApprovalRequest) => rowHandlerRef.current.onRevokeApproval(a),
+      onRevoke: (a: ApprovalRequest) =>
+        rowHandlerRef.current.onRevokeApproval(a),
       onCancel: (j: JobSnapshot) => rowHandlerRef.current.onCancelJob(j),
       onRetry: (j: JobSnapshot) => rowHandlerRef.current.onRetryJob(j),
       onSave: (j: JobSnapshot) => rowHandlerRef.current.onSaveJobArtifact(j),
-      onDownload: (j: JobSnapshot) => rowHandlerRef.current.onDownloadJobArtifact(j),
+      onDownload: (j: JobSnapshot) =>
+        rowHandlerRef.current.onDownloadJobArtifact(j),
       onInspectQa: (j: JobSnapshot) => rowHandlerRef.current.onInspectQa(j),
     }),
     [],
@@ -480,9 +686,20 @@ export function AgentDock({
   const buildApprovalRows = useCallback(
     (chunk: readonly ApprovalRequest[]) =>
       chunk.map((a) => (
-        <ApprovalCard key={a.approvalId} approval={a} onDecide={rows.onDecide} onRevoke={rows.onRevoke} />
+        <ApprovalCard
+          key={a.approvalId}
+          approval={a}
+          plan={snapshot?.plans.find(
+            (plan) =>
+              plan.planHash === a.planHash || plan.planId === a.subjectId,
+          )}
+          assets={snapshot?.assets ?? []}
+          onDecide={rows.onDecide}
+          onRevoke={rows.onRevoke}
+          onInspect={rows.onInspect}
+        />
       )),
-    [rows],
+    [rows, snapshot?.plans, snapshot?.assets],
   );
   // Same idea as the job preview: the stream surfaces what a human can act on
   // (pending decisions) plus a bounded slice, the approvals tab lists them all.
@@ -491,10 +708,16 @@ export function AgentDock({
   // come first, and chunk boundaries anchored at the list start keep earlier
   // pages cached as more are loaded.
   const [approvalPage, setApprovalPage] = useState(APPROVAL_PAGE);
-  const visibleApprovals = queue.length > approvalPage ? queue.slice(0, approvalPage) : queue;
+  const visibleApprovals =
+    queue.length > approvalPage ? queue.slice(0, approvalPage) : queue;
   const hiddenApprovals = queue.length - visibleApprovals.length;
   const approvalRows = chunkedRows(
-    useRef(new Map<string, { items: readonly ApprovalRequest[]; rows: React.ReactElement[] }>()),
+    useRef(
+      new Map<
+        string,
+        { items: readonly ApprovalRequest[]; rows: React.ReactElement[] }
+      >(),
+    ),
     visibleApprovals,
     64,
     () => "",
@@ -514,7 +737,12 @@ export function AgentDock({
     return picked;
   }, [queue]);
   const previewApprovalRows = chunkedRows(
-    useRef(new Map<string, { items: readonly ApprovalRequest[]; rows: React.ReactElement[] }>()),
+    useRef(
+      new Map<
+        string,
+        { items: readonly ApprovalRequest[]; rows: React.ReactElement[] }
+      >(),
+    ),
     previewApprovalList,
     64,
     () => "",
@@ -556,18 +784,47 @@ export function AgentDock({
   // click that opens it: show a page and load the rest on demand. Chunk boundaries
   // are anchored at the list start, so earlier pages stay cached.
   const [jobPage, setJobPage] = useState(JOB_PAGE);
-  const visibleJobs = jobList.length > jobPage ? jobList.slice(0, jobPage) : jobList;
+  const visibleJobs =
+    jobList.length > jobPage ? jobList.slice(0, jobPage) : jobList;
   const hiddenJobs = jobList.length - visibleJobs.length;
-  const jobChunks = useRef(new Map<string, { items: readonly JobSnapshot[]; rows: React.ReactElement[] }>());
-  const jobRows = chunkedRows(jobChunks, visibleJobs, 64, () => "", buildJobRows);
-  const previewJobChunks = useRef(new Map<string, { items: readonly JobSnapshot[]; rows: React.ReactElement[] }>());
-  const previewJobRows = chunkedRows(previewJobChunks, previewJobList, 64, () => "", buildJobRows);
+  const jobChunks = useRef(
+    new Map<
+      string,
+      { items: readonly JobSnapshot[]; rows: React.ReactElement[] }
+    >(),
+  );
+  const jobRows = chunkedRows(
+    jobChunks,
+    visibleJobs,
+    64,
+    () => "",
+    buildJobRows,
+  );
+  const previewJobChunks = useRef(
+    new Map<
+      string,
+      { items: readonly JobSnapshot[]; rows: React.ReactElement[] }
+    >(),
+  );
+  const previewJobRows = chunkedRows(
+    previewJobChunks,
+    previewJobList,
+    64,
+    () => "",
+    buildJobRows,
+  );
   // The conversation itself is the last unbounded list in the panel: mount the
   // newest messages and let the reader load earlier ones on demand.
   const [messageWindow, setMessageWindow] = useState(MESSAGE_WINDOW);
-  const visibleMessages = messages.length > messageWindow ? messages.slice(-messageWindow) : messages;
+  const visibleMessages =
+    messages.length > messageWindow ? messages.slice(-messageWindow) : messages;
   const hiddenMessages = messages.length - visibleMessages.length;
-  const messageChunks = useRef(new Map<string, { items: readonly LocalAgentMessage[]; rows: React.ReactElement[] }>());
+  const messageChunks = useRef(
+    new Map<
+      string,
+      { items: readonly LocalAgentMessage[]; rows: React.ReactElement[] }
+    >(),
+  );
   const messageRows = chunkedRows(
     messageChunks,
     visibleMessages,
@@ -584,7 +841,10 @@ export function AgentDock({
       setElapsedSec(0);
       return;
     }
-    const tick = () => setElapsedSec(Math.max(0, Math.floor((Date.now() - runStartedAt) / 1000)));
+    const tick = () =>
+      setElapsedSec(
+        Math.max(0, Math.floor((Date.now() - runStartedAt) / 1000)),
+      );
     tick();
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
@@ -596,7 +856,14 @@ export function AgentDock({
     const el = streamRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [tab, stickyBottom, messages.length, runEvents.length, queue.length, snapshot?.jobs.length]);
+  }, [
+    tab,
+    stickyBottom,
+    messages.length,
+    runEvents.length,
+    queue.length,
+    snapshot?.jobs.length,
+  ]);
 
   const handleStreamScroll = () => {
     const el = streamRef.current;
@@ -619,59 +886,77 @@ export function AgentDock({
     [queue],
   );
   const runningJobsCount = useMemo(
-    () => (snapshot?.jobs ?? []).filter((j) => ACTIVE_JOB_STATES.has(j.state)).length,
+    () =>
+      (snapshot?.jobs ?? []).filter((j) => ACTIVE_JOB_STATES.has(j.state))
+        .length,
     [snapshot?.jobs],
   );
   const groupedEvents = useMemo(() => groupRunEvents(runEvents), [runEvents]);
 
-  const streamChunks = useRef(new Map<string, { items: readonly GroupedRunEvents[]; rows: React.ReactElement[] }>());
+  const streamChunks = useRef(
+    new Map<
+      string,
+      { items: readonly GroupedRunEvents[]; rows: React.ReactElement[] }
+    >(),
+  );
   const streamRows = chunkedRows(
     streamChunks,
     groupedEvents,
     64,
     (grp) => (expandedGroups[grp.id] ? "1" : "0"),
     (chunk) =>
-    chunk.map((grp) => {
-      if (grp.terminal) {
-        return <SettledRow key={grp.id} label={grp.label} seq={grp.events[0]!.seq} />;
-      }
-      const open = Boolean(expandedGroups[grp.id]);
-      return (
-        <div key={grp.id} className="ave-tool-group">
-          <button
-            type="button"
-            className="ave-tool-group-head"
-            aria-expanded={open}
-            onClick={() => setExpandedGroups((prev) => ({ ...prev, [grp.id]: !prev[grp.id] }))}
-          >
-            <span>
-              {open ? "▾" : "▸"} {grp.label}
-            </span>
-            <span>#{grp.events[0]!.seq}..#{grp.events.at(-1)!.seq}</span>
-          </button>
-          {open && (
-            <div className="ave-tool-group-body">
-              {grp.events.map((ev) => (
-                <div key={ev.eventId}>
-                  ▸ {ev.type} (#{ev.seq})
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      );
-    }),
+      chunk.map((grp) => {
+        if (grp.terminal) {
+          return (
+            <SettledRow
+              key={grp.id}
+              label={grp.label}
+              seq={grp.events[0]!.seq}
+            />
+          );
+        }
+        const open = Boolean(expandedGroups[grp.id]);
+        return (
+          <div key={grp.id} className="ave-tool-group">
+            <button
+              type="button"
+              className="ave-tool-group-head"
+              aria-expanded={open}
+              onClick={() =>
+                setExpandedGroups((prev) => ({
+                  ...prev,
+                  [grp.id]: !prev[grp.id],
+                }))
+              }
+            >
+              <span>
+                {open ? "▾" : "▸"} {grp.label}
+              </span>
+              <span>
+                #{grp.events[0]!.seq}..#{grp.events.at(-1)!.seq}
+              </span>
+            </button>
+            {open && (
+              <div className="ave-tool-group-body">
+                {grp.events.map((ev) => (
+                  <div key={ev.eventId}>
+                    ▸ {ev.type} (#{ev.seq})
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      }),
   );
 
-  const activePolicy = useMemo(
-    () =>
-      policies?.policies.find(
-        (p) =>
-          p.enabled &&
-          p.stages.includes("planning") &&
-          (p.location === "local" || policies.allowCloudModels),
-      ) ?? null,
+  const availablePolicies = useMemo(
+    () => availablePlanningModels(policies),
     [policies],
+  );
+  const activePolicy = useMemo(
+    () => selectedPlanningModel(policies, planningModel),
+    [policies, planningModel],
   );
 
   // Cursor-aware `/` and `@` autocomplete
@@ -700,7 +985,10 @@ export function AgentDock({
         desc: `${a.original.bytes} B`,
       }));
   }, [activeMention, snapshot?.assets]);
-  const acItems = useMemo(() => acMatches.slice(0, AUTOCOMPLETE_LIMIT), [acMatches]);
+  const acItems = useMemo(
+    () => acMatches.slice(0, AUTOCOMPLETE_LIMIT),
+    [acMatches],
+  );
   const acHidden = acMatches.length - acItems.length;
 
   useEffect(() => {
@@ -741,7 +1029,11 @@ export function AgentDock({
       onPointerDown={onFocus}
     >
       <div className="ave-pane-header">
-        <div className="ave-pane-tabs" role="tablist" aria-label="Agent 面板标签">
+        <div
+          className="ave-pane-tabs"
+          role="tablist"
+          aria-label="Agent 面板标签"
+        >
           <button
             type="button"
             role="tab"
@@ -749,7 +1041,7 @@ export function AgentDock({
             className={`ave-pane-tab ${tab === "stream" ? "active" : ""}`}
             onClick={() => onTabChange("stream")}
           >
-            Agent 会话
+            AI 助手
           </button>
           <button
             type="button"
@@ -767,7 +1059,10 @@ export function AgentDock({
             className={`ave-pane-tab ${tab === "jobs" ? "active" : ""}`}
             onClick={() => onTabChange("jobs")}
           >
-            任务 {runningJobsCount > 0 ? `(${runningJobsCount} 运行)` : `(${snapshot?.jobs.length ?? 0})`}
+            任务{" "}
+            {runningJobsCount > 0
+              ? `(${runningJobsCount} 运行)`
+              : `(${snapshot?.jobs.length ?? 0})`}
           </button>
           <button
             type="button"
@@ -782,30 +1077,57 @@ export function AgentDock({
       </div>
 
       <div className="ave-agent-stream-wrap">
-        <div ref={streamRef} className="ave-agent-stream" onScroll={handleStreamScroll}>
+        <div
+          ref={streamRef}
+          className="ave-agent-stream"
+          onScroll={handleStreamScroll}
+        >
           {tab === "stream" && (
             <>
-              {messages.length === 0 && queue.length === 0 && (snapshot?.jobs.length ?? 0) === 0 && (
-                <div className="ave-stream-card">
-                  <div className="ave-stream-head">
-                    <strong>AVE Agent 副驾驶</strong>
-                    <span className="ave-badge accent">受控 17 工具</span>
+              {messages.length === 0 &&
+                queue.length === 0 &&
+                (snapshot?.jobs.length ?? 0) === 0 && (
+                  <div className="ave-stream-card">
+                    <div className="ave-stream-head">
+                      <strong>你想怎样修改这段视频？</strong>
+                    </div>
+                    <p className="ave-status-msg">
+                      选中素材与时间范围，描述你的要求。AVE
+                      会先提出方案，由你确认后执行。 未配置 AI
+                      模型时，仍可使用下方快捷命令或手动裁剪。
+                    </p>
+                    <div className="ave-quick-actions">
+                      <button
+                        type="button"
+                        className="secondary sm"
+                        disabled={!selectedAsset}
+                        onClick={() => onSendComposer("/cuts")}
+                      >
+                        分析切点
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary sm"
+                        disabled={!selectedAsset}
+                        onClick={() => onSendComposer("/waveform")}
+                      >
+                        提取波形
+                      </button>
+                    </div>
                   </div>
-                  <p className="ave-status-msg">
-                    输入自然语言剪辑意图，或使用 <code>/trim</code>、<code>/cuts</code>、
-                    <code>/waveform</code>、<code>/object</code>、<code>@素材</code>
-                    引用。所有修改均需人类审批确认后再由原生 FFmpeg / 媒体内核执行。
-                  </p>
-                </div>
-              )}
+                )}
 
               {hiddenMessages > 0 && (
                 <div className="ave-stream-head" style={{ paddingTop: 2 }}>
-                  <span className="ave-status-msg">已折叠更早的 {hiddenMessages} 条消息</span>
+                  <span className="ave-status-msg">
+                    已折叠更早的 {hiddenMessages} 条消息
+                  </span>
                   <button
                     type="button"
                     className="ghost sm"
-                    onClick={() => setMessageWindow((count) => count + MESSAGE_WINDOW)}
+                    onClick={() =>
+                      setMessageWindow((count) => count + MESSAGE_WINDOW)
+                    }
                   >
                     载入更早
                   </button>
@@ -818,7 +1140,9 @@ export function AgentDock({
                 <div className="ave-stream-card">
                   <div className="ave-stream-head">
                     <span>规划运行 · {runId.slice(0, 8)}</span>
-                    <span className={`ave-badge ${activeRun ? "accent" : "ok"}`}>
+                    <span
+                      className={`ave-badge ${activeRun ? "accent" : "ok"}`}
+                    >
                       {runState || "running"}
                     </span>
                   </div>
@@ -833,7 +1157,11 @@ export function AgentDock({
                         : `状态: ${runState || "settled"}`}
                     </span>
                     {activeRun && (
-                      <button type="button" className="danger sm" onClick={onStopRun}>
+                      <button
+                        type="button"
+                        className="danger sm"
+                        onClick={onStopRun}
+                      >
                         停止规划
                       </button>
                     )}
@@ -865,7 +1193,10 @@ export function AgentDock({
                       style={{ flex: 1 }}
                       value={customAnswers[q.questionId] ?? ""}
                       onChange={(e) =>
-                        setCustomAnswers((prev) => ({ ...prev, [q.questionId]: e.target.value }))
+                        setCustomAnswers((prev) => ({
+                          ...prev,
+                          [q.questionId]: e.target.value,
+                        }))
                       }
                       placeholder="或输入自定义补充回答…"
                     />
@@ -876,7 +1207,10 @@ export function AgentDock({
                       onClick={() => {
                         const ans = (customAnswers[q.questionId] ?? "").trim();
                         if (!ans) return;
-                        setCustomAnswers((prev) => ({ ...prev, [q.questionId]: "" }));
+                        setCustomAnswers((prev) => ({
+                          ...prev,
+                          [q.questionId]: "",
+                        }));
                         onAnswerQuestion(q.questionId, ans);
                       }}
                     >
@@ -886,7 +1220,7 @@ export function AgentDock({
                 </div>
               ))}
 
-              <DeliveryStrip
+              <DeliveryChainStrip
                 delivery={delivery}
                 onSave={(job) => onSaveJobArtifact(job)}
                 onSaveCaptions={onSaveCaptionSidecar}
@@ -901,10 +1235,16 @@ export function AgentDock({
                   {queue.length > previewApprovalList.length && (
                     <div className="ave-stream-head" style={{ paddingTop: 2 }}>
                       <span className="ave-status-msg">
-                        此处预览 {previewApprovalList.length} 条（优先待审），其余{" "}
-                        {queue.length - previewApprovalList.length} 条在「审批」标签
+                        此处预览 {previewApprovalList.length}{" "}
+                        条（优先待审），其余{" "}
+                        {queue.length - previewApprovalList.length}{" "}
+                        条在「审批」标签
                       </span>
-                      <button type="button" className="ghost sm" onClick={() => onTabChange("approvals")}>
+                      <button
+                        type="button"
+                        className="ghost sm"
+                        onClick={() => onTabChange("approvals")}
+                      >
                         查看全部 ({queue.length})
                       </button>
                     </div>
@@ -922,9 +1262,14 @@ export function AgentDock({
                     <div className="ave-stream-head" style={{ paddingTop: 2 }}>
                       <span className="ave-status-msg">
                         此处预览 {previewJobList.length} 条（优先未完成），其余{" "}
-                        {jobList.length - previewJobList.length} 条在「任务」标签
+                        {jobList.length - previewJobList.length}{" "}
+                        条在「任务」标签
                       </span>
-                      <button type="button" className="ghost sm" onClick={() => onTabChange("jobs")}>
+                      <button
+                        type="button"
+                        className="ghost sm"
+                        onClick={() => onTabChange("jobs")}
+                      >
                         查看全部 ({jobList.length})
                       </button>
                     </div>
@@ -939,7 +1284,8 @@ export function AgentDock({
               {queue.length === 0 ? (
                 <div className="ave-stream-card">
                   <p className="ave-status-msg">
-                    当前没有待审或历史方案审批。提交裁剪方案或通过 Agent 生成计划后会出现在此处。
+                    当前没有待审或历史方案审批。提交裁剪方案或通过 Agent
+                    生成计划后会出现在此处。
                   </p>
                 </div>
               ) : (
@@ -953,7 +1299,9 @@ export function AgentDock({
                       <button
                         type="button"
                         className="ghost sm"
-                        onClick={() => setApprovalPage((count) => count + APPROVAL_PAGE)}
+                        onClick={() =>
+                          setApprovalPage((count) => count + APPROVAL_PAGE)
+                        }
                       >
                         载入更多
                       </button>
@@ -1002,13 +1350,16 @@ export function AgentDock({
                   projectRevision={snapshot?.revision}
                   startSec={startSec}
                   durSec={durSec}
+                  onPoliciesChange={onPoliciesChange}
                 />
               )}
 
               <div className="ave-stream-card">
                 <div className="ave-stream-head">
-                  <strong>项目模型策略（Planning Gateway）</strong>
-                  <span className={`ave-badge ${policies?.allowCloudModels ? "ok" : ""}`}>
+                  <strong>项目 AI 模型</strong>
+                  <span
+                    className={`ave-badge ${policies?.allowCloudModels ? "ok" : ""}`}
+                  >
                     {policies?.allowCloudModels ? "允许云模型" : "仅本地策略"}
                   </span>
                 </div>
@@ -1019,37 +1370,58 @@ export function AgentDock({
                         type="button"
                         className="secondary sm"
                         onClick={() =>
-                          void onToggleCloudModels(!(policies?.allowCloudModels ?? false))
+                          void onToggleCloudModels(
+                            !(policies?.allowCloudModels ?? false),
+                          )
                         }
                       >
-                        {policies?.allowCloudModels ? "关闭云模型许可" : "允许项目使用云模型"}
+                        {policies?.allowCloudModels
+                          ? "关闭云模型许可"
+                          : "允许项目使用云模型"}
                       </button>
                     </div>
 
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 6,
+                      }}
+                    >
                       <input
                         value={providerInput}
                         onChange={(e) => setProviderInput(e.target.value)}
-                        placeholder="Provider（如 openai-compatible / local）"
+                        aria-label="模型服务类型"
+                        placeholder="服务类型，如 openai-compatible"
                       />
                       <div style={{ display: "flex", gap: 6 }}>
                         <input
                           style={{ flex: 1 }}
                           value={modelInput}
                           onChange={(e) => setModelInput(e.target.value)}
-                          placeholder="模型 ID"
+                          aria-label="规划模型名称"
+                          placeholder="模型名称"
                         />
                         <select
+                          aria-label="模型位置"
                           value={locationInput}
-                          onChange={(e) => setLocationInput(e.target.value as "local" | "cloud")}
+                          onChange={(e) =>
+                            setLocationInput(
+                              e.target.value as "local" | "cloud",
+                            )
+                          }
                         >
-                          <option value="local">local</option>
-                          <option value="cloud">cloud</option>
+                          <option value="local">本地服务</option>
+                          <option value="cloud">云端服务</option>
                         </select>
                       </div>
                       <button
                         type="button"
-                        disabled={savingPolicy || !providerInput.trim() || !modelInput.trim()}
+                        disabled={
+                          savingPolicy ||
+                          !providerInput.trim() ||
+                          !modelInput.trim()
+                        }
                         onClick={() => {
                           setSavingPolicy(true);
                           void onSavePolicy(
@@ -1059,12 +1431,22 @@ export function AgentDock({
                           ).finally(() => setSavingPolicy(false));
                         }}
                       >
-                        登记 Planning 策略
+                        登记模型配置
                       </button>
                     </div>
 
+                    <p className="ave-status-msg">
+                      这里只登记项目许可；模型地址、凭据与服务还需正确配置。登记后不代表连通或具备视觉生成能力。
+                    </p>
                     {(policies?.policies ?? []).length > 0 && (
-                      <div style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 4 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 5,
+                          marginTop: 4,
+                        }}
+                      >
                         {policies!.policies.map((p) => (
                           <div
                             key={`${p.provider}:${p.modelId}`}
@@ -1074,7 +1456,7 @@ export function AgentDock({
                               alignItems: "center",
                               fontSize: 11,
                               padding: "4px 6px",
-                              background: "#111114",
+                              background: "var(--bg-canvas)",
                               borderRadius: 4,
                             }}
                           >
@@ -1084,7 +1466,9 @@ export function AgentDock({
                             <button
                               type="button"
                               className="ghost sm"
-                              onClick={() => void onRemovePolicy(p.provider, p.modelId)}
+                              onClick={() =>
+                                void onRemovePolicy(p.provider, p.modelId)
+                              }
                             >
                               移除
                             </button>
@@ -1094,7 +1478,9 @@ export function AgentDock({
                     )}
                   </>
                 ) : (
-                  <p className="ave-status-msg">先选择一个项目以管理模型路由策略。</p>
+                  <p className="ave-status-msg">
+                    先选择项目，再配置它可以使用的 AI 模型。
+                  </p>
                 )}
               </div>
             </>
@@ -1161,7 +1547,11 @@ export function AgentDock({
         )}
 
         {acItems.length > 0 && (
-          <div className="ave-slash-menu" role="listbox" aria-label="自动补全建议">
+          <div
+            className="ave-slash-menu"
+            role="listbox"
+            aria-label="自动补全建议"
+          >
             {acHidden > 0 && (
               <div className="ave-status-msg" style={{ padding: "2px 6px" }}>
                 还有 {acHidden} 项匹配，继续输入以缩小范围
@@ -1208,7 +1598,10 @@ export function AgentDock({
                   setAcIdx((i) => (i - 1 + acItems.length) % acItems.length);
                   return;
                 }
-                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey)) {
+                if (
+                  e.key === "Tab" ||
+                  (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey)
+                ) {
                   e.preventDefault();
                   applyAutocomplete(acItems[acIdx]!);
                   return;
@@ -1244,17 +1637,38 @@ export function AgentDock({
             placeholder={
               selectedAsset
                 ? "向 AVE Agent 下达剪辑指令，输入 @ 引用素材或 / 快捷命令（↑ 召回历史 · Ctrl+Enter 发送）"
-                : "导入素材后即可使用自然语言、@引用或 /命令驱动剪辑…"
+                : "先导入一段视频，再描述你想怎么修改…"
             }
           />
           <div className="ave-composer-meta">
             <div className="ave-composer-pills">
               {selectedAsset ? (
-                <span className="ave-badge accent" title="仅传递资产引用与区间，原视频留在本地 CAS">
+                <span
+                  className="ave-badge accent"
+                  title="仅传递资产引用与区间，原视频留在本地 CAS"
+                >
                   @{selectedAsset.displayName} [{startSec}s+{durSec}s]
                 </span>
               ) : (
                 <span className="ave-badge">未挂载素材</span>
+              )}
+              {activePolicy && onPlanningModelChange && (
+                <select
+                  aria-label="当前规划模型"
+                  value={planningModelKey(activePolicy)}
+                  onChange={(event) =>
+                    onPlanningModelChange(event.target.value)
+                  }
+                >
+                  {availablePolicies.map((policy) => (
+                    <option
+                      key={planningModelKey(policy)}
+                      value={planningModelKey(policy)}
+                    >
+                      {policy.provider} / {policy.modelId}
+                    </option>
+                  ))}
+                </select>
               )}
               <button
                 type="button"
@@ -1262,7 +1676,7 @@ export function AgentDock({
                 onClick={() => onTabChange("models")}
                 title="点击配置或切换 Planning 模型策略"
               >
-                {activePolicy ? `${activePolicy.modelId}` : "配置模型"}
+                {activePolicy ? "模型设置" : "配置模型"}
               </button>
               <button
                 type="button"

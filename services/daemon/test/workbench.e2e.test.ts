@@ -28,10 +28,17 @@ async function withWorkbench(run: (page: Page, home: string) => Promise<void>) {
       url.searchParams.set("wsUrl", address.wsUrl);
       url.searchParams.set("token", address.ownerToken);
       await page.goto(url.href);
-      await page.getByText(/● 已连接/).waitFor();
+      // The studio bar announces the socket state through the pill's aria-label,
+      // so the suite reads the semantic hook rather than the old glyph prefix.
+      await page.getByLabel("后台已连接", { exact: true }).waitFor();
       await page.getByRole("textbox", { name: "项目名称" }).fill("浏览器回归");
       await page.getByRole("button", { name: "新建项目" }).click();
-      await page.getByRole("button", { name: /浏览器回归/ }).waitFor();
+      // The studio title bar names the opened project; the rail's project list
+      // folds away once a project is open, so the title is the visible proof.
+      await page
+        .locator('header[aria-label="AVE Studio 顶栏"]')
+        .getByText("浏览器回归", { exact: true })
+        .waitFor();
       expect(daemon.store.projects.listProjects({ principalId: "owner", role: "owner", projectIds: null })[0]?.title).toBe("浏览器回归");
       await run(page, home);
       expect(errors).toEqual([]);
@@ -42,11 +49,54 @@ async function withWorkbench(run: (page: Page, home: string) => Promise<void>) {
   }
 }
 
+/**
+ * The dock renders daemon truth on two surfaces: a job card carries the raw job
+ * state as `data-state`, and the delivery chain carries the same state per step.
+ * The folded 「处理详情」 block is for humans, so the suite reads the attributes.
+ */
+async function waitForJobState(page: Page, state: string, timeout = 120_000) {
+  await page.waitForFunction(
+    (wanted) =>
+      Array.from(document.querySelectorAll('[data-testid^="job-"]')).some(
+        (card) => card.getAttribute("data-state") === wanted,
+      ),
+    state,
+    { timeout },
+  );
+}
+
+async function waitForChainState(
+  page: Page,
+  purpose: "preview" | "final" | "export",
+  state: string,
+  timeout = 120_000,
+) {
+  await page.waitForFunction(
+    ({ purpose: p, state: s }) =>
+      document
+        .querySelector(`[data-testid="delivery-${p}"]`)
+        ?.getAttribute("data-state") === s,
+    { purpose, state },
+    { timeout },
+  );
+}
+
+/** Approve through the card's own action, named by its purpose. */
+async function approvePending(page: Page, purpose = "预览方案") {
+  await page
+    .getByRole("article", { name: `${purpose} · 待确认` })
+    .getByRole("button", { name: "批准并执行", exact: true })
+    .click();
+}
+
 it("creates a project and reviews a recorded object removal in the built Chromium workbench", async () => {
   await withWorkbench(async (page, home) => {
     const clip = await makePeopleClip(home);
     await page.locator('input[type="file"]').setInputFiles(clip);
     await page.getByRole("button", { name: /two-people.mp4/ }).waitFor();
+    // The object workflow lives on its own monitor tab, so the suite opens it
+    // instead of assuming the toolbar is always mounted.
+    await page.getByRole("tab", { name: /^对象编辑/ }).click();
     await page.getByRole("button", { name: "新建去人/对象编辑" }).click();
     await page.getByRole("combobox", { name: "人物 1" }).selectOption("remove");
     await page.getByRole("combobox", { name: "人物 2" }).selectOption("keep");
@@ -61,7 +111,7 @@ it("creates a project and reviews a recorded object removal in the built Chromiu
     await page.getByRole("button", { name: "批准整段掩码" }).click();
     await page.getByRole("button", { name: "提交生成方案" }).click();
     await page.getByRole("button", { name: "批准并执行" }).click();
-    await page.getByText(/awaiting_review/).waitFor();
+    await waitForJobState(page, "awaiting_review");
   });
 }, 60_000);
 
@@ -88,18 +138,25 @@ it("previews an imported NTSC clip and submits the default two-second trim for r
     await page.getByRole("button", { name: "提交裁剪方案" }).click();
     await page.getByText(/实际时长 2\.002 秒/).waitFor();
     await page.getByRole("button", { name: "批准并执行" }).click();
-    await page.getByText(/awaiting_review/).waitFor();
+    await waitForChainState(page, "preview", "awaiting_review");
     await page.getByRole("button", { name: "校验并加载成片" }).click();
     await page.waitForFunction(() => {
       const video = document.querySelector<HTMLVideoElement>('video[controls]:not([aria-label="素材预览"])');
       return video && video.videoWidth === 640 && video.videoHeight === 360 && Math.abs(video.duration - 2.002) < 0.001;
     });
+    // Loading a candidate moves the monitor to the cut, so the suite returns to
+    // the source pane before re-authoring the trim.
+    await page.getByRole("tab", { name: "源素材" }).click();
     await page.getByLabel("时长秒数").fill("0.034");
     await page.getByRole("button", { name: "提交裁剪方案" }).click();
     await page.getByText(/实际时长 0\.033367 秒/).waitFor();
-    const previewApproval = page.getByText(/^preview · pending ·/).locator("..");
-    await previewApproval.getByRole("button", { name: "批准并执行" }).click();
-    await page.getByText(/awaiting_review/).nth(1).waitFor();
+    await approvePending(page);
+    // The second submit adds its own render: two jobs now wait for review.
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid^="job-"][data-state="awaiting_review"]').length >= 2,
+      undefined,
+      { timeout: 120_000 },
+    );
   });
 }, 60_000);
 
@@ -125,23 +182,60 @@ it("delivers the cut end to end: preview, final, export, and a saved file", asyn
     expect(await step("preview").innerText()).toBe("预览 · 待审批");
     expect(await step("final").innerText()).toBe("成片 · 待提交");
     expect(await step("export").innerText()).toBe("导出 · 待提交");
-    await page.getByText(/^preview · pending ·/).locator("..").getByRole("button", { name: "批准并执行" }).click();
-    await page.getByText(/awaiting_review/).first().waitFor({ timeout: 60_000 });
-    await page.waitForFunction(
-      () => document.querySelector('[data-testid="delivery-preview"]')?.getAttribute("data-state") === "awaiting_review",
-    );
+
+    // 1b. The approval card locates the change on the real plan; the draft keeps
+    //     its own range, so locating is navigation and not an edit.
+    await page
+      .getByRole("article", { name: "预览方案 · 待确认" })
+      .getByRole("button", { name: "定位修改", exact: true })
+      .click();
+    await page
+      .getByRole("status")
+      .filter({ hasText: "已定位方案素材与范围" })
+      .waitFor();
+    await page
+      .getByRole("button", { name: "方案范围 0.00 至 2.00 秒", exact: true })
+      .waitFor();
+
+    await approvePending(page);
+    await waitForChainState(page, "preview", "awaiting_review", 60_000);
 
     // 2. Reviewing the candidate unlocks delivery: approving `final` renders the
     //    full-resolution cut.
     await page.getByRole("button", { name: "校验并加载成片" }).first().click();
-    await page.getByText(/^final · pending ·/).locator("..").getByRole("button", { name: "批准并执行" }).click();
-    await page.getByText(/awaiting_delivery_approval/).first().waitFor({ timeout: 90_000 });
+
+    // 2b. The loaded candidate arms the source/program comparison: seeking the cut
+    //     seeks the original to the same instant of the plan range.
     await page.waitForFunction(
-      () => document.querySelector('[data-testid="delivery-final"]')?.getAttribute("data-state") === "awaiting_delivery",
+      () => (document.querySelector<HTMLVideoElement>('video[aria-label="成片预览"]')?.readyState ?? 0) >= 2,
+      undefined,
+      { timeout: 30_000 },
     );
+    await page.getByRole("button", { name: "对比 Split", exact: true }).click();
+    await page.getByLabel("成片预览", { exact: true }).evaluate((node) => {
+      (node as HTMLVideoElement).currentTime = 0.5;
+    });
+    await page.waitForFunction(() => {
+      const source = document.querySelector<HTMLVideoElement>('video[aria-label="同步原片对比"]');
+      return Boolean(source) && Math.abs(source!.currentTime - 0.5) < 0.07;
+    });
+
+    // 2c. Settings is a real modal: registration is never dressed up as a GPU run
+    //     proof, Escape closes it, and focus returns to the trigger.
+    const settingsTrigger = page.getByRole("button", { name: "应用设置", exact: true });
+    await settingsTrigger.click();
+    const settings = page.getByRole("dialog", { name: "应用设置", exact: true });
+    await settings.getByText("注册配置不是 GPU", { exact: false }).first().waitFor();
+    expect(await page.getByText("GPU Ready", { exact: true }).count()).toBe(0);
+    await page.keyboard.press("Escape");
+    await settings.waitFor({ state: "hidden" });
+    expect(await settingsTrigger.evaluate((el) => el === document.activeElement)).toBe(true);
+
+    await approvePending(page, "成片渲染");
+    await waitForChainState(page, "final", "awaiting_delivery", 90_000);
 
     // 3. Delivery is its own approval; approving it writes the export artifact.
-    await page.getByText(/^export · pending ·/).locator("..").getByRole("button", { name: "批准并执行" }).click();
+    await approvePending(page, "导出交付");
     const save = page.getByTestId("delivery-strip").getByRole("button", { name: "保存导出文件" });
     await save.waitFor({ timeout: 90_000 });
     const [download] = await Promise.all([page.waitForEvent("download"), save.click()]);
@@ -199,7 +293,7 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
     await page.getByText(/实际时长 1\.6 秒/).waitFor();
     await composer.fill("/approve");
     await page.getByRole("button", { name: "发送" }).click();
-    await page.getByText(/awaiting_review/).waitFor();
+    await waitForChainState(page, "preview", "awaiting_review");
 
     // Inspect QA & Artifacts in right monitor tab
     await page.getByRole("tab", { name: "QA 与产物" }).click();
@@ -207,6 +301,8 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
 
     // Load rendered candidate and verify 50/50 Comparison Split View + AudioMeter
     await page.getByRole("button", { name: "校验并加载成片" }).click();
+    // The meter is folded into 文件与声音检查 unless the operator opens it.
+    await page.getByText("文件与声音检查", { exact: true }).click();
     await page.getByLabel("音频电平与响度表").waitFor();
     await page.getByRole("button", { name: "对比 Split" }).click();
     await page.getByLabel("原片与成片分屏对比").waitFor();
@@ -740,12 +836,12 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByRole("button", { name: "提交序列 (3 段)" }).click();
     // 0.5 s + 0.5 s (the razored first shot) + 1.4 s, exactly as retyped above.
     await page.getByText(/序列方案已提交 · 3 段 \/ 2\.4 秒/).first().waitFor();
-    await page.getByText(/^preview · pending ·/).waitFor();
-    await page.getByRole("button", { name: "批准并执行" }).click();
+    await waitForChainState(page, "preview", "awaiting_approval");
+    await approvePending(page);
     // A render wait, not a UI race: this preview carries three segments, an overlay,
     // fades and two transitions, and the suite runs another FFmpeg-heavy e2e file in
     // parallel — 30 s (Playwright's default) was observed to be short under that load.
-    await page.getByText(/awaiting_review/).waitFor({ timeout: 90_000 });
+    await waitForChainState(page, "preview", "awaiting_review", 90_000);
   });
 }, 120_000);
 
@@ -778,13 +874,13 @@ it("delivers the caption list as a .srt next to the media from the band", async 
     // Submit → preview → final → export, then the sidecar has its own button next
     // to the media download (a delivery is two files now).
     await page.getByRole("button", { name: /提交序列/ }).click();
-    await page.getByText(/^preview · pending ·/).waitFor();
-    await page.getByRole("button", { name: "批准并执行" }).click();
-    await page.getByText(/awaiting_review/).first().waitFor({ timeout: 90_000 });
+    await waitForChainState(page, "preview", "awaiting_approval");
+    await approvePending(page);
+    await waitForChainState(page, "preview", "awaiting_review", 90_000);
     await page.getByRole("button", { name: "校验并加载成片" }).first().click();
-    await page.getByText(/^final · pending ·/).locator("..").getByRole("button", { name: "批准并执行" }).click();
-    await page.getByText(/awaiting_delivery_approval/).first().waitFor({ timeout: 90_000 });
-    await page.getByText(/^export · pending ·/).locator("..").getByRole("button", { name: "批准并执行" }).click();
+    await approvePending(page, "成片渲染");
+    await waitForChainState(page, "final", "awaiting_delivery", 90_000);
+    await approvePending(page, "导出交付");
 
     const strip = page.getByTestId("delivery-strip");
     await strip.getByRole("button", { name: "保存导出文件" }).waitFor({ timeout: 90_000 });
@@ -911,5 +1007,36 @@ it("unwinds and reapplies the band's named edits, including the clear that hides
     await page.getByRole("button", { name: /移除序列第 2 段/ }).click();
     await summary.filter({ hasText: "1 段" }).waitFor();
     expect(await page.getByRole("button", { name: "重做一步" }).isDisabled()).toBe(true);
+  });
+}, 60_000);
+
+it("selects permitted planning models and explains unavailable desktop authorization", async () => {
+  await withWorkbench(async (page) => {
+    await page.getByRole("tab", { name: "模型", exact: true }).click();
+    const register = async (provider: string, model: string, location: string) => {
+      await page.getByLabel("模型服务类型", { exact: true }).fill(provider);
+      await page.getByLabel("规划模型名称", { exact: true }).fill(model);
+      await page.getByLabel("模型位置", { exact: true }).selectOption(location);
+      await page.getByRole("button", { name: "登记模型配置", exact: true }).click();
+      await page.getByText(`${provider}/${model} (${location})`, { exact: true }).waitFor();
+    };
+    await register("local", "local-review", "local");
+    await register("chatgpt", "account-review", "cloud");
+    const models = page.getByLabel("当前规划模型", { exact: true });
+    // A cloud-only model is not offered until the project opts in: the picker
+    // reads the daemon's policy, not the local registry.
+    expect(await models.locator("option").allTextContents()).toEqual([
+      "local / local-review",
+    ]);
+    await page.getByRole("button", { name: "允许项目使用云模型", exact: true }).click();
+    await models.locator("option", { hasText: "chatgpt / account-review" }).waitFor({ state: "attached" });
+    await models.selectOption({ label: "chatgpt / account-review" });
+    await page.getByRole("tab", { name: "AI 助手", exact: true }).click();
+    await page.getByLabel("Agent 剪辑指令", { exact: true }).fill("整理剪辑方案");
+    await page.getByRole("button", { name: "发送", exact: true }).click();
+    // Starting the plan explains why this build cannot run it instead of silently
+    // falling back to the local model.
+    await page.getByText(/规划启动失败：ChatGPT 规划需要桌面版登录/).waitFor();
+    expect(await models.inputValue()).toBe(JSON.stringify(["chatgpt", "account-review"]));
   });
 }, 60_000);
