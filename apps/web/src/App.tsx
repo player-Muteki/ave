@@ -336,6 +336,7 @@ export function App() {
   const [runQuestions, setRunQuestions] = useState<RunQuestion[]>([]);
 
   const selectedProject = useRef("");
+  const projectSelection = useRef(0);
   const refreshSequence = useRef(0);
   const playOutBoundary = useRef<number | null>(null);
 
@@ -399,6 +400,7 @@ export function App() {
     async (projId: string) => {
       if (selectedProject.current !== projId) {
         selectedProject.current = projId;
+        projectSelection.current += 1;
         setSnapshot(null);
         setObjectEdits([]);
         setPreviewUrl("");
@@ -413,22 +415,44 @@ export function App() {
         setMediaDurationSec(0);
         setShuttleSpeed(0);
         setMarkers([]);
+        setV1Visible(true);
+        setV1Locked(false);
         setSequenceEdits({ clips: [], history: emptySequenceEditHistory() });
         setSequenceError("");
+        setSequenceLockNotice("");
         setSequenceBusy(false);
         setSequenceTransition("crossfade");
         setSequenceTransitionSeconds("0.4");
         setSequenceOutputFrame("source");
         setSequenceQuality("default");
+        setSequenceOutputLoudness("off");
+        setSequenceCaptionSidecar("none");
+        setSequenceKeyframe("auto");
+        setSequenceBitrateCap("auto");
+        setSequenceIntraOnly(false);
+        setSequenceTransitionAudio("constantGain");
+        setSequencePixelAspect("auto");
+        setSequenceAudioChannels("mix");
+        setSequenceH264Level("auto");
+        setSequenceOutputScaling("fit");
+        setSequenceAudio(true);
+        setSequenceDeliveryRate("grid");
+        setSequenceOutputMedia("video");
         setSequenceRangeStart("");
         setSequenceRangeLength("");
+        setSequenceFrameRate("source");
         setSequenceOverlay(null);
         setSequenceRangesOpen(false);
         setSequenceFadesOpen(false);
         setSequenceRazorSec("1");
+        setSequenceMarkIn(null);
+        setSequenceMarkOut(null);
         setSequenceCaptionsOpen(false);
         setSequenceCaptionMode("metadata");
         setSequenceCaptionStyle(DEFAULT_SEQUENCE_CAPTION_STYLE);
+        setA1Muted(false);
+        setA1GainMilli("0");
+        setA1Solo(false);
         setDirtyTrim(false);
         setActiveRunId("");
         setActiveRunState("");
@@ -1234,6 +1258,7 @@ export function App() {
   const handleEstimateSequence = async () => {
     const client = clientRef.current;
     if (!client || !snapshot || sequence.length < 2 || sequenceBusy) return;
+    const selection = projectSelection.current;
     setSequenceBusy(true);
     setSequenceError("");
     try {
@@ -1279,6 +1304,7 @@ export function App() {
         requestId: nextReqId("est-seq"),
         draft,
       });
+      if (projectSelection.current !== selection) return;
       setTimelineEstimate(est);
       // The estimate is the program the daemon measured; when only a slice of it
       // is delivered, say so here instead of letting the number read as the file's
@@ -1290,9 +1316,9 @@ export function App() {
         `序列预估输出 ${est.effectiveMainDurationSeconds} 秒${delivered} · ${view.clips.length} 段 · ${secondsToCleanString(view.totalSec, 2)} 秒成片`,
       );
     } catch (err) {
-      setSequenceError(formatError(err));
+      if (projectSelection.current === selection) setSequenceError(formatError(err));
     } finally {
-      setSequenceBusy(false);
+      if (projectSelection.current === selection) setSequenceBusy(false);
     }
   };
 
@@ -1300,6 +1326,7 @@ export function App() {
     const client = clientRef.current;
     if (!client || !snapshot || sequence.length < 2 || sequenceBusy) return;
     const projectId = snapshot.projectId;
+    const selection = projectSelection.current;
     setSequenceBusy(true);
     setSequenceError("");
     try {
@@ -1348,7 +1375,7 @@ export function App() {
         draft,
       });
       await refreshProject(projectId);
-      if (selectedProject.current === projectId) {
+      if (projectSelection.current === selection) {
         const seconds = secondsToCleanString(view.totalSec, 2);
         setStatus(`序列方案已提交 · ${resolved.length} 段 / ${seconds} 秒，请在审批队列确认。`);
         pushMessage(
@@ -1359,9 +1386,9 @@ export function App() {
         );
       }
     } catch (err) {
-      if (selectedProject.current === projectId) setSequenceError(formatError(err));
+      if (projectSelection.current === selection) setSequenceError(formatError(err));
     } finally {
-      setSequenceBusy(false);
+      if (projectSelection.current === selection) setSequenceBusy(false);
     }
   };
 
