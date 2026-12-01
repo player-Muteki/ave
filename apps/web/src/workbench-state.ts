@@ -8,6 +8,7 @@ import {
   STILL_DEFAULT_SECONDS,
   STILL_ONLY_SEQUENCE_RATE,
   TRANSITION_KINDS,
+  type ApprovalRequest,
   type AssetMetadata,
   type CaptionAnchor,
   type CaptionBackground,
@@ -2701,30 +2702,44 @@ const DELIVERY_DETAIL: Record<DeliveryStepState, string> = {
 };
 
 /**
- * The delivery chain of one project: preview → final → export. It is derived
- * only from what the daemon already reports (approvals plus the job each one
- * started), so the strip can never claim a step the store does not hold.
+ * Follow the latest preview request through review and export. Each review
+ * approval refers to the candidate job that opened it.
  */
 export function describeDelivery(snapshot: Pick<ProjectSnapshot, "approvals" | "jobs">): DeliveryState {
   const steps: DeliveryStep[] = [];
   let exportJob: JobSnapshot | undefined;
-  const purposes = ["preview", "final", "export"] as const;
-  for (const purpose of purposes) {
-    const approval = [...snapshot.approvals].reverse().find((candidate) => candidate.purpose === purpose);
-    const job = approval
-      ? [...snapshot.jobs].reverse().find((candidate) => candidate.approvalId === approval.approvalId)
-      : undefined;
+  const approvals = [...snapshot.approvals].reverse();
+  const jobs = [...snapshot.jobs].reverse();
+  const jobFor = (approval: ApprovalRequest | undefined) =>
+    approval && jobs.find((job) => job.approvalId === approval.approvalId);
+  const nextApproval = (purpose: "final" | "export", previous: ApprovalRequest | undefined) => {
+    const job = jobFor(previous);
+    return approvals.find((approval) =>
+      approval.purpose === purpose &&
+      (!previous || (
+        job &&
+        approval.planHash === previous.planHash &&
+        approval.subjectId === job.jobId
+      )),
+    );
+  };
+  const preview = approvals.find((approval) => approval.purpose === "preview");
+  // A bounded snapshot can omit the earlier approvals of an in-flight chain.
+  const final = nextApproval("final", preview);
+  const delivery = preview && !final ? undefined : nextApproval("export", final);
+  const chain = [
+    { purpose: "preview", approval: preview, next: final },
+    { purpose: "final", approval: final, next: delivery },
+    { purpose: "export", approval: delivery, next: undefined },
+  ] as const;
+  for (const { purpose, approval, next } of chain) {
+    const job = jobFor(approval);
     // A gate is passed once the next one is *decided*: the daemon opens the
     // `final` approval as soon as a preview finishes, so the existence of the
     // next approval only means "reviewable", not "reviewed". A preview job also
     // stays at `awaiting_review` forever, which must not read as "still waiting
     // on the operator" after they went on to approve delivery.
-    const nextPurpose = purposes[purposes.indexOf(purpose) + 1];
-    const nextDecided = nextPurpose
-      ? snapshot.approvals.some(
-          (candidate) => candidate.purpose === nextPurpose && candidate.status === "approved",
-        )
-      : false;
+    const nextDecided = next?.status === "approved";
     let state: DeliveryStepState = "idle";
     if (approval?.status === "rejected") state = "rejected";
     else if (job && DELIVERY_ACTIVE_STATES.has(job.state)) state = "rendering";

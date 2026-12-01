@@ -213,6 +213,7 @@ export function App() {
   const [runQuestions, setRunQuestions] = useState<RunQuestion[]>([]);
 
   const selectedProject = useRef("");
+  const projectSelection = useRef(0);
   const refreshSequence = useRef(0);
   const playOutBoundary = useRef<number | null>(null);
 
@@ -398,6 +399,7 @@ export function App() {
     setAssetMetadata: setAssetMetadataMap,
     setTimelineEstimate,
     selectedProject,
+    projectSelection,
     refreshProject,
     selectedAssetId,
     startSec,
@@ -409,6 +411,7 @@ export function App() {
     async (projId: string) => {
       if (selectedProject.current !== projId) {
         selectedProject.current = projId;
+        projectSelection.current += 1;
         setSnapshot(null);
         setObjectEdits([]);
         setPreviewUrl("");
@@ -423,22 +426,44 @@ export function App() {
         setMediaDurationSec(0);
         setShuttleSpeed(0);
         setMarkers([]);
+        setV1Visible(true);
+        setV1Locked(false);
         setSequenceEdits({ clips: [], history: emptySequenceEditHistory() });
         setSequenceError("");
+        setSequenceLockNotice("");
         setSequenceBusy(false);
         setSequenceTransition("crossfade");
         setSequenceTransitionSeconds("0.4");
         setSequenceOutputFrame("source");
         setSequenceQuality("default");
+        setSequenceOutputLoudness("off");
+        setSequenceCaptionSidecar("none");
+        setSequenceKeyframe("auto");
+        setSequenceBitrateCap("auto");
+        setSequenceIntraOnly(false);
+        setSequenceTransitionAudio("constantGain");
+        setSequencePixelAspect("auto");
+        setSequenceAudioChannels("mix");
+        setSequenceH264Level("auto");
+        setSequenceOutputScaling("fit");
+        setSequenceAudio(true);
+        setSequenceDeliveryRate("grid");
+        setSequenceOutputMedia("video");
         setSequenceRangeStart("");
         setSequenceRangeLength("");
+        setSequenceFrameRate("source");
         setSequenceOverlay(null);
         setSequenceRangesOpen(false);
         setSequenceFadesOpen(false);
         setSequenceRazorSec("1");
+        setSequenceMarkIn(null);
+        setSequenceMarkOut(null);
         setSequenceCaptionsOpen(false);
         setSequenceCaptionMode("metadata");
         setSequenceCaptionStyle(DEFAULT_SEQUENCE_CAPTION_STYLE);
+        setA1Muted(false);
+        setA1GainMilli("0");
+        setA1Solo(false);
         setDirtyTrim(false);
         setActiveRunId("");
         setActiveRunState("");

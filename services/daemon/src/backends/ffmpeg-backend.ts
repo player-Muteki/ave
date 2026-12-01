@@ -213,6 +213,8 @@ export class FfmpegBackend implements DeterministicBackend {
     if (job.kind !== "preview" && job.kind !== "final") {
       editorFailure("CAPABILITY_UNAVAILABLE", "Not a render job");
     }
+    const audioOnly = job.kind === "final" && plan.outputMedia === "audio";
+    const withAudio = plan.includeAudio !== false;
     for (const op of [...plan.trimOperations, ...plan.audioOperations]) {
       const asset = assets.get(op.source.assetId);
       if (!asset || (await sha256File(cas.pathFor(asset.original))) !== asset.original.sha256) {
@@ -287,7 +289,7 @@ export class FfmpegBackend implements DeterministicBackend {
       // number the QA reports is the number of the folded file. The preview is the
       // mix the operator is judging, so neither pass touches it.
       let delivered = output;
-      if (job.kind === "final" && (plan.outputLufs || plan.outputAudioChannels)) {
+      if (job.kind === "final" && withAudio && (plan.outputLufs || plan.outputAudioChannels)) {
         const pass = await this.finishDeliveryAudio(
           output,
           path.join(directory, "delivery-audio.mp4"),
@@ -297,7 +299,7 @@ export class FfmpegBackend implements DeterministicBackend {
         delivered = pass.path;
         loudness = pass.report;
       }
-      outputBlob = await cas.importFile(delivered, "video/mp4");
+      outputBlob = await cas.importFile(delivered, audioOnly ? "audio/mp4" : "video/mp4");
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
@@ -326,19 +328,21 @@ export class FfmpegBackend implements DeterministicBackend {
       if (mean && max) audioLoudness = { meanVolumeDb: mean, maxVolumeDb: max };
     }
 
-    const audioProfile = [...assets.values()].flatMap((a) => a.streams).find((s) => s.kind === "audio");
+    const audioProfile = withAudio
+      ? [...assets.values()].flatMap((a) => a.streams).find((s) => s.kind === "audio")
+      : undefined;
     // FilmCraft's `AudioSettings.channels`: an authored fold is what the delivered
     // stream must have, so it is checked instead of the source asset's own count —
     // a stereo source delivered as mono is a delivery, not a mismatch.
-    const deliveredChannels = channelsOf(plan.outputAudioChannels, job.kind);
+    const deliveredChannels = withAudio ? channelsOf(plan.outputAudioChannels, job.kind) : undefined;
     // A delivery without sound is checked against the one stream it should have.
     checkCandidate(
       probe.document,
       firstAsset,
       plan,
       job.kind,
-      plan.includeAudio === false ? undefined : audioProfile,
-      plan.outputMedia === "audio" && job.kind === "final",
+      audioProfile,
+      audioOnly,
       true,
       deliveredChannels,
     );
@@ -346,7 +350,7 @@ export class FfmpegBackend implements DeterministicBackend {
     // A file with no picture has nothing to show: the proxy is cut from the video
     // stream, so an audio-only delivery reviews through its QA (duration, loudness).
     const reviewProxy =
-      job.kind === "final" && plan.outputMedia !== "audio"
+      job.kind === "final" && !audioOnly
         ? await this.createFinalReviewProxy(
             outputBlob,
             probe.document,
@@ -501,9 +505,12 @@ export class FfmpegBackend implements DeterministicBackend {
       editorFailure("CAPABILITY_UNAVAILABLE", "A caption sidecar needs at least one delivered cue");
     }
 
+    const outputBlob = plan.outputMedia === "audio"
+      ? { ...candidate.blob, mediaType: "audio/mp4" }
+      : candidate.blob;
     const manifestBlob = await cas.writeJson({
       exportId: job.jobId,
-      output: candidate.blob,
+      output: outputBlob,
       sourceManifestHash: plan.baseAssetManifestHash,
       revision: candidate.revision,
       planHash: plan.planHash,
@@ -569,6 +576,7 @@ export class FfmpegBackend implements DeterministicBackend {
       jobId: job.jobId,
       artifactId: `${job.jobId}:export`,
       kind: "export",
+      blob: outputBlob,
     };
     const manifest: ArtifactRef = {
       ...output,
@@ -1399,17 +1407,15 @@ ops.forEach((op, i) => {
       : plan.outputFrame
         ? { width: plan.outputFrame.width, height: plan.outputFrame.height }
         : null;
-    // The delivery range is a slice of the assembled program: `trim` after the
-    // last transition/overlay keeps every offset the plan declared, `setpts`
-    // rebases the slice to zero so the encoder sees a normal stream.
-    let programIn = "[vcat]";
-    if (plan.outputRange) {
-      filters.push(
-        `[vcat]trim=start=${rationalSecondsPrecise(plan.outputRange.start)}:duration=${rationalSecondsPrecise(plan.outputRange.duration)},setpts=PTS-STARTPTS[vrange]`,
-      );
-      programIn = "[vrange]";
-    }
     if (!audioOnly) {
+      // Trim after the last transition/overlay, then rebase the slice to zero.
+      let programIn = "[vcat]";
+      if (plan.outputRange) {
+        filters.push(
+          `[vcat]trim=start=${rationalSecondsPrecise(plan.outputRange.start)}:duration=${rationalSecondsPrecise(plan.outputRange.duration)},setpts=PTS-STARTPTS[vrange]`,
+        );
+        programIn = "[vrange]";
+      }
       // An authored pixel aspect is a property of the file, like the keyframe
       // grid: the preview keeps square pixels so the review proxy is unchanged.
       const sar = kind === "preview" ? undefined : plan.outputPixelAspect;

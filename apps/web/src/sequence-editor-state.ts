@@ -92,6 +92,12 @@ export interface SequenceEditorDeps {
   setTimelineEstimate: (estimate: EstimateTimelineResult | null) => void;
   /** Which project the page is on, so a late reply does not land on another one. */
   selectedProject: RefObject<string>;
+  /**
+   * Bumped every time the page switches project. A reply that started before the
+   * switch must not write this project's state into the next one — `selectedProject`
+   * alone cannot tell two visits to the same project apart.
+   */
+  projectSelection: RefObject<number>;
   refreshProject: (projectId: string) => Promise<void>;
   /** The asset the source monitor has selected — what "加入序列" appends. */
   selectedAssetId: string;
@@ -113,6 +119,7 @@ export function useSequenceEditor(deps: SequenceEditorDeps) {
     setAssetMetadata,
     setTimelineEstimate,
     selectedProject,
+    projectSelection,
     refreshProject,
     selectedAssetId,
     startSec,
@@ -714,6 +721,7 @@ export function useSequenceEditor(deps: SequenceEditorDeps) {
   const handleEstimateSequence = async () => {
     const client = clientRef.current;
     if (!client || !snapshot || sequence.length < 2 || sequenceBusy) return;
+    const selection = projectSelection.current;
     setSequenceBusy(true);
     setSequenceError("");
     try {
@@ -759,6 +767,7 @@ export function useSequenceEditor(deps: SequenceEditorDeps) {
         requestId: nextReqId("est-seq"),
         draft,
       });
+      if (projectSelection.current !== selection) return;
       setTimelineEstimate(est);
       // The estimate is the program the daemon measured; when only a slice of it
       // is delivered, say so here instead of letting the number read as the file's
@@ -770,9 +779,9 @@ export function useSequenceEditor(deps: SequenceEditorDeps) {
         `序列预估输出 ${est.effectiveMainDurationSeconds} 秒${delivered} · ${view.clips.length} 段 · ${secondsToCleanString(view.totalSec, 2)} 秒成片`,
       );
     } catch (err) {
-      setSequenceError(formatError(err));
+      if (projectSelection.current === selection) setSequenceError(formatError(err));
     } finally {
-      setSequenceBusy(false);
+      if (projectSelection.current === selection) setSequenceBusy(false);
     }
   };
 
@@ -780,6 +789,7 @@ export function useSequenceEditor(deps: SequenceEditorDeps) {
     const client = clientRef.current;
     if (!client || !snapshot || sequence.length < 2 || sequenceBusy) return;
     const projectId = snapshot.projectId;
+    const selection = projectSelection.current;
     setSequenceBusy(true);
     setSequenceError("");
     try {
@@ -828,7 +838,7 @@ export function useSequenceEditor(deps: SequenceEditorDeps) {
         draft,
       });
       await refreshProject(projectId);
-      if (selectedProject.current === projectId) {
+      if (projectSelection.current === selection) {
         const seconds = secondsToCleanString(view.totalSec, 2);
         setStatus(`序列方案已提交 · ${resolved.length} 段 / ${seconds} 秒，请在审批队列确认。`);
         pushMessage(
@@ -839,9 +849,9 @@ export function useSequenceEditor(deps: SequenceEditorDeps) {
         );
       }
     } catch (err) {
-      if (selectedProject.current === projectId) setSequenceError(formatError(err));
+      if (projectSelection.current === selection) setSequenceError(formatError(err));
     } finally {
-      setSequenceBusy(false);
+      if (projectSelection.current === selection) setSequenceBusy(false);
     }
   };
 
