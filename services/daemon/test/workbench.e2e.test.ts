@@ -430,6 +430,18 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     expect(await page.getByLabel("H.264 级别").isDisabled()).toBe(true);
     await page.getByLabel("交付介质").selectOption("video");
 
+    // How many channels the file carries is a delivery decision as well
+    // (FilmCraft's `AudioSettings.channels`): the band names the fold it authored,
+    // and a silent delivery has nothing to fold.
+    await page.getByLabel("交付声道").selectOption("mono");
+    await summary.filter({ hasText: "单声道交付" }).waitFor();
+    await page.getByLabel("交付声道").selectOption("mix");
+    await summary.filter({ hasText: "单声道交付" }).waitFor({ state: "hidden" });
+    await page.getByLabel("交付带声音").uncheck();
+    expect(await page.getByLabel("交付声道").isDisabled()).toBe(true);
+    expect(await page.getByLabel("交付声道").inputValue()).toBe("mix");
+    await page.getByLabel("交付带声音").check();
+
     // The encoder tier is authored next to the delivery size; "默认" leaves the
     // plan without a tier, so the daemon's own default stands.
     await page.getByLabel("画质").selectOption("high");
@@ -730,9 +742,12 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByText(/序列方案已提交 · 3 段 \/ 2\.4 秒/).first().waitFor();
     await page.getByText(/^preview · pending ·/).waitFor();
     await page.getByRole("button", { name: "批准并执行" }).click();
-    await page.getByText(/awaiting_review/).waitFor();
+    // A render wait, not a UI race: this preview carries three segments, an overlay,
+    // fades and two transitions, and the suite runs another FFmpeg-heavy e2e file in
+    // parallel — 30 s (Playwright's default) was observed to be short under that load.
+    await page.getByText(/awaiting_review/).waitFor({ timeout: 90_000 });
   });
-}, 60_000);
+}, 120_000);
 
 it("delivers the caption list as a .srt next to the media from the band", async () => {
   await withWorkbench(async (page, home) => {

@@ -7,6 +7,8 @@ import argparse
 import contextlib
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,6 +23,15 @@ from pathlib import Path
 # `-threads` override, so the frames and rate control stay identical.
 LOCK_PATH = Path(tempfile.gettempdir()) / "ave-r0-golden-media.lock"
 LOCK_TIMEOUT_SECONDS = 300.0
+
+# The e2e suite asks for these samples ~40 times per run, each with its own output
+# directory, and every request used to re-encode all four: minutes of libx264 work
+# that also fought the renders under test for the machine. Now the samples are
+# built once into a cache and copied out, with the manifest's hashes checked on
+# every reuse so a stale or truncated cache is rebuilt instead of trusted. The
+# bytes are deterministic (see BITEXACT below), which is what makes the copy the
+# same file the encoder produced.
+CACHE_ROOT = Path(tempfile.gettempdir()) / "ave-r0-golden-cache"
 
 # Byte-exact muxing. Without these the containers stamp the encoder build and
 # Matroska adds a random segment UID, so two runs of the same command produce
@@ -245,16 +256,60 @@ def verify_samples(out_dir: Path) -> list[dict]:
     return report
 
 
+def cached_samples(out_dir: Path, refresh: bool = False) -> list[Path]:
+    """Put the four samples in `out_dir`, encoding them once into `CACHE_ROOT`."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    manifest = CACHE_ROOT / "manifest.json"
+    cached: list[str] = []
+    if not refresh and manifest.is_file():
+        try:
+            entries = json.loads(manifest.read_text(encoding="utf-8"))["samples"]
+            for name, digest in entries.items():
+                if sha256_file(CACHE_ROOT / name) != digest:
+                    raise RuntimeError(f"{name} in the cache no longer matches its hash")
+            cached = list(entries)
+        except (OSError, KeyError, TypeError, ValueError, RuntimeError):
+            # A cache that cannot be checked is not a cache: rebuild it below rather
+            # than hand a caller bytes nobody vouched for.
+            cached = []
+    if not cached:
+        staging = Path(tempfile.mkdtemp(prefix="ave-r0-golden-build-"))
+        try:
+            created = generate_samples(staging)
+            # Verify before the cache takes the bytes: an interrupted or broken encode
+            # must not become the copy every later caller gets.
+            verify_samples(staging)
+            CACHE_ROOT.mkdir(parents=True, exist_ok=True)
+            entries: dict[str, str] = {}
+            for path in created:
+                entries[path.name] = sha256_file(path)
+                os.replace(path, CACHE_ROOT / path.name)
+            staging_manifest = CACHE_ROOT / "manifest.json.tmp"
+            staging_manifest.write_text(json.dumps({"samples": entries}, indent=2), encoding="utf-8")
+            os.replace(staging_manifest, manifest)
+            cached = list(entries)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+    for name in cached:
+        shutil.copyfile(CACHE_ROOT / name, out_dir / name)
+    return [out_dir / name for name in cached]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", type=Path, default=Path("/tmp/ave-r0-golden"))
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="re-encode the samples instead of copying the cached ones",
+    )
     args = parser.parse_args()
 
-    # One hold covers the encode and the decode check: a parallel worker must not
-    # start its own encoders (or its own full decodes) while this one runs.
+    # One hold covers building the cache, copying it out and the decode check: a
+    # parallel worker must not encode (or fully decode) a second set meanwhile.
     with generation_lock():
-        generate_samples(args.out_dir)
+        cached_samples(args.out_dir, refresh=args.refresh)
         if args.verify:
             report = verify_samples(args.out_dir)
             print(json.dumps({"outDir": str(args.out_dir), "samples": report}, indent=2))
