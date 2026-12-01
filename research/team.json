@@ -73,7 +73,7 @@
       "title": "原生 SQLite 5 Repository、CAS、Daemon 与原生 Planner 闭环",
       "owners": ["lead", "l"],
       "status": "done",
-      "evidence": "storage/sqlite/test/sqlite-store.test.ts; services/daemon/test/daemon.e2e.test.ts; services/daemon/test/planner.e2e.test.ts"
+      "evidence": "storage/sqlite/test/sqlite-store.test.ts; services/daemon/test/e2e/lifecycle.e2e.test.ts; services/daemon/test/e2e/delivery.e2e.test.ts; services/daemon/test/planner.e2e.test.ts"
     },
     {
       "id": "media-worker",
