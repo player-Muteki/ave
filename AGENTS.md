@@ -33,4 +33,6 @@
 ## 团队统计
 
 - `DIVISION.svg` 只能由 `python3 scripts/update_division.py` 生成；人员职责与任务状态改 `research/team.json`。
-- 功能提交后单独提交统计刷新，提交主题使用 `chore(stats): refresh division`。
+- **统计刷新不再跟着每个功能提交走**：`.github/workflows/stats-refresh.yml` 每天（或手动触发）重新生成一次并提交 `chore(stats): refresh division`。功能提交里不要带 `DIVISION.svg`；本地只有在一批工作收尾时才手动跑一次脚本并单独提交。
+  - 原因：计数器（提交数 / 有效代码行 / 快照哈希）没有任何产品信息，跟着功能提交走会让一半的提交历史变成 3 行 SVG 数字变动。
+- 参考检出（`paseo/`、`pi/`、`filmcraft/`、`vendor/`、`references/`）是只读的本地副本，由 `scripts/bootstrap_references.py` 还原，已被 `.gitignore`、`vitest.config.ts`、`check_project.py` 与 `update_division.py` 排除；不要在它们上面跑全仓扫描，也不要提交。

@@ -95,6 +95,48 @@ def check_team(errors: list[str]) -> None:
                 fail(errors, f"team.json: {item['id']} 证据不存在 {evidence}")
 
 
+def check_division_contents(errors: list[str]) -> None:
+    """Every member and every workstream in team.json must appear in DIVISION.svg.
+
+    This used to regenerate the graphic and compare it byte for byte, which tied
+    `check_project` to HEAD: the SVG embeds the head tree hash and the counters, so
+    *any* commit made it stale and every feature commit had to carry a
+    three-line `chore(stats): refresh division`. Half of the last 104 commits were
+    exactly that. The graphic is a dated snapshot (it says so in its own label) and
+    `.github/workflows/stats-refresh.yml` regenerates it on a schedule, so what is
+    checked here is the part that would be a real defect: the graphic was produced
+    from this team.json — same members, same workstreams — rather than hand-edited
+    or forgotten when the roster changed.
+
+    `scripts/update_division.py --check` still exists and still fails on any
+    difference; the stats workflow runs it right after generating.
+    """
+    path = ROOT / "DIVISION.svg"
+    team = ROOT / "research" / "team.json"
+    if not path.exists() or not team.exists():
+        return
+    try:
+        data = json.loads(team.read_text(encoding="utf-8"))
+        svg = path.read_text(encoding="utf-8")
+    except (json.JSONDecodeError, OSError) as error:
+        fail(errors, f"DIVISION.svg / team.json 无法读取：{error}")
+        return
+    workstreams = data.get("workstreams", [])
+    for member in data.get("members", []):
+        if member.get("name") and member["name"] not in svg:
+            fail(errors, f"DIVISION.svg: 缺少成员 {member['name']}（先跑 update_division.py）")
+            continue
+        # The per-member progress line is the graphic's only derived number, and the
+        # one a roster change can silently invalidate: same formula as
+        # `update_division.member_progress`, so the two cannot read differently.
+        assigned = [item for item in workstreams if member.get("id") in item.get("owners", [])]
+        done = sum(item.get("status") == "done" for item in assigned)
+        progress = round(100 * done / len(assigned)) if assigned else 0
+        line = f"{progress}%（{done}/{len(assigned)} 项）"
+        if line not in svg:
+            fail(errors, f"DIVISION.svg: {member['name']} 的进度不是 {line}（先跑 update_division.py）")
+
+
 def main() -> int:
     errors: list[str] = []
     for document in markdown_files():
@@ -134,22 +176,7 @@ def main() -> int:
             )
             if res.returncode:
                 fail(errors, res.stdout.strip() or res.stderr.strip())
-    repository = subprocess.run(
-        ["git", "-C", str(ROOT), "rev-parse", "--is-inside-work-tree"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if repository.returncode == 0 and repository.stdout.strip() == "true":
-        generated = subprocess.run(
-            [sys.executable, str(ROOT / "scripts" / "update_division.py"), "--check"],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if generated.returncode:
-            fail(errors, generated.stderr.strip())
+    check_division_contents(errors)
     if errors:
         print("项目校验失败：", file=sys.stderr)
         for error in errors:
