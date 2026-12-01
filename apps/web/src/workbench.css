@@ -743,7 +743,65 @@ code {
 .ave-studio[data-workspace="ai"] .ave-rail {
   background: var(--bg-sidebar);
 }
-.ave-studio[data-workspace="ai"] .ave-project-item {
+.ave-studio[data-workspace="ai"] .ave-project-group {
+  flex-shrink: 0;
+  min-width: 0;
+}
+.ave-project-chats {
+  padding: 4px 0 8px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ave-project-chats > input {
+  width: 100%;
+  margin-block: 4px;
+}
+.ave-chat-item {
+  width: 100%;
+  justify-content: flex-start;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: var(--radius-md);
+  flex-shrink: 0;
+}
+.ave-chat-item.active {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+.ave-workspace-path {
+  font-size: 10px;
+  padding: 2px 6px;
+  min-width: 0;
+  justify-content: flex-start;
+  color: var(--text-secondary);
+}
+.ave-workspace-path > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ave-preview-file-header {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ave-preview-file-header > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+
+.ave-project-item {
   border-radius: 8px;
   min-height: 36px;
 }
@@ -2111,6 +2169,138 @@ code {
   line-height: 1.7;
   color: var(--text-primary);
 }
+.ave-chat-markdown {
+  white-space: normal;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: inherit;
+  line-height: 1.75;
+}
+.ave-chat-markdown > * + * {
+  margin-top: 12px;
+}
+.ave-chat-markdown h1 {
+  font-size: 1.5em;
+  line-height: 1.4;
+}
+.ave-chat-markdown h2 {
+  font-size: 1.3em;
+  line-height: 1.4;
+}
+.ave-chat-markdown h3 {
+  font-size: 1.12em;
+}
+.ave-chat-markdown strong {
+  font-weight: 600;
+}
+.ave-chat-markdown ul,
+.ave-chat-markdown ol {
+  padding-left: 24px;
+}
+.ave-chat-markdown li + li {
+  margin-top: 5px;
+}
+.ave-chat-markdown blockquote {
+  margin-inline: 0;
+  padding-left: 14px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+.ave-chat-markdown code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--bg-surface);
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+}
+.ave-chat-code {
+  position: relative;
+  background: var(--bg-surface);
+  border-radius: var(--radius-md);
+  padding-top: 32px;
+  overflow: hidden;
+}
+.ave-chat-code > button {
+  position: absolute;
+  right: 5px;
+  top: 4px;
+  color: var(--text-secondary);
+}
+.ave-chat-code pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  max-height: 400px;
+  white-space: pre;
+}
+.ave-chat-code code {
+  background: transparent;
+  padding: 0;
+}
+.ave-chat-table {
+  overflow-x: auto;
+}
+.ave-chat-table table {
+  border-collapse: collapse;
+  min-width: 50%;
+  font-size: 0.95em;
+}
+.ave-chat-table th,
+.ave-chat-table td {
+  padding: 7px 12px;
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+}
+.ave-chat-table th {
+  background: var(--bg-surface);
+  font-weight: 600;
+}
+.ave-chat-file-link {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 13px;
+  padding-block: 6px;
+  text-decoration: underline;
+}
+.ave-chat-file-link > span {
+  overflow-wrap: anywhere;
+}
+.ave-run-activity {
+  white-space: normal;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.ave-run-activity > summary {
+  padding-block: 5px;
+  cursor: pointer;
+}
+.ave-run-activity ol {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+}
+.ave-run-activity li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0;
+}
+.ave-run-activity li > .ave-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.ave-run-activity li[data-state="failed"] {
+  color: var(--danger);
+}
+.ave-run-activity li p {
+  margin-top: 3px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
 .ave-history-links {
   padding-block: 10px;
   flex-shrink: 0;

@@ -33,6 +33,9 @@ import {
   jobAwaitsUser,
 } from "../review-model.js";
 import { Icon } from "./Icon.js";
+import { ChatMarkdown } from "./ChatMarkdown.js";
+import { RunActivity } from "./RunActivity.js";
+import { Modal } from "./Modal.js";
 import {
   requestOutcome,
   requestWork,
@@ -61,12 +64,14 @@ export interface LocalAgentMessage {
   role: "user" | "assistant" | "system";
   text: string;
   timestamp: string;
+  conversationId?: string;
 }
 
 export interface QueuedFollowUp {
   id: string;
   text: string;
   input?: StartPlanningRunInput;
+  afterRunId?: string;
 }
 
 // Row components are memoised so an unrelated studio update (one streamed event,
@@ -413,8 +418,10 @@ const JobCard = React.memo(function JobCard({
 
 const MessageRow = React.memo(function MessageRow({
   message: m,
+  onOpenLink,
 }: {
   message: LocalAgentMessage;
+  onOpenLink?: (href: string) => boolean;
 }) {
   return (
     <div className={`ave-stream-card ${m.role}`}>
@@ -428,7 +435,11 @@ const MessageRow = React.memo(function MessageRow({
         </span>
         <span>{m.timestamp}</span>
       </div>
-      <div style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>{m.text}</div>
+      {m.role === "user" ? (
+        <div style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>{m.text}</div>
+      ) : (
+        <ChatMarkdown text={m.text} onOpenLink={onOpenLink} />
+      )}
     </div>
   );
 });
@@ -438,6 +449,10 @@ const RequestCard = React.memo(function RequestCard({
   snapshot,
   capabilities,
   latest,
+  conversationOnly = false,
+  client,
+  onOpenArtifact,
+  onOpenLink,
   children,
   onRefresh,
   ...actions
@@ -446,6 +461,10 @@ const RequestCard = React.memo(function RequestCard({
   snapshot: ProjectSnapshot;
   capabilities?: CapabilitySet | null;
   latest: boolean;
+  conversationOnly?: boolean;
+  client?: AveClient | null;
+  onOpenArtifact?: (job: JobSnapshot) => void;
+  onOpenLink?: (href: string) => boolean;
   children?: React.ReactNode;
   onRefresh?: () => void;
   onInspect?: (approval: ApprovalRequest, adjust?: boolean) => void;
@@ -482,6 +501,94 @@ const RequestCard = React.memo(function RequestCard({
         }
       : requestOutcome(run, work.plans.length > 0);
   const asset = snapshot.assets.find((a) => a.assetId === run.scope?.assetId);
+  if (conversationOnly) {
+    const automatic = snapshot.workspace?.automaticExecution;
+    const outputs = work.jobs.filter(
+      (job) =>
+        job.kind === "export" && job.state === "completed" && job.savedFile,
+    );
+    const failed = work.jobs.findLast(
+      (job) => job.state === "failed" || job.saveError,
+    );
+    const cancelled = work.jobs.findLast((job) => job.state === "cancelled");
+    let answer = outcome.text;
+    if (automatic && work.plans.length && run.state !== "failed") {
+      if (snapshot.workspace?.error) answer = snapshot.workspace.error;
+      else if (run.executionError) answer = run.executionError;
+      else if (failed)
+        answer =
+          failed.saveError ??
+          failed.error?.sanitizedDetail ??
+          "视频处理失败，请调整要求后重试。";
+      else if (outputs.length)
+        answer = "视频已生成并保存到工作文件夹。点击下面的文件即可预览。";
+      else if (cancelled) answer = "本轮视频处理已停止。";
+      else if (work.plans.every((plan) => plan.revision !== snapshot.revision))
+        answer = "项目已发生新的修改，本轮尚未执行的编辑已失效。";
+      else
+        answer = work.jobs.some((job) => job.kind === "final")
+          ? "正在生成视频，完成后会自动保存到工作文件夹。"
+          : "正在准备并处理视频…";
+    }
+    return (
+      <article
+        className="ave-stream-card ave-request"
+        data-request-id={run.runId}
+        aria-label="剪辑请求"
+      >
+        {run.prompt && (
+          <p className="ave-plan-intent ave-user-prompt">{run.prompt}</p>
+        )}
+        {run.instructions?.map((instruction, index) => (
+          <p className="ave-plan-intent ave-user-prompt" key={index}>
+            {instruction.text}
+          </p>
+        ))}
+        <RunActivity
+          client={client ?? null}
+          projectId={snapshot.projectId}
+          runId={run.runId}
+          active={run.state === "running" || run.state === "awaiting_input"}
+        />
+        <div className="ave-request-answer" role="status">
+          {run.state === "failed" && <p>{outcome.label}</p>}
+          <ChatMarkdown text={answer} onOpenLink={onOpenLink} />
+        </div>
+        {!automatic &&
+          work.jobs
+            .filter((job) => canPreviewJob(job))
+            .map((job) => (
+              <a
+                className="ave-chat-file-link"
+                key={`preview-${job.jobId}`}
+                href={`ave-artifact:${job.jobId}`}
+                onClick={(event) => {
+                  event.preventDefault();
+                  onOpenArtifact?.(job);
+                }}
+              >
+                <Icon name="film" />
+                查看预览
+              </a>
+            ))}
+        {outputs.map((job) => (
+          <a
+            className="ave-chat-file-link"
+            key={job.jobId}
+            href={`ave-artifact:${job.jobId}`}
+            onClick={(event) => {
+              event.preventDefault();
+              onOpenArtifact?.(job);
+            }}
+          >
+            <Icon name="film" />
+            <span>{job.savedFile!.relativePath}</span>
+            <span className="ave-status-msg">预览视频</span>
+          </a>
+        ))}
+      </article>
+    );
+  }
   return (
     <article
       className="ave-stream-card ave-request"
@@ -718,8 +825,12 @@ const SettledRow = React.memo(function SettledRow({
 });
 
 interface AgentDockProps {
+  draftKey?: string;
+  onOpenArtifact?: (job: JobSnapshot) => void;
+  onOpenSource?: (assetId: string) => void;
   width: number | undefined;
   hideComposer?: boolean;
+  conversationOnly?: boolean;
   onOpenConversation?: () => void;
   focused: boolean;
   onFocus: () => void;
@@ -806,8 +917,12 @@ const RUNNING_JOB_STATES = new Set(
   [...ACTIVE_JOB_STATES].filter((state) => state !== "paused"),
 );
 export function AgentDock({
+  draftKey,
+  onOpenArtifact,
+  onOpenSource,
   width,
   hideComposer = false,
+  conversationOnly = false,
   onOpenConversation,
   focused,
   onFocus,
@@ -859,7 +974,55 @@ export function AgentDock({
   onRemovePolicy,
   onToggleCloudModels,
 }: AgentDockProps) {
-  const [composerText, setComposerText] = useState("");
+  const [composerText, setComposerText] = useState(() => {
+    try {
+      return draftKey
+        ? (localStorage.getItem(`ave.draft.${draftKey}`) ?? "")
+        : "";
+    } catch {
+      return "";
+    }
+  });
+  useEffect(() => {
+    if (!draftKey) return;
+    try {
+      localStorage.setItem(`ave.draft.${draftKey}`, composerText);
+    } catch {}
+  }, [draftKey, composerText]);
+  const linkContext = useRef({ snapshot, onOpenArtifact, onOpenSource });
+  linkContext.current = { snapshot, onOpenArtifact, onOpenSource };
+  const openMessageLink = useCallback((href: string) => {
+    const { snapshot, onOpenArtifact, onOpenSource } = linkContext.current;
+    let path = href;
+    try {
+      path = decodeURIComponent(href);
+    } catch {
+      return false;
+    }
+    const job = snapshot?.jobs.find(
+      (job) =>
+        job.savedFile &&
+        [
+          `ave-artifact:${job.jobId}`,
+          job.savedFile.relativePath,
+          `./${job.savedFile.relativePath}`,
+          `${snapshot.workspace?.directory}/${job.savedFile.relativePath}`,
+        ].includes(path),
+    );
+    if (job) {
+      onOpenArtifact?.(job);
+      return true;
+    }
+    const asset = snapshot?.assets.find(
+      (asset) =>
+        asset.displayName === path || `./${asset.displayName}` === path,
+    );
+    if (asset) {
+      onOpenSource?.(asset.assetId);
+      return true;
+    }
+    return false;
+  }, []);
   const [composerError, setComposerError] = useState("");
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
@@ -885,14 +1048,14 @@ export function AgentDock({
   const [nearBottom, setNearBottom] = useState(true);
   const scrollPositions = useRef<Partial<Record<AgentDockTab, number>>>({});
   const changeTab = (next: AgentDockTab) => {
-    if (streamRef.current)
+    if (!conversationOnly && streamRef.current)
       scrollPositions.current[tab] = streamRef.current.scrollTop;
     onTabChange(next);
   };
   useLayoutEffect(() => {
-    if (streamRef.current)
+    if (!conversationOnly && streamRef.current)
       streamRef.current.scrollTop = scrollPositions.current[tab] ?? 0;
-  }, [tab]);
+  }, [tab, conversationOnly]);
 
   const [providerInput, setProviderInput] = useState("openai-compatible");
   const [modelInput, setModelInput] = useState("");
@@ -904,6 +1067,8 @@ export function AgentDock({
   // Stable handler bundle: memoised rows keep their identity across studio
   // re-renders even though the parent passes fresh inline callbacks each time.
   const rowHandlerRef = useRef({
+    conversationOnly,
+    onTabChange,
     onInspectApproval,
     onDecideApproval,
     onRevokeApproval,
@@ -913,6 +1078,8 @@ export function AgentDock({
     onDownloadJobArtifact,
     onInspectQa,
   });
+  rowHandlerRef.current.conversationOnly = conversationOnly;
+  rowHandlerRef.current.onTabChange = onTabChange;
   rowHandlerRef.current.onInspectApproval = onInspectApproval;
   rowHandlerRef.current.onDecideApproval = onDecideApproval;
   rowHandlerRef.current.onRevokeApproval = onRevokeApproval;
@@ -923,8 +1090,11 @@ export function AgentDock({
   rowHandlerRef.current.onInspectQa = onInspectQa;
   const rows = useMemo(
     () => ({
-      onInspect: (a: ApprovalRequest, adjust?: boolean) =>
-        rowHandlerRef.current.onInspectApproval?.(a, adjust),
+      onInspect: (a: ApprovalRequest, adjust?: boolean) => {
+        if (rowHandlerRef.current.conversationOnly)
+          rowHandlerRef.current.onTabChange("stream");
+        rowHandlerRef.current.onInspectApproval?.(a, adjust);
+      },
       onDecide: (a: ApprovalRequest, decision: "approve" | "reject") =>
         rowHandlerRef.current.onDecideApproval(a, decision),
       onRevoke: (a: ApprovalRequest) =>
@@ -932,9 +1102,16 @@ export function AgentDock({
       onCancel: (j: JobSnapshot) => rowHandlerRef.current.onCancelJob(j),
       onRetry: (j: JobSnapshot) => rowHandlerRef.current.onRetryJob(j),
       onSave: (j: JobSnapshot) => rowHandlerRef.current.onSaveJobArtifact(j),
-      onDownload: (j: JobSnapshot) =>
-        rowHandlerRef.current.onDownloadJobArtifact(j),
-      onInspectQa: (j: JobSnapshot) => rowHandlerRef.current.onInspectQa(j),
+      onDownload: (j: JobSnapshot) => {
+        if (rowHandlerRef.current.conversationOnly)
+          rowHandlerRef.current.onTabChange("stream");
+        rowHandlerRef.current.onDownloadJobArtifact(j);
+      },
+      onInspectQa: (j: JobSnapshot) => {
+        if (rowHandlerRef.current.conversationOnly)
+          rowHandlerRef.current.onTabChange("stream");
+        rowHandlerRef.current.onInspectQa(j);
+      },
     }),
     [],
   );
@@ -1040,9 +1217,18 @@ export function AgentDock({
   // The conversation itself is the last unbounded list in the panel: mount the
   // newest messages and let the reader load earlier ones on demand.
   const [messageWindow, setMessageWindow] = useState(MESSAGE_WINDOW);
+  const conversationMessages = useMemo(
+    () =>
+      conversationOnly
+        ? messages.filter((message) => message.role !== "system")
+        : messages,
+    [conversationOnly, messages],
+  );
   const visibleMessages =
-    messages.length > messageWindow ? messages.slice(-messageWindow) : messages;
-  const hiddenMessages = messages.length - visibleMessages.length;
+    conversationMessages.length > messageWindow
+      ? conversationMessages.slice(-messageWindow)
+      : conversationMessages;
+  const hiddenMessages = conversationMessages.length - visibleMessages.length;
   const messageChunks = useRef(
     new Map<
       string,
@@ -1054,7 +1240,10 @@ export function AgentDock({
     visibleMessages,
     64,
     () => "",
-    (chunk) => chunk.map((m) => <MessageRow key={m.id} message={m} />),
+    (chunk) =>
+      chunk.map((m) => (
+        <MessageRow key={m.id} message={m} onOpenLink={openMessageLink} />
+      )),
   );
 
   const activeRun = runState === "running" || runState === "awaiting_input";
@@ -1076,12 +1265,13 @@ export function AgentDock({
 
   // Auto-stick to bottom when stickyBottom is true
   useEffect(() => {
-    if (tab !== "stream" || !stickyBottom) return;
+    if ((!conversationOnly && tab !== "stream") || !stickyBottom) return;
     const el = streamRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
   }, [
     tab,
+    conversationOnly,
     stickyBottom,
     messages.length,
     runEvents.length,
@@ -1091,7 +1281,7 @@ export function AgentDock({
   ]);
 
   const handleStreamScroll = () => {
-    if (tab !== "stream") return;
+    if (!conversationOnly && tab !== "stream") return;
     const el = streamRef.current;
     if (!el) return;
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -1199,7 +1389,9 @@ export function AgentDock({
     const q = activeMention.query.toLowerCase();
     if (activeMention.kind === "/") {
       return SLASH_HINTS.filter(
-        (s) => s.key.includes(q) || s.cmd.toLowerCase().includes(q),
+        (s) =>
+          (!conversationOnly || s.key !== "approve") &&
+          (s.key.includes(q) || s.cmd.toLowerCase().includes(q)),
       ).map((s) => ({ id: s.cmd, insert: s.cmd, label: s.cmd, desc: s.desc }));
     }
     return (snapshot?.assets ?? [])
@@ -1210,7 +1402,7 @@ export function AgentDock({
         label: `@${a.displayName}`,
         desc: `${a.original.bytes} B`,
       }));
-  }, [activeMention, snapshot?.assets]);
+  }, [activeMention, snapshot?.assets, conversationOnly]);
   const acItems = useMemo(
     () => acMatches.slice(0, AUTOCOMPLETE_LIMIT),
     [acMatches],
@@ -1275,60 +1467,338 @@ export function AgentDock({
 
   const hasContent = composerText.trim().length > 0;
 
+  const managementContent = (
+    <>
+      {tab === "approvals" && (
+        <>
+          <label className="ave-status-msg">
+            审批状态{" "}
+            <select
+              aria-label="筛选审批状态"
+              value={approvalFilter}
+              onChange={(e) => {
+                setApprovalFilter(e.target.value);
+                setApprovalPage(APPROVAL_PAGE);
+              }}
+            >
+              <option value="all">全部历史（{queue.length}）</option>
+              <option value="pending">待审</option>
+              <option value="approved">已批准</option>
+              <option value="rejected">已拒绝</option>
+              <option value="revoked">已撤销</option>
+              <option value="expired">已过期</option>
+              <option value="superseded">已替代</option>
+            </select>
+          </label>
+          <p className="ave-status-msg">
+            当前待审 {pendingCount} 条 · 历史 {queue.length} 条
+          </p>
+          {queue.length === 0 ? (
+            <div className="ave-stream-card">
+              <p className="ave-status-msg">
+                当前没有待审或历史方案审批。提交裁剪方案或通过 Agent
+                生成计划后会出现在此处。
+              </p>
+            </div>
+          ) : (
+            <>
+              {approvalRows}
+              {hiddenApprovals > 0 && (
+                <div className="ave-stream-head" style={{ paddingTop: 2 }}>
+                  <span className="ave-status-msg">
+                    已显示 {visibleApprovals.length} / {queue.length} 条审批
+                  </span>
+                  <button
+                    type="button"
+                    className="ghost sm"
+                    onClick={() =>
+                      setApprovalPage((count) => count + APPROVAL_PAGE)
+                    }
+                  >
+                    载入更多
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+
+      {tab === "jobs" && (
+        <>
+          {snapshot && (
+            <DeliveryChainStrip
+              delivery={describeDelivery(snapshot)}
+              onSave={onSaveJobArtifact}
+              onSaveCaptions={onSaveCaptionSidecar}
+            />
+          )}
+          <label className="ave-status-msg">
+            任务状态{" "}
+            <select
+              aria-label="筛选任务状态"
+              value={jobFilter}
+              onChange={(e) => {
+                setJobFilter(e.target.value);
+                setJobPage(JOB_PAGE);
+              }}
+            >
+              <option value="all">全部历史（{jobList.length}）</option>
+              <option value="running">运行中</option>
+              <option value="waiting">等待用户</option>
+              <option value="failed">失败</option>
+              <option value="completed">已完成</option>
+              <option value="cancelled">已取消</option>
+            </select>
+          </label>
+          <p className="ave-status-msg">
+            运行 {runningJobsCount} · 等待用户{" "}
+            {
+              jobList.filter((j) => jobAwaitsUser(j, snapshot?.approvals ?? []))
+                .length
+            }{" "}
+            · 失败 {jobList.filter((j) => j.state === "failed").length} · 已完成{" "}
+            {jobList.filter((j) => j.state === "completed").length}
+          </p>
+          {(snapshot?.jobs.length ?? 0) === 0 ? (
+            <div className="ave-stream-card">
+              <p className="ave-status-msg">尚无渲染或分析任务。</p>
+            </div>
+          ) : (
+            jobRows
+          )}
+          {tab === "jobs" && hiddenJobs > 0 && (
+            <div className="ave-stream-head" style={{ paddingTop: 2 }}>
+              <span className="ave-status-msg">
+                已显示 {visibleJobs.length} / {jobList.length} 个任务
+              </span>
+              <button
+                type="button"
+                className="ghost sm"
+                onClick={() => setJobPage((count) => count + JOB_PAGE)}
+              >
+                载入更多
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {tab === "models" && (
+        <>
+          {desktopBridge?.accountStatus && (
+            <ChatGptPanel
+              key={snapshot?.projectId ?? "settings"}
+              bridge={desktopBridge}
+              client={client}
+              projectId={snapshot?.projectId}
+              onPoliciesChange={onPoliciesChange}
+              onModelSelected={(modelId) =>
+                onPlanningModelChange?.(JSON.stringify(["chatgpt", modelId]))
+              }
+            />
+          )}
+
+          <div className="ave-stream-card">
+            <h3>视觉生成运行条件</h3>
+            <p>{capabilitiesError || advice.text}</p>
+            <p className="ave-status-msg">{advice.limits}</p>
+            {onRefreshCapabilities && (
+              <button
+                type="button"
+                className="secondary sm"
+                onClick={onRefreshCapabilities}
+              >
+                刷新运行条件
+              </button>
+            )}
+            <div className="ave-stream-head">
+              <strong>项目 AI 模型</strong>
+              <span
+                className={`ave-badge ${policies?.allowCloudModels ? "ok" : ""}`}
+              >
+                {policies?.allowCloudModels ? "允许云模型" : "仅本地策略"}
+              </span>
+            </div>
+            {snapshot ? (
+              <>
+                <div className="ave-card-actions">
+                  <button
+                    type="button"
+                    className="secondary sm"
+                    onClick={() =>
+                      void onToggleCloudModels(
+                        !(policies?.allowCloudModels ?? false),
+                      )
+                    }
+                  >
+                    {policies?.allowCloudModels
+                      ? "关闭云模型许可"
+                      : "允许项目使用云模型"}
+                  </button>
+                </div>
+
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 6,
+                  }}
+                >
+                  <input
+                    value={providerInput}
+                    onChange={(e) => setProviderInput(e.target.value)}
+                    aria-label="模型服务类型"
+                    placeholder="服务类型，如 openai-compatible"
+                  />
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input
+                      style={{ flex: 1 }}
+                      value={modelInput}
+                      onChange={(e) => setModelInput(e.target.value)}
+                      aria-label="规划模型名称"
+                      placeholder="模型名称"
+                    />
+                    <select
+                      aria-label="模型位置"
+                      value={locationInput}
+                      onChange={(e) =>
+                        setLocationInput(e.target.value as "local" | "cloud")
+                      }
+                    >
+                      <option value="local">本地服务</option>
+                      <option value="cloud">云端服务</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={
+                      savingPolicy ||
+                      !providerInput.trim() ||
+                      !modelInput.trim()
+                    }
+                    onClick={() => {
+                      setSavingPolicy(true);
+                      void onSavePolicy(
+                        providerInput.trim(),
+                        modelInput.trim(),
+                        locationInput,
+                      ).finally(() => setSavingPolicy(false));
+                    }}
+                  >
+                    登记模型配置
+                  </button>
+                </div>
+
+                <p className="ave-status-msg">
+                  这里只登记项目许可；模型地址、凭据与服务还需正确配置。登记后不代表连通或具备视觉生成能力。
+                </p>
+                {(policies?.policies ?? []).length > 0 && (
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 5,
+                      marginTop: 4,
+                    }}
+                  >
+                    {policies!.policies.map((p) => (
+                      <div
+                        key={`${p.provider}:${p.modelId}`}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          fontSize: 11,
+                          padding: "4px 6px",
+                          background: "var(--bg-canvas)",
+                          borderRadius: 4,
+                        }}
+                      >
+                        <span>
+                          {p.provider}/{p.modelId} ({p.location})
+                        </span>
+                        <button
+                          type="button"
+                          className="ghost sm"
+                          onClick={() =>
+                            void onRemovePolicy(p.provider, p.modelId)
+                          }
+                        >
+                          移除
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="ave-status-msg">
+                先选择项目，再配置它可以使用的 AI 模型。
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </>
+  );
+
   return (
     <aside
       className={`ave-panel-frame ave-agent-dock ${focused ? "focused" : ""}`}
       style={{ width }}
-      aria-label="Agent 对话与审批面板"
+      aria-label={conversationOnly ? "AI 对话" : "Agent 对话与审批面板"}
       onPointerDown={onFocus}
     >
-      <div className="ave-pane-header">
-        <div
-          className="ave-pane-tabs"
-          role="tablist"
-          aria-label="Agent 面板标签"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "stream"}
-            className={`ave-pane-tab ${tab === "stream" ? "active" : ""}`}
-            onClick={() => {
-              changeTab("stream");
-              onOpenConversation?.();
-            }}
+      {!conversationOnly && (
+        <div className="ave-pane-header">
+          <div
+            className="ave-pane-tabs"
+            role="tablist"
+            aria-label="Agent 面板标签"
           >
-            AI 助手
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "approvals"}
-            className={`ave-pane-tab ${tab === "approvals" ? "active" : ""}`}
-            onClick={() => changeTab("approvals")}
-          >
-            审批{pendingCount > 0 ? ` (${pendingCount} 待审)` : ""}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "jobs"}
-            className={`ave-pane-tab ${tab === "jobs" ? "active" : ""}`}
-            onClick={() => changeTab("jobs")}
-          >
-            任务{runningJobsCount > 0 ? ` (${runningJobsCount} 运行)` : ""}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "models"}
-            className={`ave-pane-tab ${tab === "models" ? "active" : ""}`}
-            onClick={() => changeTab("models")}
-          >
-            模型
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "stream"}
+              className={`ave-pane-tab ${tab === "stream" ? "active" : ""}`}
+              onClick={() => {
+                changeTab("stream");
+                onOpenConversation?.();
+              }}
+            >
+              AI 助手
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "approvals"}
+              className={`ave-pane-tab ${tab === "approvals" ? "active" : ""}`}
+              onClick={() => changeTab("approvals")}
+            >
+              审批{pendingCount > 0 ? ` (${pendingCount} 待审)` : ""}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "jobs"}
+              className={`ave-pane-tab ${tab === "jobs" ? "active" : ""}`}
+              onClick={() => changeTab("jobs")}
+            >
+              任务{runningJobsCount > 0 ? ` (${runningJobsCount} 运行)` : ""}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "models"}
+              className={`ave-pane-tab ${tab === "models" ? "active" : ""}`}
+              onClick={() => changeTab("models")}
+            >
+              模型
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="ave-agent-stream-wrap">
         <div
@@ -1336,9 +1806,15 @@ export function AgentDock({
           className="ave-agent-stream"
           onScroll={handleStreamScroll}
         >
-          {tab === "stream" && (
+          {(conversationOnly || tab === "stream") && (
             <>
-              {messages.length === 0 &&
+              {conversationOnly &&
+                conversationMessages.length === 0 &&
+                requests.length === 0 && (
+                  <p className="ave-empty-hint">你想怎样修改这段视频？</p>
+                )}
+              {!conversationOnly &&
+                messages.length === 0 &&
                 queue.length === 0 &&
                 (snapshot?.jobs.length ?? 0) === 0 && (
                   <div className="ave-stream-card">
@@ -1426,6 +1902,10 @@ export function AgentDock({
                     snapshot={snapshot}
                     capabilities={capabilities}
                     latest={request.runId === requests.at(-1)?.runId}
+                    conversationOnly={conversationOnly}
+                    client={client}
+                    onOpenArtifact={onOpenArtifact}
+                    onOpenLink={openMessageLink}
                     onRefresh={onRefreshRun}
                     onInspect={onInspectApproval}
                     onDecide={rows.onDecide}
@@ -1529,303 +2009,36 @@ export function AgentDock({
                 </div>
               ))}
 
-              {(queue.length > 0 || jobList.length > 0) && (
-                <div className="ave-history-links">
-                  <p className="ave-status-msg">
-                    项目历史单独保留，未关联的记录不会作为本次请求的结果。
-                  </p>
-                  <button
-                    type="button"
-                    className="ghost sm"
-                    onClick={() => changeTab("approvals")}
-                  >
-                    审批历史（{queue.length}）
-                    {pendingCount > 0 ? ` · ${pendingCount} 待审` : ""}
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost sm"
-                    onClick={() => changeTab("jobs")}
-                  >
-                    任务历史（{jobList.length}）
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-
-          {tab === "approvals" && (
-            <>
-              <label className="ave-status-msg">
-                审批状态{" "}
-                <select
-                  aria-label="筛选审批状态"
-                  value={approvalFilter}
-                  onChange={(e) => {
-                    setApprovalFilter(e.target.value);
-                    setApprovalPage(APPROVAL_PAGE);
-                  }}
-                >
-                  <option value="all">全部历史（{queue.length}）</option>
-                  <option value="pending">待审</option>
-                  <option value="approved">已批准</option>
-                  <option value="rejected">已拒绝</option>
-                  <option value="revoked">已撤销</option>
-                  <option value="expired">已过期</option>
-                  <option value="superseded">已替代</option>
-                </select>
-              </label>
-              <p className="ave-status-msg">
-                当前待审 {pendingCount} 条 · 历史 {queue.length} 条
-              </p>
-              {queue.length === 0 ? (
-                <div className="ave-stream-card">
-                  <p className="ave-status-msg">
-                    当前没有待审或历史方案审批。提交裁剪方案或通过 Agent
-                    生成计划后会出现在此处。
-                  </p>
-                </div>
-              ) : (
-                <>
-                  {approvalRows}
-                  {hiddenApprovals > 0 && (
-                    <div className="ave-stream-head" style={{ paddingTop: 2 }}>
-                      <span className="ave-status-msg">
-                        已显示 {visibleApprovals.length} / {queue.length} 条审批
-                      </span>
-                      <button
-                        type="button"
-                        className="ghost sm"
-                        onClick={() =>
-                          setApprovalPage((count) => count + APPROVAL_PAGE)
-                        }
-                      >
-                        载入更多
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-            </>
-          )}
-
-          {tab === "jobs" && (
-            <>
-              <label className="ave-status-msg">
-                任务状态{" "}
-                <select
-                  aria-label="筛选任务状态"
-                  value={jobFilter}
-                  onChange={(e) => {
-                    setJobFilter(e.target.value);
-                    setJobPage(JOB_PAGE);
-                  }}
-                >
-                  <option value="all">全部历史（{jobList.length}）</option>
-                  <option value="running">运行中</option>
-                  <option value="waiting">等待用户</option>
-                  <option value="failed">失败</option>
-                  <option value="completed">已完成</option>
-                  <option value="cancelled">已取消</option>
-                </select>
-              </label>
-              <p className="ave-status-msg">
-                运行 {runningJobsCount} · 等待用户{" "}
-                {
-                  jobList.filter((j) =>
-                    jobAwaitsUser(j, snapshot?.approvals ?? []),
-                  ).length
-                }{" "}
-                · 失败 {jobList.filter((j) => j.state === "failed").length} ·
-                已完成 {jobList.filter((j) => j.state === "completed").length}
-              </p>
-              {(snapshot?.jobs.length ?? 0) === 0 ? (
-                <div className="ave-stream-card">
-                  <p className="ave-status-msg">尚无渲染或分析任务。</p>
-                </div>
-              ) : (
-                jobRows
-              )}
-              {tab === "jobs" && hiddenJobs > 0 && (
-                <div className="ave-stream-head" style={{ paddingTop: 2 }}>
-                  <span className="ave-status-msg">
-                    已显示 {visibleJobs.length} / {jobList.length} 个任务
-                  </span>
-                  <button
-                    type="button"
-                    className="ghost sm"
-                    onClick={() => setJobPage((count) => count + JOB_PAGE)}
-                  >
-                    载入更多
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-
-          {tab === "models" && (
-            <>
-              {desktopBridge?.accountStatus && (
-                <ChatGptPanel
-                  key={snapshot?.projectId ?? "settings"}
-                  bridge={desktopBridge}
-                  client={client}
-                  projectId={snapshot?.projectId}
-                  onPoliciesChange={onPoliciesChange}
-                  onModelSelected={(modelId) =>
-                    onPlanningModelChange?.(
-                      JSON.stringify(["chatgpt", modelId]),
-                    )
-                  }
-                />
-              )}
-
-              <div className="ave-stream-card">
-                <h3>视觉生成运行条件</h3>
-                <p>{capabilitiesError || advice.text}</p>
-                <p className="ave-status-msg">{advice.limits}</p>
-                {onRefreshCapabilities && (
-                  <button
-                    type="button"
-                    className="secondary sm"
-                    onClick={onRefreshCapabilities}
-                  >
-                    刷新运行条件
-                  </button>
-                )}
-                <div className="ave-stream-head">
-                  <strong>项目 AI 模型</strong>
-                  <span
-                    className={`ave-badge ${policies?.allowCloudModels ? "ok" : ""}`}
-                  >
-                    {policies?.allowCloudModels ? "允许云模型" : "仅本地策略"}
-                  </span>
-                </div>
-                {snapshot ? (
-                  <>
-                    <div className="ave-card-actions">
-                      <button
-                        type="button"
-                        className="secondary sm"
-                        onClick={() =>
-                          void onToggleCloudModels(
-                            !(policies?.allowCloudModels ?? false),
-                          )
-                        }
-                      >
-                        {policies?.allowCloudModels
-                          ? "关闭云模型许可"
-                          : "允许项目使用云模型"}
-                      </button>
-                    </div>
-
-                    <div
-                      style={{
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 6,
-                      }}
-                    >
-                      <input
-                        value={providerInput}
-                        onChange={(e) => setProviderInput(e.target.value)}
-                        aria-label="模型服务类型"
-                        placeholder="服务类型，如 openai-compatible"
-                      />
-                      <div style={{ display: "flex", gap: 6 }}>
-                        <input
-                          style={{ flex: 1 }}
-                          value={modelInput}
-                          onChange={(e) => setModelInput(e.target.value)}
-                          aria-label="规划模型名称"
-                          placeholder="模型名称"
-                        />
-                        <select
-                          aria-label="模型位置"
-                          value={locationInput}
-                          onChange={(e) =>
-                            setLocationInput(
-                              e.target.value as "local" | "cloud",
-                            )
-                          }
-                        >
-                          <option value="local">本地服务</option>
-                          <option value="cloud">云端服务</option>
-                        </select>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={
-                          savingPolicy ||
-                          !providerInput.trim() ||
-                          !modelInput.trim()
-                        }
-                        onClick={() => {
-                          setSavingPolicy(true);
-                          void onSavePolicy(
-                            providerInput.trim(),
-                            modelInput.trim(),
-                            locationInput,
-                          ).finally(() => setSavingPolicy(false));
-                        }}
-                      >
-                        登记模型配置
-                      </button>
-                    </div>
-
+              {!conversationOnly &&
+                (queue.length > 0 || jobList.length > 0) && (
+                  <div className="ave-history-links">
                     <p className="ave-status-msg">
-                      这里只登记项目许可；模型地址、凭据与服务还需正确配置。登记后不代表连通或具备视觉生成能力。
+                      项目历史单独保留，未关联的记录不会作为本次请求的结果。
                     </p>
-                    {(policies?.policies ?? []).length > 0 && (
-                      <div
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 5,
-                          marginTop: 4,
-                        }}
-                      >
-                        {policies!.policies.map((p) => (
-                          <div
-                            key={`${p.provider}:${p.modelId}`}
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              alignItems: "center",
-                              fontSize: 11,
-                              padding: "4px 6px",
-                              background: "var(--bg-canvas)",
-                              borderRadius: 4,
-                            }}
-                          >
-                            <span>
-                              {p.provider}/{p.modelId} ({p.location})
-                            </span>
-                            <button
-                              type="button"
-                              className="ghost sm"
-                              onClick={() =>
-                                void onRemovePolicy(p.provider, p.modelId)
-                              }
-                            >
-                              移除
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <p className="ave-status-msg">
-                    先选择项目，再配置它可以使用的 AI 模型。
-                  </p>
+                    <button
+                      type="button"
+                      className="ghost sm"
+                      onClick={() => changeTab("approvals")}
+                    >
+                      审批历史（{queue.length}）
+                      {pendingCount > 0 ? ` · ${pendingCount} 待审` : ""}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost sm"
+                      onClick={() => changeTab("jobs")}
+                    >
+                      任务历史（{jobList.length}）
+                    </button>
+                  </div>
                 )}
-              </div>
             </>
           )}
+
+          {!conversationOnly && managementContent}
         </div>
 
-        {tab === "stream" && !nearBottom && (
+        {(conversationOnly || tab === "stream") && !nearBottom && (
           <button
             type="button"
             className="ave-scroll-bottom-btn"
@@ -2151,6 +2364,21 @@ export function AgentDock({
           </div>
         </div>
       </div>
+      {conversationOnly && (
+        <Modal
+          open={tab !== "stream"}
+          title={
+            tab === "approvals"
+              ? "审批"
+              : tab === "jobs"
+                ? "任务"
+                : "模型与授权"
+          }
+          onClose={() => changeTab("stream")}
+        >
+          {managementContent}
+        </Modal>
+      )}
     </aside>
   );
 }

@@ -1,5 +1,8 @@
 export const ALLOWED_IPC_CHANNELS = [
   "ave:get-daemon-config",
+  "ave:create-workspace-project",
+  "ave:open-workspace",
+  "ave:open-external",
   "ave:pick-source-file",
   "ave:account-status",
   "ave:account-login",

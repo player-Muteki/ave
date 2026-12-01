@@ -131,6 +131,7 @@ export class NativePlannerLoop {
           toolCallCount: completion.toolCalls.length,
         });
 
+        if (completion.content && completion.toolCalls.length) this.emit("agent.message", { text: completion.content });
         messages.push({
           role: "assistant",
           content: completion.content,
@@ -222,7 +223,7 @@ export class NativePlannerLoop {
               this.emit("agent.end", { turn, submitted: true }, causationId);
               return {
                 status: "settled",
-                summary: `Submitted edit plan ${submitted.planId ?? ""} for human approval`.trim(),
+                summary: completion.content?.trim() || "已提交视频编辑，后台将按项目执行方式处理。",
                 planId: submitted.planId,
                 planHash: submitted.planHash,
               };

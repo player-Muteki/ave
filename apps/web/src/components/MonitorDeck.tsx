@@ -30,6 +30,7 @@ export type RightMonitorTab = "program" | "object" | "qa";
 
 interface MonitorDeckProps {
   mode?: "ai" | "manual";
+  onClosePreview?: () => void;
   onViewChange?: (view: "source" | RightMonitorTab) => void;
   sourceRequest: number;
   inspectionTime?: number;
@@ -200,7 +201,36 @@ export function MonitorDeck(p: MonitorDeckProps) {
       data-focus-scope="monitor"
     >
       <header className="ave-pane-header ave-monitor-nav">
-        <div className="ave-pane-tabs" role="tablist" aria-label="监视器视图">
+        {p.mode === "ai" && (
+          <div className="ave-preview-file-header">
+            <Icon name="film" />
+            <span
+              title={
+                view === "source"
+                  ? p.selectedAsset?.displayName
+                  : p.previewLabel
+              }
+            >
+              {view === "source"
+                ? (p.selectedAsset?.displayName ?? "视频预览")
+                : p.previewLabel || "生成的视频"}
+            </span>
+            <button
+              type="button"
+              className="ghost icon-button"
+              aria-label="关闭文件预览"
+              onClick={p.onClosePreview}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+        )}
+        <div
+          className="ave-pane-tabs"
+          role="tablist"
+          aria-label="监视器视图"
+          hidden={p.mode === "ai"}
+        >
           <button
             type="button"
             role="tab"
@@ -242,7 +272,11 @@ export function MonitorDeck(p: MonitorDeckProps) {
             QA 与产物
           </button>
         </div>
-        <span className="ave-monitor-meta" title={p.selectedAsset?.displayName}>
+        <span
+          className="ave-monitor-meta"
+          hidden={p.mode === "ai"}
+          title={p.selectedAsset?.displayName}
+        >
           {p.selectedAsset?.displayName ?? "未选择素材"}
           {info?.width ? ` · ${info.width} × ${info.height}` : ""}
         </span>
@@ -292,7 +326,7 @@ export function MonitorDeck(p: MonitorDeckProps) {
                 <Icon name="plus" />
                 导入视频
               </button>
-              <span>原片保留 · 所有执行由你确认</span>
+              <span>原片保留 · 结果保存到工作文件夹</span>
             </div>
           )}
         </div>

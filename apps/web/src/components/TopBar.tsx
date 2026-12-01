@@ -53,10 +53,10 @@ export function TopBar(p: TopBarProps) {
             : "本地视频编辑"}
         </span>
       </div>
-      <div className="ave-topbar-right">
+      <div className="ave-topbar-right" hidden={p.mode === "ai"}>
         <span
           className={`ave-connection ${p.connected ? "connected" : ""}`}
-          aria-label={p.connected ? "后台已连接" : "后台未连接"}
+          aria-label={p.mode === "ai" ? undefined : p.connected ? "后台已连接" : "后台未连接"}
         >
           {p.connected ? "已连接" : "未连接"}
         </span>

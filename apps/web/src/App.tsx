@@ -146,6 +146,12 @@ declare global {
         aveHome: string;
       }>;
       pickSourceFile(): Promise<string | null>;
+      createWorkspaceProject?(input: {
+        requestId: string;
+        title: string;
+      }): Promise<ProjectSnapshot | null>;
+      openWorkspace?(projectId: string): Promise<void>;
+      openExternal?(url: string): Promise<void>;
     };
   }
 }
@@ -188,6 +194,10 @@ export function App() {
     Array<{ projectId: string; title: string; revision: string }>
   >([]);
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
+  const [conversationId, setConversationId] = useState("legacy");
+  const conversationRef = useRef({ projectId: "", id: "legacy" });
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [creatingConversation, setCreatingConversation] = useState(false);
   const [newTitle, setNewTitle] = useState("未命名项目");
   const [selectedAssetId, setSelectedAssetId] = useState<string>("");
   const [assetMetadataMap, setAssetMetadataMap] = useState<
@@ -297,10 +307,20 @@ export function App() {
   const playOutBoundary = useRef<number | null>(null);
 
   const pushMessage = useCallback(
-    (role: LocalAgentMessage["role"], text: string) => {
+    (
+      role: LocalAgentMessage["role"],
+      text: string,
+      chatId = conversationRef.current.id,
+    ) => {
       setMessages((prev) => [
         ...prev.slice(-60),
-        { id: nextReqId("msg"), role, text, timestamp: nowTime() },
+        {
+          id: nextReqId("msg"),
+          role,
+          text,
+          timestamp: nowTime(),
+          conversationId: chatId,
+        },
       ]);
     },
     [],
@@ -342,13 +362,32 @@ export function App() {
       return;
     }
     setSnapshot(snap);
-    const latestRun = snap.planningRuns?.findLast(
-      (run) => run.kind !== "manual",
-    );
-    if (latestRun) {
-      setActiveRunId(latestRun.runId);
-      setActiveRunState(latestRun.state);
+    let chatId =
+      conversationRef.current.projectId === projId
+        ? conversationRef.current.id
+        : "";
+    if (
+      !chatId ||
+      (chatId !== "legacy" &&
+        !snap.conversations?.some((chat) => chat.conversationId === chatId))
+    ) {
+      try {
+        chatId = localStorage.getItem(`ave.conversation.${projId}`) ?? "";
+      } catch {}
+      if (
+        !snap.conversations?.some((chat) => chat.conversationId === chatId) &&
+        chatId !== "legacy"
+      )
+        chatId = snap.conversations?.[0]?.conversationId ?? "legacy";
     }
+    conversationRef.current = { projectId: projId, id: chatId };
+    setConversationId(chatId);
+    const latestRun = snap.planningRuns?.findLast(
+      (run) =>
+        run.kind !== "manual" && (run.conversationId ?? "legacy") === chatId,
+    );
+    setActiveRunId(latestRun?.runId ?? "");
+    setActiveRunState(latestRun?.state ?? "");
     setProjects((prev) =>
       prev.map((p) =>
         p.projectId === snap.projectId
@@ -811,6 +850,7 @@ export function App() {
       programVideoRef.current?.pause();
       setShuttleSpeed(0);
       setMaximizedPane("none");
+      if (next === "ai") setAgentTab("stream");
       setMode(next);
       requestAnimationFrame(() => {
         const remembered = lastModeFocus.current[next];
@@ -906,10 +946,20 @@ export function App() {
     const client = clientRef.current;
     if (!client) return;
     try {
-      const snap = await client.createProject({
+      if (creatingProject) return;
+      setCreatingProject(true);
+      const input = {
         requestId: nextReqId("proj"),
-        title: newTitle,
-      });
+        title: newTitle.trim() || "未命名项目",
+      };
+      const snap =
+        mode === "ai" && window.aveDesktop?.createWorkspaceProject
+          ? await window.aveDesktop.createWorkspaceProject(input)
+          : await client.createProject({
+              ...input,
+              ...(mode === "ai" ? { automaticExecution: true } : {}),
+            });
+      if (!snap) return;
       const list = await client.listProjects();
       setProjects(list.projects);
       await selectProject(snap.projectId);
@@ -917,6 +967,45 @@ export function App() {
       pushMessage("system", `已创建并切换到项目「${snap.title}」。`);
     } catch (err) {
       setStatus(formatError(err));
+    } finally {
+      setCreatingProject(false);
+    }
+  };
+
+  const selectConversation = (id: string) => {
+    if (!snapshot) return;
+    conversationRef.current = { projectId: snapshot.projectId, id };
+    setConversationId(id);
+    try {
+      localStorage.setItem(`ave.conversation.${snapshot.projectId}`, id);
+    } catch {}
+    const run = snapshot.planningRuns?.findLast(
+      (run) => run.kind !== "manual" && (run.conversationId ?? "legacy") === id,
+    );
+    setActiveRunId(run?.runId ?? "");
+    setActiveRunState(run?.state ?? "");
+    setRunEvents([]);
+    setRunQuestions([]);
+    pendingPlanning.current = null;
+  };
+  const handleCreateConversation = async () => {
+    if (!snapshot || !clientRef.current || creatingConversation) return;
+    const projectId = snapshot.projectId;
+    setCreatingConversation(true);
+    try {
+      const chat = await clientRef.current.call<{ conversationId: string }>(
+        "video.v1.create_conversation",
+        { requestId: nextReqId("chat"), projectId, title: "新聊天" },
+      );
+      if (selectedProject.current !== projectId) return;
+      conversationRef.current = { projectId, id: chat.conversationId };
+      setConversationId(chat.conversationId);
+      await refreshProject(projectId);
+      selectConversation(chat.conversationId);
+    } catch (error) {
+      setStatus(formatError(error));
+    } finally {
+      setCreatingConversation(false);
     }
   };
 
@@ -944,6 +1033,9 @@ export function App() {
       await refreshProject(proj);
       if (selectedProject.current !== proj) return;
       setSelectedAssetId(asset.assetId);
+      setSourceRequest((n) => n + 1);
+      setShowAgent(true);
+      setCompactPreview(true);
       setUploadProgress(`已导入 ${asset.displayName}`);
       pushMessage(
         "system",
@@ -990,6 +1082,7 @@ export function App() {
     const client = clientRef.current;
     if (!client || !snapshot || !selectedAsset || submitting) return false;
     const assetId = selectedAsset.assetId;
+    const chatId = conversationRef.current.id;
     setSubmitting(true);
     setTrimFeedback({ assetId, message: "正在核对素材时间并提交方案…" });
     try {
@@ -1023,16 +1116,22 @@ export function App() {
         runId: nextReqId("run"),
         toolCallId: nextReqId("tc"),
         draft,
+        ...(chatId !== "legacy" ? { conversationId: chatId } : {}),
       });
       await refreshProject(snapshot.projectId);
       setDirtyTrim(false);
       if (selectedProject.current === snapshot.projectId) {
         const seconds = Number(range.duration.num) / Number(range.duration.den);
-        const msg = `裁剪方案已提交 · 实际时长 ${Number(seconds.toFixed(6))} 秒，请在审批队列确认。`;
+        const msg = snapshot.workspace?.automaticExecution
+          ? `编辑已提交 · 实际时长 ${Number(seconds.toFixed(6))} 秒，正在自动执行。`
+          : `裁剪方案已提交 · 实际时长 ${Number(seconds.toFixed(6))} 秒，请在审批队列确认。`;
         setTrimFeedback({ assetId, message: msg });
         pushMessage(
           "assistant",
-          `已提交 FFmpeg 裁剪方案「${intentStr}」至审批队列。`,
+          snapshot.workspace?.automaticExecution
+            ? `正在剪辑：${intentStr}。完成后会保存到工作文件夹。`
+            : `已提交 FFmpeg 裁剪方案「${intentStr}」至审批队列。`,
+          chatId,
         );
       }
       return true;
@@ -1084,6 +1183,7 @@ export function App() {
 
   const handleAnalyzeCuts = async () => {
     const client = clientRef.current;
+    const chatId = conversationRef.current.id;
     if (!client || !snapshot || !selectedAsset || analyzingMedia) return;
     setAnalyzingMedia(true);
     setStatus("正在运行素材分析与切点提取…");
@@ -1108,6 +1208,7 @@ export function App() {
       pushMessage(
         "assistant",
         `已提取 ${selectedAsset.displayName} 场景切点：${cuts.cutCount} 处。`,
+        chatId,
       );
     } catch (err) {
       setStatus(`场景切点分析失败: ${formatError(err)}`);
@@ -1118,6 +1219,7 @@ export function App() {
 
   const handleAnalyzeWaveform = async () => {
     const client = clientRef.current;
+    const chatId = conversationRef.current.id;
     if (!client || !snapshot || !selectedAsset || analyzingMedia) return;
     setAnalyzingMedia(true);
     setStatus("正在运行素材分析与音频波形提取…");
@@ -1142,6 +1244,7 @@ export function App() {
       pushMessage(
         "assistant",
         `已提取 ${selectedAsset.displayName} 音频波形（${wf.bucketCount} 采样桶）。`,
+        chatId,
       );
     } catch (err) {
       setStatus(`音频波形提取失败: ${formatError(err)}`);
@@ -1288,7 +1391,9 @@ export function App() {
       setPreviewJob(job);
       setMaximizedPane("none");
       setPreviewUrl(url);
-      setPreviewLabel(`${artifact.artifactId} · ${bytes.byteLength} B`);
+      setPreviewLabel(
+        job.savedFile?.name ?? `预览视频 · ${bytes.byteLength} B`,
+      );
       setRightTab("program");
       setStatus(`已校验下载 ${artifact.artifactId} (${bytes.byteLength} 字节)`);
       void handleLoadQa(job);
@@ -1331,6 +1436,7 @@ export function App() {
 
   const handleOpenObjectEdit = async () => {
     const client = clientRef.current;
+    const chatId = conversationRef.current.id;
     if (!client || !snapshot || !selectedAsset) return;
     try {
       await client.call("video.v1.open_object_edit", {
@@ -1346,6 +1452,7 @@ export function App() {
       pushMessage(
         "assistant",
         `已为 ${selectedAsset.displayName} 开启 6 态对象编辑工作流。`,
+        chatId,
       );
     } catch (err) {
       setStatus(formatError(err));
@@ -1448,6 +1555,9 @@ export function App() {
       }
       const currentInput = {
         projectId: snapshot.projectId,
+        ...(conversationRef.current.id !== "legacy"
+          ? { conversationId: conversationRef.current.id }
+          : {}),
         model: { provider: enabledPolicy.provider, id: enabledPolicy.modelId },
         ...(selectedAsset
           ? {
@@ -1491,13 +1601,16 @@ export function App() {
           window.aveDesktop?.accountPlan,
         );
         if (selectedProject.current !== input.projectId) return;
-        pendingPlanning.current = null;
-        setActiveRunId(runStatus.runId);
-        setActiveRunState(runStatus.state);
-        setRunStartedAt(Date.now());
-        setRunEvents([]);
-        setRunQuestions([]);
-        if (runStatus.objectWorkflowId) setRightTab("object");
+        if (pendingPlanning.current?.input.requestId === input.requestId)
+          pendingPlanning.current = null;
+        if ((input.conversationId ?? "legacy") === conversationRef.current.id) {
+          setActiveRunId(runStatus.runId);
+          setActiveRunState(runStatus.state);
+          setRunStartedAt(Date.now());
+          setRunEvents([]);
+          setRunQuestions([]);
+          if (runStatus.objectWorkflowId) setRightTab("object");
+        }
         await refreshProject(input.projectId);
       } catch (error) {
         if (selectedProject.current === input.projectId)
@@ -1523,8 +1636,12 @@ export function App() {
 
   // Flush first queued follow-up automatically once active run finishes
   useEffect(() => {
+    const waiting = queuedMessages[0]?.afterRunId;
+    const waitingState = waiting
+      ? snapshot?.planningRuns?.find((run) => run.runId === waiting)?.state
+      : activeRunState;
     const active =
-      activeRunState === "running" || activeRunState === "awaiting_input";
+      waitingState === "running" || waitingState === "awaiting_input";
     if (!active && queuedMessages.length > 0) {
       const [next, ...rest] = queuedMessages;
       setQueuedMessages(rest);
@@ -1536,7 +1653,12 @@ export function App() {
           );
         });
     }
-  }, [activeRunState, queuedMessages, handleSendComposer]);
+  }, [
+    activeRunState,
+    snapshot?.planningRuns,
+    queuedMessages,
+    handleSendComposer,
+  ]);
 
   const handleSteerRun = async (text: string) => {
     const client = clientRef.current;
@@ -2083,6 +2205,18 @@ export function App() {
             }
             width={undefined}
             mode={mode}
+            conversationId={conversationId}
+            onSelectConversation={selectConversation}
+            onCreateConversation={() => void handleCreateConversation()}
+            creatingProject={creatingProject}
+            creatingConversation={creatingConversation}
+            onOpenWorkspace={() =>
+              snapshot &&
+              void window.aveDesktop
+                ?.openWorkspace?.(snapshot.projectId)
+                .catch((error) => setStatus(formatError(error)))
+            }
+            canOpenWorkspace={Boolean(window.aveDesktop?.openWorkspace)}
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenPanel={(tab) => {
               setAgentTab(tab);
@@ -2106,6 +2240,9 @@ export function App() {
               setPlayheadSec(0);
               setShuttleSpeed(0);
               setTimelineEstimate(null);
+              setSourceRequest((n) => n + 1);
+              setShowAgent(true);
+              setCompactPreview(true);
             }}
             thumbnails={thumbnails}
             assetMetadataMap={assetMetadataMap}
@@ -2129,6 +2266,10 @@ export function App() {
         <div className="ave-center" hidden={mode === "ai" && !showAgent}>
           <MonitorDeck
             mode={mode}
+            onClosePreview={() => {
+              setShowAgent(false);
+              setCompactPreview(false);
+            }}
             inspectionTime={
               reviewPlan?.plan.trimOperations[0]
                 ? Number(
@@ -2507,7 +2648,10 @@ export function App() {
             <button
               type="button"
               className="ghost ave-drawer-close"
-              onClick={() => setShowAgent(false)}
+              onClick={() => {
+                setShowAgent(false);
+                setAgentTab("stream");
+              }}
             >
               关闭面板 ×
             </button>
@@ -2521,7 +2665,19 @@ export function App() {
             onReset={() => setAgentWidth(330)}
           />
           <AgentDock
-            key={snapshot?.projectId ?? "empty"}
+            key={`${snapshot?.projectId ?? "empty"}/${conversationId}`}
+            draftKey={`${snapshot?.projectId ?? "empty"}/${conversationId}`}
+            onOpenSource={(assetId) => {
+              setSelectedAssetId(assetId);
+              setSourceRequest((n) => n + 1);
+              setShowAgent(true);
+              setCompactPreview(true);
+            }}
+            onOpenArtifact={(job) => {
+              setShowAgent(true);
+              setCompactPreview(true);
+              void handleDownloadJobArtifact(job);
+            }}
             capabilities={capabilities}
             capabilitiesError={capabilitiesError}
             onRefreshCapabilities={() => {
@@ -2557,6 +2713,7 @@ export function App() {
             }
             width={undefined}
             hideComposer={mode === "manual"}
+            conversationOnly={mode === "ai"}
             onOpenConversation={() => switchMode("ai")}
             focused={focusedPane === "agent"}
             onFocus={() => setFocusedPane("agent")}
@@ -2564,7 +2721,17 @@ export function App() {
             onTabChange={setAgentTab}
             client={clientRef.current}
             desktopBridge={window.aveDesktop}
-            snapshot={snapshot}
+            snapshot={
+              snapshot
+                ? {
+                    ...snapshot,
+                    planningRuns: snapshot.planningRuns?.filter(
+                      (run) =>
+                        (run.conversationId ?? "legacy") === conversationId,
+                    ),
+                  }
+                : null
+            }
             selectedAsset={selectedAsset}
             startSec={startSec}
             durSec={durSec}
@@ -2580,7 +2747,14 @@ export function App() {
               setRightTab("qa");
               void handleLoadQa(j);
             }}
-            messages={messages}
+            messages={
+              mode === "ai"
+                ? messages.filter(
+                    (message) =>
+                      (message.conversationId ?? "legacy") === conversationId,
+                  )
+                : messages
+            }
             runId={activeRunId}
             runState={activeRunState}
             runStartedAt={runStartedAt}
@@ -2614,7 +2788,10 @@ export function App() {
                 .catch((e) => setStatus(formatError(e)));
             }}
             onSteerRun={handleSteerRun}
-            queuedMessages={queuedMessages}
+            queuedMessages={queuedMessages.filter(
+              (message) =>
+                (message.input?.conversationId ?? "legacy") === conversationId,
+            )}
             onQueueFollowUp={(text) => {
               if (!snapshot || parseComposerCommand(text).kind !== "prompt")
                 throw new Error("排队仅接受自然语言追问，快捷命令请直接执行。");
@@ -2627,13 +2804,16 @@ export function App() {
               const input: StartPlanningRunInput = {
                 requestId: nextReqId("queued"),
                 projectId: snapshot.projectId,
+                ...(conversationRef.current.id !== "legacy"
+                  ? { conversationId: conversationRef.current.id }
+                  : {}),
                 model,
                 prompt: text,
                 ...(bound.scope ? { objectEditScope: bound.scope } : {}),
               };
               setQueuedMessages((prev) => [
                 ...prev,
-                { id: input.requestId, text, input },
+                { id: input.requestId, text, input, afterRunId: activeRunId },
               ]);
             }}
             onSendQueuedNow={(id) => {

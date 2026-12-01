@@ -23,6 +23,13 @@ interface ProjectRailProps {
   mode?: "ai" | "manual";
   onOpenSettings?: () => void;
   onOpenPanel?: (tab: "approvals" | "jobs" | "models") => void;
+  conversationId?: string;
+  onSelectConversation?: (id: string) => void;
+  onCreateConversation?: () => void;
+  creatingProject?: boolean;
+  creatingConversation?: boolean;
+  onOpenWorkspace?: () => void;
+  canOpenWorkspace?: boolean;
   width: number | undefined;
   focused: boolean;
   onFocus: () => void;
@@ -108,6 +115,13 @@ const AssetCard = React.memo(function AssetCard({
 
 export function ProjectRail({
   inspector,
+  conversationId,
+  onSelectConversation,
+  onCreateConversation,
+  creatingProject = false,
+  creatingConversation = false,
+  onOpenWorkspace,
+  canOpenWorkspace = false,
   mode = "manual",
   onOpenSettings,
   onOpenPanel,
@@ -137,6 +151,17 @@ export function ProjectRail({
   const [railTab, setRailTab] = useState<"assets" | "properties">("assets");
   const [dragging, setDragging] = useState(false);
   const [binQuery, setBinQuery] = useState("");
+  const [chatQuery, setChatQuery] = useState("");
+  const [chatPage, setChatPage] = useState(50);
+  const chats = useMemo(
+    () =>
+      [...(snapshot?.conversations ?? [])]
+        .reverse()
+        .filter((chat) =>
+          chat.title.toLowerCase().includes(chatQuery.trim().toLowerCase()),
+        ),
+    [snapshot?.conversations, chatQuery],
+  );
   const [binView, setBinView] = useState<"list" | "grid">("list");
   // A project can hold hundreds of assets; mounting every card on first paint is
   // the rail's whole cost. Page the bin and let the reader (or the search box)
@@ -220,26 +245,11 @@ export function ProjectRail({
           <button
             type="button"
             className="ghost"
-            onClick={() => onOpenPanel?.("approvals")}
+            disabled={!snapshot || creatingConversation}
+            onClick={onCreateConversation}
           >
-            <Icon name="check" />
-            需要处理
-            {snapshot?.approvals.some((a) => a.status === "pending") && (
-              <span className="ave-count">
-                {
-                  snapshot.approvals.filter((a) => a.status === "pending")
-                    .length
-                }
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            className="ghost"
-            onClick={() => onOpenPanel?.("jobs")}
-          >
-            <Icon name="clock" />
-            任务历史
+            <Icon name="plus" />{" "}
+            {creatingConversation ? "正在创建聊天…" : "新聊天"}
           </button>
         </nav>
       )}
@@ -268,8 +278,19 @@ export function ProjectRail({
               }}
               placeholder="项目名称…"
             />
-            <button type="button" onClick={onCreateProject}>
-              新建项目
+            {mode === "ai" && (
+              <p className="ave-status-msg">
+                {canOpenWorkspace
+                  ? "选择工作文件夹，剪辑结果会自动保存到这里。"
+                  : "剪辑结果自动保存在本地项目文件夹。"}
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={creatingProject}
+              onClick={onCreateProject}
+            >
+              {creatingProject ? "正在创建…" : "新建项目"}
             </button>
           </div>
         </details>
@@ -285,30 +306,110 @@ export function ProjectRail({
                 ? activeHealth
                 : "done";
               return (
-                <button
-                  key={p.projectId}
-                  type="button"
-                  className={`ave-project-item ${active ? "active" : ""}`}
-                  onClick={() => onSelectProject(p.projectId)}
-                  title={`${p.title} · ${HEALTH_LABEL[health]}`}
-                >
-                  <span
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      minWidth: 0,
-                      flex: 1,
-                    }}
+                <div className="ave-project-group" key={p.projectId}>
+                  <button
+                    type="button"
+                    className={`ave-project-item ${active ? "active" : ""}`}
+                    onClick={() => onSelectProject(p.projectId)}
+                    title={`${p.title} · ${HEALTH_LABEL[health]}`}
                   >
                     <span
-                      className={`ave-status-dot ${health}`}
-                      aria-hidden="true"
-                    />
-                    <span className="title">{p.title}</span>
-                  </span>
-                  <span className="ave-badge">rev {p.revision}</span>
-                </button>
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        minWidth: 0,
+                        flex: 1,
+                      }}
+                    >
+                      <span
+                        className={`ave-status-dot ${health}`}
+                        aria-hidden="true"
+                      />
+                      <span className="title">{p.title}</span>
+                    </span>
+                    {mode === "manual" && (
+                      <span className="ave-badge">rev {p.revision}</span>
+                    )}
+                  </button>
+                  {mode === "ai" && active && (
+                    <div
+                      className="ave-project-chats"
+                      aria-label={`${p.title}的聊天`}
+                    >
+                      {snapshot?.workspace?.directory && (
+                        <button
+                          type="button"
+                          className="ghost ave-workspace-path"
+                          disabled={!canOpenWorkspace}
+                          title={snapshot.workspace.directory}
+                          onClick={onOpenWorkspace}
+                        >
+                          <Icon name="folder" />{" "}
+                          <span>{snapshot.workspace.directory}</span>
+                        </button>
+                      )}
+                      {snapshot?.workspace?.error && (
+                        <p className="ave-error-msg" role="status">
+                          {snapshot.workspace.error}
+                        </p>
+                      )}
+                      {(snapshot?.conversations?.length ?? 0) > 8 && (
+                        <input
+                          aria-label="搜索项目聊天"
+                          placeholder="搜索聊天…"
+                          value={chatQuery}
+                          onChange={(e) => {
+                            setChatQuery(e.target.value);
+                            setChatPage(50);
+                          }}
+                        />
+                      )}
+                      {snapshot?.planningRuns?.some(
+                        (run) => !run.conversationId,
+                      ) &&
+                        !chatQuery && (
+                          <button
+                            type="button"
+                            className={`ghost ave-chat-item ${conversationId === "legacy" ? "active" : ""}`}
+                            aria-current={
+                              conversationId === "legacy" ? "page" : undefined
+                            }
+                            onClick={() => onSelectConversation?.("legacy")}
+                          >
+                            以前的对话
+                          </button>
+                        )}
+                      {chats.slice(0, chatPage).map((chat) => (
+                        <button
+                          type="button"
+                          key={chat.conversationId}
+                          className={`ghost ave-chat-item ${conversationId === chat.conversationId ? "active" : ""}`}
+                          aria-current={
+                            conversationId === chat.conversationId
+                              ? "page"
+                              : undefined
+                          }
+                          title={chat.title}
+                          onClick={() =>
+                            onSelectConversation?.(chat.conversationId)
+                          }
+                        >
+                          {chat.title}
+                        </button>
+                      ))}
+                      {chats.length > chatPage && (
+                        <button
+                          type="button"
+                          className="ghost sm"
+                          onClick={() => setChatPage((count) => count + 50)}
+                        >
+                          载入更多聊天（{chats.length - chatPage}）
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               );
             })
           )}
@@ -485,7 +586,17 @@ export function ProjectRail({
             </button>
           </div>
         )}
-        <div className="ave-conn-line" title={status}>
+        <div
+          className="ave-conn-line"
+          title={status}
+          aria-label={
+            mode === "ai"
+              ? connected
+                ? "后台已连接"
+                : "后台未连接"
+              : undefined
+          }
+        >
           <span
             className={`ave-status-dot ${connected ? "attention" : "needs_input"}`}
           />

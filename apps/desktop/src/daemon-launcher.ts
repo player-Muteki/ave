@@ -1,5 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import type { StartPlanningRunInput, PlanningRunStatus } from "@ave/contracts";
+import type {
+  ProjectSnapshot,
+  StartPlanningRunInput,
+  PlanningRunStatus,
+} from "@ave/contracts";
 import { randomUUID, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -16,6 +20,12 @@ export interface LaunchedDaemon {
   port: number;
   ownerToken: string;
   pid: number;
+  createWorkspaceProject(input: {
+    requestId: string;
+    title: string;
+    directory: string;
+  }): Promise<ProjectSnapshot>;
+  workspaceDirectory(projectId: string): Promise<string | null>;
   cancelChatGpt(): void;
   startChatGpt(
     input: StartPlanningRunInput,
@@ -56,6 +66,7 @@ export async function launchDesktopDaemon(
       AVE_HOST: options.host ?? "127.0.0.1",
       AVE_PORT: String(options.port ?? 0),
       AVE_OWNER_TOKEN: ownerToken,
+      AVE_DESKTOP_WORKSPACE: "1",
     },
   });
 
@@ -121,8 +132,51 @@ export async function launchDesktopDaemon(
     });
   });
 
+  const workspaceRequest = <T>(kind: string, input: unknown): Promise<T> =>
+    new Promise((resolve, reject) => {
+      const id = randomUUID();
+      const finish = () => {
+        clearTimeout(timer);
+        child.off("message", message);
+        child.off("exit", exited);
+      };
+      const exited = () => {
+        finish();
+        reject(new Error("项目后台已关闭"));
+      };
+      const message = (msg: {
+        kind?: string;
+        id?: string;
+        result?: T;
+        error?: string;
+      }) => {
+        if (msg.kind !== "desktop-workspace-result" || msg.id !== id) return;
+        finish();
+        if (msg.error) reject(new Error(msg.error));
+        else resolve(msg.result as T);
+      };
+      const timer = setTimeout(() => {
+        finish();
+        reject(new Error("工作文件夹请求超时"));
+      }, 30000);
+      child.on("message", message);
+      child.once("exit", exited);
+      child.send({ kind, id, input }, (error) => {
+        if (error) {
+          finish();
+          reject(error);
+        }
+      });
+    });
+
   return {
     ...ready,
+    createWorkspaceProject: (input) =>
+      workspaceRequest<ProjectSnapshot>("desktop-workspace-create", input),
+    workspaceDirectory: (projectId) =>
+      workspaceRequest<string | null>("desktop-workspace-directory", {
+        projectId,
+      }),
     ownerToken,
     pid: child.pid ?? 0,
     cancelChatGpt() {

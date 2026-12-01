@@ -660,6 +660,22 @@ export const ArtifactRefSchema = z
   .strict();
 export type ArtifactRef = z.infer<typeof ArtifactRefSchema>;
 
+export const WorkspaceFileSchema = z.object({
+  artifactId: id, name: z.string().min(1), relativePath: z.string().min(1), sha256,
+}).strict();
+export type WorkspaceFile = z.infer<typeof WorkspaceFileSchema>;
+export const ConversationSummarySchema = z.object({
+  conversationId: id, projectId: id, title: z.string().min(1).max(256), createdAt: z.string().datetime(),
+}).strict();
+export type ConversationSummary = z.infer<typeof ConversationSummarySchema>;
+export const CreateConversationInputSchema = z.object({
+  requestId, projectId: id, title: z.string().trim().min(1).max(256).default("新聊天"),
+}).strict();
+export const createConversationRpc = {
+  name: "video.v1.create_conversation",
+  input: CreateConversationInputSchema, output: ConversationSummarySchema,
+};
+
 export const JobSnapshotSchema = z
   .object({
     jobId: id,
@@ -670,6 +686,8 @@ export const JobSnapshotSchema = z
     runId: id.optional(),
     planId: id.optional(),
     requestRunIds: z.array(id).optional(),
+    savedFile: WorkspaceFileSchema.optional(),
+    saveError: z.string().optional(),
     candidateRevision: uint.optional(),
     parentRevision: uint.optional(),
     kind: z.enum(["analysis", "preview", "final", "export"]),
@@ -739,6 +757,7 @@ export const PlanningRunStateSchema = z.enum(["running", "awaiting_input", "sett
 export const PlanningRunSummarySchema = z.object({
   runId: id,
   projectId: id,
+  conversationId: id.optional(),
   kind: z.enum(["planning", "manual", "object"]),
   state: PlanningRunStateSchema,
   createdAt: z.string().datetime(),
@@ -749,6 +768,7 @@ export const PlanningRunSummarySchema = z.object({
   detail: z.string().optional(),
   error: EditorErrorSchema.optional(),
   objectWorkflowId: id.optional(),
+  executionError: z.string().optional(),
   instructions: z.array(z.object({ kind: z.enum(["steer", "follow_up"]), text: z.string() }).strict()).optional(),
 }).strict();
 export type PlanningRunSummary = z.infer<typeof PlanningRunSummarySchema>;
@@ -765,6 +785,8 @@ export const ProjectSnapshotSchema = z
     jobs: z.array(JobSnapshotSchema),
     objectEdits: z.array(ObjectEditWorkflowSummarySchema).max(8),
     planningRuns: z.array(PlanningRunSummarySchema).optional(),
+    conversations: z.array(ConversationSummarySchema).optional(),
+    workspace: z.object({ directory: z.string().optional(), automaticExecution: z.boolean(), error: z.string().optional() }).strict().optional(),
     latestSeq: uint,
   })
   .strict();
@@ -811,9 +833,13 @@ export const CapabilitySetSchema = z
 export type CapabilitySet = z.infer<typeof CapabilitySetSchema>;
 
 export const CreateProjectInputSchema = z
-  .object({ requestId, title: z.string().min(1).max(256).regex(/\S/).trim() })
+  .object({ requestId, title: z.string().min(1).max(256).regex(/\S/).trim(), automaticExecution: z.boolean().optional() })
   .strict();
 export const ProjectRequestSchema = z.object({ projectId: id }).strict();
+// Trusted desktop-to-daemon IPC only. No wire RPC or planner tool accepts host paths.
+export const DesktopWorkspaceProjectInputSchema = z.object({
+  requestId, title: z.string().trim().min(1).max(256), directory: z.string().min(1),
+}).strict();
 // The daemon binds the principal, project and run to the worker channel. They
 // are never selected by a model-supplied envelope.
 const savedPlanArgs = z.object({ planId: id }).strict();
@@ -873,6 +899,7 @@ export const PlanReviewRequestSchema = z
     requestId,
     runId: id,
     toolCallId: id,
+    conversationId: id.optional(),
     draft: EditPlanDraftV1Schema,
   })
   .strict();
@@ -1361,6 +1388,7 @@ export const StartPlanningRunInputSchema = z
     requestId,
     projectId: id,
     prompt: z.string().min(1).max(64_000),
+    conversationId: id.optional(),
     objectEditScope: PlanningScopeSchema.optional(),
     model: z
       .object({ provider: z.string().min(1), id: z.string().min(1) })

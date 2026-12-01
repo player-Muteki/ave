@@ -118,6 +118,7 @@ export class AvePlannerController implements PlannerControllerHook {
     desktopAccess?: () => Promise<string>,
   ): Promise<PlanningRunStatus> {
     this.store.devices.authorizeProject(input.projectId, principal, "operator");
+    if (input.conversationId) this.store.projects.requireConversation(input.projectId, input.conversationId, principal);
     if (isPeopleRemovalIntent(input.prompt)) {
       const scope = input.objectEditScope;
       if (!scope) editorFailure("INVALID_ARGUMENT", "请先选择要分析的视频素材和时间范围");
@@ -134,7 +135,7 @@ export class AvePlannerController implements PlannerControllerHook {
           const runId = scopedRequestId;
           const detail = "已启动人物分析。请选择画面中要移除和保留的人物。";
           this.store.jobs.recordExternalEvent(projectId, "run.running", {
-            runId, requestId: input.requestId, prompt: input.prompt, scope, kind: "object",
+            runId, requestId: input.requestId, prompt: input.prompt, scope, kind: "object", conversationId: input.conversationId,
           }, principal);
           this.store.jobs.recordExternalEvent(projectId, "run.settled", {
             runId, detail, objectWorkflowId: workflow.workflowId,
@@ -192,6 +193,7 @@ export class AvePlannerController implements PlannerControllerHook {
       principal,
       input.model,
       input.objectEditScope,
+      input.conversationId,
     );
     if (!created) {
       return {
@@ -203,7 +205,7 @@ export class AvePlannerController implements PlannerControllerHook {
     }
 
     const { runId, sessionId } = receipt;
-    const providerScope = chatgpt ? "chatgpt" : createHash("sha256").update(provider.baseUrl).digest("hex");
+    const providerScope = (chatgpt ? "chatgpt" : createHash("sha256").update(provider.baseUrl).digest("hex")) + (input.conversationId ? `:${input.conversationId}` : "");
     const history = this.store.jobs.recentPlanningHistory(input.projectId, principal, providerScope);
     const child = spawn(process.execPath, [this.workerEntryPath], {
       stdio: ["pipe", "pipe", "ignore"],

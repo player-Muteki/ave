@@ -197,6 +197,14 @@ CREATE TABLE IF NOT EXISTS model_policies (
   PRIMARY KEY(project_id, provider, model_id)
 );
 
+CREATE TABLE IF NOT EXISTS conversations (
+  conversation_id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(project_id),
+  title TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS conversations_by_project ON conversations(project_id, created_at, conversation_id);
+
 CREATE TABLE IF NOT EXISTS project_settings (
   project_id TEXT PRIMARY KEY REFERENCES projects(project_id),
   document TEXT NOT NULL

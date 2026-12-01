@@ -17,6 +17,11 @@ export function restorePlanningRequests(
     const runId = event.runId ?? payload?.runId;
     if (typeof runId !== "string" || !payload) continue;
     const previous = runs.get(runId);
+    if (event.type === "workspace.execution.failed" && previous) {
+      const detail = payload.error as { sanitizedDetail?: string } | undefined;
+      runs.set(runId, { ...previous, executionError: detail?.sanitizedDetail ?? "视频未能执行。" });
+      continue;
+    }
     if (
       event.type === "run.instruction" &&
       previous &&
@@ -49,6 +54,7 @@ export function restorePlanningRequests(
           runs.set(runId, {
             runId,
             projectId,
+            ...(typeof payload.conversationId === "string" ? { conversationId: payload.conversationId } : {}),
             kind: "manual",
             state: "settled",
             createdAt: event.occurredAt,
@@ -84,6 +90,7 @@ export function restorePlanningRequests(
       kind: payload.kind ?? previous?.kind ?? "planning",
       state,
       createdAt: previous?.createdAt ?? event.occurredAt,
+      ...(typeof payload.conversationId === "string" ? { conversationId: payload.conversationId } : {}),
       ...(typeof payload.requestId === "string"
         ? { requestId: payload.requestId }
         : {}),

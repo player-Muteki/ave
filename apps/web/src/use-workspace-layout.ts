@@ -17,7 +17,7 @@ function loadLayout(mode: WorkspaceMode): Layout {
     timelineHeight: 300,
     showRail: window.innerWidth >= 1100,
     showTimeline: true,
-    showAgent: mode === "ai",
+    showAgent: false,
   };
   try {
     const saved = JSON.parse(

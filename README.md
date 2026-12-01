@@ -12,7 +12,7 @@ apps/
   web/                 React 桌面编辑工作台 UI
   mobile/              Expo Android 远程监督端（配对/预览/审批/取消/校验下载）
 packages/
-  contracts/           AVE wire schema（63 个 video.v1.* RPC）、分块字节帧与错误码
+  contracts/           AVE wire schema（63 个 R0 RPC 与可选工作区扩展）、分块字节帧与错误码
   domain/              有理数时间模型、EditGraph、审批哈希、对象编辑六态状态机与主体授权
   protocol/            WebSocket 消息信封与二进制帧编解码
   client-sdk/          类型化 AVE Client SDK、重连、afterSeq 事件补拉与 get_mutation_result 对账
@@ -59,4 +59,4 @@ node scripts/migrate_legacy_project.mjs import --manifest ./migration.json --leg
 
 - [架构图 SVG](ARCHITECTURE.svg) · [团队分工与实时统计 SVG](DIVISION.svg)
 - [ADR 012：原生 AVE 架构](docs/adr/0012-native-ave-architecture.md) · [R0–R5 迁移计划](demo/11-native-migration-plan.md)
-- [设计总览](demo.md) · [前端设计系统](DESIGN.md) · [AI Agent 工作台改进任务书](demo/14-ai-agent-workbench-task.md) · [双模式前端改造任务书](demo/15-dual-workspace-frontend-task.md) · [路线图](ROADMAP.md) · [调研证据](findings.md) · [执行记录](progress.md)
+- [设计总览](demo.md) · [前端设计系统](DESIGN.md) · [项目文件夹与多聊天工作台](demo/16-conversation-workspace.md) · [AI Agent 工作台改进任务书](demo/14-ai-agent-workbench-task.md) · [双模式前端改造任务书](demo/15-dual-workspace-frontend-task.md) · [路线图](ROADMAP.md) · [调研证据](findings.md) · [执行记录](progress.md)

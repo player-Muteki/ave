@@ -1,5 +1,9 @@
 import path from "node:path";
-import { StartPlanningRunInputSchema } from "@ave/contracts";
+import {
+  CreateProjectInputSchema,
+  ProjectRequestSchema,
+  StartPlanningRunInputSchema,
+} from "@ave/contracts";
 import { ChatGptAccount, type SecretStorage } from "./chatgpt-account.js";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { launchDesktopDaemon } from "./daemon-launcher.js";
@@ -18,7 +22,10 @@ export async function startElectronDesktopApp(): Promise<void> {
       getPath(name: string): string;
     };
     safeStorage: SecretStorage;
-    shell: { openExternal(url: string): Promise<void> };
+    shell: {
+      openExternal(url: string): Promise<void>;
+      openPath(path: string): Promise<string>;
+    };
     BrowserWindow: new (
       options: ReturnType<typeof buildDesktopWindowOptions>,
     ) => {
@@ -93,6 +100,36 @@ export async function startElectronDesktopApp(): Promise<void> {
       filters: [{ name: "Video", extensions: ["mp4", "mov", "mkv", "webm"] }],
     });
     return res.canceled ? null : (res.filePaths[0] ?? null);
+  });
+
+  registerSafe("ave:create-workspace-project", async (raw) => {
+    const input = CreateProjectInputSchema.parse(raw);
+    const selection = await electron.dialog.showOpenDialog({
+      title: "选择项目工作文件夹",
+      buttonLabel: "使用此文件夹",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (selection.canceled || !selection.filePaths[0]) return null;
+    return daemon.createWorkspaceProject({
+      requestId: input.requestId,
+      title: input.title,
+      directory: selection.filePaths[0],
+    });
+  });
+  registerSafe("ave:open-workspace", async (raw) => {
+    const { projectId } = ProjectRequestSchema.parse(raw);
+    const directory = await daemon.workspaceDirectory(projectId);
+    if (!directory) throw new Error("项目尚未绑定工作文件夹");
+    const error = await electron.shell.openPath(directory);
+    if (error) throw new Error(error);
+  });
+
+  registerSafe("ave:open-external", async (raw) => {
+    if (typeof raw !== "string") throw new Error("链接无效");
+    const url = new URL(raw);
+    if (!["https:", "http:", "mailto:"].includes(url.protocol))
+      throw new Error("不支持的链接类型");
+    await electron.shell.openExternal(url.href);
   });
 
   registerSafe("ave:account-status", async () => account.status());

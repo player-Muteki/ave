@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { EditorError } from "@ave/contracts";
 import { MANAGE_METHODS, READ_METHODS } from "@ave/domain";
@@ -88,10 +89,12 @@ function build(overrides: Partial<AveRpcDependencies> = {}) {
 type DaemonQueries = AveRpcDependencies["queries"];
 
 describe("AveRpcRegistry authorization boundary", () => {
-  it("registers exactly the frozen 63-method surface and covers every read method", () => {
+  it("preserves the frozen 63 methods with the optional conversation extension and covers every read method", () => {
     const { registry } = build();
     const methods = registry.listRegisteredMethods();
-    expect(methods).toHaveLength(63);
+    const baseline = JSON.parse(readFileSync(new URL("../../../conformance/r0-baseline/baseline-spec.json", import.meta.url), "utf8"));
+    expect(methods).toEqual([...baseline.rpcSurface.mainSwitchMethods, "video.v1.create_conversation"].sort());
+    expect(methods).toHaveLength(64);
     expect(methods).toEqual([...methods].sort());
     for (const method of READ_METHODS) expect(methods).toContain(method);
   });
@@ -115,6 +118,7 @@ describe("AveRpcRegistry authorization boundary", () => {
     expect(spies.getProjectSnapshot).toHaveBeenCalledTimes(1);
 
     await expectFailure(registry.invoke("video.v1.contact_sheet", {}, caller(viewer)), "PERMISSION_DENIED");
+    await expectFailure(registry.invoke("video.v1.create_conversation", { projectId: "p1", requestId: "viewer-chat", title: "不能写入" }, caller(viewer)), "PERMISSION_DENIED");
     expect(spies.contactSheet).not.toHaveBeenCalled();
   });
 
@@ -180,7 +184,7 @@ describe("AveRpcRegistry authorization boundary", () => {
     };
     expect(plainFeatures.features).not.toContain("native-planner");
     expect(plainFeatures.features).not.toContain("mask-tracking");
-    expect(plainFeatures.operations).toHaveLength(63);
+    expect(plainFeatures.operations).toHaveLength(64);
 
     const attached = build({
       mediaWorker: {

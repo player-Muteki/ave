@@ -22,6 +22,19 @@ it("keeps one project and both drafts across Tab modes, protects inputs, and cap
     await page.getByText("已导入 dual-real.mp4", { exact: true }).waitFor();
     const composer = page.getByLabel("Agent 剪辑指令", { exact: true });
     await composer.fill("保留这个尚未发送的输入");
+    const chat = page.getByRole("complementary", { name: "AI 对话", exact: true });
+    expect(await chat.locator(":scope > .ave-pane-header").count()).toBe(0);
+    expect(await chat.getByRole("tablist", { name: "Agent 面板标签" }).count()).toBe(0);
+    for (const panel of ["models"] as const) {
+      await openAgentPanel(page, panel);
+      // The draft remains mounted under the modal and survives Escape.
+      expect(await composer.inputValue()).toBe("保留这个尚未发送的输入");
+      await page.keyboard.press("Tab");
+      expect(await root.getAttribute("data-workspace")).toBe("ai");
+      await returnToConversation(page);
+      expect(await composer.inputValue()).toBe("保留这个尚未发送的输入");
+    }
+    expect(await page.locator(".ave-composer").getByRole("button", { name: "配置模型", exact: true }).evaluate(el => el === document.activeElement)).toBe(true);
     await composer.press("Control+k");
     await page.getByRole("dialog", { name: "命令面板", exact: true }).waitFor();
     await page.keyboard.press("Escape");
@@ -64,7 +77,7 @@ it("keeps one project and both drafts across Tab modes, protects inputs, and cap
     expect(after.revision).toBe(before.revision);
     expect(after.jobs).toEqual(before.jobs);
     expect(after.plans).toEqual(before.plans);
-    await page.getByRole("button", { name: "应用设置", exact: true }).click();
+    await page.getByRole("button", { name: /^(应用设置|侧栏应用设置)$/ }).click();
     await page.keyboard.press("Tab");
     expect(await root.getAttribute("data-workspace")).toBe("manual");
     await page.getByLabel("Tab 切换工作模式", { exact: true }).uncheck();
@@ -77,7 +90,8 @@ it("keeps one project and both drafts across Tab modes, protects inputs, and cap
     await page.getByRole("button", { name: "提交裁剪方案", exact: true }).click();
     await approvePending(page);
     await waitForChainState(page, "preview", "awaiting_review");
-    await page.getByRole("button", { name: "查看预览", exact: true }).click();
+    expect(await chat.locator(".ave-stream-card.approval, .ave-stream-card.job, .ave-delivery-strip").count()).toBe(0);
+    await previewLatest(page);
     await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('video[aria-label="成片预览"]')?.readyState ?? 0) >= 4);
     await page.getByRole("button", { name: "播放成片", exact: true }).click();
     await expect.poll(() => page.getByLabel("成片播放位置", { exact: true }).inputValue().then(Number)).toBeGreaterThan(0);
@@ -136,12 +150,12 @@ it("freezes the queued follow-up asset and model while browsing another source",
         await page.getByText(`已导入 ${name}.mp4`, { exact: true }).waitFor();
       }
       await page.getByRole("button", { name: /^queue-a\.mp4/ }).click();
-      await page.getByRole("tab", { name: "模型", exact: true }).click();
+      await openAgentPanel(page, "models");
       await page.getByLabel("模型服务类型").fill("local");
       await page.getByRole("textbox", { name: "规划模型名称" }).fill("queue-fixture");
       await page.getByRole("button", { name: "登记模型配置" }).click();
       await page.getByLabel("当前规划模型").locator('option', { hasText: "queue-fixture" }).waitFor({ state: "attached" });
-      await page.getByRole("tab", { name: "AI 助手", exact: true }).click();
+      await returnToConversation(page);
       const composer = page.getByLabel("Agent 剪辑指令", { exact: true });
       await composer.fill("检查当前原素材");
       await page.getByRole("button", { name: "发送", exact: true }).click();
@@ -187,13 +201,13 @@ it("keeps real preview history separate from protocol-fixture answers and restor
       await page.getByRole("button", { name: "提交裁剪方案" }).click();
       await approvePending(page);
       await waitForChainState(page, "preview", "awaiting_review");
-      await page.getByRole("button", { name: "查看预览", exact: true }).click();
-      await page.getByRole("tab", { name: "模型", exact: true }).click();
+      await previewLatest(page);
+      await openAgentPanel(page, "models");
       await page.getByLabel("模型服务类型").fill("local");
       await page.getByRole("textbox", { name: "规划模型名称" }).fill("protocol-fixture");
       await page.getByRole("button", { name: "登记模型配置" }).click();
       await page.getByLabel("当前规划模型").locator('option', { hasText: "protocol-fixture" }).waitFor({ state: "attached" });
-      await page.getByRole("tab", { name: "AI 助手", exact: true }).click();
+      await returnToConversation(page);
       const prompt = "在这个两秒的视频里面 P 一个人";
       const composer = page.getByLabel("Agent 剪辑指令", { exact: true });
       await composer.fill(prompt);
@@ -207,7 +221,7 @@ it("keeps real preview history separate from protocol-fixture answers and restor
       const answer = "协议测试答复：请补充人物参考素材，当前没有提交生成方案。";
       await page.getByText(answer, { exact: true }).waitFor();
       const current = page.getByRole("article", { name: "剪辑请求", exact: true }).last();
-      expect(await current.locator(".ave-warning").innerText()).toContain("模型的文字答复不代表媒体已经执行");
+      expect(await current.locator(".ave-warning, .ave-technical").count()).toBe(0);
       expect(await current.locator('.ave-stream-card.job, .ave-stream-card.approval').count()).toBe(0);
       expect(await current.getByTestId("delivery-strip").count()).toBe(0);
       expect(await composer.inputValue()).toBe("");
@@ -232,7 +246,7 @@ it("keeps real preview history separate from protocol-fixture answers and restor
       await page.getByRole("button", { name: "发送", exact: true }).click();
       await page.getByRole("article", { name: "剪辑请求", exact: true }).last().getByText("规划失败", { exact: true }).waitFor();
       expect(await page.getByRole("article", { name: "剪辑请求", exact: true }).last().locator('.ave-badge.ok').count()).toBe(0);
-      await page.getByRole("tab", { name: /^审批/ }).click();
+      await openAgentPanel(page, "approvals");
       await page.getByLabel("筛选审批状态").selectOption("pending");
       await page.getByRole("article", { name: "成片渲染 · 待确认", exact: true }).waitFor();
     }, { planner: { baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "protocol-fixture" }, mediaWorkerTestAdapter: undefined });
@@ -251,31 +265,31 @@ it("checks real-media request layout at desktop sizes, narrow width and high DPI
     await page.getByRole("button", { name: "提交裁剪方案" }).click();
     await approvePending(page);
     await waitForChainState(page, "preview", "awaiting_review");
-    await page.getByRole("button", { name: "查看预览", exact: true }).click();
+    await previewLatest(page);
     await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('video[aria-label="成片预览"]')?.readyState! >= 2);
     await mkdir(".tools/request-workbench", { recursive: true });
     for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080], [800, 700]]) {
       await page.setViewportSize({ width, height });
       if (width === 800) {
-        await page.getByLabel("显示与布局", { exact: true }).click();
-        await page.getByRole("button", { name: "素材栏", exact: true }).click();
-        await page.getByLabel("显示与布局", { exact: true }).click();
+        if (await page.getByLabel("项目与素材栏", { exact: true }).isVisible())
+          await page.getByRole("button", { name: "显示或收起项目与素材", exact: true }).click();
       }
       await page.getByLabel("后台已连接", { exact: true }).waitFor({ state: "attached" });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
       await page.screenshot({ path: `.tools/request-workbench/real-preview-${width}x${height}.png` });
     }
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole("button", { name: "应用设置", exact: true }).click();
+    if (!await page.getByLabel("项目与素材栏", { exact: true }).isVisible()) await page.getByRole("button", { name: "显示或收起项目与素材", exact: true }).click();
+    await page.getByRole("button", { name: /^(应用设置|侧栏应用设置)$/ }).click();
     await page.getByRole("dialog").waitFor();
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "hidden" });
-    expect(await page.getByRole("button", { name: "应用设置", exact: true }).evaluate(node => node === document.activeElement)).toBe(true);
+    expect(await page.getByRole("button", { name: /^(应用设置|侧栏应用设置)$/ }).evaluate(node => node === document.activeElement)).toBe(true);
     const highDpi = await page.context().browser()!.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
     try {
       await highDpi.goto(page.url());
-      await highDpi.getByRole("button", { name: "查看预览", exact: true }).click();
-      await highDpi.getByRole("tab", { name: "成片", exact: true }).waitFor();
+      await previewLatest(highDpi);
+      await highDpi.getByLabel("成片预览", { exact: true }).waitFor({ state: "attached" });
       expect(await highDpi.evaluate(() => window.devicePixelRatio)).toBe(2);
       await highDpi.screenshot({ path: ".tools/request-workbench/real-preview-high-dpi.png" });
     } finally { await highDpi.close(); }
@@ -287,6 +301,7 @@ async function withWorkbench(run: (page: Page, home: string, daemon: AveDaemon) 
   const daemon = await AveDaemon.create({ aveHome: home, mediaWorkerTestAdapter: recordedWorker(), ...options });
   try {
     const address = await daemon.start();
+    daemon.store.projects.createProject({ requestId: "browser-reviewed-project", title: "浏览器回归", principal: daemon.ownerPrincipal() });
     const executablePath = process.env.AVE_TEST_CHROMIUM ?? [
       chromium.executablePath(), "/usr/lib/chromium/chromium", "/opt/google/chrome/chrome",
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -303,8 +318,8 @@ async function withWorkbench(run: (page: Page, home: string, daemon: AveDaemon) 
       // The studio bar announces the socket state through the pill's aria-label,
       // so the suite reads the semantic hook rather than the old glyph prefix.
       await page.getByLabel("后台已连接", { exact: true }).waitFor();
-      await page.getByRole("textbox", { name: "项目名称" }).fill("浏览器回归");
-      await page.getByRole("button", { name: "新建项目" }).click();
+      // Legacy reviewed projects remain covered through the manual workbench.
+      // New automatic project creation is covered separately below.
       // The studio title bar names the opened project; the rail's project list
       // folds away once a project is open, so the title is the visible proof.
       await page
@@ -334,6 +349,7 @@ async function withWorkbench(run: (page: Page, home: string, daemon: AveDaemon) 
  * The folded 「处理详情」 block is for humans, so the suite reads the attributes.
  */
 async function waitForJobState(page: Page, state: string, timeout = 120_000) {
+  await openAgentPanel(page, "jobs");
   await page.waitForFunction(
     (wanted) =>
       Array.from(document.querySelectorAll('[data-testid^="job-"]')).some(
@@ -342,6 +358,7 @@ async function waitForJobState(page: Page, state: string, timeout = 120_000) {
     state,
     { timeout },
   );
+  await returnToConversation(page);
 }
 
 async function waitForChainState(
@@ -350,6 +367,8 @@ async function waitForChainState(
   state: string,
   timeout = 120_000,
 ) {
+  await page.getByRole("button", { name: "AI 工作台", exact: true }).click();
+  await openAgentPanel(page, "jobs");
   await page.waitForFunction(
     ({ purpose: p, state: s }) =>
       document
@@ -358,16 +377,54 @@ async function waitForChainState(
     { purpose, state },
     { timeout },
   );
+  await returnToConversation(page);
+}
+
+async function previewLatest(page: Page) {
+  const link = page.getByRole("link", { name: "查看预览", exact: true }).first();
+  if (await link.isVisible()) { await link.click(); return; }
+  await openAgentPanel(page, "jobs");
+  await page.locator(".ave-agent-slot").getByRole("button", { name: /查看预览|查看成片/ }).first().click();
+  const close = page.getByRole("button", { name: "关闭面板 ×", exact: true });
+  if (await close.isVisible()) await close.click();
+  await page.getByLabel("成片预览", { exact: true }).waitFor();
+}
+
+/** AI management opens separately, keeping the central conversation mounted. */
+async function openAgentPanel(page: Page, panel: "approvals" | "jobs" | "models") {
+  const mode = await page.locator(".ave-studio").getAttribute("data-workspace");
+  if (panel === "models" && mode === "ai") {
+    await page.locator(".ave-composer").getByRole("button", { name: /^(模型设置|配置模型)$/ }).click();
+    await page.getByRole("dialog", { name: "模型与授权", exact: true }).waitFor();
+    return;
+  }
+  if (mode === "ai") await page.getByRole("button", { name: "手动剪辑", exact: true }).click();
+  const title = panel === "approvals" ? "审批" : panel === "jobs" ? "任务" : "模型";
+  if (panel !== "models") await page.locator(".ave-topbar").getByRole("button", { name: panel === "approvals" ? /^审批/ : "任务" }).click();
+  else await page.getByRole("tab", { name: title, exact: true }).click();
+  await page.getByLabel("Agent 对话与审批面板", { exact: true }).waitFor();
+}
+
+async function returnToConversation(page: Page) {
+  const dialog = page.getByRole("dialog", { name: /^(审批|任务|模型与授权)$/ });
+  if (await dialog.isVisible()) { await page.keyboard.press("Escape"); await dialog.waitFor({ state: "hidden" }); }
+  if (await page.locator(".ave-studio").getAttribute("data-workspace") === "manual") {
+    const close = page.getByRole("button", { name: "关闭面板 ×", exact: true });
+    if (await close.isVisible()) await close.click();
+    await page.getByRole("button", { name: "AI 工作台", exact: true }).click();
+  }
 }
 
 /** Approve through the card's own action, named by its purpose. */
 async function approvePending(page: Page, purpose = "预览方案") {
   await page.getByRole("button", { name: "AI 工作台", exact: true }).click();
-  await page.getByRole("tab", { name: "AI 助手", exact: true }).click();
+  await openAgentPanel(page, "approvals");
   await page
+    .locator(".ave-agent-slot")
     .getByRole("article", { name: `${purpose} · 待确认` })
     .getByRole("button", { name: "批准并执行", exact: true })
     .click();
+  await returnToConversation(page);
 }
 
 it("creates a project and reviews a recorded object removal in the built Chromium workbench", async () => {
@@ -377,6 +434,7 @@ it("creates a project and reviews a recorded object removal in the built Chromiu
     await page.getByRole("button", { name: /two-people.mp4/ }).waitFor();
     // The object workflow lives on its own monitor tab, so the suite opens it
     // instead of assuming the toolbar is always mounted.
+    await page.getByRole("button", { name: "手动剪辑", exact: true }).click();
     await page.getByRole("tab", { name: /^对象编辑/ }).click();
     await page.getByRole("button", { name: "新建去人/对象编辑" }).click();
     await page.getByRole("combobox", { name: "人物 1" }).selectOption("remove");
@@ -391,7 +449,7 @@ it("creates a project and reviews a recorded object removal in the built Chromiu
     await page.getByRole("button", { name: "申请整段掩码审批" }).click();
     await page.getByRole("button", { name: "批准整段掩码" }).click();
     await page.getByRole("button", { name: "提交生成方案" }).click();
-    await page.getByRole("button", { name: "批准并执行" }).click();
+    await approvePending(page);
     await waitForJobState(page, "awaiting_review");
   });
 }, 60_000);
@@ -418,22 +476,22 @@ it("previews an imported NTSC clip and submits the default two-second trim for r
     await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('video[aria-label="素材预览"]')?.videoWidth === 160);
     await page.getByRole("button", { name: "提交裁剪方案" }).click();
     await page.getByText(/实际时长 2\.002 秒/).waitFor();
-    await page.getByRole("button", { name: "批准并执行" }).click();
+    await approvePending(page);
     await waitForChainState(page, "preview", "awaiting_review");
-    await page.getByRole("button", { name: /查看预览|查看成片/ }).click();
+    await previewLatest(page);
     await page.waitForFunction(() => {
       const video = document.querySelector<HTMLVideoElement>('video[aria-label="成片预览"]');
       return video && video.videoWidth === 640 && video.videoHeight === 360 && Math.abs(video.duration - 2.002) < 0.001;
     });
     // Loading a candidate moves the monitor to the cut, so the suite returns to
     // the source pane before re-authoring the trim.
-    await page.getByRole("tab", { name: "源素材" }).click();
+    await page.getByRole("button", { name: /^ntsc\.mp4/ }).click();
     await page.getByLabel("时长秒数").fill("0.034");
     await page.getByRole("button", { name: "提交裁剪方案" }).click();
     await page.getByText(/实际时长 0\.033367 秒/).waitFor();
     await approvePending(page);
     // Full job history is separate from the current request.
-    await page.getByRole("tab", { name: /^任务/ }).click();
+    await openAgentPanel(page, "jobs");
     // The second submit adds its own render: two jobs now wait for review.
     await page.waitForFunction(
       () => document.querySelectorAll('[data-testid^="job-"][data-state="awaiting_review"]').length >= 2,
@@ -459,6 +517,7 @@ it("delivers the cut end to end: preview, final, export, and a saved file", asyn
     //    every other action uses.
     await page.getByRole("button", { name: "提交裁剪方案" }).click();
     const step = (purpose: string) => page.getByTestId(`delivery-${purpose}`);
+    await openAgentPanel(page, "jobs");
     await page.waitForFunction(
       () => document.querySelector('[data-testid="delivery-preview"]')?.getAttribute("data-state") === "awaiting_approval",
     );
@@ -468,6 +527,7 @@ it("delivers the cut end to end: preview, final, export, and a saved file", asyn
 
     // 1b. The approval card locates the change on the real plan; the draft keeps
     //     its own range, so locating is navigation and not an edit.
+    await openAgentPanel(page, "approvals");
     await page
       .getByRole("article", { name: "预览方案 · 待确认" })
       .getByRole("button", { name: "定位修改", exact: true })
@@ -485,7 +545,7 @@ it("delivers the cut end to end: preview, final, export, and a saved file", asyn
 
     // 2. Reviewing the candidate unlocks delivery: approving `final` renders the
     //    full-resolution cut.
-    await page.getByRole("button", { name: /查看预览|查看成片/ }).first().click();
+    await previewLatest(page);
 
     // 2b. The loaded candidate arms the source/program comparison: seeking the cut
     //     seeks the original to the same instant of the plan range.
@@ -505,7 +565,7 @@ it("delivers the cut end to end: preview, final, export, and a saved file", asyn
 
     // 2c. Settings is a real modal: registration is never dressed up as a GPU run
     //     proof, Escape closes it, and focus returns to the trigger.
-    const settingsTrigger = page.getByRole("button", { name: "应用设置", exact: true });
+    const settingsTrigger = page.getByRole("button", { name: /^(应用设置|侧栏应用设置)$/ });
     await settingsTrigger.click();
     const settings = page.getByRole("dialog", { name: "应用设置", exact: true });
     await settings.getByText("注册配置不是 GPU", { exact: false }).first().waitFor();
@@ -519,6 +579,7 @@ it("delivers the cut end to end: preview, final, export, and a saved file", asyn
 
     // 3. Delivery is its own approval; approving it writes the export artifact.
     await approvePending(page, "导出交付");
+    await openAgentPanel(page, "jobs");
     const save = page.getByTestId("delivery-strip").getByRole("button", { name: "保存导出文件" });
     await save.waitFor({ timeout: 90_000 });
     const [download] = await Promise.all([page.waitForEvent("download"), save.click()]);
@@ -552,7 +613,7 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
   await withWorkbench(async (page, home) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByLabel("AVE Studio 顶栏").waitFor();
-    await page.getByLabel("Agent 对话与审批面板").waitFor();
+    await page.getByLabel("AI 对话", { exact: true }).waitFor();
     await page.getByRole("button", { name: "手动剪辑", exact: true }).click();
     await page.getByLabel("多轨非线性时间线").waitFor();
     await page.getByRole("button", { name: "AI 工作台", exact: true }).click();
@@ -583,11 +644,12 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
     await waitForChainState(page, "preview", "awaiting_review");
 
     // Inspect QA & Artifacts in right monitor tab
+    await page.getByRole("button", { name: "手动剪辑", exact: true }).click();
     await page.getByRole("tab", { name: "QA 与产物" }).click();
     await page.getByText(/产物清单/).waitFor();
 
     // Load rendered candidate and verify 50/50 Comparison Split View + AudioMeter
-    await page.getByRole("button", { name: /查看预览|查看成片/ }).click();
+    await previewLatest(page);
     // The meter is folded into 文件与声音检查 unless the operator opens it.
     await page.getByText("文件与声音检查", { exact: true }).click();
     await page.getByLabel("音频电平与响度表").waitFor();
@@ -596,6 +658,7 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
     await page.getByRole("button", { name: "对比 Split" }).click();
 
     // Verify Composer @mention autocomplete + ArrowUp history recall
+    await page.getByRole("button", { name: "AI 工作台", exact: true }).click();
     await composer.fill("@studio");
     await page.getByRole("listbox", { name: "自动补全建议" }).waitFor();
     await composer.press("Tab");
@@ -1167,11 +1230,12 @@ it("delivers the caption list as a .srt next to the media from the band", async 
     await waitForChainState(page, "preview", "awaiting_approval");
     await approvePending(page);
     await waitForChainState(page, "preview", "awaiting_review", 90_000);
-    await page.getByRole("button", { name: /查看预览|查看成片/ }).first().click();
+    await previewLatest(page);
     await approvePending(page, "成片渲染");
     await waitForChainState(page, "final", "awaiting_delivery", 90_000);
     await approvePending(page, "导出交付");
 
+    await openAgentPanel(page, "jobs");
     const strip = page.getByTestId("delivery-strip");
     await strip.getByRole("button", { name: "保存导出文件" }).waitFor({ timeout: 90_000 });
     const saveCaptions = strip.getByRole("button", { name: "保存字幕文件" });
@@ -1304,7 +1368,7 @@ it("unwinds and reapplies the band's named edits, including the clear that hides
 
 it("selects permitted planning models and explains unavailable desktop authorization", async () => {
   await withWorkbench(async (page) => {
-    await page.getByRole("tab", { name: "模型", exact: true }).click();
+    await openAgentPanel(page, "models");
     const register = async (provider: string, model: string, location: string) => {
       await page.getByLabel("模型服务类型", { exact: true }).fill(provider);
       await page.getByLabel("规划模型名称", { exact: true }).fill(model);
@@ -1322,8 +1386,8 @@ it("selects permitted planning models and explains unavailable desktop authoriza
     ]);
     await page.getByRole("button", { name: "允许项目使用云模型", exact: true }).click();
     await models.locator("option", { hasText: "chatgpt / account-review" }).waitFor({ state: "attached" });
+    await returnToConversation(page);
     await models.selectOption({ label: "chatgpt / account-review" });
-    await page.getByRole("tab", { name: "AI 助手", exact: true }).click();
     await page.getByLabel("Agent 剪辑指令", { exact: true }).fill("整理剪辑方案");
     await page.getByRole("button", { name: "发送", exact: true }).click();
     // Starting the plan explains why this build cannot run it instead of silently
