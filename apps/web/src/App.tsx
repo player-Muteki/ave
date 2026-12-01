@@ -62,6 +62,7 @@ import {
   keyframeSecondsFor,
   audioCurveFor,
   h264LevelFor,
+  audioChannelsFor,
   pixelAspectFor,
   bitrateCapFor,
   outputLoudnessFor,
@@ -249,6 +250,7 @@ export function App() {
   const [sequenceIntraOnly, setSequenceIntraOnly] = useState(false);
   const [sequenceTransitionAudio, setSequenceTransitionAudio] = useState("constantGain");
   const [sequencePixelAspect, setSequencePixelAspect] = useState("auto");
+  const [sequenceAudioChannels, setSequenceAudioChannels] = useState("mix");
   const [sequenceH264Level, setSequenceH264Level] = useState("auto");
   // How the picture fills the authored delivery frame; "fit" is the daemon default.
   const [sequenceOutputScaling, setSequenceOutputScaling] = useState("fit");
@@ -1263,6 +1265,7 @@ export function App() {
           h264Level: h264LevelFor(sequenceH264Level),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
+          channels: audioChannelsFor(sequenceAudioChannels),
           deliveryRate: outputRateFor(sequenceDeliveryRate),
           media: outputMediaFor(sequenceOutputMedia),
           rate: authoredSequenceRate,
@@ -1328,6 +1331,7 @@ export function App() {
           h264Level: h264LevelFor(sequenceH264Level),
           scaling: outputScalingFor(sequenceOutputScaling),
           audio: sequenceAudio,
+          channels: audioChannelsFor(sequenceAudioChannels),
           deliveryRate: outputRateFor(sequenceDeliveryRate),
           media: outputMediaFor(sequenceOutputMedia),
           rate: authoredSequenceRate,
@@ -2218,7 +2222,14 @@ export function App() {
                 sequenceOutputScaling={sequenceOutputScaling}
                 onSequenceOutputScalingChange={setSequenceOutputScaling}
                 sequenceAudio={sequenceAudio}
-                onSequenceAudioChange={setSequenceAudio}
+                onSequenceAudioChange={(on) => {
+                  setSequenceAudio(on);
+                  // A silent delivery has no sound to fold, so the band drops the
+                  // channel choice instead of authoring one the renderer ignores.
+                  if (!on) setSequenceAudioChannels("mix");
+                }}
+                sequenceAudioChannels={sequenceAudioChannels}
+                onSequenceAudioChannelsChange={setSequenceAudioChannels}
                 sequenceDeliveryRate={sequenceDeliveryRate}
                 onSequenceDeliveryRateChange={setSequenceDeliveryRate}
                 sequenceOutputMedia={sequenceOutputMedia}

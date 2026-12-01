@@ -282,14 +282,16 @@ export class FfmpegBackend implements DeterministicBackend {
         }
       }
       this.throwIfCancelled(signal);
-      // Loudness normalization runs on the delivery only: the preview is the mix
-      // the operator is judging, and re-gaining it would hide a quiet edit.
+      // The delivery's sound is finished here, once: the mix is folded to the
+      // authored channel count and then brought to the authored loudness, so the
+      // number the QA reports is the number of the folded file. The preview is the
+      // mix the operator is judging, so neither pass touches it.
       let delivered = output;
-      if (job.kind === "final" && plan.outputLufs) {
-        const pass = await this.normalizeDeliveryLoudness(
+      if (job.kind === "final" && (plan.outputLufs || plan.outputAudioChannels)) {
+        const pass = await this.finishDeliveryAudio(
           output,
-          path.join(directory, "normalized.mp4"),
-          plan.outputLufs,
+          path.join(directory, "delivery-audio.mp4"),
+          { targetLufs: plan.outputLufs, channels: plan.outputAudioChannels },
           signal,
         );
         delivered = pass.path;
@@ -325,6 +327,10 @@ export class FfmpegBackend implements DeterministicBackend {
     }
 
     const audioProfile = [...assets.values()].flatMap((a) => a.streams).find((s) => s.kind === "audio");
+    // FilmCraft's `AudioSettings.channels`: an authored fold is what the delivered
+    // stream must have, so it is checked instead of the source asset's own count —
+    // a stereo source delivered as mono is a delivery, not a mismatch.
+    const deliveredChannels = channelsOf(plan.outputAudioChannels, job.kind);
     // A delivery without sound is checked against the one stream it should have.
     checkCandidate(
       probe.document,
@@ -333,6 +339,8 @@ export class FfmpegBackend implements DeterministicBackend {
       job.kind,
       plan.includeAudio === false ? undefined : audioProfile,
       plan.outputMedia === "audio" && job.kind === "final",
+      true,
+      deliveredChannels,
     );
 
     // A file with no picture has nothing to show: the proxy is cut from the video
@@ -356,6 +364,10 @@ export class FfmpegBackend implements DeterministicBackend {
         audioProfile,
         false,
         false,
+        // The proxy copies the candidate's sound, so a folded delivery reviews as
+        // folded: checking it against the source's stereo would fail the proxy of
+        // every mono delivery.
+        deliveredChannels,
       );
       await this.verifyCandidateDecode(cas.pathFor(reviewProxy), signal);
     }
@@ -368,6 +380,15 @@ export class FfmpegBackend implements DeterministicBackend {
       ...(repair ? { repair } : {}),
       ...(loudness ? { loudness } : {}),
       ...(h264Level ? { h264Level } : {}),
+      ...(deliveredChannels === undefined
+        ? {}
+        : {
+            audioChannels: {
+              authored: deliveredChannels,
+              delivered:
+                probe.document.streams.find((stream) => stream.codec_type === "audio")?.channels ?? null,
+            },
+          }),
       planHash: plan.planHash,
       reportId: job.jobId,
       subjectHash: outputBlob.sha256,
@@ -1636,37 +1657,97 @@ export class FfmpegBackend implements DeterministicBackend {
   }
 
   /**
-   * Bring a finished file to an authored integrated loudness. FilmCraft's
-   * `LoudnessNormalization` measures the export range and then applies a gain
-   * (`filmcraft_audio_dsp::normalize_gain_db`), so the delivered mix keeps its
-   * dynamics instead of being re-compressed by a dynamic normalizer. The gain is
-   * capped by a −1 dBTP ceiling so nothing clips; when the ceiling binds, the
-   * report says so instead of pretending the target was reached.
+   * Finish the sound of a delivered file: fold the mix to the authored channel
+   * count, then bring it to an authored integrated loudness. FilmCraft does both in
+   * one pass over the export (`crates/export/src/audio_out.rs` folds the sequence
+   * mix, then measures and gains the *folded* result), which is why the fold comes
+   * first here: a file measured before folding would report a loudness the delivered
+   * bytes do not have.
    *
-   * Only the audio stream is re-encoded — the picture is copied, so the delivery
-   * is not re-timed or re-compressed by this pass.
+   * The fold is `0.5·(L+R)` — FilmCraft's coefficient — written out as an explicit
+   * `pan` instead of being left to a layout conversion: probed on this FFmpeg, a
+   * stereo AAC decode converted with `-ac 1` or `aformat` keeps the left channel at
+   * full level (right channel dropped) rather than summing it, which would deliver a
+   * file 6 dB louder on one-sided material.
+   *
+   * The gain is `filmcraft_audio_dsp::normalize_gain_db`'s: measure the range, apply
+   * a bounded gain, cap it at a −1 dBTP ceiling and say so when the ceiling binds.
+   * Only the audio stream is re-encoded; picture, captions and container timing are
+   * copied, so this pass cannot re-time the delivery.
    */
-  private async normalizeDeliveryLoudness(
+  private async finishDeliveryAudio(
     input: string,
     output: string,
-    target: Rational,
+    options: { targetLufs?: Rational; channels?: "mono" | "stereo" },
     signal: AbortSignal,
-  ): Promise<{ path: string; report: LoudnessReport }> {
-    const targetLufs = Number(target.num) / Number(target.den);
-    const measure = async (file: string) => {
+  ): Promise<{ path: string; report?: LoudnessReport }> {
+    // The fold is decided from the file, not from the source asset's profile: the mix
+    // has already been shaped by fades, a track fader and the delivery range.
+    let inputChannels: number | undefined;
+    // Re-encoding AAC adds priming frames, which would leave the delivered sound a
+    // few milliseconds longer than the approved trim and fail the candidate duration
+    // check; the sample count the render produced is pinned back onto the pass.
+    let samples: number | undefined;
+    try {
+      const probed = JSON.parse(
+        (
+          await this.run(this.tools.ffprobe, [
+            "-v", "error", "-select_streams", "a:0",
+            "-show_entries", "stream=channels,duration_ts,time_base",
+            "-of", "json", input,
+          ])
+        ).stdout,
+      ) as { streams?: Array<{ channels?: number; duration_ts?: number; time_base?: string }> };
+      const stream = probed.streams?.[0];
+      inputChannels = stream?.channels;
+      if (stream?.duration_ts !== undefined && stream.time_base) {
+        const [n, d] = stream.time_base.split("/").map(Number);
+        if (n && d) samples = Math.round((stream.duration_ts * n * 48000) / d);
+      }
+    } catch {
+      // A file whose sound cannot be probed is passed through unchanged: no fold can
+      // be promised and no sample count can be pinned.
+    }
+    const fold =
+      options.channels === "mono"
+        ? inputChannels === 1
+          ? undefined
+          : "pan=mono|c0=0.5*c0+0.5*c1"
+        : options.channels === "stereo"
+          ? inputChannels === 1
+            ? "pan=stereo|c0=c0|c1=c0"
+            : undefined
+          : undefined;
+    /** One audio-only rewrite of the file, picture and timing copied. */
+    const rewrite = async (filters: string[]) => {
+      await this.spawnChecked(
+        this.tools.ffmpeg,
+        [
+          "-v", "error", "-nostdin", "-y", "-i", input,
+          // Everything is copied except the sound: picture, sidecar captions and
+          // container timing stay exactly as they were rendered.
+          "-map", "0", "-c", "copy", "-c:a", "aac", "-ar", "48000",
+          "-af", [...filters, ...(samples ? ["apad", `atrim=end_sample=${samples}`] : [])].join(","),
+          "-movie_timescale", "48000", "-movflags", "+faststart",
+          output,
+        ],
+        signal,
+      );
+    };
+    if (!options.targetLufs) {
+      // A fold with nothing to normalize: one rewrite and no report, because no
+      // loudness was authored.
+      if (!fold) return { path: input };
+      await rewrite([fold]);
+      return { path: output };
+    }
+    const targetLufs = Number(options.targetLufs.num) / Number(options.targetLufs.den);
+    /** Integrated loudness (and true peak) of `file`, with the fold applied first. */
+    const measure = async (file: string, pre?: string) => {
       const det = await this.run(this.tools.ffmpeg, [
-        "-nostdin",
-        "-v",
-        "info",
-        "-i",
-        file,
-        "-map",
-        "0:a:0",
-        "-af",
-        "ebur128=peak=true",
-        "-f",
-        "null",
-        "-",
+        "-nostdin", "-v", "info", "-i", file, "-map", "0:a:0",
+        "-af", [pre, "ebur128=peak=true"].filter(Boolean).join(","),
+        "-f", "null", "-",
       ]);
       // `ebur128` also logs a running line per frame (`I: -70.0 LUFS` before the
       // window fills), so only the closing summary is read — matching the first
@@ -1681,7 +1762,7 @@ export class FfmpegBackend implements DeterministicBackend {
       };
     };
     const round = (value: number) => Number(value.toFixed(1));
-    const before = await measure(input);
+    const before = await measure(input, fold);
     // A file with no sound has nothing to normalize; the QA of an audio-free
     // delivery already says so, and refusing here would only hide that message.
     if (before.measuredLufs === undefined || !Number.isFinite(before.measuredLufs)) {
@@ -1701,64 +1782,22 @@ export class FfmpegBackend implements DeterministicBackend {
     // A gain nobody meant (a target 30 dB away from the mix) is a mistake, not a
     // delivery: clamp the pass to something a limiter could still call sane.
     gainDb = Math.max(-30, Math.min(30, gainDb));
-    if (Math.abs(gainDb) < 0.05) {
-      return {
-        path: input,
-        report: { targetLufs: round(targetLufs), measuredLufs: round(before.measuredLufs), gainDb: 0,
-          achievedLufs: round(before.measuredLufs), cappedByPeak },
-      };
+    const report = (achieved: number | null, gain: number): LoudnessReport => ({
+      targetLufs: round(targetLufs),
+      measuredLufs: round(before.measuredLufs!),
+      gainDb: round(gain),
+      achievedLufs: achieved === null ? null : round(achieved),
+      cappedByPeak,
+    });
+    // Nothing to gain and nothing to fold: the render is already the delivery.
+    if (Math.abs(gainDb) < 0.05 && !fold) {
+      return { path: input, report: report(before.measuredLufs, 0) };
     }
-    // Re-encoding AAC adds priming frames, which would leave the delivered sound
-    // a few milliseconds longer than the approved trim and fail the candidate
-    // duration check; the sample count the render produced is therefore pinned
-    // back onto the pass.
-    let samples: number | undefined;
-    try {
-      const probed = JSON.parse(
-        (
-          await this.run(this.tools.ffprobe, [
-            "-v", "error", "-select_streams", "a:0",
-            "-show_entries", "stream=duration_ts,time_base",
-            "-of", "json", input,
-          ])
-        ).stdout,
-      ) as { streams?: Array<{ duration_ts?: number; time_base?: string }> };
-      const stream = probed.streams?.[0];
-      if (stream?.duration_ts !== undefined && stream.time_base) {
-        const [n, d] = stream.time_base.split("/").map(Number);
-        if (n && d) samples = Math.round((stream.duration_ts * n * 48000) / d);
-      }
-    } catch {
-      // A file whose audio cannot be measured is normalized without the pin: the
-      // gain is what the operator asked for, the exact sample count is a QA nicety.
-      samples = undefined;
-    }
-    await this.spawnChecked(
-      this.tools.ffmpeg,
-      [
-        "-v", "error", "-nostdin", "-y", "-i", input,
-        // Everything is copied except the sound: picture, sidecar captions and
-        // container timing stay exactly as they were rendered.
-        "-map", "0", "-c", "copy", "-c:a", "aac", "-ar", "48000",
-        "-af", [
-          `volume=${gainDb.toFixed(2)}dB`,
-          ...(samples ? ["apad", `atrim=end_sample=${samples}`] : []),
-        ].join(","),
-        "-movie_timescale", "48000", "-movflags", "+faststart",
-        output,
-      ],
-      signal,
-    );
+    await rewrite([...(fold ? [fold] : []), `volume=${gainDb.toFixed(2)}dB`]);
     const after = await measure(output);
     return {
       path: output,
-      report: {
-        targetLufs: round(targetLufs),
-        measuredLufs: round(before.measuredLufs),
-        gainDb: round(gainDb),
-        achievedLufs: after.measuredLufs === undefined ? null : round(after.measuredLufs),
-        cappedByPeak,
-      },
+      report: report(after.measuredLufs === undefined ? null : after.measuredLufs, gainDb),
     };
   }
 
@@ -2067,13 +2106,16 @@ function assertCandidateAudio(
       "codec_type" | "codec_name" | "sample_rate" | "channels"
     >
   >,
+  foldChannels?: number,
 ): void {
   const expected = source.filter((stream) => stream.kind === "audio");
   const actual = output.filter((stream) => stream.codec_type === "audio");
   if (
     actual.length !== expected.length ||
     actual.some((stream, index) => {
-      const channels = expected[index]?.channels;
+      // An authored fold (FilmCraft's `AudioSettings.channels`) decides the count;
+      // the source profile only says what the mix came from.
+      const channels = foldChannels ?? expected[index]?.channels;
       return (
         stream.codec_name !== "aac" ||
         stream.sample_rate !== "48000" ||
@@ -2084,6 +2126,20 @@ function assertCandidateAudio(
   ) {
     editorFailure("QA_FAILED", "Candidate audio tracks differ from the approved render profile");
   }
+}
+
+/**
+ * How many channels an authored fold asks the delivered file for — FilmCraft's
+ * `AudioSettings.channels`, whose export path folds the sequence mix to it. Only a
+ * final render carries the fold (the preview is the mix being approved), so a
+ * preview answers `undefined` and is checked against the source profile instead.
+ */
+function channelsOf(
+  authored: AcceptedEditPlan["outputAudioChannels"],
+  kind: "preview" | "final",
+): number | undefined {
+  if (kind !== "final" || !authored) return undefined;
+  return authored === "mono" ? 1 : 2;
 }
 
 /** What the measure-then-gain delivery pass measured and did (FilmCraft's `LoudnessReport`). */
@@ -2226,6 +2282,8 @@ function checkCandidate(
   // `0:a:0?`), so it never carries the delivery's caption track; the candidate
   // itself was already checked with the track expected.
   expectSubtitles = true,
+  /** Channels an authored fold asks the sound for; absent compares to the source. */
+  foldChannels?: number,
 ): void {
   const video = doc.streams.find((s) => s.codec_type === "video");
   const source = asset.streams.find((s) => s.kind === "video");
@@ -2263,7 +2321,7 @@ function checkCandidate(
   if (metaSubs && !doc.streams.some((s) => s.codec_type === "subtitle" && s.codec_name === "mov_text")) {
     editorFailure("QA_FAILED", "Missing mov_text sidecar subtitle stream");
   }
-  assertCandidateAudio(audioProfile ? [audioProfile] : [], doc.streams);
+  assertCandidateAudio(audioProfile ? [audioProfile] : [], doc.streams, foldChannels);
   let total = { num: 0n, den: 1n };
   const trackByClip = new Map(plan.trimOperations.map((op) => [op.clipId, op.trackId]));
   for (const op of plan.trimOperations) {

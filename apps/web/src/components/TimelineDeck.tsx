@@ -20,6 +20,7 @@ import {
   SEQUENCE_KEYFRAME_CHOICES,
   SEQUENCE_BITRATE_CAPS,
   SEQUENCE_AUDIO_CURVES,
+  SEQUENCE_AUDIO_CHANNELS,
   SEQUENCE_PIXEL_ASPECTS,
   SEQUENCE_H264_LEVELS,
   SEQUENCE_OUTPUT_LOUDNESS,
@@ -150,6 +151,9 @@ interface TimelineDeckProps {
   /** Whether the delivered file carries sound at all (FilmCraft's `include_audio`). */
   sequenceAudio: boolean;
   onSequenceAudioChange: (on: boolean) => void;
+  /** Channels the delivered file carries (FilmCraft's `AudioSettings.channels`). */
+  sequenceAudioChannels: string;
+  onSequenceAudioChannelsChange: (key: string) => void;
   /** The rate the file is encoded at; "grid" keeps the program's own rate. */
   sequenceDeliveryRate: string;
   onSequenceDeliveryRateChange: (key: string) => void;
@@ -450,6 +454,8 @@ export function TimelineDeck({
   onSequenceOutputScalingChange,
   sequenceAudio,
   onSequenceAudioChange,
+  sequenceAudioChannels,
+  onSequenceAudioChannelsChange,
   sequenceDeliveryRate,
   onSequenceDeliveryRateChange,
   sequenceOutputMedia,
@@ -612,6 +618,9 @@ export function TimelineDeck({
   )?.label;
   const scalingLabel = SEQUENCE_OUTPUT_SCALINGS.find(
     (choice) => choice.key === sequenceOutputScaling,
+  )?.label;
+  const audioChannelsLabel = SEQUENCE_AUDIO_CHANNELS.find(
+    (choice) => choice.key === sequenceAudioChannels,
   )?.label;
   const audioSummary = sequenceAudio ? "" : " · 静音交付";
   const deliveryRateLabel = SEQUENCE_DELIVERY_RATES.find(
@@ -1002,6 +1011,9 @@ export function TimelineDeck({
                 : ""}
               {sequenceH264Level !== "auto" && h264LevelLabel && sequenceOutputMedia !== "audio"
                 ? ` · 级别 ${h264LevelLabel}`
+                : ""}
+              {sequenceAudio && sequenceAudioChannels !== "mix" && audioChannelsLabel
+                ? ` · ${audioChannelsLabel}交付`
                 : ""}
               {audioSummary}
               {deliveryRateSummary}
@@ -1435,6 +1447,24 @@ export function TimelineDeck({
                 onChange={(e) => onSequenceAudioChange(e.target.checked)}
               />
               声音
+            </label>
+            <label
+              className="ave-seq-output"
+              title="交付声道（FilmCraft 的 AudioSettings.channels）：混音是多少声道就写多少，还是折成单声道/立体声；单声道是左右声道的算术平均（0.5·(L+R)，不是 −3 dB 功率和），预览始终是原始混音"
+            >
+              声道
+              <select
+                aria-label="交付声道"
+                value={sequenceAudioChannels}
+                disabled={!sequenceAudio}
+                onChange={(e) => onSequenceAudioChannelsChange(e.target.value)}
+              >
+                {SEQUENCE_AUDIO_CHANNELS.map((choice) => (
+                  <option key={choice.key} value={choice.key}>
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="ave-seq-output">
               介质

@@ -10,6 +10,7 @@ import {
   captionSidecarFor,
   keyframeSecondsFor,
   bitrateCapFor,
+  audioChannelsFor,
   audioCurveFor,
   pixelAspectFor,
   h264LevelFor,
@@ -1943,6 +1944,22 @@ describe("@ave/web workbench", () => {
       }).outputPixelAspect,
     ).toBeUndefined();
     expect(buildSequenceDraft(project, twoClips, "方形像素").outputPixelAspect).toBeUndefined();
+
+    // The delivered channel count is a fold of the mix (FilmCraft's
+    // `AudioSettings.channels`): an authored choice rides in the plan, "跟随混音"
+    // leaves it out, and a silent delivery has nothing to fold.
+    expect(audioChannelsFor("mix")).toBeNull();
+    expect(audioChannelsFor("mono")).toBe("mono");
+    expect(audioChannelsFor("stereo")).toBe("stereo");
+    expect(() => audioChannelsFor("surround")).toThrow(/未知的声道档位/);
+    expect(
+      buildSequenceDraft(project, twoClips, "单声道", { channels: "mono" }).outputAudioChannels,
+    ).toBe("mono");
+    expect(
+      buildSequenceDraft(project, twoClips, "静音单声道", { channels: "mono", audio: false })
+        .outputAudioChannels,
+    ).toBeUndefined();
+    expect(buildSequenceDraft(project, twoClips, "跟随混音").outputAudioChannels).toBeUndefined();
 
     // The declared H.264 level is a level number, not a free integer, and it is
     // dropped for a sound-only delivery (there is no video stream to declare on).

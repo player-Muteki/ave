@@ -367,6 +367,20 @@ export const EditPlanDraftV1Schema = z
      */
     includeAudio: z.boolean().optional(),
     /**
+     * How many channels the delivered file carries — FilmCraft's
+     * `AudioSettings.channels` (1 / 2 / 6 there, folded from the sequence mix by
+     * `crates/export/src/audio_out.rs`). AVE's mix is stereo, so the two the
+     * renderer can honour are `mono` and `stereo`; a 5.1 deliverable would need a
+     * surround mix AVE does not build, and is refused rather than silently folded.
+     * `mono` is the arithmetic mean of L and R (`0.5·(L+R)`, FilmCraft's
+     * coefficient), not the −3 dB power sum. The fold is a *delivery* decision:
+     * the preview keeps the stereo mix the operator approved, and the loudness
+     * pass measures the folded file, so the number the QA reports is the number
+     * the delivered file has. Absent leaves the mix's own layout, which is what
+     * every earlier plan wrote.
+     */
+    outputAudioChannels: z.enum(["mono", "stereo"]).optional(),
+    /**
      * The rate the file is encoded at — FilmCraft's `ExportSettings.frame_rate`
      * (absent = "Match Source"). It is a *delivery* decision: the program keeps the
      * grid it was edited on (`sequenceRate`), and this only re-times the finished

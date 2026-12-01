@@ -1211,6 +1211,32 @@ export function pixelAspectFor(key: string): Rational | null {
 }
 
 /**
+ * How many channels the delivered file carries. FilmCraft keeps the number in
+ * `AudioSettings.channels` (1 / 2 / 6) and folds the sequence mix to it in
+ * `crates/export/src/audio_out.rs`; AVE's mix is stereo, so `mono` and `stereo`
+ * are the two the renderer can honour. `stereo` is the default a plan that says
+ * nothing gets, so the band keeps "跟随" as its own key.
+ */
+export interface SequenceAudioChannels {
+  key: string;
+  label: string;
+  /** Channels for the delivered stream; `null` leaves the mix's own layout. */
+  channels: "mono" | "stereo" | null;
+}
+
+export const SEQUENCE_AUDIO_CHANNELS: readonly SequenceAudioChannels[] = [
+  { key: "mix", label: "跟随混音", channels: null },
+  { key: "mono", label: "单声道", channels: "mono" },
+  { key: "stereo", label: "立体声", channels: "stereo" },
+];
+
+export function audioChannelsFor(key: string): "mono" | "stereo" | null {
+  const choice = SEQUENCE_AUDIO_CHANNELS.find((candidate) => candidate.key === key);
+  if (!choice) throw new Error(`未知的声道档位：${key}。`);
+  return choice.channels;
+}
+
+/**
  * Gain curves of the sound across a transition. FilmCraft keeps them as audio
  * transition effects (`constant_gain`, `constant_power`, `exponential_fade`);
  * AVE offers the two that map faithfully onto FFmpeg's `acrossfade` curves, and
@@ -1308,6 +1334,8 @@ export interface SequenceDraftOptions {
   scaling?: "scaleToFit" | "scaleToFill" | "stretchToFill" | null;
   /** Whether the delivery carries sound at all; absent keeps the audio stream. */
   audio?: boolean | null;
+  /** Channels the delivered file carries; absent keeps the mix's own layout. */
+  channels?: "mono" | "stereo" | null;
   /** The rate the file is encoded at; absent keeps the program's own rate. */
   deliveryRate?: Rational | null;
   /** `"audio"` writes a sound-only file; absent writes a video file. */
@@ -2529,6 +2557,12 @@ export function buildSequenceDraft(
     // FilmCraft's `include_audio`: only a silent delivery writes the field, so every
     // earlier plan keeps the stream it always had.
     ...(options.audio === false ? { includeAudio: false } : {}),
+    // FilmCraft's `AudioSettings.channels`: how many channels the file carries. A
+    // silent delivery has no sound to fold, so the fold is only authored when the
+    // stream exists.
+    ...(options.channels && options.audio !== false
+      ? { outputAudioChannels: options.channels }
+      : {}),
     // FilmCraft keeps the delivery rate next to the export range: it describes the
     // file, not the edit, so it only rides along when the operator picked one.
     ...(options.deliveryRate ? { outputRate: options.deliveryRate } : {}),

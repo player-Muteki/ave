@@ -884,3 +884,22 @@
   - 锁本身的语义单独探过（`/tmp/lockprobe.py`，同一把锁由子进程持有）：持有 1.2 s 时本进程实测等待 1.00 s 后拿到锁；`timeout=0.2` 时抛出 `Timed out after 0.2s waiting for /tmp/ave-r0-golden-media.lock`（不是静默死等）；持有者退出后立即重新获得。
   - 全量 `npm test`：24 文件 / 157 用例全绿；`verify_r0_baseline.py` 仍然报「4 golden media samples verified & decoded」——它校验的是流数与帧率等属性，没有 pin 哈希，因此字节变化不影响基线。
 
+## 58. FilmCraft 的 `AudioSettings.channels` → AVE 的交付声道折叠（2026-12-01）
+
+源码对象：`filmcraft/crates/export/src/settings.rs` 的 `AudioSettings { codec, sample_rate, channels, bitrate_kbps, bits, float, flac_level }`（`channels` 注释写明「1 (mono), 2 (stereo) or 6 (5.1: L, R, C, LFE, Ls, Rs)」，默认 2）与 `crates/export/src/audio_out.rs` 的 `mix_live`：`if self.channels == 1 { vec![st[0].iter().zip(&st[1]).map(|(l, r)| 0.5 * (l + r)).collect()] } else { st }`，模块头写着「the sequence mix at the output sample rate, folded to the output channel count, with Export ▸ Effects ▸ Loudness Normalization (a BS.1770-4 measuring pass over the export range…)」。
+
+- 读出来的三条语义：
+  1. **声道数是导出属性**，混音本身是工程的（这里是立体声），导出时折叠；预览不折叠。
+  2. **折叠系数是算术平均** `0.5·(L+R)`，不是 −3 dB 功率和 —— 单边有声的素材折完掉 6 dB，这是可以量出来的差别。
+  3. **响度归一化测的是折叠后的结果**（`AudioOut::new` 先用 `r.channels` 建 limiter，测量与增益都跑在这个声道数上），所以「先折后测」的顺序是语义的一部分，不是实现细节。
+- AVE 现状与差异：交付只有「带不带声音」（`includeAudio`）与「目标响度」（`outputLufs`），没有声道数的概念；一个给手机/播客的单声道母版只能在外面转一遍再交付。
+- 收敛方式：
+  - **契约**：`outputAudioChannels?: "mono" | "stereo"`。写成枚举而不是整数：FilmCraft 的 6 需要真正的 5.1 混音，而 AVE 的混音是立体声，写 `6` 只会得到一个假的上混。
+  - **域校验**：`includeAudio: false` + 声道 → `CAPABILITY_UNAVAILABLE`（没有声音就没有可折叠的声道）；其余组合（含纯音频交付、与 `outputLufs` 同用）都合法。
+  - **后端**：折叠不进渲染滤镜图，而是落在交付音频那一趟（与响度共用的 `finishDeliveryAudio`）。先 `ffprobe` 读**交付文件自己**的声道数，再决定 `pan=mono|c0=0.5*c0+0.5*c1` / `pan=stereo|c0=c0|c1=c0`（已经是对应声道数时不动），随后 `ebur128` 在**折叠后**的音频上测量（`-af "<fold>,ebur128=peak=true"`），最后 `-map 0 -c copy -c:a aac -ar 48000` 一趟写回，并沿用既有的 `apad,atrim=end_sample` 采样数钉死。
+  - **QA**：`audioChannels: { authored, delivered }` 进报告，同时 `assertCandidateAudio` 的比较基准从「素材的声道数」换成「方案写的声道数」——立体声素材交付成单声道是交付，不是不匹配；预览走原混音（不折叠），它的审片代理复制的是**成片**的音轨，所以代理也用同一个声道数校验，否则每次单声道交付的代理都会假红。
+  - **工作台**：交付行新增「声道」（跟随混音 / 单声道 / 立体声），摘要写 `· 单声道交付`；关掉「声音」时下拉禁用并复位。`aria-label` 用「交付声道」，与既有的「交付带声音」不是子串关系。
+  - **提示词**：planner 说明两种取值、折叠系数不是功率和、只作用于成片、响度测的是折叠后、与 `includeAudio=false` 互斥。
+- 未采用：把 5.1 写进契约再做上混（AVE 没有环绕混音，上混出来的 6 条只是同一条声音的复制）、用 `-ac 1` / `aformat=channel_layouts=mono` 折叠（**实测反例**：这台 FFmpeg 把立体声 AAC 解码流丢右声道而不是求和，交付会凭空响 6 dB）、在渲染滤镜图里折叠（那样纯音频交付与「无画面」的两条分支要走两套逻辑，而且响度还得在另一趟里重折一次才能测对）、把折叠做成动态压缩（折叠是线性的，任何动态处理都会改掉作者的电平关系）。
+- 实测：`daemon.e2e` 造一份「左声道满幅 440 Hz、右声道静音」的立体声素材取 2 秒交付——不写字段：`channels=2`、0.2 s 之后峰值 0.0 dB；写 `"mono"`：`channels=1`、峰值 −6.2 dB（功率和会是 −3）；写 `"stereo"`：仍是 `channels=2`、0.0 dB；写 `"mono"` + `outputLufs=−14`：`channels=1` 且实测 −14.0 LUFS（证明测的是折叠后的音频）。四份文件全片 `-xerror` 解码无错，QA 报告里留 `audioChannels={authored:1,delivered:1}` 与 `{authored:2,delivered:2}`；`includeAudio=false` 带声道与 `"5.1"` 两例在 `submit_plan` 被拒。`web-workbench.test.ts` 钉住 `audioChannelsFor` 与字段落地（静音交付不写）；Chromium 用例选「单声道」后摘要出现 `单声道交付`、切回跟随消失、关掉声音时下拉禁用且复位。
+

@@ -3884,6 +3884,151 @@ describe("@ave/daemon R2 real FFmpeg E2E", () => {
     client.close();
   }, 240_000);
 
+  it("folds the delivered sound to the authored channel count", async () => {
+    const { mediaDir, client } = await openWorkbench("ave-fold-");
+    // A stereo source with a full-scale tone in the left channel and silence in the
+    // right: folding it to mono is then a measurable −6 dB, not a shape nobody can
+    // hear. FilmCraft's fold is `0.5·(L+R)`, so the tone halves; a −3 dB power sum
+    // would leave it at −3.
+    const source = path.join(mediaDir, "fold-lr.mp4");
+    await execFileAsync("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "color=c=black:s=320x180:r=25:d=2",
+      "-f", "lavfi", "-i", "aevalsrc=sin(2*PI*440*t)|0:s=48000:d=2",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", source,
+    ]);
+    const project = await client.createProject({ requestId: "fd-proj", title: "Fold" });
+    const asset = await importMedia(client, project.projectId, source, "fd");
+    const snapshot = await client.getProject(project.projectId);
+    const base: EditPlanDraftV1 = clipDraft(snapshot, asset, { tag: "fd", intent: "声道折叠" });
+
+    // A delivery without sound has nothing to fold, and the contract only knows the
+    // two folds AVE can honour (its mix is stereo, so 5.1 is not a fold but a mix it
+    // cannot build).
+    await expect(
+      client.submitPlan({
+        requestId: "fd-plan-silent",
+        runId: "fd-run-silent",
+        toolCallId: "fd-tc-silent",
+        draft: { ...base, includeAudio: false, outputAudioChannels: "mono" },
+      }),
+    ).rejects.toThrow(/no channels to fold/i);
+    await expect(
+      client.submitPlan({
+        requestId: "fd-plan-surround",
+        runId: "fd-run-surround",
+        toolCallId: "fd-tc-surround",
+        draft: { ...base, outputAudioChannels: "5.1" as never },
+      }),
+    ).rejects.toThrow();
+
+    /** Channels and peak level of a delivered file. */
+    const shape = async (tag: string, channels?: "mono" | "stereo") => {
+      const file = await deliver(
+        client,
+        channels ? { ...base, outputAudioChannels: channels } : base,
+        mediaDir,
+        tag,
+      );
+      // JSON, not csv: ffprobe prints a stream's fields in its own order, so a csv
+      // row would hand back the sample rate where the channel count was asked for.
+      const probed = JSON.parse(
+        (
+          await execFileAsync("ffprobe", [
+            "-v", "error", "-select_streams", "a:0",
+            "-show_entries", "stream=channels,sample_rate", "-of", "json", file,
+          ])
+        ).stdout,
+      ) as { streams?: Array<{ channels?: number; sample_rate?: string }> };
+      const count = probed.streams?.[0]?.channels;
+      const rate = Number(probed.streams?.[0]?.sample_rate);
+      // The peak is measured past the first 0.2 s: re-encoding AAC puts a priming
+      // transient at the head of the stream whose peak says nothing about the fold.
+      const detail = await execFileAsync("ffmpeg", [
+        "-nostdin", "-v", "info", "-ss", "0.2", "-i", file, "-af", "volumedetect", "-f", "null", "-",
+      ]);
+      const peak = /max_volume:\s*(-?[0-9.]+) dB/.exec(detail.stderr)?.[1];
+      return { file, channels: count, rate, peak: Number(peak) };
+    };
+
+    // The plan that says nothing keeps the mix's own layout, which is what every
+    // plan written before the knob did.
+    const mix = await shape("fd-mix");
+    const mono = await shape("fd-mono", "mono");
+    expect(mix.channels).toBe(2);
+    expect(mono.channels).toBe(1);
+    expect(mix.rate).toBe(48000);
+    expect(mono.rate).toBe(48000);
+    expect(Math.abs(mix.peak)).toBeLessThan(1);
+    // −6.02 dB in theory, ±0.5 dB for AAC's quantisation; a −3 dB power sum would
+    // land outside this window, which is the whole point of the measurement.
+    expect(mono.peak).toBeGreaterThan(-6.6);
+    expect(mono.peak).toBeLessThan(-5.5);
+
+    // Stereo authored on a mix that already is stereo is not a change: the file
+    // still carries two channels, so the knob cannot silently reshape the sound
+    // when it asks for what is already there.
+    const stereo = await shape("fd-stereo", "stereo");
+    expect(stereo.channels).toBe(2);
+    expect(Math.abs(stereo.peak)).toBeLessThan(1);
+
+    // Folding and normalizing in one delivery: the loudness target is met *after* the
+    // fold, so the −14 LUFS the operator asked for is what the mono file measures.
+    const folded = await deliver(
+      client,
+      { ...base, outputAudioChannels: "mono", outputLufs: { num: "-14", den: "1" } },
+      mediaDir,
+      "fd-mono-lufs",
+    );
+    const { stderr: loudnessLog } = await execFileAsync("ffmpeg", [
+      "-hide_banner", "-nostats", "-i", folded, "-af", "ebur128=peak=true", "-f", "null", "-",
+    ]);
+    const loudnessSummary = loudnessLog.slice(loudnessLog.lastIndexOf("Summary:"));
+    const measuredLufs = Number(/I:\s*(-?[0-9.]+) LUFS/.exec(loudnessSummary)?.[1]);
+    expect(measuredLufs).toBeGreaterThan(-14.5);
+    expect(measuredLufs).toBeLessThan(-13.5);
+    const foldedProbe = JSON.parse(
+      (
+        await execFileAsync("ffprobe", [
+          "-v", "error", "-select_streams", "a:0",
+          "-show_entries", "stream=channels", "-of", "json", folded,
+        ])
+      ).stdout,
+    ) as { streams?: Array<{ channels?: number }> };
+    expect(foldedProbe.streams?.[0]?.channels).toBe(1);
+
+    // The QA report of the last delivery (mono + loudness) records both numbers, so
+    // "the plan said mono" and "the file is mono" are checkable facts rather than a
+    // promise.
+    const qaArtifacts = (await client.getProject(project.projectId)).jobs
+      .filter((job) => job.kind === "final")
+      .flatMap((job) => job.artifacts)
+      .filter((artifact) => artifact.kind === "qa");
+    const foldedReports: Array<{ authored: number; delivered: number | null }> = [];
+    for (const artifact of qaArtifacts) {
+      const parsed = JSON.parse(
+        new TextDecoder().decode(
+          (
+            await downloadArtifactBytes(
+              client,
+              { projectId: project.projectId, assetId: artifact.artifactId, revision: artifact.revision },
+              sha256HexBrowserSafe,
+            )
+          ).bytes,
+        ),
+      ) as { audioChannels?: { authored: number; delivered: number | null } };
+      if (parsed.audioChannels) foldedReports.push(parsed.audioChannels);
+    }
+    // Every delivery that authored a fold says so, and each one names the channel
+    // count the file actually has.
+    expect(foldedReports).toContainEqual({ authored: 1, delivered: 1 });
+    expect(foldedReports).toContainEqual({ authored: 2, delivered: 2 });
+    for (const rendered of [mix.file, mono.file, stereo.file, folded]) {
+      await execFileAsync("ffmpeg", ["-v", "error", "-xerror", "-i", rendered, "-f", "null", "-"]);
+    }
+    client.close();
+  }, 240_000);
+
   it("holds the sound level through a crossfade when the curve is equal-power", async () => {
     const { mediaDir, client } = await openWorkbench("ave-acurve-");
     // Two uncorrelated tones, so the curves have something to disagree about: a

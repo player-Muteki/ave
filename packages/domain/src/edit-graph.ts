@@ -702,6 +702,16 @@ export function validateEditPlanSemantics(
       );
     }
   }
+  // Folding the mix to a channel count describes the sound that leaves: a file
+  // without sound has nothing to fold, and the fold itself has no third option —
+  // AVE builds a stereo mix, so `mono` (the mean of L and R) and `stereo` are what
+  // the renderer can honour. Both are valid for a sound-only delivery.
+  if (draft.outputAudioChannels && draft.includeAudio === false) {
+    editorFailure(
+      "CAPABILITY_UNAVAILABLE",
+      "A delivery without sound has no channels to fold",
+    );
+  }
   // A keyframe interval is counted in frames of the delivered stream; zero or a
   // stretch longer than any platform asks for is a typo, not a delivery choice.
   if (draft.outputKeyframeDistance !== undefined) {

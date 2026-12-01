@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -105,6 +106,22 @@ def main() -> int:
         else:
             fail(errors, f"缺少 {name}")
     check_team(errors)
+    # `packages/contracts/src/v1.schema.json` is generated from the zod contract.
+    # The generator refuses to be a no-op when the bundle is stale, and CI runs it
+    # that way — so running it here too keeps a field that was added to `v1.ts`
+    # without regenerating the bundle from passing every local gate.
+    node = shutil.which("node")
+    schema_generator = ROOT / "packages" / "contracts" / "scripts" / "generate-schema.mjs"
+    if node and schema_generator.exists():
+        res = subprocess.run(
+            [node, str(schema_generator)],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode:
+            fail(errors, res.stderr.strip() or res.stdout.strip())
     for gate_name in ("check_native_rpc_surface.py", "check_native_boundaries.py"):
         gate_script = ROOT / "scripts" / gate_name
         if gate_script.exists():
