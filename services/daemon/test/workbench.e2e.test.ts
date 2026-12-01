@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,9 +11,175 @@ import { expect, it } from "vitest";
 import { makePeopleClip, recordedWorker } from "./recorded-object-worker.js";
 import { AveDaemon } from "../src/index.js";
 
-async function withWorkbench(run: (page: Page, home: string) => Promise<void>) {
+it("freezes the queued follow-up asset and model while browsing another source", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  const provider = http.createServer(async (req, res) => {
+    for await (const _chunk of req) { /* protocol fixture */ }
+    if (++calls === 1) await gate;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "排队协议测试答复。", tool_calls: [] } }] }));
+  });
+  await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+  try {
+    await withWorkbench(async (page, home, daemon) => {
+      for (const [name, color] of [["queue-a", "red"], ["queue-b", "blue"]]) {
+        const clip = path.join(home, name + ".mp4");
+        await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=c=${color}:s=160x96:r=25`, "-t", "3", "-c:v", "libx264", clip]);
+        await page.locator('input[type="file"]').setInputFiles(clip);
+        await page.getByText(`已导入 ${name}.mp4`, { exact: true }).waitFor();
+      }
+      await page.getByRole("button", { name: /^queue-a\.mp4/ }).click();
+      await page.getByRole("tab", { name: "模型", exact: true }).click();
+      await page.getByLabel("模型服务类型").fill("local");
+      await page.getByRole("textbox", { name: "规划模型名称" }).fill("queue-fixture");
+      await page.getByRole("button", { name: "登记模型配置" }).click();
+      await page.getByLabel("当前规划模型").locator('option', { hasText: "queue-fixture" }).waitFor({ state: "attached" });
+      await page.getByRole("tab", { name: "AI 助手", exact: true }).click();
+      const composer = page.getByLabel("Agent 剪辑指令", { exact: true });
+      await composer.fill("检查当前原素材");
+      await page.getByRole("button", { name: "发送", exact: true }).click();
+      await page.getByRole("button", { name: "停止", exact: true }).waitFor();
+      await page.getByRole("button", { name: /^queue-b\.mp4/ }).click();
+      await composer.fill("下一轮仍然处理这段素材");
+      await page.getByRole("button", { name: "排队", exact: true }).click();
+      release();
+      const project = daemon.store.projects.listProjects(daemon.ownerPrincipal())[0]!;
+      await expect.poll(() => daemon.store.projects.getProjectSnapshot(project.projectId, daemon.ownerPrincipal()).planningRuns?.filter(run => run.state === "settled").length).toBe(2);
+      const snapshot = daemon.store.projects.getProjectSnapshot(project.projectId, daemon.ownerPrincipal());
+      const original = snapshot.assets.find(asset => asset.displayName === "queue-a.mp4")!;
+      expect(snapshot.planningRuns!.map(run => run.scope?.assetId)).toEqual([original.assetId, original.assetId]);
+      expect(snapshot.planningRuns!.map(run => run.model?.id)).toEqual(["queue-fixture", "queue-fixture"]);
+      expect(calls).toBe(2);
+    }, { planner: { baseUrl: `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`, model: "queue-fixture" }, mediaWorkerTestAdapter: undefined });
+  } finally {
+    release();
+    provider.closeAllConnections();
+    await new Promise<void>(resolve => provider.close(() => resolve()));
+  }
+}, 60_000);
+
+it("keeps real preview history separate from protocol-fixture answers and restores terminal feedback", async () => {
+  // This Provider is a protocol fixture, not evidence of real online AI inference.
+  let mode: "text" | "empty" | "failure" = "text";
+  let calls = 0;
+  const provider = http.createServer(async (req, res) => {
+    for await (const _chunk of req) { /* consume the completion request */ }
+    calls += 1;
+    if (mode === "failure") { res.writeHead(500).end("fixture provider failure"); return; }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: mode === "text" ? "协议测试答复：请补充人物参考素材，当前没有提交生成方案。" : "", tool_calls: [] } }] }));
+  });
+  await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+  const address = provider.address() as { port: number };
+  try {
+    await withWorkbench(async (page, home, daemon) => {
+      const clip = path.join(home, "requests.mp4");
+      await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x96:r=25", "-t", "3", "-c:v", "libx264", clip]);
+      await page.locator('input[type="file"]').setInputFiles(clip);
+      await page.getByText("已导入 requests.mp4", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "提交裁剪方案" }).click();
+      await approvePending(page);
+      await waitForChainState(page, "preview", "awaiting_review");
+      await page.getByRole("button", { name: "查看预览", exact: true }).click();
+      await page.getByRole("tab", { name: "模型", exact: true }).click();
+      await page.getByLabel("模型服务类型").fill("local");
+      await page.getByRole("textbox", { name: "规划模型名称" }).fill("protocol-fixture");
+      await page.getByRole("button", { name: "登记模型配置" }).click();
+      await page.getByLabel("当前规划模型").locator('option', { hasText: "protocol-fixture" }).waitFor({ state: "attached" });
+      await page.getByRole("tab", { name: "AI 助手", exact: true }).click();
+      const prompt = "在这个两秒的视频里面 P 一个人";
+      const composer = page.getByLabel("Agent 剪辑指令", { exact: true });
+      await composer.fill(prompt);
+      await page.getByText(/本机未配置视觉生成运行环境/).waitFor();
+      await page.getByRole("button", { name: "发送", exact: true }).click();
+      await page.getByRole("alert").filter({ hasText: "请先确认修改原素材选区" }).waitFor();
+      expect(await composer.inputValue()).toBe(prompt);
+      expect(calls).toBe(0);
+      await page.getByRole("button", { name: "确认使用原素材选区" }).click();
+      await page.getByRole("button", { name: "发送", exact: true }).click();
+      const answer = "协议测试答复：请补充人物参考素材，当前没有提交生成方案。";
+      await page.getByText(answer, { exact: true }).waitFor();
+      const current = page.getByRole("article", { name: "剪辑请求", exact: true }).last();
+      expect(await current.locator(".ave-warning").innerText()).toContain("模型的文字答复不代表媒体已经执行");
+      expect(await current.locator('.ave-stream-card.job, .ave-stream-card.approval').count()).toBe(0);
+      expect(await current.getByTestId("delivery-strip").count()).toBe(0);
+      expect(await composer.inputValue()).toBe("");
+      const project = daemon.store.projects.listProjects(daemon.ownerPrincipal())[0]!;
+      const saved = daemon.store.projects.getProjectSnapshot(project.projectId, daemon.ownerPrincipal());
+      await expect(daemon.planner.startRun({ requestId: "stale-context", projectId: project.projectId,
+        model: { provider: "local", id: "protocol-fixture" }, prompt: "不应发起推理",
+        objectEditScope: { assetId: saved.assets[0]!.assetId, expectedRevision: "0", sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } } },
+      }, daemon.ownerPrincipal())).rejects.toThrow("项目版本已变化");
+      expect(saved.planningRuns!.at(-1)!.scope?.sourceRange.duration).toEqual({ num: "2", den: "1" });
+      const firstRunId = saved.planningRuns!.at(-1)!.runId;
+      await page.reload();
+      await page.getByText(answer, { exact: true }).waitFor();
+      expect(await page.locator(`[data-request-id="${firstRunId}"]`).count()).toBe(1);
+      expect(calls).toBe(1);
+      mode = "empty";
+      await composer.fill("协议测试：结束但不给出方案");
+      await page.getByRole("button", { name: "发送", exact: true }).click();
+      await page.getByText(/规划已结束，尚未收到可确认的结果/).waitFor();
+      mode = "failure";
+      await composer.fill("协议测试：服务失败");
+      await page.getByRole("button", { name: "发送", exact: true }).click();
+      await page.getByRole("article", { name: "剪辑请求", exact: true }).last().getByText("规划失败", { exact: true }).waitFor();
+      expect(await page.getByRole("article", { name: "剪辑请求", exact: true }).last().locator('.ave-badge.ok').count()).toBe(0);
+      await page.getByRole("tab", { name: /^审批/ }).click();
+      await page.getByLabel("筛选审批状态").selectOption("pending");
+      await page.getByRole("article", { name: "成片渲染 · 待确认", exact: true }).waitFor();
+    }, { planner: { baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "protocol-fixture" }, mediaWorkerTestAdapter: undefined });
+  } finally {
+    provider.closeAllConnections();
+    await new Promise<void>(resolve => provider.close(() => resolve()));
+  }
+}, 60_000);
+
+it("checks real-media request layout at desktop sizes, narrow width and high DPI", async () => {
+  await withWorkbench(async (page, home) => {
+    const clip = path.join(home, "layout-real.mp4");
+    await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25", "-t", "3", "-c:v", "libx264", clip]);
+    await page.locator('input[type="file"]').setInputFiles(clip);
+    await page.getByText("已导入 layout-real.mp4", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "提交裁剪方案" }).click();
+    await approvePending(page);
+    await waitForChainState(page, "preview", "awaiting_review");
+    await page.getByRole("button", { name: "查看预览", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('video[aria-label="成片预览"]')?.readyState! >= 2);
+    await mkdir(".tools/request-workbench", { recursive: true });
+    for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080], [800, 700]]) {
+      await page.setViewportSize({ width, height });
+      if (width === 800) {
+        await page.getByLabel("显示与布局", { exact: true }).click();
+        await page.getByRole("button", { name: "素材栏", exact: true }).click();
+        await page.getByLabel("显示与布局", { exact: true }).click();
+      }
+      await page.getByLabel("后台已连接", { exact: true }).waitFor({ state: "attached" });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
+      await page.screenshot({ path: `.tools/request-workbench/real-preview-${width}x${height}.png` });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("button", { name: "应用设置", exact: true }).click();
+    await page.getByRole("dialog").waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    expect(await page.getByRole("button", { name: "应用设置", exact: true }).evaluate(node => node === document.activeElement)).toBe(true);
+    const highDpi = await page.context().browser()!.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
+    try {
+      await highDpi.goto(page.url());
+      await highDpi.getByRole("button", { name: "查看预览", exact: true }).click();
+      await highDpi.getByRole("tab", { name: "成片", exact: true }).waitFor();
+      expect(await highDpi.evaluate(() => window.devicePixelRatio)).toBe(2);
+      await highDpi.screenshot({ path: ".tools/request-workbench/real-preview-high-dpi.png" });
+    } finally { await highDpi.close(); }
+  }, { mediaWorkerTestAdapter: undefined });
+}, 60_000);
+
+async function withWorkbench(run: (page: Page, home: string, daemon: AveDaemon) => Promise<void>, options: Parameters<typeof AveDaemon.create>[0] = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), "ave-browser-"));
-  const daemon = await AveDaemon.create({ aveHome: home, mediaWorkerTestAdapter: recordedWorker() });
+  const daemon = await AveDaemon.create({ aveHome: home, mediaWorkerTestAdapter: recordedWorker(), ...options });
   try {
     const address = await daemon.start();
     const executablePath = process.env.AVE_TEST_CHROMIUM ?? [
@@ -40,7 +207,7 @@ async function withWorkbench(run: (page: Page, home: string) => Promise<void>) {
         .getByText("浏览器回归", { exact: true })
         .waitFor();
       expect(daemon.store.projects.listProjects({ principalId: "owner", role: "owner", projectIds: null })[0]?.title).toBe("浏览器回归");
-      await run(page, home);
+      await run(page, home, daemon);
       expect(errors).toEqual([]);
     } finally { await browser.close(); }
   } finally {
@@ -139,7 +306,7 @@ it("previews an imported NTSC clip and submits the default two-second trim for r
     await page.getByText(/实际时长 2\.002 秒/).waitFor();
     await page.getByRole("button", { name: "批准并执行" }).click();
     await waitForChainState(page, "preview", "awaiting_review");
-    await page.getByRole("button", { name: "校验并加载成片" }).click();
+    await page.getByRole("button", { name: /查看预览|查看成片/ }).click();
     await page.waitForFunction(() => {
       const video = document.querySelector<HTMLVideoElement>('video[controls]:not([aria-label="素材预览"])');
       return video && video.videoWidth === 640 && video.videoHeight === 360 && Math.abs(video.duration - 2.002) < 0.001;
@@ -151,6 +318,8 @@ it("previews an imported NTSC clip and submits the default two-second trim for r
     await page.getByRole("button", { name: "提交裁剪方案" }).click();
     await page.getByText(/实际时长 0\.033367 秒/).waitFor();
     await approvePending(page);
+    // Full job history is separate from the current request.
+    await page.getByRole("tab", { name: /^任务/ }).click();
     // The second submit adds its own render: two jobs now wait for review.
     await page.waitForFunction(
       () => document.querySelectorAll('[data-testid^="job-"][data-state="awaiting_review"]').length >= 2,
@@ -202,7 +371,7 @@ it("delivers the cut end to end: preview, final, export, and a saved file", asyn
 
     // 2. Reviewing the candidate unlocks delivery: approving `final` renders the
     //    full-resolution cut.
-    await page.getByRole("button", { name: "校验并加载成片" }).first().click();
+    await page.getByRole("button", { name: /查看预览|查看成片/ }).first().click();
 
     // 2b. The loaded candidate arms the source/program comparison: seeking the cut
     //     seeks the original to the same instant of the plan range.
@@ -300,7 +469,7 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
     await page.getByText(/产物清单/).waitFor();
 
     // Load rendered candidate and verify 50/50 Comparison Split View + AudioMeter
-    await page.getByRole("button", { name: "校验并加载成片" }).click();
+    await page.getByRole("button", { name: /查看预览|查看成片/ }).click();
     // The meter is folded into 文件与声音检查 unless the operator opens it.
     await page.getByText("文件与声音检查", { exact: true }).click();
     await page.getByLabel("音频电平与响度表").waitFor();
@@ -877,7 +1046,7 @@ it("delivers the caption list as a .srt next to the media from the band", async 
     await waitForChainState(page, "preview", "awaiting_approval");
     await approvePending(page);
     await waitForChainState(page, "preview", "awaiting_review", 90_000);
-    await page.getByRole("button", { name: "校验并加载成片" }).first().click();
+    await page.getByRole("button", { name: /查看预览|查看成片/ }).first().click();
     await approvePending(page, "成片渲染");
     await waitForChainState(page, "final", "awaiting_delivery", 90_000);
     await approvePending(page, "导出交付");
@@ -1036,7 +1205,8 @@ it("selects permitted planning models and explains unavailable desktop authoriza
     await page.getByRole("button", { name: "发送", exact: true }).click();
     // Starting the plan explains why this build cannot run it instead of silently
     // falling back to the local model.
-    await page.getByText(/规划启动失败：ChatGPT 规划需要桌面版登录/).waitFor();
+    await page.getByRole("alert").filter({ hasText: "ChatGPT 规划需要桌面版登录" }).waitFor();
+    expect(await page.getByLabel("Agent 剪辑指令", { exact: true }).inputValue()).toBe("整理剪辑方案");
     expect(await models.inputValue()).toBe(JSON.stringify(["chatgpt", "account-review"]));
   });
 }, 60_000);

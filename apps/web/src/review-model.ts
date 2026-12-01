@@ -1,5 +1,6 @@
 import type {
   AcceptedEditPlan,
+  ApprovalRequest,
   JobSnapshot,
   SourceAsset,
 } from "@ave/contracts";
@@ -79,6 +80,31 @@ export const JOB_LABELS: Record<string, string> = {
   paused: "已暂停",
   pausing: "正在暂停",
 };
+
+export function jobReviewDecision(
+  job: JobSnapshot,
+  approvals: readonly ApprovalRequest[],
+) {
+  if (!["awaiting_review", "awaiting_delivery_approval"].includes(job.state))
+    return undefined;
+  return [...approvals]
+    .reverse()
+    .find(
+      (a) =>
+        a.subjectId === job.jobId &&
+        a.purpose === (job.kind === "preview" ? "final" : "export"),
+    )?.status;
+}
+
+export function jobAwaitsUser(
+  job: JobSnapshot,
+  approvals: readonly ApprovalRequest[],
+) {
+  if (!["awaiting_review", "awaiting_delivery_approval"].includes(job.state))
+    return false;
+  const decision = jobReviewDecision(job, approvals);
+  return decision === undefined || decision === "pending";
+}
 
 export function jobProgress(job: JobSnapshot): number | null {
   const done = Number(job.progress?.completedUnits);

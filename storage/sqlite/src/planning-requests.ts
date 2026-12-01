@@ -1,0 +1,102 @@
+import {
+  PlanningRunSummarySchema,
+  type AcceptedEditPlan,
+  type EditorEvent,
+  type PlanningRunSummary,
+} from "@ave/contracts";
+
+/** Rebuild display history from durable events, without matching by hash or time. */
+export function restorePlanningRequests(
+  projectId: string,
+  events: EditorEvent[],
+  plans: AcceptedEditPlan[],
+) {
+  const runs = new Map<string, PlanningRunSummary>();
+  for (const event of events) {
+    const payload = event.payload as Record<string, unknown> | null;
+    const runId = event.runId ?? payload?.runId;
+    if (typeof runId !== "string" || !payload) continue;
+    const previous = runs.get(runId);
+    if (
+      event.type === "run.instruction" &&
+      previous &&
+      typeof payload.text === "string" &&
+      (payload.kind === "steer" || payload.kind === "follow_up")
+    ) {
+      runs.set(runId, {
+        ...previous,
+        instructions: [
+          ...(previous.instructions ?? []),
+          { kind: payload.kind, text: payload.text },
+        ],
+      });
+      continue;
+    }
+    const state =
+      event.type === "run.started" ? "running" : event.type.slice(4);
+    if (event.type === "plan.proposed") {
+      if (!previous) {
+        const plan = plans.find(
+          (plan) => plan.planId === payload.planId && plan.runId === runId,
+        );
+        const workflowId = plan?.generationRequests[0]?.objectWorkflowId;
+        if (
+          workflowId &&
+          [...runs.values()].some((run) => run.objectWorkflowId === workflowId)
+        )
+          continue;
+        if (plan)
+          runs.set(runId, {
+            runId,
+            projectId,
+            kind: "manual",
+            state: "settled",
+            createdAt: event.occurredAt,
+            prompt: plan.intent,
+            detail: "方案已提交，请检查修改并批准。",
+            ...(plan.trimOperations.length === 1
+              ? {
+                  scope: {
+                    assetId: plan.trimOperations[0]!.source.assetId,
+                    expectedRevision: plan.revision,
+                    sourceRange: plan.trimOperations[0]!.sourceRange,
+                  },
+                }
+              : {}),
+          });
+      }
+      continue;
+    }
+    if (
+      ![
+        "running",
+        "awaiting_input",
+        "settled",
+        "interrupted",
+        "failed",
+      ].includes(state)
+    )
+      continue;
+    const result = PlanningRunSummarySchema.parse({
+      ...previous,
+      runId,
+      projectId,
+      kind: payload.kind ?? previous?.kind ?? "planning",
+      state,
+      createdAt: previous?.createdAt ?? event.occurredAt,
+      ...(typeof payload.requestId === "string"
+        ? { requestId: payload.requestId }
+        : {}),
+      ...(typeof payload.prompt === "string" ? { prompt: payload.prompt } : {}),
+      ...(payload.scope ? { scope: payload.scope } : {}),
+      ...(payload.model ? { model: payload.model } : {}),
+      ...(typeof payload.detail === "string" ? { detail: payload.detail } : {}),
+      ...(payload.error ? { error: payload.error } : {}),
+      ...(typeof payload.objectWorkflowId === "string"
+        ? { objectWorkflowId: payload.objectWorkflowId }
+        : {}),
+    });
+    runs.set(runId, result);
+  }
+  return [...runs.values()];
+}

@@ -28,7 +28,7 @@ export function selectedPlanningModel(
   key: string,
 ): Policy | undefined {
   const available = availablePlanningModels(policies);
-  return available.find((p) => planningModelKey(p) === key) ?? available[0];
+  return key ? available.find((p) => planningModelKey(p) === key) : available[0];
 }
 
 /** ChatGPT credentials stay in the desktop process, never in renderer RPC. */

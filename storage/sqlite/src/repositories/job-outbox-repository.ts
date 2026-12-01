@@ -145,8 +145,13 @@ export class JobOutboxRepository {
           | { job_id: string; document: string }
           | undefined;
         if (existing) {
+          const job = this.updateJob(input.projectId, existing.job_id, current => ({
+            ...current,
+            requestRunIds: [...new Set([...(current.requestRunIds ?? (current.runId ? [current.runId] : [])), plan.runId])],
+          }));
+          this.plans.updateApproval(approval, { ...grant, consumedAt: this.tx.now() });
           return {
-            job: JobSnapshotSchema.parse(JSON.parse(existing.document)),
+            job,
             deduplicated: true,
           };
         }
@@ -155,6 +160,10 @@ export class JobOutboxRepository {
           projectId: input.projectId,
           revision: plan.revision,
           planHash: plan.planHash,
+          runId: plan.runId,
+          planId: plan.planId,
+          requestRunIds: approval.subjectType === "edit_plan" ? [plan.runId]
+            : this.getJob(input.projectId, approval.subjectId, input.principal).requestRunIds ?? [plan.runId],
           approvalId: approval.approvalId,
           candidateRevision: (BigInt(this.tx.latestSeq(input.projectId)) + 1n).toString(),
           parentRevision: approval.subjectRevision,
@@ -814,6 +823,10 @@ export class JobOutboxRepository {
           runId,
           sessionId,
           principalId: principal.principalId,
+          requestId,
+          prompt,
+          ...(model ? { model } : {}),
+          ...(objectEditScope ? { scope: objectEditScope } : {}),
         });
         created = true;
         return result;

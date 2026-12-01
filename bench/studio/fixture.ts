@@ -244,6 +244,7 @@ export function buildStudioFixture(
     baseAssetManifestHash: digest("manifest"),
     assets,
     plans: [],
+    planningRuns: [{ projectId: PROJECT_ID, runId: "run-bench", kind: "planning", state: "running", createdAt: iso(0), prompt: "当前请求，无历史方案关联" }],
     approvals: Array.from({ length: opts.approvals }, (_, i) => makeApproval(i)),
     jobs: Array.from({ length: opts.jobs }, (_, i) => makeJob(i, assets[i % opts.assets]!.assetId)),
     objectEdits: Array.from({ length: opts.objectEdits }, (_, i) => ({

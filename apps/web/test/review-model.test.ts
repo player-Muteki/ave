@@ -5,6 +5,7 @@ import {
   describeEditPlan,
   jobProgress,
   canPreviewJob,
+  jobAwaitsUser,
 } from "../src/review-model.js";
 
 const hash = "a".repeat(64);
@@ -32,6 +33,14 @@ const asset = SourceAssetSchema.parse({
 });
 
 describe("human-readable plan review", () => {
+  it("does not count an already-reviewed preview as a new user task", () => {
+    const job = { jobId: "preview", kind: "preview", state: "awaiting_review" } as never;
+    expect(jobAwaitsUser(job, [])).toBe(true);
+    expect(jobAwaitsUser(job, [{ subjectId: "preview", purpose: "final", status: "pending" }] as never)).toBe(true);
+    expect(jobAwaitsUser(job, [{ subjectId: "preview", purpose: "final", status: "approved" }] as never)).toBe(false);
+    expect(jobAwaitsUser(job, [{ subjectId: "preview", purpose: "final", status: "rejected" }] as never)).toBe(false);
+    expect(jobAwaitsUser(job, [{ subjectId: "another-preview", purpose: "final", status: "approved" }] as never)).toBe(true);
+  });
   it("reads the actual plan range and audio operations without claiming execution", () => {
     const draft = buildSingleTrimDraft(
       {

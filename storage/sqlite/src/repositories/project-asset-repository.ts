@@ -3,6 +3,7 @@ import {
   AcceptedEditPlanSchema,
   ApprovalRequestSchema,
   BlobRefSchema,
+  EditorEventSchema,
   JobSnapshotSchema,
   ObjectEditWorkflowSchema,
   PlannerAssetMetadataSchema,
@@ -31,6 +32,7 @@ import {
 } from "@ave/domain";
 import type { TransactionCoordinator } from "../coordinator.js";
 import type { DeviceGrantRepository } from "./device-grant-repository.js";
+import { restorePlanningRequests } from "../planning-requests.js";
 
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 
@@ -137,6 +139,11 @@ export class ProjectAssetRevisionRepository {
       plans,
       approvals,
       jobs,
+      planningRuns: restorePlanningRequests(projectId, this.tx.rows(
+        `SELECT document FROM events WHERE project_id = ? AND
+         (json_extract(document, '$.type') LIKE 'run.%' OR json_extract(document, '$.type') = 'plan.proposed')
+         ORDER BY CAST(seq AS INTEGER)`, projectId,
+      ).map(document => EditorEventSchema.parse(JSON.parse(document))), plans),
       objectEdits: this.tx
         .rows(
           "SELECT document FROM object_edits WHERE project_id = ? ORDER BY rowid DESC LIMIT 8",

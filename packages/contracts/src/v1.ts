@@ -667,6 +667,9 @@ export const JobSnapshotSchema = z
     revision: uint,
     planHash: sha256,
     approvalId: id.optional(),
+    runId: id.optional(),
+    planId: id.optional(),
+    requestRunIds: z.array(id).optional(),
     candidateRevision: uint.optional(),
     parentRevision: uint.optional(),
     kind: z.enum(["analysis", "preview", "final", "export"]),
@@ -727,6 +730,28 @@ export const ObjectEditWorkflowSummarySchema = z
   })
   .strict();
 export type ObjectEditWorkflowSummary = z.infer<typeof ObjectEditWorkflowSummarySchema>;
+export const PlanningScopeSchema = z.object({
+  assetId: id, expectedRevision: uint, sourceRange: TimeRangeSchema,
+}).strict();
+export const PlanningRunStateSchema = z.enum(["running", "awaiting_input", "settled", "interrupted", "failed"]);
+// Restorable request history, derived by the daemon from durable lifecycle events.
+// Missing prompt/scope identifies legacy records, never an inferred user request.
+export const PlanningRunSummarySchema = z.object({
+  runId: id,
+  projectId: id,
+  kind: z.enum(["planning", "manual", "object"]),
+  state: PlanningRunStateSchema,
+  createdAt: z.string().datetime(),
+  requestId: requestId.optional(),
+  prompt: z.string().optional(),
+  scope: PlanningScopeSchema.optional(),
+  model: ModelRefSchema.optional(),
+  detail: z.string().optional(),
+  error: EditorErrorSchema.optional(),
+  objectWorkflowId: id.optional(),
+  instructions: z.array(z.object({ kind: z.enum(["steer", "follow_up"]), text: z.string() }).strict()).optional(),
+}).strict();
+export type PlanningRunSummary = z.infer<typeof PlanningRunSummarySchema>;
 export const ProjectSnapshotSchema = z
   .object({
     protocolVersion: z.literal(VIDEO_PROTOCOL_VERSION),
@@ -739,6 +764,7 @@ export const ProjectSnapshotSchema = z
     approvals: z.array(ApprovalRequestSchema),
     jobs: z.array(JobSnapshotSchema),
     objectEdits: z.array(ObjectEditWorkflowSummarySchema).max(8),
+    planningRuns: z.array(PlanningRunSummarySchema).optional(),
     latestSeq: uint,
   })
   .strict();
@@ -772,6 +798,14 @@ export const CapabilitySetSchema = z
         .strict(),
     ),
     workerProfiles: z.array(WorkerProfileSchema),
+    visualEditing: z.object({
+      // Configuration evidence only; it is never a successful inference probe.
+      maskTracking: z.enum(["configured", "unavailable", "unknown"]),
+      generation: z.enum(["configured", "unavailable", "unknown"]),
+      maxFrames: uint,
+      maxTargets: uint,
+      inferenceVerified: z.literal(false),
+    }).strict().optional(),
   })
   .strict();
 export type CapabilitySet = z.infer<typeof CapabilitySetSchema>;
@@ -1327,7 +1361,7 @@ export const StartPlanningRunInputSchema = z
     requestId,
     projectId: id,
     prompt: z.string().min(1).max(64_000),
-    objectEditScope: z.object({ assetId: id, expectedRevision: uint, sourceRange: TimeRangeSchema }).strict().optional(),
+    objectEditScope: PlanningScopeSchema.optional(),
     model: z
       .object({ provider: z.string().min(1), id: z.string().min(1) })
       .strict()
@@ -1346,7 +1380,7 @@ export const PlanningRunStatusSchema = z
     runId: id,
     projectId: id,
     sessionId: id.optional(),
-    state: z.enum(["running", "awaiting_input", "settled", "interrupted", "failed"]),
+    state: PlanningRunStateSchema,
     workerPid: z.number().int().optional(),
     objectWorkflowId: id.optional(),
   })

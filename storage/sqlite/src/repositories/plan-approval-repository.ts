@@ -139,9 +139,22 @@ export class PlanApprovalRepository {
   }
 
   planForApproval(approval: ApprovalRequest): AcceptedEditPlan {
+    // Follow the approval's actual subject chain. Equal hashes may belong to
+    // different requests; choosing the first hash match silently crosses runs.
+    let subject = approval;
+    const visited = new Set<string>();
+    while (subject.subjectType !== "edit_plan") {
+      if (visited.has(subject.approvalId)) editorFailure("NEEDS_RECONCILIATION", "审批关联出现循环");
+      visited.add(subject.approvalId);
+      const document = this.tx.rows("SELECT document FROM jobs WHERE project_id = ? AND job_id = ?", approval.projectId, subject.subjectId)[0];
+      const job = document ? JSON.parse(document) as { approvalId?: string } : undefined;
+      if (!job?.approvalId) editorFailure("NEEDS_RECONCILIATION", "无法确认审批关联的原始方案");
+      subject = this.approval(job.approvalId);
+      if (subject.projectId !== approval.projectId) editorFailure("PERMISSION_DENIED", "审批关联跨越项目");
+    }
     const row = this.tx.db
-      .prepare("SELECT document FROM plans WHERE project_id = ? AND plan_hash = ?")
-      .get(approval.projectId, approval.planHash) as { document: string } | undefined;
+      .prepare("SELECT document FROM plans WHERE project_id = ? AND plan_id = ? AND plan_hash = ?")
+      .get(approval.projectId, subject.subjectId, approval.planHash) as { document: string } | undefined;
     if (!row) editorFailure("PROJECT_NOT_FOUND", "The approved plan does not exist");
     return AcceptedEditPlanSchema.parse(JSON.parse(row.document));
   }
@@ -152,9 +165,9 @@ export class PlanApprovalRepository {
     );
     const row = this.tx.db
       .prepare(
-        "SELECT request FROM approvals WHERE plan_hash = ? AND purpose = 'preview' ORDER BY created_at LIMIT 1",
+        "SELECT request FROM approvals WHERE plan_hash = ? AND purpose = 'preview' AND json_extract(request, '$.subjectId') = ? ORDER BY created_at LIMIT 1",
       )
-      .get(plan.planHash) as { request: string } | undefined;
+      .get(plan.planHash, plan.planId) as { request: string } | undefined;
     if (!row) editorFailure("INTERNAL", "A stored plan has no approval");
     return { plan, approval: ApprovalRequestSchema.parse(JSON.parse(row.request)) };
   }

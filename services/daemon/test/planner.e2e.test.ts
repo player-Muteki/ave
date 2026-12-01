@@ -425,11 +425,17 @@ describe("@ave/daemon R3 Native Planner E2E", () => {
       prompt: "Hang and be aborted",
     });
     await new Promise((r) => setTimeout(r, 200));
+    const instruction = { requestId: "r3-steer-once", projectId: project.projectId, runId: hangStarted.runId, text: "保留原声" };
+    await client.call("video.v1.steer_planning_run", instruction);
+    await client.call("video.v1.steer_planning_run", instruction);
+    expect((await client.getProject(project.projectId)).planningRuns!.find(run => run.runId === hangStarted.runId)?.instructions).toEqual([{ kind: "steer", text: "保留原声" }]);
     const stopped = await client.call<PlanningRunStatus>("video.v1.stop_planning_run", {
       projectId: project.projectId,
       runId: hangStarted.runId,
     });
     expect(stopped.state).toBe("interrupted");
+    // A delayed retry is still the same accepted instruction, even after stop.
+    await client.call("video.v1.steer_planning_run", instruction);
 
     // 4. Restart reconciliation: reserve active run in store directly, restart daemon
     const reserved = daemon.store.jobs.reservePlanningRun(

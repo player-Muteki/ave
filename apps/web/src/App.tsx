@@ -24,6 +24,7 @@ import type {
   ModelPolicyListResultSchema,
   ObjectEditWorkflow,
   PlanningRunStatus,
+  StartPlanningRunInput,
   ProjectSnapshot,
   QaSummary,
   RunQuestion,
@@ -167,6 +168,7 @@ export function App() {
   const [connected, setConnected] = useState(false);
   const [status, setStatus] = useState("正在连接本地 AVE Daemon...");
   const [capabilities, setCapabilities] = useState<CapabilitySet | null>(null);
+  const [capabilitiesError, setCapabilitiesError] = useState("");
   const [projects, setProjects] = useState<
     Array<{ projectId: string; title: string; revision: string }>
   >([]);
@@ -225,6 +227,7 @@ export function App() {
   // Resizable studio layout & focus
   const [workspace, setWorkspace] = useState<WorkspaceMode>("edit");
   const [rightTab, setRightTab] = useState<RightMonitorTab>("program");
+  const [monitorView, setMonitorView] = useState<"source" | RightMonitorTab>("source");
   const [agentTab, setAgentTab] = useState<AgentDockTab>("stream");
   const [showRail, setShowRail] = useState(() => window.innerWidth >= 1100);
   const [showTimeline, setShowTimeline] = useState(true);
@@ -271,6 +274,9 @@ export function App() {
   const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
   const [runEvents, setRunEvents] = useState<EditorEvent[]>([]);
   const [runQuestions, setRunQuestions] = useState<RunQuestion[]>([]);
+  const [sourceConfirmed, setSourceConfirmed] = useState(false);
+  const pendingPlanning = useRef<{ fingerprint: string; input: StartPlanningRunInput } | null>(null);
+  useEffect(() => { setSourceConfirmed(false); }, [previewJob?.jobId, selectedAssetId]);
 
   const selectedProject = useRef("");
   const projectSelection = useRef(0);
@@ -334,6 +340,11 @@ export function App() {
       return;
     }
     setSnapshot(snap);
+    const latestRun = snap.planningRuns?.findLast(run => run.kind !== "manual");
+    if (latestRun) {
+      setActiveRunId(latestRun.runId);
+      setActiveRunState(latestRun.state);
+    }
     setProjects((prev) =>
       prev.map((p) =>
         p.projectId === snap.projectId
@@ -549,6 +560,11 @@ export function App() {
         setRunStartedAt(null);
         setRunEvents([]);
         setRunQuestions([]);
+        setMessages([]);
+        setPlanningModel("");
+        setQueuedMessages([]);
+        setSourceConfirmed(false);
+        pendingPlanning.current = null;
       }
       await refreshProject(projId);
       await refreshPolicies(projId);
@@ -593,9 +609,9 @@ export function App() {
         void client
           .getCapabilities()
           .then((caps) => {
-            if (active) setCapabilities(caps);
+            if (active) { setCapabilities(caps); setCapabilitiesError(""); }
           })
-          .catch(() => {});
+          .catch(error => { if (active) setCapabilitiesError(`读取运行条件失败：${formatError(error)}`); });
       } catch (err) {
         if (active) setStatus(`连接失败: ${formatError(err)}`);
       }
@@ -678,6 +694,8 @@ export function App() {
   useEffect(() => {
     const client = clientRef.current;
     if (!client || !projectId || !activeRunId) return;
+    setRunEvents([]);
+    setRunQuestions([]);
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     let afterSeq = "0";
@@ -710,12 +728,13 @@ export function App() {
         setActiveRunState(runStatus.state);
         if (page.events.length) {
           afterSeq = page.events.at(-1)!.seq;
-          setRunEvents((prev) => [...prev, ...page.events].slice(-80));
+          setRunEvents((prev) => [...new Map([...prev, ...page.events].map(event => [event.eventId, event])).values()].slice(-200));
         }
         setRunQuestions(qPage.questions);
         if (
           runStatus.state === "running" ||
           runStatus.state === "awaiting_input"
+          || page.events.length === 200
         ) {
           timer = setTimeout(poll, 900);
         } else {
@@ -913,7 +932,7 @@ export function App() {
     intentStr: string,
   ) => {
     const client = clientRef.current;
-    if (!client || !snapshot || !selectedAsset || submitting) return;
+    if (!client || !snapshot || !selectedAsset || submitting) return false;
     const assetId = selectedAsset.assetId;
     setSubmitting(true);
     setTrimFeedback({ assetId, message: "正在核对素材时间并提交方案…" });
@@ -960,6 +979,7 @@ export function App() {
           `已提交 FFmpeg 裁剪方案「${intentStr}」至审批队列。`,
         );
       }
+      return true;
     } catch (err) {
       if (selectedProject.current === snapshot.projectId) {
         setTrimFeedback({
@@ -967,6 +987,7 @@ export function App() {
           message: `裁剪方案提交失败 · ${formatError(err)}`,
         });
       }
+      return false;
     } finally {
       setSubmitting(false);
     }
@@ -1295,11 +1316,12 @@ export function App() {
   );
 
   const handleSendComposer = useCallback(
-    async (rawText: string) => {
+    async (rawText: string, preparedInput?: StartPlanningRunInput) => {
       const client = clientRef.current;
-      if (!client || !snapshot) return;
-      pushMessage("user", rawText);
+      if (!client || !snapshot) throw new Error("后台尚未连接，请连接后重试。");
       const parsed = parseComposerCommand(rawText);
+      if (preparedInput && preparedInput.projectId !== snapshot.projectId) throw new Error("排队请求属于其他项目，请重新选择。");
+      if (parsed.kind !== "prompt") pushMessage("user", rawText);
 
       if (parsed.kind === "help") {
         pushMessage(
@@ -1312,11 +1334,12 @@ export function App() {
         setStartSec(parsed.start);
         setDurSec(parsed.duration);
         setTrimIntent(parsed.intent);
-        await submitTrimWithValues(
+        const submitted = await submitTrimWithValues(
           parsed.start,
           parsed.duration,
           parsed.intent,
         );
+        if (submitted === false) throw new Error("裁剪方案提交失败，请检查选区和后台提示后重试。");
         return;
       }
       if (parsed.kind === "cuts") {
@@ -1341,68 +1364,47 @@ export function App() {
         return;
       }
 
-      const enabledPolicy = selectedPlanningModel(policies, planningModel);
-      if (!enabledPolicy && !selectedAsset) {
-        pushMessage(
-          "system",
-          "尚未配置可用的 Planning 模型策略。请切到右侧「模型」标签配置本地/云模型策略（或桌面版登录 ChatGPT 套餐），也可以直接使用 /trim、/cuts、/waveform、/object 命令操作。",
-        );
+      const enabledPolicy = selectedPlanningModel(policies, preparedInput?.model ? JSON.stringify([preparedInput.model.provider, preparedInput.model.id]) : planningModel);
+      if (!enabledPolicy) {
         setAgentTab("models");
-        return;
+        throw new Error("尚未配置可用的规划模型。请在模型页登录或配置，并明确允许此项目使用所选模型。");
       }
+      if (!preparedInput && previewJob && monitorView === "program" && !sourceConfirmed) {
+        throw new Error("正在观看成片，请先确认修改原素材选区；若要修改该成片，请先保存并重新导入。");
+      }
+      const currentInput = {
+        projectId: snapshot.projectId,
+        model: { provider: enabledPolicy.provider, id: enabledPolicy.modelId },
+        ...(selectedAsset ? { objectEditScope: {
+          assetId: selectedAsset.assetId,
+          expectedRevision: snapshot.revision,
+          sourceRange: readTrimRange(startSec, durSec),
+        } } : {}),
+        prompt: parsed.text,
+      };
+      const { requestId: _queuedId, ...queuedContext } = preparedInput ?? { requestId: "" };
+      const draftInput = preparedInput ? { ...queuedContext, prompt: parsed.text } as Omit<StartPlanningRunInput, "requestId"> : currentInput;
+      const fingerprint = JSON.stringify(draftInput);
+      if (pendingPlanning.current?.fingerprint !== fingerprint) {
+        pendingPlanning.current = { fingerprint, input: { ...draftInput, requestId: preparedInput?.requestId ?? nextReqId("planrun") } };
+      }
+      const input = pendingPlanning.current.input;
       try {
-        const runStatus = await startPlanning(
-          {
-            requestId: nextReqId("planrun"),
-            projectId: snapshot.projectId,
-            ...(enabledPolicy
-              ? {
-                  model: {
-                    provider: enabledPolicy.provider,
-                    id: enabledPolicy.modelId,
-                  },
-                }
-              : {}),
-            ...(selectedAsset
-              ? {
-                  objectEditScope: {
-                    assetId: selectedAsset.assetId,
-                    expectedRevision: snapshot.revision,
-                    sourceRange: readTrimRange(startSec, durSec),
-                  },
-                }
-              : {}),
-            prompt: parsed.text,
-          },
-          (input) =>
-            client.call<PlanningRunStatus>(
-              "video.v1.start_planning_run",
-              input,
-            ),
-          window.aveDesktop?.accountPlan,
-        );
-        if (runStatus.objectWorkflowId) {
-          await refreshProject(snapshot.projectId);
-          setRightTab("object");
-          pushMessage(
-            "assistant",
-            "正在分析人物。请在对象编辑面板确认要移除和保留的人。",
-          );
-          return;
-        }
-        if (!enabledPolicy) return;
+        const runStatus = await startPlanning(input,
+          request => client.call<PlanningRunStatus>("video.v1.start_planning_run", request),
+          window.aveDesktop?.accountPlan);
+        if (selectedProject.current !== input.projectId) return;
+        pendingPlanning.current = null;
         setActiveRunId(runStatus.runId);
         setActiveRunState(runStatus.state);
         setRunStartedAt(Date.now());
         setRunEvents([]);
         setRunQuestions([]);
-        pushMessage(
-          "assistant",
-          `已启动规划运行 ${runStatus.runId.slice(0, 8)}（模型 ${enabledPolicy.provider}/${enabledPolicy.modelId}）。`,
-        );
-      } catch (err) {
-        if (!enabledPolicy) setAgentTab("models");
-        pushMessage("system", `规划启动失败：${formatError(err)}`);
+        if (runStatus.objectWorkflowId) setRightTab("object");
+        await refreshProject(input.projectId);
+      } catch (error) {
+        if (selectedProject.current === input.projectId) setStatus(`规划提交失败：${formatError(error)}`);
+        throw error;
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1413,6 +1415,9 @@ export function App() {
       durSec,
       policies,
       planningModel,
+      previewJob,
+      monitorView,
+      sourceConfirmed,
       queue,
       refreshProject,
     ],
@@ -1425,24 +1430,26 @@ export function App() {
     if (!active && queuedMessages.length > 0) {
       const [next, ...rest] = queuedMessages;
       setQueuedMessages(rest);
-      if (next) void handleSendComposer(next.text);
+      if (next) void handleSendComposer(next.text, next.input).catch(error => {
+        pushMessage("system", `追问未提交：${formatError(error)}。指令：${next.text}`);
+      });
     }
   }, [activeRunState, queuedMessages, handleSendComposer]);
 
   const handleSteerRun = async (text: string) => {
     const client = clientRef.current;
     if (!client || !snapshot || !activeRunId) return;
-    pushMessage("user", `[引导] ${text}`);
     try {
       await client.call("video.v1.steer_planning_run", {
         requestId: nextReqId("steer"),
         projectId: snapshot.projectId,
         runId: activeRunId,
-        message: text,
+        text,
       });
       setStatus("已发送实时引导指令");
     } catch (err) {
       pushMessage("system", `引导失败：${formatError(err)}`);
+      throw err;
     }
   };
 
@@ -1974,6 +1981,7 @@ export function App() {
               setStartSec(secondsToCleanString(ptsSec));
               setDirtyTrim(true);
             }}
+            onViewChange={setMonitorView}
             rightTab={rightTab}
             onRightTabChange={setRightTab}
             previewUrl={previewUrl}
@@ -2246,6 +2254,19 @@ export function App() {
               onReset={() => setAgentWidth(330)}
             />
             <AgentDock
+              key={snapshot?.projectId ?? "empty"}
+              capabilities={capabilities}
+              capabilitiesError={capabilitiesError}
+              onRefreshCapabilities={() => {
+                setCapabilitiesError("");
+                void clientRef.current?.getCapabilities().then(value => { setCapabilities(value); setCapabilitiesError(""); })
+                  .catch(error => setCapabilitiesError(`读取运行条件失败：${formatError(error)}`));
+              }}
+              onRefreshRun={() => { if (snapshot) void refreshProject(snapshot.projectId).catch(error => setStatus(formatError(error))); }}
+              onChooseAsset={assetId => { setSelectedAssetId(assetId); setSourceConfirmed(false); setSourceRequest(n => n + 1); }}
+              watchingProgram={Boolean(previewJob && monitorView === "program")}
+              sourceConfirmed={sourceConfirmed}
+              onConfirmSource={() => setSourceConfirmed(true)}
               onInspectApproval={(approval, adjust) =>
                 void inspectApproval(approval, adjust)
               }
@@ -2261,7 +2282,6 @@ export function App() {
               startSec={startSec}
               durSec={durSec}
               queue={queue}
-              delivery={describeDelivery(snapshot ?? { approvals: [], jobs: [] })}
               onDecideApproval={(a, dec) => void handleDecideApproval(a, dec)}
               onRevokeApproval={(a) => void handleRevokeApproval(a)}
               onCancelJob={(j) => void handleJobControl(j, "cancel")}
@@ -2306,14 +2326,21 @@ export function App() {
                   .then(() => setStatus("已请求停止规划运行"))
                   .catch((e) => setStatus(formatError(e)));
               }}
-              onSteerRun={(text) => void handleSteerRun(text)}
+              onSteerRun={handleSteerRun}
               queuedMessages={queuedMessages}
-              onQueueFollowUp={(text) =>
+              onQueueFollowUp={(text) => {
+                if (!snapshot || parseComposerCommand(text).kind !== "prompt") throw new Error("排队仅接受自然语言追问，快捷命令请直接执行。");
+                const bound = snapshot.planningRuns?.find(run => run.runId === activeRunId);
+                const model = bound?.model;
+                if (!model) throw new Error("无法确认本轮模型，请在规划结束后重新发送。");
+                const input: StartPlanningRunInput = { requestId: nextReqId("queued"), projectId: snapshot.projectId, model, prompt: text,
+                  ...(bound.scope ? { objectEditScope: bound.scope } : {}),
+                };
                 setQueuedMessages((prev) => [
                   ...prev,
-                  { id: nextReqId("q"), text },
-                ])
-              }
+                  { id: input.requestId, text, input },
+                ]);
+              }}
               onSendQueuedNow={(id) => {
                 const target = queuedMessages.find((m) => m.id === id);
                 if (!target) return;
@@ -2323,7 +2350,7 @@ export function App() {
               onRemoveQueued={(id) =>
                 setQueuedMessages((prev) => prev.filter((m) => m.id !== id))
               }
-              onSendComposer={(text) => void handleSendComposer(text)}
+              onSendComposer={handleSendComposer}
               policies={policies}
               planningModel={planningModel}
               onPlanningModelChange={setPlanningModel}

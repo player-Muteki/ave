@@ -133,6 +133,9 @@ export class AvePlannerController implements PlannerControllerHook {
           });
           const runId = scopedRequestId;
           const detail = "已启动人物分析。请选择画面中要移除和保留的人物。";
+          this.store.jobs.recordExternalEvent(projectId, "run.running", {
+            runId, requestId: input.requestId, prompt: input.prompt, scope, kind: "object",
+          }, principal);
           this.store.jobs.recordExternalEvent(projectId, "run.settled", {
             runId, detail, objectWorkflowId: workflow.workflowId,
           }, principal);
@@ -147,6 +150,15 @@ export class AvePlannerController implements PlannerControllerHook {
     // Requests carrying workbench context require its configured planning model.
     if (input.objectEditScope && !input.model) {
       editorFailure("CAPABILITY_UNAVAILABLE", "请先配置可用的规划模型");
+    }
+    if (input.objectEditScope) {
+      const project = this.store.projects.getProjectSnapshot(input.projectId, principal);
+      if (project.revision !== input.objectEditScope.expectedRevision) {
+        editorFailure("REVISION_CONFLICT", "项目版本已变化，请刷新后重新选择编辑对象");
+      }
+      if (!project.assets.some(asset => asset.assetId === input.objectEditScope!.assetId)) {
+        editorFailure("ASSET_NOT_FOUND", "编辑对象不属于当前项目");
+      }
     }
     const chatgpt = input.model?.provider === "chatgpt";
     const checkCloud = () => {
@@ -369,36 +381,30 @@ export class AvePlannerController implements PlannerControllerHook {
     return handle;
   }
 
-  async steerRun(
-    input: SteerPlanningRunInput,
-    principal: EditorPrincipal,
-  ): Promise<PlanningRunStatus> {
+  private sendInstruction(input: SteerPlanningRunInput, principal: EditorPrincipal, kind: "steer" | "follow_up"): PlanningRunStatus {
     this.store.devices.authorizeProject(input.projectId, principal, "operator");
-    const handle = this.getActiveRun(input.runId, input.projectId);
-    handle.channel.sendValidated({ kind: "steer", text: input.text }, DaemonToWorkerSchema);
-    return {
-      runId: input.runId,
+    const status = this.store.coordinator.mutate({
       projectId: input.projectId,
-      sessionId: handle.sessionId,
-      state: handle.state,
-      ...(handle.workerPid ? { workerPid: handle.workerPid } : {}),
-    };
+      requestId: input.requestId,
+      payload: { method: kind, input, principalId: principal.principalId },
+      execute: (): PlanningRunStatus => {
+        const handle = this.getActiveRun(input.runId, input.projectId);
+        handle.channel.sendValidated({ kind, text: input.text }, DaemonToWorkerSchema);
+        handle.prompt += `\n\n用户${kind === "steer" ? "补充" : "追问"}：${input.text}`;
+        this.store.jobs.recordExternalEvent(input.projectId, "run.instruction", { runId: input.runId, kind, text: input.text }, principal);
+        return { runId: input.runId, projectId: input.projectId, sessionId: handle.sessionId, state: handle.state };
+      },
+    });
+    this.onProjectEvent(input.projectId);
+    return status;
   }
 
-  async followUpRun(
-    input: SteerPlanningRunInput,
-    principal: EditorPrincipal,
-  ): Promise<PlanningRunStatus> {
-    this.store.devices.authorizeProject(input.projectId, principal, "operator");
-    const handle = this.getActiveRun(input.runId, input.projectId);
-    handle.channel.sendValidated({ kind: "follow_up", text: input.text }, DaemonToWorkerSchema);
-    return {
-      runId: input.runId,
-      projectId: input.projectId,
-      sessionId: handle.sessionId,
-      state: handle.state,
-      ...(handle.workerPid ? { workerPid: handle.workerPid } : {}),
-    };
+  async steerRun(input: SteerPlanningRunInput, principal: EditorPrincipal): Promise<PlanningRunStatus> {
+    return this.sendInstruction(input, principal, "steer");
+  }
+
+  async followUpRun(input: SteerPlanningRunInput, principal: EditorPrincipal): Promise<PlanningRunStatus> {
+    return this.sendInstruction(input, principal, "follow_up");
   }
 
   async stopDesktopRuns() {

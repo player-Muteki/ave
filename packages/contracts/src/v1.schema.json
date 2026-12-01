@@ -1507,6 +1507,47 @@
           "items": {
             "$ref": "urn:video-editor:v1:WorkerProfile"
           }
+        },
+        "visualEditing": {
+          "type": "object",
+          "properties": {
+            "maskTracking": {
+              "type": "string",
+              "enum": [
+                "configured",
+                "unavailable",
+                "unknown"
+              ]
+            },
+            "generation": {
+              "type": "string",
+              "enum": [
+                "configured",
+                "unavailable",
+                "unknown"
+              ]
+            },
+            "maxFrames": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            "maxTargets": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            "inferenceVerified": {
+              "type": "boolean",
+              "const": false
+            }
+          },
+          "required": [
+            "maskTracking",
+            "generation",
+            "maxFrames",
+            "maxTargets",
+            "inferenceVerified"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -5302,6 +5343,21 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
         },
+        "runId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "planId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "requestRunIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          }
+        },
         "candidateRevision": {
           "type": "string",
           "pattern": "^(0|[1-9][0-9]*)$"
@@ -6767,6 +6823,18 @@
       ],
       "additionalProperties": false
     },
+    "PlanningRunState": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:PlanningRunState",
+      "type": "string",
+      "enum": [
+        "running",
+        "awaiting_input",
+        "settled",
+        "interrupted",
+        "failed"
+      ]
+    },
     "PlanningRunStatus": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:video-editor:v1:PlanningRunStatus",
@@ -6785,14 +6853,7 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
         },
         "state": {
-          "type": "string",
-          "enum": [
-            "running",
-            "awaiting_input",
-            "settled",
-            "interrupted",
-            "failed"
-          ]
+          "$ref": "urn:video-editor:v1:PlanningRunState"
         },
         "workerPid": {
           "type": "integer",
@@ -6808,6 +6869,115 @@
         "runId",
         "projectId",
         "state"
+      ],
+      "additionalProperties": false
+    },
+    "PlanningRunSummary": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:PlanningRunSummary",
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "planning",
+            "manual",
+            "object"
+          ]
+        },
+        "state": {
+          "$ref": "urn:video-editor:v1:PlanningRunState"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "urn:video-editor:v1:PlanningScope"
+        },
+        "model": {
+          "$ref": "urn:video-editor:v1:ModelRef"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "error": {
+          "$ref": "urn:video-editor:v1:EditorError"
+        },
+        "objectWorkflowId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "instructions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "steer",
+                  "follow_up"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "runId",
+        "projectId",
+        "kind",
+        "state",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "PlanningScope": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:PlanningScope",
+      "type": "object",
+      "properties": {
+        "assetId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "expectedRevision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "sourceRange": {
+          "$ref": "urn:video-editor:v1:TimeRange"
+        }
+      },
+      "required": [
+        "assetId",
+        "expectedRevision",
+        "sourceRange"
       ],
       "additionalProperties": false
     },
@@ -6932,6 +7102,12 @@
           "type": "array",
           "items": {
             "$ref": "urn:video-editor:v1:ObjectEditWorkflowSummary"
+          }
+        },
+        "planningRuns": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:video-editor:v1:PlanningRunSummary"
           }
         },
         "latestSeq": {
@@ -7988,26 +8164,7 @@
           "maxLength": 64000
         },
         "objectEditScope": {
-          "type": "object",
-          "properties": {
-            "assetId": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
-            },
-            "expectedRevision": {
-              "type": "string",
-              "pattern": "^(0|[1-9][0-9]*)$"
-            },
-            "sourceRange": {
-              "$ref": "urn:video-editor:v1:TimeRange"
-            }
-          },
-          "required": [
-            "assetId",
-            "expectedRevision",
-            "sourceRange"
-          ],
-          "additionalProperties": false
+          "$ref": "urn:video-editor:v1:PlanningScope"
         },
         "model": {
           "type": "object",

@@ -44,9 +44,8 @@ describe("planning model selection and credential boundary", () => {
     expect(selectedPlanningModel(policies, planningModelKey(second))).toBe(
       second,
     );
-    expect(selectedPlanningModel(policies, planningModelKey(cloud))).toBe(
-      first,
-    );
+    expect(selectedPlanningModel(policies, planningModelKey(cloud))).toBeUndefined();
+    expect(selectedPlanningModel(policies, "")).toBe(first);
     expect(
       selectedPlanningModel(
         { ...policies, allowCloudModels: true },

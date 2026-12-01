@@ -1637,6 +1637,8 @@ code {
 }
 .ave-composer-wrap {
   flex: none;
+  max-height: 48%;
+  overflow: auto;
   position: relative;
   border-top: 1px solid var(--border-subtle);
   padding: 10px 12px 12px;
@@ -1648,6 +1650,26 @@ code {
 }
 .ave-composer:focus-within {
   border-color: var(--accent);
+}
+.ave-composer-target,
+.ave-bound-request,
+.ave-composer > .ave-warning,
+.ave-composer > .ave-error-msg {
+  margin: 8px 10px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.ave-composer-target select {
+  max-width: 100%;
+}
+.ave-request-answer {
+  white-space: pre-wrap;
+  line-height: 1.7;
+  color: var(--text-primary);
+}
+.ave-history-links {
+  padding-block: 10px;
+  flex-shrink: 0;
 }
 .ave-composer textarea {
   border: 0;

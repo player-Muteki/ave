@@ -28,6 +28,7 @@ import { HotNumberInput } from "./HotNumberInput.js";
 export type RightMonitorTab = "program" | "object" | "qa";
 
 interface MonitorDeckProps {
+  onViewChange?: (view: "source" | RightMonitorTab) => void;
   sourceRequest: number;
   inspectionTime?: number;
   onThumbnail: (assetId: string, url: string) => void;
@@ -93,6 +94,7 @@ interface MonitorDeckProps {
 
 export function MonitorDeck(p: MonitorDeckProps) {
   const [view, setView] = useState<"source" | RightMonitorTab>("source");
+  useEffect(() => { p.onViewChange?.(view); }, [view, p.onViewChange]);
   useEffect(() => {
     setView("source");
   }, [p.sourceRequest]);

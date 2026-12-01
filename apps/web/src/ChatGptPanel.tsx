@@ -6,7 +6,6 @@ import type {
   StartPlanningRunInput,
 } from "@ave/contracts";
 import type { z } from "zod";
-import { readTrimRange } from "./workbench-state.js";
 
 interface AccountStatus {
   account: string | null;
@@ -30,37 +29,23 @@ export function ChatGptPanel({
   bridge,
   client,
   projectId,
-  assetId,
-  projectRevision,
-  startSec,
-  durSec,
   onPoliciesChange,
+  onModelSelected,
 }: {
   bridge: ChatGptBridge;
   client: AveClient | null;
   projectId?: string;
-  assetId?: string;
-  projectRevision?: string;
-  startSec: string;
-  durSec: string;
   onPoliciesChange?: (policies: Policies) => void;
+  onModelSelected?: (modelId: string) => void;
 }) {
   const [account, setAccount] = useState<AccountStatus>();
   const [models, setModels] = useState<Array<{ id: string; name: string }>>([]);
   const [model, setModel] = useState("");
   const [policies, setPolicies] = useState<Policies>();
-  const [prompt, setPrompt] = useState("");
   const [notice, setNotice] = useState("");
   const [working, setWorking] = useState(false);
   const busy = useRef(false);
   const alive = useRef(true);
-  const runKey = "ave.chatgpt.run." + projectId;
-  const [run, setRun] = useState(() => sessionStorage.getItem(runKey) ?? "");
-  const [running, setRunning] = useState(false);
-  const [runText, setRunText] = useState("");
-  const pendingRequest = useRef<
-    { fingerprint: string; id: string } | undefined
-  >(undefined);
   const sync = useCallback(async () => {
     const state = await bridge.accountStatus();
     if (!alive.current) return;
@@ -98,69 +83,6 @@ export function ChatGptPanel({
       alive.current = false;
     };
   }, [sync, syncPolicy]);
-  useEffect(() => {
-    if (!client || !projectId || !run) return;
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
-    let afterSeq = "0";
-    async function poll() {
-      try {
-        const status = await client!.call<PlanningRunStatus>(
-          "video.v1.get_planning_run",
-          { projectId, runId: run },
-        );
-        const page = await client!.call<{
-          events: Array<{
-            seq: string;
-            type: string;
-            payload: {
-              detail?: string;
-              planId?: string;
-              error?: { sanitizedDetail?: string };
-            };
-          }>;
-        }>("video.v1.get_run_events", {
-          projectId,
-          runId: run,
-          requestId: requestId(),
-          afterSeq,
-        });
-        if (disposed) return;
-        const active = ["running", "awaiting_input"].includes(status.state);
-        const terminal = page.events.findLast((e) =>
-          ["run.settled", "run.failed", "run.interrupted"].includes(e.type),
-        );
-        const detail = terminal?.payload;
-        if (page.events.length) afterSeq = page.events.at(-1)!.seq;
-        setRunning(active);
-        setRunText(
-          detail?.planId
-            ? "方案已提交审批 · " + detail.planId
-            : (detail?.error?.sanitizedDetail ??
-                detail?.detail ??
-                {
-                  running: "AI 正在规划",
-                  awaiting_input: "等待输入",
-                  settled: "规划已结束",
-                  failed: "规划失败",
-                  interrupted: "规划已停止",
-                }[status.state]),
-        );
-        if (active || (!terminal && page.events.length))
-          timer = setTimeout(poll, 800);
-      } catch (err) {
-        if (!disposed) {
-          error(err);
-          timer = setTimeout(poll, 2500);
-        }
-      }
-    }
-    void poll();
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-    };
-  }, [client, projectId, run]);
   async function act(fn: () => Promise<void>) {
     if (busy.current) return;
     busy.current = true;
@@ -257,6 +179,11 @@ export function ChatGptPanel({
           <button onClick={() => void bridge.accountUsage().catch(error)}>
             管理用量
           </button>
+          {enabled && (
+            <button disabled={working} onClick={() => onModelSelected?.(model)}>
+              在输入框使用所选模型
+            </button>
+          )}
           {!models.length && <p>当前账号没有可用模型，或模型列表尚未加载。</p>}
           {projectId && model && !enabled && (
             <button
@@ -281,6 +208,7 @@ export function ChatGptPanel({
                   });
                   const updated = await syncPolicy();
                   if (updated) onPoliciesChange?.(updated);
+                  onModelSelected?.(model);
                 })
               }
             >
@@ -290,83 +218,10 @@ export function ChatGptPanel({
         </>
       )}
       {projectId && (
-        <div>
-          <label>
-            告诉 AI 怎么剪{" "}
-            <input
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder="只保留开头两秒，并把这段静音"
-            />
-          </label>
-          <button
-            disabled={
-              working ||
-              running ||
-              !account?.enabled ||
-              !enabled ||
-              !assetId ||
-              !prompt.trim()
-            }
-            onClick={() =>
-              void act(async () => {
-                const fingerprint = JSON.stringify([
-                  projectId,
-                  assetId,
-                  model,
-                  prompt,
-                  projectRevision,
-                  startSec,
-                  durSec,
-                ]);
-                if (pendingRequest.current?.fingerprint !== fingerprint)
-                  pendingRequest.current = { fingerprint, id: requestId() };
-                const result = await bridge.accountPlan({
-                  requestId: pendingRequest.current.id,
-                  projectId,
-                  model: { provider: "chatgpt", id: model },
-                  prompt: prompt.trim(),
-                  ...(assetId && projectRevision
-                    ? {
-                        objectEditScope: {
-                          assetId,
-                          expectedRevision: projectRevision,
-                          sourceRange: readTrimRange(startSec, durSec),
-                        },
-                      }
-                    : {}),
-                });
-                sessionStorage.setItem(runKey, result.runId);
-                pendingRequest.current = undefined;
-                setRun(result.runId);
-                setRunning(true);
-              })
-            }
-          >
-            生成剪辑方案
-          </button>
-          {running && (
-            <button
-              onClick={() =>
-                void act(async () => {
-                  await client!.call("video.v1.stop_planning_run", {
-                    projectId,
-                    runId: run,
-                  });
-                })
-              }
-            >
-              停止规划
-            </button>
-          )}
-          {account?.enabled && (
-            <p>
-              可接着上次的方案提要求。AVE 会向模型发送本项目最近 8
-              轮已完成的对话、当前指令、项目元数据与工具结果。源视频留在本机。
-            </p>
-          )}
-          {runText && <p role="status">{runText}</p>}
-        </div>
+        <p className="ave-status-msg">
+          在下方统一输入框描述剪辑要求。AVE 会发送本项目最近 8
+          轮已完成对话、当前指令、项目元数据与工具结果；源视频留在本机。
+        </p>
       )}
       {notice && <p role="status">{notice}</p>}
     </section>

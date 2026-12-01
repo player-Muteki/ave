@@ -9,6 +9,51 @@ import { AveStore, resolveAveHome } from "../src/index.js";
 const OWNER: EditorPrincipal = { principalId: "owner", role: "owner", projectIds: null };
 const tempDirs: string[] = [];
 
+it("restores request context and answers, and links equal-hash plans through their actual approvals", async () => {
+  const { root, store } = await createTempEnv();
+  const project = store.projects.createProject({ requestId: "request-history", title: "请求隔离", principal: OWNER });
+  const asset = makeAsset("request-video", Buffer.from("request-fixture"));
+  store.projects.addAsset(project.projectId, asset, "asset", OWNER);
+  const snapshot = store.projects.getProjectSnapshot(project.projectId, OWNER);
+  const model = { provider: "local", id: "fixture" };
+  store.plans.setModelPolicy({ projectId: project.projectId, requestId: "model", policy: { provider: model.provider, modelId: model.id, location: "local", enabled: true, stages: ["planning"] } }, OWNER);
+  const scope = { assetId: asset.assetId, expectedRevision: snapshot.revision, sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } } };
+  const first = store.jobs.reservePlanningRun(project.projectId, "first-request", "保留前两秒", OWNER, model, scope).receipt;
+  const second = store.jobs.reservePlanningRun(project.projectId, "second-request", "再次提出相同方案", OWNER, model, scope).receipt;
+  const draft = makeDraft(project.projectId, snapshot.revision, snapshot.baseAssetManifestHash, asset);
+  const submit = (runId: string, requestId: string) => store.plans.createPlan({ requestId, runId, toolCallId: requestId, draft, principal: OWNER });
+  const plan1 = submit(first.runId, "plan1");
+  const plan2 = submit(second.runId, "plan2");
+  expect(plan1.plan.planHash).toBe(plan2.plan.planHash);
+  expect(plan1.approval.approvalId).not.toBe(plan2.approval.approvalId);
+  expect(submit(second.runId, "plan2").approval.approvalId).toBe(plan2.approval.approvalId);
+  const grant2 = store.plans.decideApproval({ requestId: "approve2", approvalId: plan2.approval.approvalId, expectedRevision: snapshot.revision, decision: "approve" }, OWNER).grant!;
+  const job = store.jobs.createJob({ requestId: "render2", projectId: project.projectId, approvalId: plan2.approval.approvalId, expectedRevision: snapshot.revision, grantId: grant2.grantId, principal: OWNER }).job;
+  expect(job.runId).toBe(second.runId);
+  expect(job.planId).toBe(plan2.plan.planId);
+  const grant1 = store.plans.decideApproval({ requestId: "approve1", approvalId: plan1.approval.approvalId, expectedRevision: snapshot.revision, decision: "approve" }, OWNER).grant!;
+  const shared = store.jobs.createJob({ requestId: "render1", projectId: project.projectId, approvalId: plan1.approval.approvalId, expectedRevision: snapshot.revision, grantId: grant1.grantId, principal: OWNER });
+  expect(shared.deduplicated).toBe(true);
+  expect(shared.job.requestRunIds).toEqual([second.runId, first.runId]);
+  store.jobs.recordSettledPlanningTurn(project.projectId, OWNER, "fixture", "保留前两秒", { ...first, sessionId: first.sessionId, detail: "已收到请求，请检查方案。" });
+  store.jobs.recordExternalEvent(project.projectId, "run.instruction", { runId: first.runId, kind: "steer", text: "保持原声" }, OWNER);
+  store.jobs.recordExternalEvent(project.projectId, "run.settled", { runId: "legacy-run", detail: "这是旧版保存的答复" }, OWNER);
+  store.close();
+  const reopened = await AveStore.create(root);
+  try {
+    const restored = reopened.projects.getProjectSnapshot(project.projectId, OWNER);
+    const request = restored.planningRuns!.find(run => run.runId === first.runId)!;
+    expect(request.prompt).toBe("保留前两秒");
+    expect(request.scope).toEqual(scope);
+    expect(request.model).toEqual(model);
+    expect(request.detail).toBe("已收到请求，请检查方案。");
+    expect(request.state).toBe("settled");
+    expect(request.instructions).toEqual([{ kind: "steer", text: "保持原声" }]);
+    expect(restored.planningRuns!.find(run => run.runId === "legacy-run")?.prompt).toBeUndefined();
+    expect(reopened.projects.getProjectSnapshot(reopened.projects.createProject({ requestId: "other-request", title: "其他项目", principal: OWNER }).projectId, OWNER).planningRuns).toEqual([]);
+  } finally { reopened.close(); }
+});
+
 async function createTempEnv() {
   const root = await mkdtemp(path.join(os.tmpdir(), "ave-sqlite-test-"));
   tempDirs.push(root);

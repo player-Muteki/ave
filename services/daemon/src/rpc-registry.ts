@@ -196,6 +196,13 @@ export class AveRpcRegistry {
         ],
         operations: this.listRegisteredMethods(),
         deterministicBackends,
+        visualEditing: {
+          maskTracking: this.mediaWorker?.hasMaskTracking() ? "configured" : "unavailable",
+          generation: this.mediaWorker?.hasVace() ? "configured" : "unavailable",
+          maxFrames: "9",
+          maxTargets: "1",
+          inferenceVerified: false,
+        },
         workerProfiles: [
           { profileId: "ffmpeg-deterministic-v1", engine: "ffmpeg", colorSpaces: ["bt709"] },
           ...MODEL_REGISTRY.map((m) => ({

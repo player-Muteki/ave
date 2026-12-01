@@ -148,7 +148,7 @@ async function main(): Promise<void> {
   const pageErrors: string[] = [];
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    page.on("pageerror", (error) => pageErrors.push(error.message));
+    page.on("pageerror", (error) => pageErrors.push(error.stack ?? error.message));
     await page.goto(pathToFileURL(path.join(here, "index.html")).href);
     await page.addScriptTag({ path: bundlePath });
     bench = (await page.evaluate(
@@ -162,6 +162,9 @@ async function main(): Promise<void> {
         }),
       [fixture, steps, warmup, snapshotChurnEvery, messageAppendEvery] as const,
     )) as BenchResult;
+  } catch (error) {
+    if (pageErrors.length) console.error(`page errors: ${pageErrors.join(" | ")}`);
+    throw error;
   } finally {
     await browser.close();
   }
@@ -174,7 +177,7 @@ async function main(): Promise<void> {
   if (guard.jobCards > fixture.jobs) {
     throw new Error(`stream rendered ${guard.jobCards} job cards, more than the ${fixture.jobs} jobs`);
   }
-  if (guard.jobCards < 1) throw new Error("stream rendered no job cards at all");
+  if (guard.jobCards !== 0) throw new Error("unrelated historical jobs leaked into the current request");
   if (guard.fullJobCardsInitial < 1 || guard.fullJobCardsInitial > fixture.jobs) {
     throw new Error(`jobs tab first page rendered ${guard.fullJobCardsInitial} of ${fixture.jobs} jobs`);
   }
@@ -196,7 +199,7 @@ async function main(): Promise<void> {
     );
   }
   if (!guard.hasActionableJobs) {
-    throw new Error("the stream job preview surfaced no actionable job state");
+    throw new Error("the full jobs history surfaced no actionable job state");
   }
   // The App-level filter drops approvals already consumed by an object-edit
   // workflow, so the tab must show every request except those.
@@ -209,12 +212,10 @@ async function main(): Promise<void> {
         `${fixture.approvals - fixture.objectEdits}..${fixture.approvals}`,
     );
   }
-  if (guard.approvalCards < 1 || guard.approvalCards >= fixture.approvals) {
-    throw new Error(
-      `stream rendered ${guard.approvalCards} approval cards, expected a non-empty ` +
-        `bound of the ${fixture.approvals}-request queue`,
-    );
+  if (guard.approvalCards !== 0) {
+    throw new Error(`current request inherited ${guard.approvalCards} unrelated historical approvals`);
   }
+
   // content-visibility sanity in a real browser: a card scrolled into view must
   // be laid out (visible box) in both panels.
   // 40px floor: a skipped/stale card reports only its padding (20px), which is how
