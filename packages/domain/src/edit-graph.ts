@@ -1,5 +1,6 @@
 import {
   STILL_ONLY_SEQUENCE_RATE,
+  TRANSITION_KINDS,
   VACE_MODEL,
   VACE_PROFILE,
   editorFailure,
@@ -22,14 +23,12 @@ export const MAX_DELIVERY_KEYFRAMES = 600;
  */
 export const MAX_DELIVERY_PIXEL_ASPECT = 8;
 
-/** Transition looks the renderer can draw (FilmCraft's Video Transitions). */
-export const TRANSITION_LOOKS: readonly string[] = [
-  "crossfade",
-  "fade",
-  "fadeWhite",
-  "wipe",
-  "slide",
-];
+/**
+ * Transition looks the renderer can draw (FilmCraft's Video Transitions). The
+ * list lives in the contract — `TRANSITION_KINDS` — and is only read here; a new
+ * look is one edit there, never a second hand-copied array in this layer.
+ */
+export const TRANSITION_LOOKS = TRANSITION_KINDS;
 
 /**
  * The H.264 levels worth signalling, with the two limits that decide whether a
@@ -442,10 +441,10 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
     // The contract enum is the real gate; this keeps the runtime refusal in one
     // place if a stored plan predates a kind. FilmCraft's Video Transitions
     // folders map onto these four looks in the renderer.
-    if (!TRANSITION_LOOKS.includes(tr.kind)) {
+    if (!TRANSITION_LOOKS.some((kind) => kind === tr.kind)) {
       editorFailure(
         "CAPABILITY_UNAVAILABLE",
-        "Only crossfade/fade/fadeWhite/wipe/slide transitions are supported",
+        `Only ${TRANSITION_LOOKS.join("/")} transitions are supported`,
       );
     }
     if (BigInt(tr.duration.num) <= 0n) {

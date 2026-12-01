@@ -40,6 +40,49 @@ export const RationalSchema = z
   .strict();
 export type Rational = z.infer<typeof RationalSchema>;
 
+/**
+ * Every closed vocabulary the plan carries, as one tuple each. These are the
+ * single source of truth for both ends of the wire: the schemas below are built
+ * from them (`z.enum(TUPLE)`), and the domain layer, the workbench and the
+ * planner prompt derive from the exported type or tuple instead of restating the
+ * members. A new look is one edit here and the type error it raises everywhere
+ * else is the checklist — `fadeWhite`, `wipe` and `slide` each shipped in four
+ * hand-copied lists before this block existed, and the planner prompt fell two
+ * knobs behind the contract because nothing tied the two together.
+ */
+export const TRANSITION_KINDS = ["crossfade", "fade", "fadeWhite", "wipe", "slide"] as const;
+export type TransitionKind = (typeof TRANSITION_KINDS)[number];
+export const TRANSITION_AUDIO_CURVES = ["constantGain", "constantPower"] as const;
+export type TransitionAudioCurve = (typeof TRANSITION_AUDIO_CURVES)[number];
+export const OUTPUT_QUALITIES = ["high", "standard", "light"] as const;
+export type OutputQuality = (typeof OUTPUT_QUALITIES)[number];
+export const OUTPUT_SCALINGS = ["scaleToFit", "scaleToFill", "stretchToFill"] as const;
+export type OutputScaling = (typeof OUTPUT_SCALINGS)[number];
+export const OUTPUT_MEDIA_KINDS = ["video", "audio"] as const;
+export type OutputMediaKind = (typeof OUTPUT_MEDIA_KINDS)[number];
+export const OUTPUT_AUDIO_CHANNELS = ["mono", "stereo"] as const;
+export type OutputAudioChannels = (typeof OUTPUT_AUDIO_CHANNELS)[number];
+export const CAPTION_SIDECAR_FORMATS = ["srt", "vtt"] as const;
+export type CaptionSidecarFormat = (typeof CAPTION_SIDECAR_FORMATS)[number];
+export const SUBTITLE_MODES = ["metadata", "burn-in"] as const;
+export type SubtitleMode = (typeof SUBTITLE_MODES)[number];
+export const CAPTION_ANCHORS = ["bottom", "top"] as const;
+export type CaptionAnchor = (typeof CAPTION_ANCHORS)[number];
+export const CAPTION_SIZES = ["small", "medium", "large"] as const;
+export type CaptionSize = (typeof CAPTION_SIZES)[number];
+export const CAPTION_COLORS = ["white", "yellow", "black"] as const;
+export type CaptionColor = (typeof CAPTION_COLORS)[number];
+export const CAPTION_OUTLINES = ["none", "thin", "thick"] as const;
+export type CaptionOutline = (typeof CAPTION_OUTLINES)[number];
+export const CAPTION_BACKGROUNDS = ["none", "box"] as const;
+export type CaptionBackground = (typeof CAPTION_BACKGROUNDS)[number];
+export const ROTATIONS = ["0", "90", "180", "270"] as const;
+export type RotationDegrees = (typeof ROTATIONS)[number];
+export const DETERMINISTIC_BACKENDS = ["ffmpeg", "filmcraft"] as const;
+export type DeterministicBackendId = (typeof DETERMINISTIC_BACKENDS)[number];
+export const SEED_POLICIES = ["fixed", "random"] as const;
+export type SeedPolicy = (typeof SEED_POLICIES)[number];
+
 export const TimeRangeSchema = z
   .object({ start: RationalSchema, duration: RationalSchema })
   .strict();
@@ -67,8 +110,7 @@ export type OutputFrame = z.infer<typeof OutputFrameSchema>;
  * constant-quality encode is what libx264 already does and the number stays in
  * the plan (and in the recipe hash) rather than in a hidden default.
  */
-export const OutputQualitySchema = z.enum(["high", "standard", "light"]);
-export type OutputQuality = z.infer<typeof OutputQualitySchema>;
+export const OutputQualitySchema = z.enum(OUTPUT_QUALITIES);
 
 /**
  * How the assembled picture fills a delivery frame of another aspect ratio —
@@ -78,8 +120,7 @@ export type OutputQuality = z.infer<typeof OutputQualitySchema>;
  * something to act on when `outputFrame` is authored; without one the program is
  * delivered at its own geometry.
  */
-export const OutputScalingSchema = z.enum(["scaleToFit", "scaleToFill", "stretchToFill"]);
-export type OutputScaling = z.infer<typeof OutputScalingSchema>;
+export const OutputScalingSchema = z.enum(OUTPUT_SCALINGS);
 
 export const BlobRefSchema = z
   .object({ sha256, bytes: uint, mediaType: z.string().min(1).max(128) })
@@ -208,7 +249,7 @@ const TrimOperationSchema = z
 const TransformOperationSchema = TrimOperationSchema.extend({
   crop: z.object({ x: uint, y: uint, width: uint, height: uint }).strict(),
   scale: z.object({ width: uint, height: uint }).strict(),
-  rotationDegrees: z.enum(["0", "90", "180", "270"]),
+  rotationDegrees: z.enum(ROTATIONS),
 }).strict();
 const AudioOperationSchema = TrimOperationSchema.extend({
   gainMilli: z.string().regex(/^-?(0|[1-9][0-9]*)$/),
@@ -248,7 +289,7 @@ const TransitionOperationSchema = z
      * across the frame and `slide` pushes the old shot out with the new one. Sound
      * is crossfaded in every case, with the plan's `audioCurve`.
      */
-    kind: z.enum(["crossfade", "fade", "fadeWhite", "wipe", "slide"]),
+    kind: z.enum(TRANSITION_KINDS),
     duration: RationalSchema,
     /**
      * The gain curve the sound takes across the transition — FilmCraft names its
@@ -256,7 +297,7 @@ const TransitionOperationSchema = z
      * `exponential_fade` in `effect.rs`). Absent is `constantGain`, the linear
      * amplitude crossfade every earlier plan was rendered with.
      */
-    audioCurve: z.enum(["constantGain", "constantPower"]).optional(),
+    audioCurve: z.enum(TRANSITION_AUDIO_CURVES).optional(),
   })
   .strict();
 /**
@@ -267,21 +308,21 @@ const TransitionOperationSchema = z
  */
 export const CaptionStyleSchema = z
   .object({
-    anchor: z.enum(["bottom", "top"]),
-    size: z.enum(["small", "medium", "large"]),
+    anchor: z.enum(CAPTION_ANCHORS),
+    size: z.enum(CAPTION_SIZES),
     // FilmCraft's `CaptionStyle.color` is an sRGB quadruple and `outline` a
     // pixel width at 1080 lines; this profile offers the tiers the ASS renderer
     // can reproduce exactly, and both stay absent (= white, hairline) so every
     // plan written before them renders byte-identically.
-    color: z.enum(["white", "yellow", "black"]).optional(),
-    outline: z.enum(["none", "thin", "thick"]).optional(),
+    color: z.enum(CAPTION_COLORS).optional(),
+    outline: z.enum(CAPTION_OUTLINES).optional(),
     /**
      * FilmCraft's `CaptionStyle.background` (its default is on, at 75 % black):
      * a box behind the line instead of an edge around the glyphs. ASS expresses
      * both with `BorderStyle`, so a cue picks one — a box replaces the text edge
      * and the `outline` tier then sets the box's border.
      */
-    background: z.enum(["none", "box"]).optional(),
+    background: z.enum(CAPTION_BACKGROUNDS).optional(),
   })
   .strict();
 export type CaptionStyle = z.infer<typeof CaptionStyleSchema>;
@@ -294,7 +335,7 @@ const SubtitleOperationSchema = z
     cueId: id,
     range: TimeRangeSchema,
     text: z.string().max(16_384),
-    mode: z.enum(["metadata", "burn-in"]),
+    mode: z.enum(SUBTITLE_MODES),
     // Burn-in only: the mov_text sidecar is styled by the player, not by us.
     style: CaptionStyleSchema.optional(),
   })
@@ -316,7 +357,7 @@ const GenerationRequestSchema = z
     sampleFps: RationalSchema,
     patchRange: TimeRangeSchema.optional(),
     objectWorkflowId: id.optional(),
-    seedPolicy: z.enum(["fixed", "random"]),
+    seedPolicy: z.enum(SEED_POLICIES),
     seed: uint,
     maxCostMicros: uint,
   })
@@ -331,7 +372,7 @@ export const EditPlanDraftV1Schema = z
     projectId: id,
     baseTimelineRevision: uint,
     baseAssetManifestHash: sha256,
-    preferredDeterministicBackendId: z.enum(["ffmpeg", "filmcraft"]).optional(),
+    preferredDeterministicBackendId: z.enum(DETERMINISTIC_BACKENDS).optional(),
     intent: z.string().min(1).max(16_384),
     // Optional so every plan written before delivery sizes existed stays valid.
     outputFrame: OutputFrameSchema.optional(),
@@ -379,7 +420,7 @@ export const EditPlanDraftV1Schema = z
      * the delivered file has. Absent leaves the mix's own layout, which is what
      * every earlier plan wrote.
      */
-    outputAudioChannels: z.enum(["mono", "stereo"]).optional(),
+    outputAudioChannels: z.enum(OUTPUT_AUDIO_CHANNELS).optional(),
     /**
      * The rate the file is encoded at — FilmCraft's `ExportSettings.frame_rate`
      * (absent = "Match Source"). It is a *delivery* decision: the program keeps the
@@ -395,7 +436,7 @@ export const EditPlanDraftV1Schema = z
      * picture either way, because the cut is what a human approves; only the file
      * written out changes.
      */
-    outputMedia: z.enum(["video", "audio"]).optional(),
+    outputMedia: z.enum(OUTPUT_MEDIA_KINDS).optional(),
     /**
      * Target integrated loudness of the delivered file in LUFS — FilmCraft's
      * `LoudnessNormalization { enabled, target_lufs }` (`ExportSettings.audio`).
@@ -413,7 +454,7 @@ export const EditPlanDraftV1Schema = z
      * and crops the cues like the picture). Absent writes no file, which is what
      * every plan did before the knob existed.
      */
-    outputCaptionSidecar: z.enum(["srt", "vtt"]).optional(),
+    outputCaptionSidecar: z.enum(CAPTION_SIDECAR_FORMATS).optional(),
     /**
      * Frames between keyframes in the delivered file — FilmCraft's
      * `ExportSettings.keyframe_distance` (frames; "None = 2 seconds" there, but
@@ -480,7 +521,7 @@ export const EditPlanDraftV1Schema = z
 export type EditPlanDraftV1 = z.infer<typeof EditPlanDraftV1Schema>;
 
 export const AcceptedEditPlanSchema = EditPlanDraftV1Schema.extend({
-  deterministicBackendId: z.enum(["ffmpeg", "filmcraft"]),
+  deterministicBackendId: z.enum(DETERMINISTIC_BACKENDS),
   planId: id,
   revision: uint,
   runId: id,
@@ -1091,7 +1132,7 @@ export const PlanSummarySchema = z
     planHash: sha256,
     intent: z.string().max(200),
     status: z.literal("proposed"),
-    deterministicBackendId: z.enum(["ffmpeg", "filmcraft"]),
+    deterministicBackendId: z.enum(DETERMINISTIC_BACKENDS),
   })
   .strict();
 export type PlanSummary = z.infer<typeof PlanSummarySchema>;
