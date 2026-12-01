@@ -1003,6 +1003,178 @@ export class FfmpegBackend implements DeterministicBackend {
     return `${pieces.join("")}${joined}settb=${timeBase},setpts=N`;
   }
 
+
+  /**
+   * One chain per segment: the source window (trim, freeze, reverse, speed), the
+   * conforming `fps` stage, the crop/rotate, the fades and the frame fit, plus the
+   * matching sound chain (or silence) for the mix. Everything a segment contributes
+   * to the filtergraph is decided here; the tracks above only join the pieces.
+   */
+  private segmentChains(input: {
+    plan: AcceptedEditPlan;
+    assets: Map<string, SourceAsset>;
+    cas: ContentAddressedStore;
+    ops: AcceptedEditPlan["trimOperations"];
+    transformOps: Map<string, AcceptedEditPlan["transformOperations"][number]>;
+    audioOps: Map<string, AcceptedEditPlan["audioOperations"][number]>;
+    trackTarget: Map<string, { width: number; height: number }>;
+    segGeo: Array<{ width: number; height: number }>;
+    gridRate: Rational | undefined;
+    sourceTimeBase: string;
+    shot?: GeneratedShot;
+    generatedIndex: number;
+    audioInput: Map<string, number>;
+    audioProfile: StreamDescriptor | undefined;
+    audioOnly: boolean;
+    withAudio: boolean;
+    speeds: Map<string, Rational>;
+    speedText: (clipId: string) => number;
+    atempoChain: (speed: number) => string;
+  }): { filters: string[]; audioSegments: number[] } {
+    const {
+      plan,
+      assets,
+      cas,
+      ops,
+      transformOps,
+      audioOps,
+      trackTarget,
+      segGeo,
+      gridRate,
+      sourceTimeBase,
+      shot,
+      generatedIndex,
+      audioInput,
+      audioProfile,
+      audioOnly,
+      withAudio,
+      speeds,
+      speedText,
+      atempoChain,
+    } = input;
+    const filters: string[] = [];
+    const audioSegments: number[] = [];
+ops.forEach((op, i) => {
+  const asset = assets.get(op.source.assetId)!;
+  const video = asset.streams.find(
+    (s) => s.streamUid === op.source.streamUid && s.kind === "video",
+  );
+  if (!video) editorFailure("CAPABILITY_UNAVAILABLE", `Segment ${i} has no video stream`);
+  const range = `start=${rationalSecondsPrecise(op.sourceRange.start)}:duration=${rationalSecondsPrecise(op.sourceRange.duration)}`;
+  const speed = speedText(op.clipId);
+  // FilmCraft's `TrackItem.frame_hold`: the segment shows one media frame while
+  // the sound keeps reading its window. One frame is cut at the held time and
+  // cloned over the rest of the slot, so the segment is exactly as long as the
+  // plan says — QA compares the encoded stream with that number.
+  let vchain = shot?.patch ? this.repairFilter(shot, filters, i, video.streamIndex, generatedIndex)
+    : shot ? "[" + generatedIndex + ":v:0]setpts=PTS-STARTPTS"
+    : op.frameHold
+      ? freezeChain(i, video.streamIndex, op, gridRate ?? null)
+      : `[${i}:${video.streamIndex}]trim=${range},setpts=PTS-STARTPTS`;
+  // FilmCraft's `TrackItem.reverse`: the same source window, played from its
+  // end. `reverse` buffers the segment before it can emit a frame, so the
+  // domain caps the length; it sits before the speed stage, which then plays
+  // that backwards window inside the slot the plan declared.
+  if (!shot && op.reverse && !op.frameHold) vchain += ",reverse";
+  // A 2x segment consumed twice the source above; dividing the timestamps back
+  // plays that window inside the slot the plan declared.
+  if (!shot && speed !== 1 && !op.frameHold) {
+    vchain += `,setpts=(PTS-STARTPTS)/${speed.toFixed(6)}`;
+  }
+  // Conform every segment to the sequence frame grid before concatenation:
+  // the concat filter keeps whatever rate each input carries, so a 25 fps
+  // sequence with a 30 fps (or VFR) segment would otherwise drift off the
+  // durations the approved plan declares.
+  // A still is generated at the grid rate already, so it never needs the
+  // conforming `fps` stage a real clip gets. A re-timed segment does: dividing
+  // the timestamps leaves the frames denser than the grid, and without this the
+  // encoder would have to guess how many to keep.
+  const segmentRate = video.still ? gridRate ?? null : video.averageRate ?? null;
+  if (
+    gridRate &&
+    (speed !== 1 ||
+      !segmentRate ||
+      segmentRate.num !== gridRate.num ||
+      segmentRate.den !== gridRate.den)
+  ) {
+    vchain += `,fps=${gridRate.num}/${gridRate.den}`;
+  }
+  vchain += transformFilterChain(video, transformOps.get(op.clipId));
+  const vDurSec = Number(rationalSecondsPrecise(op.recordRange.duration));
+  // A fade on the main track dims its picture to black; a fade on an upper
+  // track has to *disappear*, so it ramps alpha instead (FilmCraft's opacity
+  // effect on an overlay clip). Alpha ramps need an alpha format first.
+  const overlayFade = op.trackId !== "v1";
+  if (overlayFade) vchain += ",format=yuva420p";
+  if (op.fadeIn) {
+    const d = Number(rationalSecondsPrecise(op.fadeIn));
+    vchain += `,fade=t=in:st=0:d=${d.toFixed(6)}${overlayFade ? ":alpha=1" : ""}`;
+  }
+  if (op.fadeOut) {
+    const d = Number(rationalSecondsPrecise(op.fadeOut));
+    vchain += `,fade=t=out:st=${Math.max(0, vDurSec - d).toFixed(6)}:d=${d.toFixed(6)}${overlayFade ? ":alpha=1" : ""}`;
+  }
+  const geo = segGeo[i]!;
+  const tt = trackTarget.get(op.trackId)!;
+  if (tt.width && tt.height && (geo.width !== tt.width || geo.height !== tt.height)) {
+    vchain += `,scale=${tt.width}:${tt.height}:force_original_aspect_ratio=decrease,pad=${tt.width}:${tt.height}:(ow-iw)/2:(oh-ih)/2`;
+  }
+  vchain += `,setsar=1,settb=${sourceTimeBase}[vs${i}]`;
+  // An audio-only file has no picture: FFmpeg refuses a filtergraph whose video
+  // output is unconnected, so the branch is not built at all.
+  if (!audioOnly) filters.push(vchain);
+
+  if (op.trackId !== "v1" || !withAudio) return;
+  const audioOp = audioOps.get(op.clipId);
+  const audioAsset = audioOp ? assets.get(audioOp.source.assetId)! : asset;
+  const audioIdx =
+    audioOp && audioOp.source.assetId !== op.source.assetId
+      ? audioInput.get(audioOp.source.assetId)!
+      : i;
+  const audioRange = audioOp
+    ? `start=${rationalSecondsPrecise(audioOp.sourceRange.start)}:duration=${rationalSecondsPrecise(audioOp.sourceRange.duration)}`
+    : range;
+  const audio = audioAsset.streams.filter((s) => s.kind === "audio");
+  if (audio.length > 1) editorFailure("CAPABILITY_UNAVAILABLE", "At most one audio stream per asset");
+  const stream = audioOp ? audio.find((a) => a.streamUid === audioOp.source.streamUid) : audio[0];
+  if (stream) {
+    if (stream.channels !== audioProfile?.channels) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "Mixed audio channel counts require an explicit mix");
+    }
+    audioSegments.push(i);
+    let chain = `[${audioIdx}:${stream.streamIndex}]aresample=48000,atrim=${audioRange},asetpts=PTS-STARTPTS`;
+    // The sound turns around with the picture; the flag lives on the trim.
+    if (op.reverse) chain += ",areverse";
+    // The sound is re-timed with it, so a sped-up clip keeps its slot: `atempo`
+    // changes duration without changing pitch.
+    if (speed !== 1) chain += atempoChain(speed);
+    if (audioOp) {
+      const gainDb = audioOp.mute ? "-inf" : (Number(audioOp.gainMilli) / 1000).toFixed(3);
+      chain += `,volume=${gainDb}dB`;
+      const durSec = Number(rationalSecondsPrecise(op.recordRange.duration));
+      if (audioOp.fadeIn) {
+        const d = Number(rationalSecondsPrecise(audioOp.fadeIn));
+        chain += `,afade=t=in:st=0:d=${d.toFixed(6)}`;
+      }
+      if (audioOp.fadeOut) {
+        const d = Number(rationalSecondsPrecise(audioOp.fadeOut));
+        chain += `,afade=t=out:st=${Math.max(0, durSec - d).toFixed(6)}:d=${d.toFixed(6)}`;
+      }
+    }
+    filters.push(`${chain}[as${i}]`);
+  } else if (audioProfile) {
+    const layout =
+      audioProfile.channels === 1 ? "mono" : audioProfile.channels === 2 ? "stereo" : undefined;
+    if (!layout) editorFailure("CAPABILITY_UNAVAILABLE", "Silent segments require a mono or stereo mix");
+    audioSegments.push(i);
+    filters.push(
+      `anullsrc=r=48000:cl=${layout},atrim=duration=${rationalSecondsPrecise(op.recordRange.duration)},asetpts=PTS-STARTPTS[as${i}]`,
+    );
+  }
+});
+    return { filters, audioSegments };
+  }
+
   private async renderToFile(
     assets: Map<string, SourceAsset>,
     firstAsset: SourceAsset,
@@ -1160,325 +1332,62 @@ export class FfmpegBackend implements DeterministicBackend {
         "-framerate", shot.rate.num + "/" + shot.rate.den, "-i", shot.path);
     }
     const generatedIndex = ops.length + audioInput.size;
-    const audioSegments: number[] = [];
-    ops.forEach((op, i) => {
-      const asset = assets.get(op.source.assetId)!;
-      const video = asset.streams.find(
-        (s) => s.streamUid === op.source.streamUid && s.kind === "video",
-      );
-      if (!video) editorFailure("CAPABILITY_UNAVAILABLE", `Segment ${i} has no video stream`);
-      const range = `start=${rationalSecondsPrecise(op.sourceRange.start)}:duration=${rationalSecondsPrecise(op.sourceRange.duration)}`;
-      const speed = speedText(op.clipId);
-      // FilmCraft's `TrackItem.frame_hold`: the segment shows one media frame while
-      // the sound keeps reading its window. One frame is cut at the held time and
-      // cloned over the rest of the slot, so the segment is exactly as long as the
-      // plan says — QA compares the encoded stream with that number.
-      let vchain = shot?.patch ? this.repairFilter(shot, filters, i, video.streamIndex, generatedIndex)
-        : shot ? "[" + generatedIndex + ":v:0]setpts=PTS-STARTPTS"
-        : op.frameHold
-          ? freezeChain(i, video.streamIndex, op, gridRate ?? null)
-          : `[${i}:${video.streamIndex}]trim=${range},setpts=PTS-STARTPTS`;
-      // FilmCraft's `TrackItem.reverse`: the same source window, played from its
-      // end. `reverse` buffers the segment before it can emit a frame, so the
-      // domain caps the length; it sits before the speed stage, which then plays
-      // that backwards window inside the slot the plan declared.
-      if (!shot && op.reverse && !op.frameHold) vchain += ",reverse";
-      // A 2x segment consumed twice the source above; dividing the timestamps back
-      // plays that window inside the slot the plan declared.
-      if (!shot && speed !== 1 && !op.frameHold) {
-        vchain += `,setpts=(PTS-STARTPTS)/${speed.toFixed(6)}`;
-      }
-      // Conform every segment to the sequence frame grid before concatenation:
-      // the concat filter keeps whatever rate each input carries, so a 25 fps
-      // sequence with a 30 fps (or VFR) segment would otherwise drift off the
-      // durations the approved plan declares.
-      // A still is generated at the grid rate already, so it never needs the
-      // conforming `fps` stage a real clip gets. A re-timed segment does: dividing
-      // the timestamps leaves the frames denser than the grid, and without this the
-      // encoder would have to guess how many to keep.
-      const segmentRate = video.still ? gridRate ?? null : video.averageRate ?? null;
-      if (
-        gridRate &&
-        (speed !== 1 ||
-          !segmentRate ||
-          segmentRate.num !== gridRate.num ||
-          segmentRate.den !== gridRate.den)
-      ) {
-        vchain += `,fps=${gridRate.num}/${gridRate.den}`;
-      }
-      vchain += transformFilterChain(video, transformOps.get(op.clipId));
-      const vDurSec = Number(rationalSecondsPrecise(op.recordRange.duration));
-      // A fade on the main track dims its picture to black; a fade on an upper
-      // track has to *disappear*, so it ramps alpha instead (FilmCraft's opacity
-      // effect on an overlay clip). Alpha ramps need an alpha format first.
-      const overlayFade = op.trackId !== "v1";
-      if (overlayFade) vchain += ",format=yuva420p";
-      if (op.fadeIn) {
-        const d = Number(rationalSecondsPrecise(op.fadeIn));
-        vchain += `,fade=t=in:st=0:d=${d.toFixed(6)}${overlayFade ? ":alpha=1" : ""}`;
-      }
-      if (op.fadeOut) {
-        const d = Number(rationalSecondsPrecise(op.fadeOut));
-        vchain += `,fade=t=out:st=${Math.max(0, vDurSec - d).toFixed(6)}:d=${d.toFixed(6)}${overlayFade ? ":alpha=1" : ""}`;
-      }
-      const geo = segGeo[i]!;
-      const tt = trackTarget.get(op.trackId)!;
-      if (tt.width && tt.height && (geo.width !== tt.width || geo.height !== tt.height)) {
-        vchain += `,scale=${tt.width}:${tt.height}:force_original_aspect_ratio=decrease,pad=${tt.width}:${tt.height}:(ow-iw)/2:(oh-ih)/2`;
-      }
-      vchain += `,setsar=1,settb=${sourceTimeBase}[vs${i}]`;
-      // An audio-only file has no picture: FFmpeg refuses a filtergraph whose video
-      // output is unconnected, so the branch is not built at all.
-      if (!audioOnly) filters.push(vchain);
-
-      if (op.trackId !== "v1" || !withAudio) return;
-      const audioOp = audioOps.get(op.clipId);
-      const audioAsset = audioOp ? assets.get(audioOp.source.assetId)! : asset;
-      const audioIdx =
-        audioOp && audioOp.source.assetId !== op.source.assetId
-          ? audioInput.get(audioOp.source.assetId)!
-          : i;
-      const audioRange = audioOp
-        ? `start=${rationalSecondsPrecise(audioOp.sourceRange.start)}:duration=${rationalSecondsPrecise(audioOp.sourceRange.duration)}`
-        : range;
-      const audio = audioAsset.streams.filter((s) => s.kind === "audio");
-      if (audio.length > 1) editorFailure("CAPABILITY_UNAVAILABLE", "At most one audio stream per asset");
-      const stream = audioOp ? audio.find((a) => a.streamUid === audioOp.source.streamUid) : audio[0];
-      if (stream) {
-        if (stream.channels !== audioProfile?.channels) {
-          editorFailure("CAPABILITY_UNAVAILABLE", "Mixed audio channel counts require an explicit mix");
-        }
-        audioSegments.push(i);
-        let chain = `[${audioIdx}:${stream.streamIndex}]aresample=48000,atrim=${audioRange},asetpts=PTS-STARTPTS`;
-        // The sound turns around with the picture; the flag lives on the trim.
-        if (op.reverse) chain += ",areverse";
-        // The sound is re-timed with it, so a sped-up clip keeps its slot: `atempo`
-        // changes duration without changing pitch.
-        if (speed !== 1) chain += atempoChain(speed);
-        if (audioOp) {
-          const gainDb = audioOp.mute ? "-inf" : (Number(audioOp.gainMilli) / 1000).toFixed(3);
-          chain += `,volume=${gainDb}dB`;
-          const durSec = Number(rationalSecondsPrecise(op.recordRange.duration));
-          if (audioOp.fadeIn) {
-            const d = Number(rationalSecondsPrecise(audioOp.fadeIn));
-            chain += `,afade=t=in:st=0:d=${d.toFixed(6)}`;
-          }
-          if (audioOp.fadeOut) {
-            const d = Number(rationalSecondsPrecise(audioOp.fadeOut));
-            chain += `,afade=t=out:st=${Math.max(0, durSec - d).toFixed(6)}:d=${d.toFixed(6)}`;
-          }
-        }
-        filters.push(`${chain}[as${i}]`);
-      } else if (audioProfile) {
-        const layout =
-          audioProfile.channels === 1 ? "mono" : audioProfile.channels === 2 ? "stereo" : undefined;
-        if (!layout) editorFailure("CAPABILITY_UNAVAILABLE", "Silent segments require a mono or stereo mix");
-        audioSegments.push(i);
-        filters.push(
-          `anullsrc=r=48000:cl=${layout},atrim=duration=${rationalSecondsPrecise(op.recordRange.duration)},asetpts=PTS-STARTPTS[as${i}]`,
-        );
-      }
+    const segment = this.segmentChains({
+      plan,
+      assets,
+      cas,
+      ops,
+      transformOps,
+      audioOps,
+      trackTarget,
+      segGeo,
+      gridRate,
+      sourceTimeBase,
+      shot,
+      generatedIndex,
+      audioInput,
+      audioProfile,
+      audioOnly,
+      withAudio,
+      speeds,
+      speedText,
+      atempoChain,
     });
+    filters.push(...segment.filters);
+    const audioSegments = segment.audioSegments;
 
     const transitions = new Map(plan.transitionOperations.map((tr) => [tr.leftClipId, tr]));
     const segDur = (i: number) => Number(rationalSecondsPrecise(ops[i]!.recordRange.duration));
     const trackOrder = [...new Set(ops.map((op) => op.trackId))].sort((a, b) =>
       a === "v1" ? -1 : b === "v1" ? 1 : a.localeCompare(b),
     );
-    const trackOut: string[] = [];
+    const picture = pictureGraph({
+      plan,
+      ops,
+      assets,
+      audioOnly,
+      trackOrder,
+      segDur,
+      sourceTimeBase,
+      stillOf,
+      gridRate,
+    });
+    filters.push(...picture.filters);
+    const trackOut = picture.trackOut;
 
-    // The whole picture graph (segment concat, transitions, overlay) is skipped for
-    // an audio-only delivery; only the sound mix below is built.
-    for (const trackId of audioOnly ? [] : trackOrder) {
-      const indices = ops
-        .map((op, i) => [op, i] as const)
-        .filter(([op]) => op.trackId === trackId)
-        .map(([, i]) => i);
-      const tag = trackId.replace(/[^A-Za-z0-9]/g, "");
-      const trackTransitions = indices
-        .map((i) => transitions.get(ops[i]!.clipId))
-        .filter((tr) => tr !== undefined);
-      if (!trackTransitions.length) {
-        const vLabels = indices.map((i) => `[vs${i}]`).join("");
-        filters.push(
-          indices.length === 1
-            ? `${vLabels}null[vcat_${tag}]`
-            : `${vLabels}concat=n=${indices.length}:v=1:a=0,settb=${sourceTimeBase}[vcat_${tag}]`,
-        );
-        trackOut.push(`[vcat_${tag}]`);
-        continue;
-      }
-      let vAcc = `vs${indices[0]!}`;
-      let vAccDur = segDur(indices[0]!);
-      for (let k = 1; k < indices.length; k++) {
-        const i = indices[k]!;
-        const prev = indices[k - 1]!;
-        const tr = transitions.get(ops[prev]!.clipId);
-        if (!tr) {
-          filters.push(
-            `[${vAcc}][vs${i}]concat=n=2:v=1:a=0,settb=${sourceTimeBase}[vacc_${tag}_${k}]`,
-          );
-          vAcc = `vacc_${tag}_${k}`;
-          vAccDur += segDur(i);
-          continue;
-        }
-        const firstOp = ops[indices[0]!]!;
-        // A still has no rate to compare: it is already generated on the grid, so
-        // it can dissolve into any clip that sits on the same grid.
-        const effectiveRate = (op: (typeof ops)[number]) =>
-          stillOf(op)
-            ? gridRate
-            : assets
-              .get(op.source.assetId)!
-              .streams.find((s) => s.streamUid === op.source.streamUid)!.averageRate;
-        const rate0 = effectiveRate(firstOp);
-        const vRate = effectiveRate(ops[i]!);
-        if (JSON.stringify(rate0 ?? null) !== JSON.stringify(vRate ?? null)) {
-          editorFailure("CAPABILITY_UNAVAILABLE", "Crossfade requires equal segment frame rates");
-        }
-        if (
-          rate0 &&
-          (BigInt(tr.duration.num) * BigInt(rate0.num)) %
-            (BigInt(tr.duration.den) * BigInt(rate0.den)) !==
-            0n
-        ) {
-          editorFailure("CAPABILITY_UNAVAILABLE", "Transition duration must align to whole frames");
-        }
-        const trDur = Number(rationalSecondsPrecise(tr.duration));
-        const offset = Math.max(0, vAccDur - trDur);
-        // FilmCraft's Video Transitions folders, as FFmpeg spells them: the two
-        // dissolves blend or dip, the wipe sweeps a hard edge in from the left and
-        // the slide pushes the outgoing shot out to the right. The boundary moves
-        // rightwards in both swept looks, which is what the band's label says.
-        const look =
-          tr.kind === "crossfade"
-            ? "fade"
-            : tr.kind === "fade"
-              ? "fadeblack"
-              : tr.kind === "fadeWhite"
-                ? "fadewhite"
-                : tr.kind === "wipe"
-                  ? "wiperight"
-                  : "slideright";
-        filters.push(
-          `[${vAcc}][vs${i}]xfade=transition=${look}:duration=${trDur.toFixed(6)}:offset=${offset.toFixed(6)}[vacc_${tag}_${k}]`,
-        );
-        vAcc = `vacc_${tag}_${k}`;
-        vAccDur = offset + segDur(i);
-      }
-      filters.push(`[${vAcc}]null[vcat_${tag}]`);
-      trackOut.push(`[vcat_${tag}]`);
-    }
+    const programDuration = programDurationOf(ops, plan.transitionOperations);
 
-    if (audioOnly) {
-      // nothing to join: the mix is the program
-    } else if (trackOut.length === 1) {
-      filters.push(`${trackOut[0]}null[vcat]`);
-    } else {
-      const v2op = ops.find((op) => op.trackId === "v2")!;
-      // A v2 track may start later than the program (FilmCraft's overlay item
-      // has its own `start`). `overlay` cannot wait for a late second input, so
-      // pad the front of the overlay with transparent frames and let alpha do
-      // the compositing; the offsets then mean the same thing at any start.
-      const v2Start = Number(rationalSecondsPrecise(v2op.recordRange.start));
-      let overlayIn = trackOut[1]!;
-      if (v2Start > 0) {
-        filters.push(
-          `${overlayIn}tpad=start_duration=${v2Start.toFixed(6)}:start_mode=add:color=black@0.0,format=yuva420p[vshift]`,
-        );
-        overlayIn = "[vshift]";
-      }
-      filters.push(
-        `${trackOut[0]}${overlayIn}overlay=${v2op.overlayX ?? "0"}:${v2op.overlayY ?? "0"}:eof_action=pass:format=auto[vcat]`,
-      );
-    }
-
-    // What the approved program lasts: v1 segments minus the transitions that
-    // sit on their cuts (the same arithmetic `checkCandidate` verifies).
-    const programDuration = (() => {
-      const step = (a: Rational, b: Rational, sign: 1n | -1n): Rational => ({
-        num: String(BigInt(a.num) * BigInt(b.den) + sign * BigInt(b.num) * BigInt(a.den)),
-        den: String(BigInt(a.den) * BigInt(b.den)),
-      });
-      let total: Rational = { num: "0", den: "1" };
-      for (const op of ops) {
-        if (op.trackId === "v1") total = step(total, op.recordRange.duration, 1n);
-      }
-      for (const tr of plan.transitionOperations) {
-        const left = ops.find((op) => op.clipId === tr.leftClipId);
-        if (left?.trackId === "v1") total = step(total, tr.duration, -1n);
-      }
-      return total;
-    })();
-
-    if (withAudio && audioSegments.length) {
-      const v1Count = ops.filter((op) => op.trackId === "v1").length;
-      if (plan.transitionOperations.length && audioSegments.length !== v1Count) {
-        editorFailure("CAPABILITY_UNAVAILABLE", "Crossfade requires audio on every main-track segment");
-      }
-      const aLabels = audioSegments.map((i) => `[as${i}]`).join("");
-      if (!plan.transitionOperations.length) {
-        filters.push(
-          audioSegments.length === 1
-            ? `${aLabels}anull[acat]`
-            : `${aLabels}concat=n=${audioSegments.length}:v=0:a=1[acat]`,
-        );
-      } else {
-        let aAcc = `as${audioSegments[0]!}`;
-        let aAccDur = segDur(audioSegments[0]!);
-        for (let k = 1; k < audioSegments.length; k++) {
-          const i = audioSegments[k]!;
-          const tr = transitions.get(ops[audioSegments[k - 1]!]!.clipId);
-          if (!tr) {
-            filters.push(`[${aAcc}][as${i}]concat=n=2:v=0:a=1[aacc${k}]`);
-            aAcc = `aacc${k}`;
-            aAccDur += segDur(i);
-            continue;
-          }
-          const trDur = Number(rationalSecondsPrecise(tr.duration));
-          const offset = Math.max(0, aAccDur - trDur);
-          // FilmCraft's audio transitions are gain curves: `constant_gain` is a
-          // linear amplitude crossfade (`tri`), `constant_power` holds the level
-          // through the overlap (`qsin`, measured at the same RMS as one segment).
-          // `exponential_fade` has no faithful FFmpeg curve — see findings.
-          const curve = tr.audioCurve === "constantPower" ? "qsin" : "tri";
-          filters.push(
-            `[${aAcc}][as${i}]acrossfade=d=${trDur.toFixed(6)}:c1=${curve}:c2=${curve}[aacc${k}]`,
-          );
-          aAcc = `aacc${k}`;
-          aAccDur = offset + segDur(i);
-        }
-        filters.push(`[${aAcc}]anull[acat]`);
-      }
-
-      // Track strip, applied once to the mixed program (FilmCraft
-      // `Track.volume_db` / `Track.muted`): the same fader scales every segment,
-      // instead of being folded into each clip's own gain.
-      const trackAudio = plan.audioTrackOperations?.[0];
-      if (trackAudio) {
-        const gainDb = trackAudio.mute ? "-inf" : (Number(trackAudio.gainMilli) / 1000).toFixed(3);
-        filters.push(`${audioOut}volume=${gainDb}dB[atrack]`);
-        audioOut = "[atrack]";
-      }
-      // A hard cut concatenated with a dissolve loses a couple of samples to
-      // the filter's own rounding (probed: 124798 instead of 124800), and QA
-      // compares the encoded stream against the approved duration exactly. Pad
-      // and trim the mixed program to that duration so the number is the plan's,
-      // not the filter graph's.
-      filters.push(
-        `${audioOut}apad,atrim=duration=${rationalSecondsPrecise(programDuration)}[aprogram]`,
-      );
-      audioOut = "[aprogram]";
-      // FilmCraft's `ExportSettings.range` reaches the sound the same way it
-      // reaches the picture: the program is mixed in full, then the range is cut
-      // out of it, so every clip, fade and track gain keeps its program time.
-      if (plan.outputRange) {
-        filters.push(
-          `${audioOut}atrim=start=${rationalSecondsPrecise(plan.outputRange.start)}:duration=${rationalSecondsPrecise(plan.outputRange.duration)},asetpts=PTS-STARTPTS[arange]`,
-        );
-        audioOut = "[arange]";
-      }
-    }
+    const audio = audioProgram({
+      plan,
+      ops,
+      withAudio,
+      audioSegments,
+      programDuration,
+      transitions,
+      segDur,
+    });
+    filters.push(...audio.filters);
+    audioOut = audio.audioOut;
 
     // Preview is a fixed 640x360 proxy; the final render is delivered at the
     // authored frame (or, when none was authored, at the geometry the v1
@@ -1576,71 +1485,26 @@ export class FfmpegBackend implements DeterministicBackend {
     }
 
     const previewClock = trackOrder.length === 1 && !transitions.size ? sourceTimeBase : "filter";
-    // Constant quality, not a bitrate target: the preview keeps the fidelity it
-    // has always had (CRF 23, the previous libx264 default — the review proxy is
-    // what people approve, and every pixel oracle in the suite is calibrated
-    // against it), while the final render uses the tier the plan authored.
-    // FilmCraft keeps the same decision as an `ExportSettings` bitrate mode.
-    const crf = kind === "preview" ? 23 : QUALITY_CRF[plan.outputQuality ?? "standard"];
-    args.push("-filter_complex", filters.join(";"));
-    if (!audioOnly) {
-      args.push(
-        "-map",
-        vOut,
-        ...(await ffmpegOutputTimingArgs(this.tools.ffmpeg, deliveryRate ? "cfr" : "vfr")),
-        ...(deliveryRate
-          ? ["-r:v", deliveryRate.num + "/" + deliveryRate.den, "-enc_time_base:v", deliveryRate.den + "/" + deliveryRate.num]
-          : kind === "preview" ? ["-enc_time_base:v", previewClock] : []),
-        "-c:v",
-        "libx264",
-        "-preset",
-        "medium",
-        "-crf",
-        String(crf),
-        "-pix_fmt",
-        "yuv420p",
-        // FilmCraft's `h264_intra_only`: an all-intra file is a keyframe interval
-        // of one, which is also why the domain refuses it next to an authored
-        // interval — the two branches below can never both apply.
-        ...(kind !== "preview" && plan.outputIntraOnly
-          ? ["-g", "1", "-keyint_min", "1", "-sc_threshold", "0"]
-          : // FilmCraft's `keyframe_distance`: an authored interval has to be *exact*,
-            // so scene-change detection is off — otherwise a cut inserts its own IDR
-            // between two of them and the spacing the operator asked for is gone.
-            kind !== "preview" && plan.outputKeyframeDistance
-            ? ["-g", plan.outputKeyframeDistance, "-keyint_min", plan.outputKeyframeDistance, "-sc_threshold", "0"]
-            : []),
-        // FilmCraft's `h264_level`: the file may not claim less than its own
-        // geometry needs, so an authored level below the minimum is raised — and
-        // both numbers are kept for the QA report.
-        ...(() => {
-          if (kind === "preview" || !plan.outputH264Level) return [];
-          const authored = Number(plan.outputH264Level);
-          const firstV1 = ops.findIndex((op) => op.trackId === "v1");
-          const geo = delivery ?? segGeo[firstV1]!;
-          const fps = deliveryRate ? Number(deliveryRate.num) / Number(deliveryRate.den) : 25;
-          const signalled = Math.max(authored, minimumH264Level(geo.width, geo.height, fps));
-          h264Level = { authored, signalled };
-          return ["-level:v", `${Math.floor(signalled / 10)}.${signalled % 10}`];
-        })(),
-        // FilmCraft's `max_bitrate_kbps` is a ceiling on the stream, not a target:
-        // constant quality still decides what each frame costs, and a busy second
-        // is not allowed to spend more than the operator's upload can take. The
-        // buffer is two seconds of the ceiling, the order FilmCraft's presets use.
-        ...(kind !== "preview" && plan.outputMaxBitrateKbps
-          ? [
-              "-maxrate",
-              `${plan.outputMaxBitrateKbps}k`,
-              "-bufsize",
-              `${Number(plan.outputMaxBitrateKbps) * 2}k`,
-            ]
-          : []),
-      );
-    }
-    if (withAudio && audioSegments.length) {
-      args.push("-map", audioOut, "-c:a", "aac", "-ar", "48000");
-    }
-    if (metaSrtIndex >= 0) args.push("-map", `${metaSrtIndex}:0`, "-c:s", "mov_text");
+    const encoder = await videoEncoderArgs({
+      plan,
+      kind,
+      ffmpegPath: this.tools.ffmpeg,
+      delivery,
+      segGeo,
+      ops,
+      deliveryRate,
+      previewClock,
+      audioOnly,
+      vOut,
+      audioOut,
+      withAudio,
+      audioSegments,
+      metaSrtIndex,
+      filters,
+    });
+    args.push(...encoder.args);
+    h264Level = encoder.h264Level;
+
     // Keep the AAC edit list on the output sample clock, including sub-millisecond endpoints.
     args.push("-movie_timescale", "48000", "-movflags", "+faststart", output);
 
@@ -2096,6 +1960,358 @@ export class FfmpegBackend implements DeterministicBackend {
   private throwIfCancelled(signal: AbortSignal): void {
     if (signal.aborted) editorFailure("CANCELLED", "The media job was cancelled");
   }
+}
+
+/**
+ * The picture graph: one chain per track — `concat` over the segments, or `xfade`
+ * at the cuts that keep a transition — and then the v2 overlay composite. The
+ * accumulated duration the offsets need is local to this walk, and the label each
+ * track leaves behind is what the composite joins.
+ */
+/**
+ * The sound program: the per-segment chains joined (concat, or `acrossfade` at the
+ * cuts that keep a transition), the A1 strip applied once to the mixed program,
+ * then the pad/trim that pins the mix to the approved duration and the delivered
+ * range cut out of it.
+ */
+/**
+ * The encoder command: the filtergraph itself, the stream maps, and every delivery
+ * knob that reaches libx264 — quality tier, keyframe spacing (or all-intra), the
+ * declared level, the bitrate ceiling — plus the AAC and caption maps. The level
+ * it settles on is returned for the QA report.
+ */
+async function videoEncoderArgs(input: {
+  plan: AcceptedEditPlan;
+  kind: "preview" | "final";
+  ffmpegPath: string;
+  delivery: { width: number; height: number } | null;
+  segGeo: Array<{ width: number; height: number }>;
+  ops: AcceptedEditPlan["trimOperations"];
+  deliveryRate: Rational | undefined;
+  previewClock: string;
+  audioOnly: boolean;
+  vOut: string;
+  audioOut: string;
+  withAudio: boolean;
+  audioSegments: number[];
+  metaSrtIndex: number;
+  filters: string[];
+}): Promise<{ args: string[]; h264Level?: { authored: number; signalled: number } }> {
+  const {
+    plan,
+    kind,
+    ffmpegPath,
+    delivery,
+    segGeo,
+    ops,
+    deliveryRate,
+    previewClock,
+    audioOnly,
+    vOut,
+    audioOut,
+    withAudio,
+    audioSegments,
+    metaSrtIndex,
+    filters,
+  } = input;
+  const args: string[] = [];
+  let h264Level: { authored: number; signalled: number } | undefined;
+// Constant quality, not a bitrate target: the preview keeps the fidelity it
+// has always had (CRF 23, the previous libx264 default — the review proxy is
+// what people approve, and every pixel oracle in the suite is calibrated
+// against it), while the final render uses the tier the plan authored.
+// FilmCraft keeps the same decision as an `ExportSettings` bitrate mode.
+const crf = kind === "preview" ? 23 : QUALITY_CRF[plan.outputQuality ?? "standard"];
+args.push("-filter_complex", filters.join(";"));
+if (!audioOnly) {
+  args.push(
+    "-map",
+    vOut,
+    ...(await ffmpegOutputTimingArgs(ffmpegPath, deliveryRate ? "cfr" : "vfr")),
+    ...(deliveryRate
+      ? ["-r:v", deliveryRate.num + "/" + deliveryRate.den, "-enc_time_base:v", deliveryRate.den + "/" + deliveryRate.num]
+      : kind === "preview" ? ["-enc_time_base:v", previewClock] : []),
+    "-c:v",
+    "libx264",
+    "-preset",
+    "medium",
+    "-crf",
+    String(crf),
+    "-pix_fmt",
+    "yuv420p",
+    // FilmCraft's `h264_intra_only`: an all-intra file is a keyframe interval
+    // of one, which is also why the domain refuses it next to an authored
+    // interval — the two branches below can never both apply.
+    ...(kind !== "preview" && plan.outputIntraOnly
+      ? ["-g", "1", "-keyint_min", "1", "-sc_threshold", "0"]
+      : // FilmCraft's `keyframe_distance`: an authored interval has to be *exact*,
+        // so scene-change detection is off — otherwise a cut inserts its own IDR
+        // between two of them and the spacing the operator asked for is gone.
+        kind !== "preview" && plan.outputKeyframeDistance
+        ? ["-g", plan.outputKeyframeDistance, "-keyint_min", plan.outputKeyframeDistance, "-sc_threshold", "0"]
+        : []),
+    // FilmCraft's `h264_level`: the file may not claim less than its own
+    // geometry needs, so an authored level below the minimum is raised — and
+    // both numbers are kept for the QA report.
+    ...(() => {
+      if (kind === "preview" || !plan.outputH264Level) return [];
+      const authored = Number(plan.outputH264Level);
+      const firstV1 = ops.findIndex((op) => op.trackId === "v1");
+      const geo = delivery ?? segGeo[firstV1]!;
+      const fps = deliveryRate ? Number(deliveryRate.num) / Number(deliveryRate.den) : 25;
+      const signalled = Math.max(authored, minimumH264Level(geo.width, geo.height, fps));
+      h264Level = { authored, signalled };
+      return ["-level:v", `${Math.floor(signalled / 10)}.${signalled % 10}`];
+    })(),
+    // FilmCraft's `max_bitrate_kbps` is a ceiling on the stream, not a target:
+    // constant quality still decides what each frame costs, and a busy second
+    // is not allowed to spend more than the operator's upload can take. The
+    // buffer is two seconds of the ceiling, the order FilmCraft's presets use.
+    ...(kind !== "preview" && plan.outputMaxBitrateKbps
+      ? [
+          "-maxrate",
+          `${plan.outputMaxBitrateKbps}k`,
+          "-bufsize",
+          `${Number(plan.outputMaxBitrateKbps) * 2}k`,
+        ]
+      : []),
+  );
+}
+if (withAudio && audioSegments.length) {
+  args.push("-map", audioOut, "-c:a", "aac", "-ar", "48000");
+}
+if (metaSrtIndex >= 0) args.push("-map", `${metaSrtIndex}:0`, "-c:s", "mov_text");  return h264Level ? { args, h264Level } : { args };
+}
+
+function audioProgram(input: {
+  plan: AcceptedEditPlan;
+  ops: AcceptedEditPlan["trimOperations"];
+  withAudio: boolean;
+  audioSegments: number[];
+  programDuration: Rational;
+  transitions: Map<string, AcceptedEditPlan["transitionOperations"][number]>;
+  segDur: (index: number) => number;
+}): { filters: string[]; audioOut: string } {
+  const { plan, ops, withAudio, audioSegments, programDuration, transitions, segDur } = input;
+  const filters: string[] = [];
+  let audioOut = "[acat]";
+if (withAudio && audioSegments.length) {
+  const v1Count = ops.filter((op) => op.trackId === "v1").length;
+  if (plan.transitionOperations.length && audioSegments.length !== v1Count) {
+    editorFailure("CAPABILITY_UNAVAILABLE", "Crossfade requires audio on every main-track segment");
+  }
+  const aLabels = audioSegments.map((i) => `[as${i}]`).join("");
+  if (!plan.transitionOperations.length) {
+    filters.push(
+      audioSegments.length === 1
+        ? `${aLabels}anull[acat]`
+        : `${aLabels}concat=n=${audioSegments.length}:v=0:a=1[acat]`,
+    );
+  } else {
+    let aAcc = `as${audioSegments[0]!}`;
+    let aAccDur = segDur(audioSegments[0]!);
+    for (let k = 1; k < audioSegments.length; k++) {
+      const i = audioSegments[k]!;
+      const tr = transitions.get(ops[audioSegments[k - 1]!]!.clipId);
+      if (!tr) {
+        filters.push(`[${aAcc}][as${i}]concat=n=2:v=0:a=1[aacc${k}]`);
+        aAcc = `aacc${k}`;
+        aAccDur += segDur(i);
+        continue;
+      }
+      const trDur = Number(rationalSecondsPrecise(tr.duration));
+      const offset = Math.max(0, aAccDur - trDur);
+      // FilmCraft's audio transitions are gain curves: `constant_gain` is a
+      // linear amplitude crossfade (`tri`), `constant_power` holds the level
+      // through the overlap (`qsin`, measured at the same RMS as one segment).
+      // `exponential_fade` has no faithful FFmpeg curve — see findings.
+      const curve = tr.audioCurve === "constantPower" ? "qsin" : "tri";
+      filters.push(
+        `[${aAcc}][as${i}]acrossfade=d=${trDur.toFixed(6)}:c1=${curve}:c2=${curve}[aacc${k}]`,
+      );
+      aAcc = `aacc${k}`;
+      aAccDur = offset + segDur(i);
+    }
+    filters.push(`[${aAcc}]anull[acat]`);
+  }
+
+  // Track strip, applied once to the mixed program (FilmCraft
+  // `Track.volume_db` / `Track.muted`): the same fader scales every segment,
+  // instead of being folded into each clip's own gain.
+  const trackAudio = plan.audioTrackOperations?.[0];
+  if (trackAudio) {
+    const gainDb = trackAudio.mute ? "-inf" : (Number(trackAudio.gainMilli) / 1000).toFixed(3);
+    filters.push(`${audioOut}volume=${gainDb}dB[atrack]`);
+    audioOut = "[atrack]";
+  }
+  // A hard cut concatenated with a dissolve loses a couple of samples to
+  // the filter's own rounding (probed: 124798 instead of 124800), and QA
+  // compares the encoded stream against the approved duration exactly. Pad
+  // and trim the mixed program to that duration so the number is the plan's,
+  // not the filter graph's.
+  filters.push(
+    `${audioOut}apad,atrim=duration=${rationalSecondsPrecise(programDuration)}[aprogram]`,
+  );
+  audioOut = "[aprogram]";
+  // FilmCraft's `ExportSettings.range` reaches the sound the same way it
+  // reaches the picture: the program is mixed in full, then the range is cut
+  // out of it, so every clip, fade and track gain keeps its program time.
+  if (plan.outputRange) {
+    filters.push(
+      `${audioOut}atrim=start=${rationalSecondsPrecise(plan.outputRange.start)}:duration=${rationalSecondsPrecise(plan.outputRange.duration)},asetpts=PTS-STARTPTS[arange]`,
+    );
+    audioOut = "[arange]";
+  }
+}
+  return { filters, audioOut };
+}
+
+function pictureGraph(input: {
+  plan: AcceptedEditPlan;
+  ops: AcceptedEditPlan["trimOperations"];
+  assets: Map<string, SourceAsset>;
+  audioOnly: boolean;
+  trackOrder: string[];
+  segDur: (index: number) => number;
+  sourceTimeBase: string;
+  stillOf: (op: AcceptedEditPlan["trimOperations"][number]) => StreamDescriptor | undefined;
+  gridRate: Rational | undefined;
+}): { filters: string[]; trackOut: string[] } {
+  const { plan, ops, assets, audioOnly, trackOrder, segDur, sourceTimeBase, stillOf, gridRate } = input;
+  const filters: string[] = [];
+  const transitions = new Map(plan.transitionOperations.map((tr) => [tr.leftClipId, tr]));
+  const trackOut: string[] = [];
+
+// The whole picture graph (segment concat, transitions, overlay) is skipped for
+// an audio-only delivery; only the sound mix below is built.
+for (const trackId of audioOnly ? [] : trackOrder) {
+  const indices = ops
+    .map((op, i) => [op, i] as const)
+    .filter(([op]) => op.trackId === trackId)
+    .map(([, i]) => i);
+  const tag = trackId.replace(/[^A-Za-z0-9]/g, "");
+  const trackTransitions = indices
+    .map((i) => transitions.get(ops[i]!.clipId))
+    .filter((tr) => tr !== undefined);
+  if (!trackTransitions.length) {
+    const vLabels = indices.map((i) => `[vs${i}]`).join("");
+    filters.push(
+      indices.length === 1
+        ? `${vLabels}null[vcat_${tag}]`
+        : `${vLabels}concat=n=${indices.length}:v=1:a=0,settb=${sourceTimeBase}[vcat_${tag}]`,
+    );
+    trackOut.push(`[vcat_${tag}]`);
+    continue;
+  }
+  let vAcc = `vs${indices[0]!}`;
+  let vAccDur = segDur(indices[0]!);
+  for (let k = 1; k < indices.length; k++) {
+    const i = indices[k]!;
+    const prev = indices[k - 1]!;
+    const tr = transitions.get(ops[prev]!.clipId);
+    if (!tr) {
+      filters.push(
+        `[${vAcc}][vs${i}]concat=n=2:v=1:a=0,settb=${sourceTimeBase}[vacc_${tag}_${k}]`,
+      );
+      vAcc = `vacc_${tag}_${k}`;
+      vAccDur += segDur(i);
+      continue;
+    }
+    const firstOp = ops[indices[0]!]!;
+    // A still has no rate to compare: it is already generated on the grid, so
+    // it can dissolve into any clip that sits on the same grid.
+    const effectiveRate = (op: (typeof ops)[number]) =>
+      stillOf(op)
+        ? gridRate
+        : assets
+          .get(op.source.assetId)!
+          .streams.find((s) => s.streamUid === op.source.streamUid)!.averageRate;
+    const rate0 = effectiveRate(firstOp);
+    const vRate = effectiveRate(ops[i]!);
+    if (JSON.stringify(rate0 ?? null) !== JSON.stringify(vRate ?? null)) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "Crossfade requires equal segment frame rates");
+    }
+    if (
+      rate0 &&
+      (BigInt(tr.duration.num) * BigInt(rate0.num)) %
+        (BigInt(tr.duration.den) * BigInt(rate0.den)) !==
+        0n
+    ) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "Transition duration must align to whole frames");
+    }
+    const trDur = Number(rationalSecondsPrecise(tr.duration));
+    const offset = Math.max(0, vAccDur - trDur);
+    // FilmCraft's Video Transitions folders, as FFmpeg spells them: the two
+    // dissolves blend or dip, the wipe sweeps a hard edge in from the left and
+    // the slide pushes the outgoing shot out to the right. The boundary moves
+    // rightwards in both swept looks, which is what the band's label says.
+    const look =
+      tr.kind === "crossfade"
+        ? "fade"
+        : tr.kind === "fade"
+          ? "fadeblack"
+          : tr.kind === "fadeWhite"
+            ? "fadewhite"
+            : tr.kind === "wipe"
+              ? "wiperight"
+              : "slideright";
+    filters.push(
+      `[${vAcc}][vs${i}]xfade=transition=${look}:duration=${trDur.toFixed(6)}:offset=${offset.toFixed(6)}[vacc_${tag}_${k}]`,
+    );
+    vAcc = `vacc_${tag}_${k}`;
+    vAccDur = offset + segDur(i);
+  }
+  filters.push(`[${vAcc}]null[vcat_${tag}]`);
+  trackOut.push(`[vcat_${tag}]`);
+}
+
+if (audioOnly) {
+  // nothing to join: the mix is the program
+} else if (trackOut.length === 1) {
+  filters.push(`${trackOut[0]}null[vcat]`);
+} else {
+  const v2op = ops.find((op) => op.trackId === "v2")!;
+  // A v2 track may start later than the program (FilmCraft's overlay item
+  // has its own `start`). `overlay` cannot wait for a late second input, so
+  // pad the front of the overlay with transparent frames and let alpha do
+  // the compositing; the offsets then mean the same thing at any start.
+  const v2Start = Number(rationalSecondsPrecise(v2op.recordRange.start));
+  let overlayIn = trackOut[1]!;
+  if (v2Start > 0) {
+    filters.push(
+      `${overlayIn}tpad=start_duration=${v2Start.toFixed(6)}:start_mode=add:color=black@0.0,format=yuva420p[vshift]`,
+    );
+    overlayIn = "[vshift]";
+  }
+  filters.push(
+    `${trackOut[0]}${overlayIn}overlay=${v2op.overlayX ?? "0"}:${v2op.overlayY ?? "0"}:eof_action=pass:format=auto[vcat]`,
+  );
+}
+  return { filters, trackOut };
+}
+
+/**
+ * What the approved program lasts: v1 segments minus the transitions that sit on
+ * their cuts — the arithmetic `checkCandidate` verifies against the encoded
+ * stream, kept in one function so the plan and the QA report cannot disagree.
+ */
+function programDurationOf(
+  ops: AcceptedEditPlan["trimOperations"],
+  transitions: AcceptedEditPlan["transitionOperations"],
+): Rational {
+  const step = (a: Rational, b: Rational, sign: 1n | -1n): Rational => ({
+    num: String(BigInt(a.num) * BigInt(b.den) + sign * BigInt(b.num) * BigInt(a.den)),
+    den: String(BigInt(a.den) * BigInt(b.den)),
+  });
+  let total: Rational = { num: "0", den: "1" };
+  for (const op of ops) {
+    if (op.trackId === "v1") total = step(total, op.recordRange.duration, 1n);
+  }
+  for (const tr of transitions) {
+    const left = ops.find((op) => op.clipId === tr.leftClipId);
+    if (left?.trackId === "v1") total = step(total, tr.duration, -1n);
+  }
+  return total;
 }
 
 function assertCandidateAudio(
