@@ -1,4 +1,4 @@
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, cp, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -21,4 +21,5 @@ await build({
 });
 await copyFile(path.join(webDir, "index.html"), path.join(outDir, "index.html"));
 await copyFile(path.join(webDir, "src/workbench.css"), path.join(outDir, "workbench.css"));
+await cp(path.join(webDir, "assets/fonts"), path.join(outDir, "fonts"), { recursive: true });
 console.log("Built @ave/web bundle to apps/web/dist/browser/");

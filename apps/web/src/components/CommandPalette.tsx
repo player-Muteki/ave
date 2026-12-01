@@ -126,7 +126,7 @@ export function CommandPalette({
               runSelected(activeIndex);
             }
           }}
-          placeholder="搜索命令（↑/↓ 选择 · Tab 切换分类 · Enter 执行 · Esc 关闭）"
+          placeholder="搜索命令（方向键选择 · Tab 切换分类 · Enter 执行 · Esc 关闭）"
         />
         <div className="ave-palette-list" role="listbox" aria-label="命令列表">
           {filtered.length === 0 ? (

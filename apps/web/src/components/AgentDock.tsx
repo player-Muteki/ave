@@ -495,11 +495,11 @@ const RequestCard = React.memo(function RequestCard({
           aria-expanded={expanded}
           onClick={() => setExpanded((value) => !value)}
         >
-          {expanded ? "▾" : "▸"} {latest ? "当前请求" : "历史请求"}
+          {latest ? "当前请求" : "历史请求"} · {expanded ? "收起" : "展开"}
         </button>
         <span className={`ave-badge ${outcome.tone}`}>{outcome.label}</span>
       </div>
-      <p className="ave-plan-intent">
+      <p className="ave-plan-intent ave-user-prompt">
         {run.prompt ?? "历史请求，未保存原始指令"}
       </p>
       <p className="ave-status-msg">
@@ -712,13 +712,15 @@ const SettledRow = React.memo(function SettledRow({
 }) {
   return (
     <div className="ave-status-msg">
-      ● {label} (#{seq})
+      {label} (#{seq})
     </div>
   );
 });
 
 interface AgentDockProps {
-  width: number;
+  width: number | undefined;
+  hideComposer?: boolean;
+  onOpenConversation?: () => void;
   focused: boolean;
   onFocus: () => void;
   tab: AgentDockTab;
@@ -805,6 +807,8 @@ const RUNNING_JOB_STATES = new Set(
 );
 export function AgentDock({
   width,
+  hideComposer = false,
+  onOpenConversation,
   focused,
   onFocus,
   tab,
@@ -1152,7 +1156,7 @@ export function AgentDock({
               }
             >
               <span>
-                {open ? "▾" : "▸"} {grp.label}
+                {grp.label} · {open ? "收起" : "展开"}
               </span>
               <span>
                 #{grp.events[0]!.seq}..#{grp.events.at(-1)!.seq}
@@ -1162,7 +1166,7 @@ export function AgentDock({
               <div className="ave-tool-group-body">
                 {grp.events.map((ev) => (
                   <div key={ev.eventId}>
-                    ▸ {ev.type} (#{ev.seq})
+                    {ev.type} (#{ev.seq})
                   </div>
                 ))}
               </div>
@@ -1289,7 +1293,10 @@ export function AgentDock({
             role="tab"
             aria-selected={tab === "stream"}
             className={`ave-pane-tab ${tab === "stream" ? "active" : ""}`}
-            onClick={() => changeTab("stream")}
+            onClick={() => {
+              changeTab("stream");
+              onOpenConversation?.();
+            }}
           >
             AI 助手
           </button>
@@ -1825,13 +1832,17 @@ export function AgentDock({
             onClick={jumpToBottom}
             aria-label="回到最新"
           >
-            ↓ 回到最新
+            回到最新
           </button>
         )}
       </div>
 
       {/* Paseo-inspired Pinned Bottom Composer */}
-      <div className="ave-composer-wrap" data-focus-scope="composer">
+      <div
+        className="ave-composer-wrap"
+        data-focus-scope="composer"
+        hidden={hideComposer}
+      >
         {queuedMessages.length > 0 && (
           <div className="ave-queue-strip" aria-label="排队追问消息">
             {queuedMessages.map((qm) => (
@@ -2032,7 +2043,7 @@ export function AgentDock({
             }}
             placeholder={
               selectedAsset
-                ? "向 AVE Agent 下达剪辑指令，输入 @ 引用素材或 / 快捷命令（↑ 召回历史 · Ctrl+Enter 发送）"
+                ? "描述你想怎样修改，@ 引用素材，/ 查看命令…"
                 : "先导入一段视频，再描述你想怎么修改…"
             }
           />
@@ -2094,8 +2105,14 @@ export function AgentDock({
             </div>
             <div style={{ display: "flex", gap: 4 }}>
               {activeRun && !hasContent ? (
-                <button type="button" className="danger sm" onClick={onStopRun}>
-                  停止
+                <button
+                  type="button"
+                  className="danger ave-send-button"
+                  aria-label="停止"
+                  onClick={onStopRun}
+                >
+                  <Icon name="stop" />
+                  <span className="sr-only">停止</span>
                 </button>
               ) : activeRun && hasContent ? (
                 <>
@@ -2119,10 +2136,15 @@ export function AgentDock({
               ) : (
                 <button
                   type="button"
+                  className="ave-send-button"
+                  aria-label={sending ? "正在提交…" : "发送"}
                   disabled={!hasContent || !snapshot || sending}
                   onClick={() => submitText("send")}
                 >
-                  {sending ? "正在提交…" : "发送"}
+                  <Icon name="send" />
+                  <span className="sr-only">
+                    {sending ? "正在提交…" : "发送"}
+                  </span>
                 </button>
               )}
             </div>

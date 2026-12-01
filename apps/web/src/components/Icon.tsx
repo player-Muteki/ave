@@ -1,6 +1,14 @@
 import React from "react";
 
 const paths = {
+  expand: "M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5",
+  undo: "M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12",
+  redo: "m15 5 5 5-5 5m5-5H10a6 6 0 0 0 0 12",
+  left: "M19 12H5m6-6-6 6 6 6",
+  right: "M5 12h14m-6-6 6 6-6 6",
+  clock: "M12 8v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0",
+  send: "M12 19V5m-6 6 6-6 6 6",
+  stop: "M7 7h10v10H7Z",
   play: "m8 5 11 7-11 7Z",
   pause: "M8 5v14M16 5v14",
   folder: "M3 7V5h6l2 2h10v13H3Z",

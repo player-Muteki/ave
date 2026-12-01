@@ -9,6 +9,7 @@ import type {
   WaveformSummary,
 } from "@ave/contracts";
 import { snapToTargets } from "../keyboard-scope.js";
+import { Icon } from "./Icon.js";
 import { DeliveryStrip, deliveryControls } from "./DeliveryStrip.js";
 import {
   OVERLAY_CORNER_LABEL,
@@ -235,10 +236,17 @@ interface TimelineDeckProps {
   sequenceCaptionStyle: SequenceCaptionStyle;
   onSequenceCaptionStyleChange: (style: SequenceCaptionStyle) => void;
   /** Patch one authored line: its words, or the window it covers. */
-  onSequenceCaptionChange: (id: string, index: number, patch: Partial<SequenceCaptionLine>) => void;
+  onSequenceCaptionChange: (
+    id: string,
+    index: number,
+    patch: Partial<SequenceCaptionLine>,
+  ) => void;
   onAddSequenceCaption: (id: string) => void;
   onRemoveSequenceCaption: (id: string, index: number) => void;
-  onSequenceRangeChange: (id: string, patch: { start?: string; duration?: string }) => void;
+  onSequenceRangeChange: (
+    id: string,
+    patch: { start?: string; duration?: string },
+  ) => void;
   onSequenceFramingChange: (id: string, aspect: SequenceFrameAspect) => void;
   onCycleSequenceRotation: (id: string) => void;
   /** burn-in needs fontconfig fonts; metadata mode always works. */
@@ -250,8 +258,10 @@ const EMPTY_CUTS: SceneCuts["cuts"] = [];
 /** ` · 9:16` / ` · 90°` suffix for the clip tooltip, empty when untouched. */
 function framingNote(clip: SequenceClip): string {
   const parts: string[] = [];
-  if (clip.framing?.aspect && clip.framing.aspect !== "source") parts.push(clip.framing.aspect);
-  if (clip.framing?.rotation && clip.framing.rotation !== "0") parts.push(`${clip.framing.rotation}°`);
+  if (clip.framing?.aspect && clip.framing.aspect !== "source")
+    parts.push(clip.framing.aspect);
+  if (clip.framing?.rotation && clip.framing.rotation !== "0")
+    parts.push(`${clip.framing.rotation}°`);
   return parts.length ? ` · ${parts.join(" ")}` : "";
 }
 
@@ -542,12 +552,16 @@ export function TimelineDeck({
   const trackAreaRef = useRef<HTMLDivElement>(null);
   // What the band will actually submit: cue count plus the destination (sidecar
   // or burned-in) and, for burn-in, the placement the renderer will draw.
-  const captionCount = countSequenceCaptions(sequence.map((entry) => entry.clip));
+  const captionCount = countSequenceCaptions(
+    sequence.map((entry) => entry.clip),
+  );
   // Framing is per clip, so the summary only counts how many clips will be
   // cropped or rotated — the popover on each clip names the exact box.
   const framedCount = sequence.filter((entry) => {
     const framing = entry.clip.framing;
-    return Boolean(framing && (framing.aspect !== "source" || framing.rotation !== "0"));
+    return Boolean(
+      framing && (framing.aspect !== "source" || framing.rotation !== "0"),
+    );
   }).length;
   const framingSummary = framedCount ? ` · ${framedCount} 段改画幅` : "";
   // Fades are per clip and floored to the grid, so count the clips that survive
@@ -573,11 +587,15 @@ export function TimelineDeck({
     Number(sequenceTransitionSeconds) || 0,
   );
   const shortestClip = sequence.reduce(
-    (best, entry) => Math.min(best, rationalToSeconds(entry.recordRange.duration)),
+    (best, entry) =>
+      Math.min(best, rationalToSeconds(entry.recordRange.duration)),
     Number.POSITIVE_INFINITY,
   );
   const transitionMaxSeconds = Number.isFinite(shortestClip)
-    ? Math.min(MAX_TRANSITION_SECONDS, Math.max(MIN_TRANSITION_SECONDS, shortestClip / 2))
+    ? Math.min(
+        MAX_TRANSITION_SECONDS,
+        Math.max(MIN_TRANSITION_SECONDS, shortestClip / 2),
+      )
     : MAX_TRANSITION_SECONDS;
   const transitionApplied = Math.min(requestedTransition, transitionMaxSeconds);
   const transitionLabelSeconds = Number(transitionApplied.toFixed(2));
@@ -593,7 +611,12 @@ export function TimelineDeck({
   const cuts =
     sequenceTransition === "none"
       ? []
-      : planSequenceCuts(sequence, sequenceRate, sequenceTransition, bandTransitionFrames);
+      : planSequenceCuts(
+          sequence,
+          sequenceRate,
+          sequenceTransition,
+          bandTransitionFrames,
+        );
   const cutKinds = cuts.map((cut) => cut.kind);
   const transitionCount = cuts.length;
   const mixedKinds = new Set(cutKinds).size > 1;
@@ -637,7 +660,9 @@ export function TimelineDeck({
     (choice) => choice.key === sequenceDeliveryRate,
   )?.label;
   const deliveryRateSummary =
-    sequenceDeliveryRate !== "grid" && deliveryRateLabel ? ` · 交付 ${deliveryRateLabel}` : "";
+    sequenceDeliveryRate !== "grid" && deliveryRateLabel
+      ? ` · 交付 ${deliveryRateLabel}`
+      : "";
   const mediaSummary = sequenceOutputMedia === "audio" ? " · 纯音频交付" : "";
   // The overlay is bounded by the dissolved program: its own length shrinks to
   // whatever the transitions leave, and its start is backed off so it still fits.
@@ -648,24 +673,39 @@ export function TimelineDeck({
     sequenceMarkIn === null && sequenceMarkOut === null
       ? ""
       : [
-          sequenceMarkIn === null ? null : `入 ${secondsToCleanString(sequenceMarkIn, 2)}s`,
-          sequenceMarkOut === null ? null : `出 ${secondsToCleanString(sequenceMarkOut, 2)}s`,
+          sequenceMarkIn === null
+            ? null
+            : `入 ${secondsToCleanString(sequenceMarkIn, 2)}s`,
+          sequenceMarkOut === null
+            ? null
+            : `出 ${secondsToCleanString(sequenceMarkOut, 2)}s`,
         ]
           .filter((part): part is string => part !== null)
           .join(" · ");
   const overlayDurationSec = sequenceOverlay
-    ? Math.min(rationalToSeconds(sequenceOverlay.clip.range.duration), programSec)
+    ? Math.min(
+        rationalToSeconds(sequenceOverlay.clip.range.duration),
+        programSec,
+      )
     : 0;
-  const overlayMaxStart = Math.max(0, Number((programSec - overlayDurationSec).toFixed(2)));
+  const overlayMaxStart = Math.max(
+    0,
+    Number((programSec - overlayDurationSec).toFixed(2)),
+  );
   // A card fade is an alpha ramp, so it reads next to the corner and size rather
   // than in the main-track 「淡化」 row: " 入0.2s 出0.5s".
   const overlayFadeSummary = sequenceOverlay
     ? `${Number(sequenceOverlay.fadeIn ?? "0") > 0 ? ` 入${sequenceOverlay.fadeIn}s` : ""}${
-        Number(sequenceOverlay.fadeOut ?? "0") > 0 ? ` 出${sequenceOverlay.fadeOut}s` : ""
+        Number(sequenceOverlay.fadeOut ?? "0") > 0
+          ? ` 出${sequenceOverlay.fadeOut}s`
+          : ""
       }`
     : "";
   const overlayStartSec = floorToSequenceFrames(
-    Math.min(Math.max(0, Number(sequenceOverlay?.start ?? "0") || 0), overlayMaxStart),
+    Math.min(
+      Math.max(0, Number(sequenceOverlay?.start ?? "0") || 0),
+      overlayMaxStart,
+    ),
     sequenceRate,
   );
   const captionSummary = !sequenceCaptionsOpen
@@ -682,7 +722,8 @@ export function TimelineDeck({
             ? `·${{ yellow: "黄", black: "黑" }[sequenceCaptionStyle.color]}字`
             : ""
         }${
-          sequenceCaptionStyle.outline && sequenceCaptionStyle.outline !== "thin"
+          sequenceCaptionStyle.outline &&
+          sequenceCaptionStyle.outline !== "thin"
             ? `·${sequenceCaptionStyle.outline === "none" ? "无描边" : "粗边"}`
             : ""
         }${sequenceCaptionStyle.background === "box" ? "·黑底" : ""}`
@@ -877,7 +918,7 @@ export function TimelineDeck({
           </span>
           {selectedAsset && (
             <span className="ave-badge accent">
-              入 {secondsToCleanString(parsedStart, 2)}s → 出{" "}
+              入 {secondsToCleanString(parsedStart, 2)}s 至出{" "}
               {secondsToCleanString(parsedStart + parsedDur, 2)}s (
               {secondsToCleanString(parsedDur, 2)}s)
             </span>
@@ -917,7 +958,8 @@ export function TimelineDeck({
             disabled={!sequenceUndoLabel}
             onClick={onUndoSequence}
           >
-            ↶ 撤销
+            <Icon name="undo" />
+            撤销
           </button>
           <button
             type="button"
@@ -932,7 +974,8 @@ export function TimelineDeck({
             disabled={!sequenceRedoLabel}
             onClick={onRedoSequence}
           >
-            ↷ 重做
+            <Icon name="redo" />
+            重做
           </button>
           <button
             type="button"
@@ -1020,15 +1063,19 @@ export function TimelineDeck({
               </span>
             )}
             <span className="ave-seq-summary" data-testid="sequence-summary">
-              {sequence.length} 段 · 总时长 {secondsToCleanString(sequenceTotalSec, 2)}s
-              {sequenceRate ? ` · ${sequenceRate.num}/${sequenceRate.den} fps 栅格` : " · 帧栅格未知"}
+              {sequence.length} 段 · 总时长{" "}
+              {secondsToCleanString(sequenceTotalSec, 2)}s
+              {sequenceRate
+                ? ` · ${sequenceRate.num}/${sequenceRate.den} fps 栅格`
+                : " · 帧栅格未知"}
               {transitionCount > 0
                 ? ` · ${transitionCount} 个 ${
                     uniformSeconds !== null
                       ? `${uniformSeconds}s`
                       : `${cutSeconds.map((seconds) => `${seconds}s`).join("/")}`
                   } ${mixedKinds ? "转场" : SEQUENCE_TRANSITION_LABEL[cutKinds[0]!]}${
-                    sequenceTransitionAudio !== "constantGain" && transitionAudioLabel
+                    sequenceTransitionAudio !== "constantGain" &&
+                    transitionAudioLabel
                       ? ` · 音频${transitionAudioLabel}`
                       : ""
                   }`
@@ -1036,32 +1083,46 @@ export function TimelineDeck({
               {sequenceOutputFrame !== "source" && outputFrameLabel
                 ? ` · 成片 ${outputFrameLabel}`
                 : ""}
-              {sequenceQuality !== "default" && qualityLabel ? ` · 画质 ${qualityLabel}` : ""}
+              {sequenceQuality !== "default" && qualityLabel
+                ? ` · 画质 ${qualityLabel}`
+                : ""}
               {sequenceOutputLoudness !== "off" && loudnessLabel
                 ? ` · 响度 ${loudnessLabel}`
                 : ""}
               {sequenceCaptionSidecar !== "none" && captionSidecarLabel
                 ? ` · 字幕文件 ${captionSidecarLabel}`
                 : ""}
-              {sequenceKeyframe !== "auto" && keyframeLabel && sequenceOutputMedia !== "audio"
+              {sequenceKeyframe !== "auto" &&
+              keyframeLabel &&
+              sequenceOutputMedia !== "audio"
                 ? ` · 关键帧 ${keyframeLabel}`
                 : ""}
               {sequenceIntraOnly && sequenceOutputMedia !== "audio"
                 ? " · 全帧内（每帧关键帧）"
                 : ""}
-              {sequenceBitrateCap !== "auto" && bitrateCapLabel && sequenceOutputMedia !== "audio"
+              {sequenceBitrateCap !== "auto" &&
+              bitrateCapLabel &&
+              sequenceOutputMedia !== "audio"
                 ? ` · 码率上限 ${bitrateCapLabel}`
                 : ""}
-              {sequenceOutputFrame !== "source" && sequenceOutputScaling !== "fit" && scalingLabel
+              {sequenceOutputFrame !== "source" &&
+              sequenceOutputScaling !== "fit" &&
+              scalingLabel
                 ? ` · 铺满 ${scalingLabel}`
                 : ""}
-              {sequencePixelAspect !== "auto" && pixelAspectLabel && sequenceOutputMedia !== "audio"
+              {sequencePixelAspect !== "auto" &&
+              pixelAspectLabel &&
+              sequenceOutputMedia !== "audio"
                 ? ` · 像素比 ${pixelAspectLabel}`
                 : ""}
-              {sequenceH264Level !== "auto" && h264LevelLabel && sequenceOutputMedia !== "audio"
+              {sequenceH264Level !== "auto" &&
+              h264LevelLabel &&
+              sequenceOutputMedia !== "audio"
                 ? ` · 级别 ${h264LevelLabel}`
                 : ""}
-              {sequenceAudio && sequenceAudioChannels !== "mix" && audioChannelsLabel
+              {sequenceAudio &&
+              sequenceAudioChannels !== "mix" &&
+              audioChannelsLabel
                 ? ` · ${audioChannelsLabel}交付`
                 : ""}
               {audioSummary}
@@ -1108,7 +1169,7 @@ export function TimelineDeck({
                     title="与前一段交换顺序（记录时间随顺序重排）"
                     onClick={() => onMoveSequenceClip(entry.clip.id, -1)}
                   >
-                    ←
+                    <Icon name="left" />
                   </button>
                   <button
                     type="button"
@@ -1118,10 +1179,12 @@ export function TimelineDeck({
                     title="与后一段交换顺序（记录时间随顺序重排）"
                     onClick={() => onMoveSequenceClip(entry.clip.id, 1)}
                   >
-                    →
+                    <Icon name="right" />
                   </button>
                   <span className="ave-seq-name">{entry.clip.assetName}</span>
-                  <span className="ave-seq-dur">{secondsToCleanString(seconds, 2)}s</span>
+                  <span className="ave-seq-dur">
+                    {secondsToCleanString(seconds, 2)}s
+                  </span>
                   {entry.still && (
                     <span
                       className="ave-badge"
@@ -1134,10 +1197,14 @@ export function TimelineDeck({
                     <button
                       type="button"
                       className={`ave-seq-speed ${
-                        entry.speed.num !== "1" || entry.speed.den !== "1" ? "on" : ""
+                        entry.speed.num !== "1" || entry.speed.den !== "1"
+                          ? "on"
+                          : ""
                       }`}
                       aria-label={`调整序列第 ${index + 1} 段速度`}
-                      aria-pressed={entry.speed.num !== "1" || entry.speed.den !== "1"}
+                      aria-pressed={
+                        entry.speed.num !== "1" || entry.speed.den !== "1"
+                      }
                       title={`播放速度 ${formatSequenceSpeed(entry.speed)}（点击切换 0.5× / 1× / 2×；片段时长不变，读入的素材长度按时长×速度）`}
                       onClick={() => onCycleSequenceSpeed(entry.clip.id)}
                     >
@@ -1164,7 +1231,9 @@ export function TimelineDeck({
                   >
                     M
                   </button>
-                  {entry.aligned && <span className="ave-badge warn">对齐</span>}
+                  {entry.aligned && (
+                    <span className="ave-badge warn">对齐</span>
+                  )}
                   <button
                     type="button"
                     className="ave-seq-remove"
@@ -1187,11 +1256,16 @@ export function TimelineDeck({
                 )}s @${Number(overlayStartSec.toFixed(2))}s（位置与尺寸点击循环，起点可直接输入）`}
               >
                 <span className="ave-track-tag fx">V2</span>
-                <span className="ave-seq-name">{sequenceOverlay.clip.assetName}</span>
+                <span className="ave-seq-name">
+                  {sequenceOverlay.clip.assetName}
+                </span>
                 <span className="ave-seq-dur">
                   {secondsToCleanString(overlayDurationSec, 2)}s
                 </span>
-                <label className="ave-seq-start" title="画中画出现在成片第几秒（向下对齐到帧栅格，并被夹到成片长度以内）">
+                <label
+                  className="ave-seq-start"
+                  title="画中画出现在成片第几秒（向下对齐到帧栅格，并被夹到成片长度以内）"
+                >
                   @
                   <input
                     type="number"
@@ -1200,7 +1274,9 @@ export function TimelineDeck({
                     max={overlayMaxStart}
                     step={0.1}
                     value={sequenceOverlay.start}
-                    onChange={(event) => onSequenceOverlayStartChange(event.target.value)}
+                    onChange={(event) =>
+                      onSequenceOverlayStartChange(event.target.value)
+                    }
                   />
                 </label>
                 <button
@@ -1283,7 +1359,9 @@ export function TimelineDeck({
                 value={sequenceTransitionSeconds}
                 disabled={sequenceTransition === "none" || sequence.length < 2}
                 title="转场时长（秒）：提交时向下对齐到序列帧栅格，并夹到两侧片段各一半以内"
-                onChange={(e) => onSequenceTransitionSecondsChange(e.target.value)}
+                onChange={(e) =>
+                  onSequenceTransitionSecondsChange(e.target.value)
+                }
               />
             </label>
             <label className="ave-seq-transition">
@@ -1293,7 +1371,9 @@ export function TimelineDeck({
                 value={sequenceTransitionAudio}
                 disabled={sequenceTransition === "none" || sequence.length < 2}
                 title="转场的声音曲线（FilmCraft 的音频转场：constant_gain / constant_power）：等增益是线性交叉，独立素材在中点约掉 3 dB；等功率保持整段电平不变"
-                onChange={(e) => onSequenceTransitionAudioChange(e.target.value)}
+                onChange={(e) =>
+                  onSequenceTransitionAudioChange(e.target.value)
+                }
               >
                 {SEQUENCE_AUDIO_CURVES.map((choice) => (
                   <option key={choice.key} value={choice.key}>
@@ -1346,7 +1426,9 @@ export function TimelineDeck({
                 min={0}
                 step={0.1}
                 value={sequenceRazorSec}
-                onChange={(event) => onSequenceRazorSecChange(event.target.value)}
+                onChange={(event) =>
+                  onSequenceRazorSecChange(event.target.value)
+                }
               />
             </label>
             <button
@@ -1382,7 +1464,10 @@ export function TimelineDeck({
                 出点
               </button>
               {markSummary ? (
-                <span className="ave-seq-mark-summary" data-testid="sequence-marks">
+                <span
+                  className="ave-seq-mark-summary"
+                  data-testid="sequence-marks"
+                >
                   {markSummary}
                 </span>
               ) : null}
@@ -1434,7 +1519,7 @@ export function TimelineDeck({
               <select
                 aria-label="帧率"
                 value={sequenceFrameRate}
-                title="序列帧栅格（FilmCraft 的 Sequence Settings ▸ Timebase）：跟随素材，或把整条序列钉在某个帧率上——每段被 fps 重采样到它，成片也按它编码"
+                title="序列帧栅格（FilmCraft 的 Sequence Settings / Timebase）：跟随素材，或把整条序列钉在某个帧率上——每段被 fps 重采样到它，成片也按它编码"
                 onChange={(e) => onSequenceFrameRateChange(e.target.value)}
               >
                 {SEQUENCE_FRAME_RATES.map((choice) => (
@@ -1517,7 +1602,11 @@ export function TimelineDeck({
       )}
 
       {sequence.length > 0 && sequenceRangesOpen && (
-        <div className="ave-seq-caption-row" aria-label="序列区间" data-testid="sequence-ranges">
+        <div
+          className="ave-seq-caption-row"
+          aria-label="序列区间"
+          data-testid="sequence-ranges"
+        >
           <span className="ave-seq-caption-mode">区间</span>
           <div className="ave-seq-caption-list">
             {sequence.map((entry, index) => (
@@ -1545,7 +1634,10 @@ export function TimelineDeck({
                     style={{ width: 64 }}
                     onBlur={(e) => {
                       const value = e.target.value;
-                      if (value && value !== rangeSeconds(entry.clip.range.start)) {
+                      if (
+                        value &&
+                        value !== rangeSeconds(entry.clip.range.start)
+                      ) {
                         onSequenceRangeChange(entry.clip.id, { start: value });
                       }
                     }}
@@ -1562,7 +1654,10 @@ export function TimelineDeck({
                   style={{ width: 64 }}
                   onBlur={(e) => {
                     const value = e.target.value;
-                    if (value && value !== rangeSeconds(entry.clip.range.duration)) {
+                    if (
+                      value &&
+                      value !== rangeSeconds(entry.clip.range.duration)
+                    ) {
                       onSequenceRangeChange(entry.clip.id, { duration: value });
                     }
                   }}
@@ -1573,7 +1668,10 @@ export function TimelineDeck({
                   value={entry.clip.framing?.aspect ?? "source"}
                   title="画幅：居中裁到目标比例（crop），交片时以裁剪后的尺寸输出"
                   onChange={(e) =>
-                    onSequenceFramingChange(entry.clip.id, e.target.value as SequenceFrameAspect)
+                    onSequenceFramingChange(
+                      entry.clip.id,
+                      e.target.value as SequenceFrameAspect,
+                    )
                   }
                 >
                   <option value="source">{SEQUENCE_ASPECT_LABEL.source}</option>
@@ -1599,7 +1697,7 @@ export function TimelineDeck({
                     title="倒放这一段：画面与声音都从素材窗口的末尾往回走（静帧没有时间轴，不提供）"
                     onClick={() => onToggleSequenceReverse(entry.clip.id)}
                   >
-                    ⇄
+                    应用
                   </button>
                 )}
                 {!entry.still && (
@@ -1629,14 +1727,19 @@ export function TimelineDeck({
                     onChange={(e) =>
                       onSequenceTransitionInChange(
                         entry.clip.id,
-                        e.target.value as "follow" | "hard" | SequenceTransitionKind,
+                        e.target.value as
+                          "follow" | "hard" | SequenceTransitionKind,
                       )
                     }
                   >
                     <option value="follow">转场 跟随</option>
                     <option value="hard">转场 硬切</option>
-                    <option value="crossfade">转场 {SEQUENCE_TRANSITION_LABEL.crossfade}</option>
-                    <option value="fade">转场 {SEQUENCE_TRANSITION_LABEL.fade}</option>
+                    <option value="crossfade">
+                      转场 {SEQUENCE_TRANSITION_LABEL.crossfade}
+                    </option>
+                    <option value="fade">
+                      转场 {SEQUENCE_TRANSITION_LABEL.fade}
+                    </option>
                   </select>
                 )}
                 {index > 0 && entry.clip.transitionIn !== false && (
@@ -1652,7 +1755,12 @@ export function TimelineDeck({
                     placeholder={`跟随 ${secondsToCleanString(transitionLabelSeconds, 2)}`}
                     title="本剪辑点的转场时长（秒）：留空则跟随序列带；提交时向下对齐帧栅格，并夹到两侧片段各一半以内"
                     style={{ width: 88 }}
-                    onBlur={(e) => onSequenceTransitionLengthChange(entry.clip.id, e.target.value)}
+                    onBlur={(e) =>
+                      onSequenceTransitionLengthChange(
+                        entry.clip.id,
+                        e.target.value,
+                      )
+                    }
                   />
                 )}
               </label>
@@ -1662,12 +1770,17 @@ export function TimelineDeck({
       )}
 
       {sequence.length > 0 && sequenceFadesOpen && (
-        <div className="ave-seq-caption-row" aria-label="序列淡化" data-testid="sequence-fades">
+        <div
+          className="ave-seq-caption-row"
+          aria-label="序列淡化"
+          data-testid="sequence-fades"
+        >
           <span className="ave-seq-caption-mode">淡化</span>
           <div className="ave-seq-caption-list">
             {sequence.map((entry, index) => {
               const fade = resolveSequenceFade(entry, sequenceRate);
-              const label = (value: Rational) => `${secondsToCleanString(rationalToSeconds(value), 2)}s`;
+              const label = (value: Rational) =>
+                `${secondsToCleanString(rationalToSeconds(value), 2)}s`;
               return (
                 <label key={entry.clip.id} className="ave-seq-caption-item">
                   <span className="ave-seq-caption-index">{index + 1}</span>
@@ -1703,7 +1816,11 @@ export function TimelineDeck({
             <select
               aria-label="字幕模式"
               value={sequenceCaptionMode}
-              onChange={(e) => onSequenceCaptionModeChange(e.target.value as SequenceCaptionMode)}
+              onChange={(e) =>
+                onSequenceCaptionModeChange(
+                  e.target.value as SequenceCaptionMode,
+                )
+              }
             >
               <option value="metadata">侧车 mov_text</option>
               <option value="burn-in" disabled={!burnInSubtitles}>
@@ -1796,7 +1913,8 @@ export function TimelineDeck({
               onChange={(e) =>
                 onSequenceCaptionStyleChange({
                   ...sequenceCaptionStyle,
-                  background: e.target.value as SequenceCaptionStyle["background"],
+                  background: e.target
+                    .value as SequenceCaptionStyle["background"],
                 })
               }
             >
@@ -1804,7 +1922,10 @@ export function TimelineDeck({
               <option value="box">黑底</option>
             </select>
           </label>
-          <div className="ave-seq-caption-list" data-testid="sequence-caption-lines">
+          <div
+            className="ave-seq-caption-list"
+            data-testid="sequence-caption-lines"
+          >
             {sequence.map((entry, index) => {
               const lines = entry.clip.captions ?? [];
               // An empty row still draws one blank line: the operator starts a cue
@@ -1818,7 +1939,10 @@ export function TimelineDeck({
                 >
                   <span className="ave-seq-caption-index">{index + 1}</span>
                   {rows.map((line, lineIndex) => (
-                    <div key={`${entry.clip.id}:${lineIndex}`} className="ave-seq-caption-line">
+                    <div
+                      key={`${entry.clip.id}:${lineIndex}`}
+                      className="ave-seq-caption-line"
+                    >
                       <input
                         type="text"
                         aria-label={`第 ${index + 1} 段第 ${lineIndex + 1} 句文本`}
@@ -1826,7 +1950,9 @@ export function TimelineDeck({
                         maxLength={120}
                         defaultValue={line.text}
                         onChange={(e) =>
-                          onSequenceCaptionChange(entry.clip.id, lineIndex, { text: e.target.value })
+                          onSequenceCaptionChange(entry.clip.id, lineIndex, {
+                            text: e.target.value,
+                          })
                         }
                       />
                       {/* Windows are measured from this clip's program start, like
@@ -1866,7 +1992,9 @@ export function TimelineDeck({
                           type="button"
                           className="ave-seq-remove"
                           aria-label={`删除第 ${index + 1} 段第 ${lineIndex + 1} 句`}
-                          onClick={() => onRemoveSequenceCaption(entry.clip.id, lineIndex)}
+                          onClick={() =>
+                            onRemoveSequenceCaption(entry.clip.id, lineIndex)
+                          }
                         >
                           ×
                         </button>

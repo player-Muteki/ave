@@ -49,12 +49,20 @@ import { useSequenceEditor } from "./sequence-editor-state.js";
 import { nextReqId } from "./request-id.js";
 import { MonitorDeck, type RightMonitorTab } from "./components/MonitorDeck.js";
 import { ProjectRail } from "./components/ProjectRail.js";
+import { SourceProperties } from "./components/SourceProperties.js";
 import { ResizeHandle } from "./components/ResizeHandle.js";
 import {
   TimelineDeck,
   type TimelineMarker,
 } from "./components/TimelineDeck.js";
-import { TopBar, type WorkspaceMode } from "./components/TopBar.js";
+import { RetainedView } from "./components/WorkspaceControls.js";
+import { TopBar } from "./components/TopBar.js";
+import { useWorkspaceLayout } from "./use-workspace-layout.js";
+import {
+  protectsWorkspaceKeys,
+  shouldSwitchWorkspace,
+  type WorkspaceMode,
+} from "./workspace-mode.js";
 import {
   SettingsDialog,
   DeliveryDialog,
@@ -142,25 +150,32 @@ declare global {
   }
 }
 
-
 function nowTime(): string {
   return new Date().toLocaleTimeString("zh-CN", { hour12: false });
 }
 
-function readStoredPx(
-  key: string,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  try {
-    const raw = Number(localStorage.getItem(key));
-    if (Number.isFinite(raw) && raw >= min && raw <= max) return raw;
-  } catch {}
-  return fallback;
-}
-
 export function App() {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const gestureActive = useRef(false);
+  const lastModeFocus = useRef<Partial<Record<WorkspaceMode, HTMLElement>>>({});
+  const {
+    mode,
+    setMode,
+    tabSwitch,
+    setTabSwitch,
+    showRail,
+    setShowRail,
+    showTimeline,
+    setShowTimeline,
+    showAgent,
+    setShowAgent,
+    railWidth,
+    setRailWidth,
+    agentWidth,
+    setAgentWidth,
+    timelineHeight,
+    setTimelineHeight,
+  } = useWorkspaceLayout();
   const clientRef = useRef<AveClient | null>(null);
   const sourceVideoRef = useRef<HTMLVideoElement | null>(null);
   const programVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -225,28 +240,21 @@ export function App() {
     useState<ListArtifactsResult | null>(null);
 
   // Resizable studio layout & focus
-  const [workspace, setWorkspace] = useState<WorkspaceMode>("edit");
+  const [compactPreview, setCompactPreview] = useState(false);
+  const [workspace, setWorkspace] = useState<"edit" | "object" | "delivery">(
+    "edit",
+  );
   const [rightTab, setRightTab] = useState<RightMonitorTab>("program");
-  const [monitorView, setMonitorView] = useState<"source" | RightMonitorTab>("source");
+  const [monitorView, setMonitorView] = useState<"source" | RightMonitorTab>(
+    "source",
+  );
   const [agentTab, setAgentTab] = useState<AgentDockTab>("stream");
-  const [showRail, setShowRail] = useState(() => window.innerWidth >= 1100);
-  const [showTimeline, setShowTimeline] = useState(true);
-  const [showAgent, setShowAgent] = useState(() => window.innerWidth >= 1000);
   const [focusedPane, setFocusedPane] = useState<
     "rail" | "source" | "program" | "timeline" | "agent"
   >("source");
   const [maximizedPane, setMaximizedPane] = useState<
     "none" | "source" | "program"
   >("none");
-  const [railWidth, setRailWidth] = useState(() =>
-    readStoredPx("ave.railWidth", 220, 180, 360),
-  );
-  const [agentWidth, setAgentWidth] = useState(() =>
-    readStoredPx("ave.agentWidth", 330, 300, 500),
-  );
-  const [timelineHeight, setTimelineHeight] = useState(() =>
-    readStoredPx("ave.timelineHeight", 208, 170, 400),
-  );
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sourceRequest, setSourceRequest] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -275,24 +283,18 @@ export function App() {
   const [runEvents, setRunEvents] = useState<EditorEvent[]>([]);
   const [runQuestions, setRunQuestions] = useState<RunQuestion[]>([]);
   const [sourceConfirmed, setSourceConfirmed] = useState(false);
-  const pendingPlanning = useRef<{ fingerprint: string; input: StartPlanningRunInput } | null>(null);
-  useEffect(() => { setSourceConfirmed(false); }, [previewJob?.jobId, selectedAssetId]);
+  const pendingPlanning = useRef<{
+    fingerprint: string;
+    input: StartPlanningRunInput;
+  } | null>(null);
+  useEffect(() => {
+    setSourceConfirmed(false);
+  }, [previewJob?.jobId, selectedAssetId]);
 
   const selectedProject = useRef("");
   const projectSelection = useRef(0);
   const refreshSequence = useRef(0);
   const playOutBoundary = useRef<number | null>(null);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem("ave.railWidth", String(Math.round(railWidth)));
-      localStorage.setItem("ave.agentWidth", String(Math.round(agentWidth)));
-      localStorage.setItem(
-        "ave.timelineHeight",
-        String(Math.round(timelineHeight)),
-      );
-    } catch {}
-  }, [railWidth, agentWidth, timelineHeight]);
 
   const pushMessage = useCallback(
     (role: LocalAgentMessage["role"], text: string) => {
@@ -340,7 +342,9 @@ export function App() {
       return;
     }
     setSnapshot(snap);
-    const latestRun = snap.planningRuns?.findLast(run => run.kind !== "manual");
+    const latestRun = snap.planningRuns?.findLast(
+      (run) => run.kind !== "manual",
+    );
     if (latestRun) {
       setActiveRunId(latestRun.runId);
       setActiveRunState(latestRun.state);
@@ -609,9 +613,15 @@ export function App() {
         void client
           .getCapabilities()
           .then((caps) => {
-            if (active) { setCapabilities(caps); setCapabilitiesError(""); }
+            if (active) {
+              setCapabilities(caps);
+              setCapabilitiesError("");
+            }
           })
-          .catch(error => { if (active) setCapabilitiesError(`读取运行条件失败：${formatError(error)}`); });
+          .catch((error) => {
+            if (active)
+              setCapabilitiesError(`读取运行条件失败：${formatError(error)}`);
+          });
       } catch (err) {
         if (active) setStatus(`连接失败: ${formatError(err)}`);
       }
@@ -728,13 +738,22 @@ export function App() {
         setActiveRunState(runStatus.state);
         if (page.events.length) {
           afterSeq = page.events.at(-1)!.seq;
-          setRunEvents((prev) => [...new Map([...prev, ...page.events].map(event => [event.eventId, event])).values()].slice(-200));
+          setRunEvents((prev) =>
+            [
+              ...new Map(
+                [...prev, ...page.events].map((event) => [
+                  event.eventId,
+                  event,
+                ]),
+              ).values(),
+            ].slice(-200),
+          );
         }
         setRunQuestions(qPage.questions);
         if (
           runStatus.state === "running" ||
-          runStatus.state === "awaiting_input"
-          || page.events.length === 200
+          runStatus.state === "awaiting_input" ||
+          page.events.length === 200
         ) {
           timer = setTimeout(poll, 900);
         } else {
@@ -785,7 +804,43 @@ export function App() {
     }
   }, []);
 
-  const handleWorkspaceChange = (mode: WorkspaceMode) => {
+  const switchMode = useCallback(
+    (next: WorkspaceMode) => {
+      if (next === mode) return;
+      sourceVideoRef.current?.pause();
+      programVideoRef.current?.pause();
+      setShuttleSpeed(0);
+      setMaximizedPane("none");
+      setMode(next);
+      requestAnimationFrame(() => {
+        const remembered = lastModeFocus.current[next];
+        if (
+          remembered?.isConnected &&
+          remembered.getClientRects().length &&
+          !protectsWorkspaceKeys(remembered)
+        )
+          remembered.focus();
+        else rootRef.current?.focus({ preventScroll: true });
+      });
+    },
+    [mode, setMode],
+  );
+
+  useEffect(() => {
+    const release = () => {
+      gestureActive.current = false;
+    };
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+      window.removeEventListener("blur", release);
+    };
+  }, []);
+
+  const handleWorkspaceChange = (mode: "edit" | "object" | "delivery") => {
     setWorkspace(mode);
     setMaximizedPane("none");
     if (mode === "object") {
@@ -835,6 +890,7 @@ export function App() {
         }
       }
       setWorkspace("edit");
+      switchMode("manual");
       setSourceRequest((v) => v + 1);
       setStatus(
         adjust
@@ -995,7 +1051,6 @@ export function App() {
 
   const handleSubmitTrimPlan = () =>
     submitTrimWithValues(startSec, durSec, trimIntent);
-
 
   const ensureAssetAnalyzed = async (projId: string, assetId: string) => {
     const client = clientRef.current;
@@ -1320,7 +1375,8 @@ export function App() {
       const client = clientRef.current;
       if (!client || !snapshot) throw new Error("后台尚未连接，请连接后重试。");
       const parsed = parseComposerCommand(rawText);
-      if (preparedInput && preparedInput.projectId !== snapshot.projectId) throw new Error("排队请求属于其他项目，请重新选择。");
+      if (preparedInput && preparedInput.projectId !== snapshot.projectId)
+        throw new Error("排队请求属于其他项目，请重新选择。");
       if (parsed.kind !== "prompt") pushMessage("user", rawText);
 
       if (parsed.kind === "help") {
@@ -1339,7 +1395,8 @@ export function App() {
           parsed.duration,
           parsed.intent,
         );
-        if (submitted === false) throw new Error("裁剪方案提交失败，请检查选区和后台提示后重试。");
+        if (submitted === false)
+          throw new Error("裁剪方案提交失败，请检查选区和后台提示后重试。");
         return;
       }
       if (parsed.kind === "cuts") {
@@ -1364,35 +1421,75 @@ export function App() {
         return;
       }
 
-      const enabledPolicy = selectedPlanningModel(policies, preparedInput?.model ? JSON.stringify([preparedInput.model.provider, preparedInput.model.id]) : planningModel);
+      const enabledPolicy = selectedPlanningModel(
+        policies,
+        preparedInput?.model
+          ? JSON.stringify([
+              preparedInput.model.provider,
+              preparedInput.model.id,
+            ])
+          : planningModel,
+      );
       if (!enabledPolicy) {
         setAgentTab("models");
-        throw new Error("尚未配置可用的规划模型。请在模型页登录或配置，并明确允许此项目使用所选模型。");
+        throw new Error(
+          "尚未配置可用的规划模型。请在模型页登录或配置，并明确允许此项目使用所选模型。",
+        );
       }
-      if (!preparedInput && previewJob && monitorView === "program" && !sourceConfirmed) {
-        throw new Error("正在观看成片，请先确认修改原素材选区；若要修改该成片，请先保存并重新导入。");
+      if (
+        !preparedInput &&
+        previewJob &&
+        monitorView === "program" &&
+        !sourceConfirmed
+      ) {
+        throw new Error(
+          "正在观看成片，请先确认修改原素材选区；若要修改该成片，请先保存并重新导入。",
+        );
       }
       const currentInput = {
         projectId: snapshot.projectId,
         model: { provider: enabledPolicy.provider, id: enabledPolicy.modelId },
-        ...(selectedAsset ? { objectEditScope: {
-          assetId: selectedAsset.assetId,
-          expectedRevision: snapshot.revision,
-          sourceRange: readTrimRange(startSec, durSec),
-        } } : {}),
+        ...(selectedAsset
+          ? {
+              objectEditScope: {
+                assetId: selectedAsset.assetId,
+                expectedRevision: snapshot.revision,
+                sourceRange: readTrimRange(startSec, durSec),
+              },
+            }
+          : {}),
         prompt: parsed.text,
       };
-      const { requestId: _queuedId, ...queuedContext } = preparedInput ?? { requestId: "" };
-      const draftInput = preparedInput ? { ...queuedContext, prompt: parsed.text } as Omit<StartPlanningRunInput, "requestId"> : currentInput;
+      const { requestId: _queuedId, ...queuedContext } = preparedInput ?? {
+        requestId: "",
+      };
+      const draftInput = preparedInput
+        ? ({ ...queuedContext, prompt: parsed.text } as Omit<
+            StartPlanningRunInput,
+            "requestId"
+          >)
+        : currentInput;
       const fingerprint = JSON.stringify(draftInput);
       if (pendingPlanning.current?.fingerprint !== fingerprint) {
-        pendingPlanning.current = { fingerprint, input: { ...draftInput, requestId: preparedInput?.requestId ?? nextReqId("planrun") } };
+        pendingPlanning.current = {
+          fingerprint,
+          input: {
+            ...draftInput,
+            requestId: preparedInput?.requestId ?? nextReqId("planrun"),
+          },
+        };
       }
       const input = pendingPlanning.current.input;
       try {
-        const runStatus = await startPlanning(input,
-          request => client.call<PlanningRunStatus>("video.v1.start_planning_run", request),
-          window.aveDesktop?.accountPlan);
+        const runStatus = await startPlanning(
+          input,
+          (request) =>
+            client.call<PlanningRunStatus>(
+              "video.v1.start_planning_run",
+              request,
+            ),
+          window.aveDesktop?.accountPlan,
+        );
         if (selectedProject.current !== input.projectId) return;
         pendingPlanning.current = null;
         setActiveRunId(runStatus.runId);
@@ -1403,7 +1500,8 @@ export function App() {
         if (runStatus.objectWorkflowId) setRightTab("object");
         await refreshProject(input.projectId);
       } catch (error) {
-        if (selectedProject.current === input.projectId) setStatus(`规划提交失败：${formatError(error)}`);
+        if (selectedProject.current === input.projectId)
+          setStatus(`规划提交失败：${formatError(error)}`);
         throw error;
       }
     },
@@ -1430,9 +1528,13 @@ export function App() {
     if (!active && queuedMessages.length > 0) {
       const [next, ...rest] = queuedMessages;
       setQueuedMessages(rest);
-      if (next) void handleSendComposer(next.text, next.input).catch(error => {
-        pushMessage("system", `追问未提交：${formatError(error)}。指令：${next.text}`);
-      });
+      if (next)
+        void handleSendComposer(next.text, next.input).catch((error) => {
+          pushMessage(
+            "system",
+            `追问未提交：${formatError(error)}。指令：${next.text}`,
+          );
+        });
     }
   }, [activeRunState, queuedMessages, handleSendComposer]);
 
@@ -1580,11 +1682,33 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.key === "Process") return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      const protectedFocus =
+        paletteOpen ||
+        settingsOpen ||
+        deliveryOpen ||
+        Boolean(document.querySelector("dialog[open]")) ||
+        protectsWorkspaceKeys(e.target) ||
+        protectsWorkspaceKeys(document.activeElement);
+      if (
+        tabSwitch &&
+        shouldSwitchWorkspace(e, protectedFocus, gestureActive.current)
+      ) {
+        e.preventDefault();
+        switchMode(mode === "ai" ? "manual" : "ai");
+        return;
+      }
+      if (e.defaultPrevented) return;
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === "k" &&
+        !settingsOpen &&
+        !deliveryOpen
+      ) {
         e.preventDefault();
         setPaletteOpen((open) => !open);
         return;
       }
+      if (protectedFocus) return;
       // Ctrl/Cmd+Z unwinds the band's last named edit; inside a text field the
       // browser's own text undo stays in charge, as an editor should.
       if (
@@ -1599,7 +1723,12 @@ export function App() {
         else undoSequence();
         return;
       }
-      if (e.altKey && e.key.toLowerCase() === "k" && selectedAsset && !paletteOpen) {
+      if (
+        e.altKey &&
+        e.key.toLowerCase() === "k" &&
+        selectedAsset &&
+        !paletteOpen
+      ) {
         e.preventDefault();
         playInToOut();
         return;
@@ -1663,6 +1792,11 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    mode,
+    tabSwitch,
+    switchMode,
+    settingsOpen,
+    deliveryOpen,
     paletteOpen,
     selectedAsset,
     startSec,
@@ -1697,6 +1831,20 @@ export function App() {
 
   const paletteCommands: PaletteCommand[] = useMemo(() => {
     const cmds: PaletteCommand[] = [
+      {
+        id: "mode-ai",
+        label: "切换到 AI 工作台",
+        category: "views",
+        hint: "Tab",
+        run: () => switchMode("ai"),
+      },
+      {
+        id: "mode-manual",
+        label: "切换到手动剪辑",
+        category: "views",
+        hint: "Tab",
+        run: () => switchMode("manual"),
+      },
       {
         id: "new-proj",
         label: "新建项目",
@@ -1757,7 +1905,7 @@ export function App() {
         id: "ws-edit",
         label: "切换到剪辑工作区 (Edit)",
         category: "views",
-        run: () => handleWorkspaceChange("edit"),
+        run: () => switchMode("manual"),
       },
       {
         id: "ws-obj",
@@ -1816,6 +1964,7 @@ export function App() {
     return cmds;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    switchMode,
     snapshot,
     selectedAsset,
     startSec,
@@ -1827,72 +1976,159 @@ export function App() {
   ]);
 
   return (
-    <div className="ave-studio" data-focus-preview={maximizedPane !== "none"}>
+    <div
+      ref={rootRef}
+      className="ave-studio"
+      data-workspace={mode}
+      data-focus-preview={maximizedPane !== "none"}
+      data-show-rail={showRail}
+      data-show-timeline={showTimeline}
+      data-compact-preview={compactPreview}
+      tabIndex={-1}
+      onPointerDownCapture={() => {
+        gestureActive.current = true;
+      }}
+      onKeyDownCapture={(event) => {
+        const target = event.target;
+        if (
+          !(target instanceof HTMLElement) ||
+          target.getAttribute("role") !== "tab"
+        )
+          return;
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
+          return;
+        const tabs = Array.from(
+          target
+            .closest('[role="tablist"]')
+            ?.querySelectorAll<HTMLButtonElement>(
+              '[role="tab"]:not(:disabled)',
+            ) ?? [],
+        );
+        const index = tabs.indexOf(target as HTMLButtonElement);
+        if (index < 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const next =
+          event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? tabs.length - 1
+              : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) %
+                tabs.length;
+        tabs[next]?.click();
+        tabs[next]?.focus();
+      }}
+      onFocusCapture={(event) => {
+        if (
+          event.target instanceof HTMLElement &&
+          !protectsWorkspaceKeys(event.target)
+        )
+          lastModeFocus.current[mode] = event.target;
+      }}
+      style={
+        {
+          "--rail-width": `${railWidth}px`,
+          "--preview-width": `${agentWidth}px`,
+        } as React.CSSProperties
+      }
+    >
       <TopBar
         onSettings={() => setSettingsOpen(true)}
         onExport={() => setDeliveryOpen(true)}
-        workspace={workspace}
-        onWorkspaceChange={handleWorkspaceChange}
+        mode={mode}
+        tabSwitch={tabSwitch}
+        onModeChange={switchMode}
         connected={connected}
         snapshot={snapshot}
-        capabilities={capabilities}
         showRail={showRail}
         showTimeline={showTimeline}
-        showAgent={showAgent}
+        showPreview={showAgent}
+        compactPreview={compactPreview}
+        onCompactPreview={() => {
+          setShowAgent(true);
+          setCompactPreview((value) => !value);
+        }}
         maximizedPane={maximizedPane}
         onToggleRail={() => setShowRail((v) => !v)}
         onToggleTimeline={() => setShowTimeline((v) => !v)}
-        onToggleAgent={() => setShowAgent((v) => !v)}
+        onTogglePreview={() => setShowAgent((v) => !v)}
+        onOpenPanel={(tab) => {
+          setAgentTab(tab);
+          if (mode === "manual") setShowAgent(true);
+        }}
         onToggleMaximize={toggleMaximizePane}
         onOpenPalette={() => setPaletteOpen(true)}
       />
 
       <main className="ave-body">
-        {showRail && (
-          <>
-            <ProjectRail
-              width={railWidth}
-              focused={focusedPane === "rail"}
-              onFocus={() => setFocusedPane("rail")}
-              connected={connected}
-              status={status}
-              projects={projects}
-              snapshot={snapshot}
-              newTitle={newTitle}
-              onNewTitleChange={setNewTitle}
-              onCreateProject={() => void handleCreateProject()}
-              onSelectProject={(id) =>
-                void selectProject(id).catch((e) => setStatus(formatError(e)))
-              }
-              selectedAssetId={selectedAsset?.assetId ?? ""}
-              onSelectAsset={(id) => {
-                setSelectedAssetId(id);
-                setPlayheadSec(0);
-                setShuttleSpeed(0);
-                setTimelineEstimate(null);
-              }}
-              thumbnails={thumbnails}
-              assetMetadataMap={assetMetadataMap}
-              uploading={uploading}
-              uploadProgress={uploadProgress}
-              onUploadFile={(file) => void handleUploadFile(file)}
-              onAnalyzeCuts={() => void handleAnalyzeCuts()}
-              onAnalyzeWaveform={() => void handleAnalyzeWaveform()}
-              analyzingMedia={analyzingMedia}
-            />
-            <ResizeHandle
-              axis="x"
-              ariaLabel="调整左侧素材栏宽度"
-              onDelta={(dx) =>
-                setRailWidth((w) => Math.max(180, Math.min(360, w + dx)))
-              }
-              onReset={() => setRailWidth(220)}
-            />
-          </>
-        )}
+        <div className="ave-rail-slot" hidden={!showRail}>
+          <ProjectRail
+            inspector={
+              <SourceProperties
+                asset={selectedAsset}
+                metadata={selectedMetadata}
+                start={startSec}
+                duration={durSec}
+                onStart={(value) => {
+                  setStartSec(value);
+                  setDirtyTrim(true);
+                }}
+                onDuration={(value) => {
+                  setDurSec(value);
+                  setDirtyTrim(true);
+                }}
+                onSubmit={() => void handleSubmitTrimPlan()}
+                submitting={submitting}
+              />
+            }
+            width={undefined}
+            mode={mode}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenPanel={(tab) => {
+              setAgentTab(tab);
+              if (mode === "manual") setShowAgent(true);
+            }}
+            focused={focusedPane === "rail"}
+            onFocus={() => setFocusedPane("rail")}
+            connected={connected}
+            status={status}
+            projects={projects}
+            snapshot={snapshot}
+            newTitle={newTitle}
+            onNewTitleChange={setNewTitle}
+            onCreateProject={() => void handleCreateProject()}
+            onSelectProject={(id) =>
+              void selectProject(id).catch((e) => setStatus(formatError(e)))
+            }
+            selectedAssetId={selectedAsset?.assetId ?? ""}
+            onSelectAsset={(id) => {
+              setSelectedAssetId(id);
+              setPlayheadSec(0);
+              setShuttleSpeed(0);
+              setTimelineEstimate(null);
+            }}
+            thumbnails={thumbnails}
+            assetMetadataMap={assetMetadataMap}
+            uploading={uploading}
+            uploadProgress={uploadProgress}
+            onUploadFile={(file) => void handleUploadFile(file)}
+            onAnalyzeCuts={() => void handleAnalyzeCuts()}
+            onAnalyzeWaveform={() => void handleAnalyzeWaveform()}
+            analyzingMedia={analyzingMedia}
+          />
+          <ResizeHandle
+            axis="x"
+            ariaLabel="调整左侧素材栏宽度"
+            onDelta={(dx) =>
+              setRailWidth((w) => Math.max(180, Math.min(420, w + dx)))
+            }
+            onReset={() => setRailWidth(220)}
+          />
+        </div>
 
-        <div className="ave-center">
+        <div className="ave-center" hidden={mode === "ai" && !showAgent}>
           <MonitorDeck
+            mode={mode}
             inspectionTime={
               reviewPlan?.plan.trimOperations[0]
                 ? Number(
@@ -1998,8 +2234,11 @@ export function App() {
             focusRight={workspace === "object"}
           />
 
-          {showTimeline && (
-            <>
+          <div
+            className="ave-timeline-slot"
+            hidden={mode !== "manual" || !showTimeline}
+          >
+            <RetainedView active={mode === "manual" && showTimeline}>
               <ResizeHandle
                 axis="y"
                 ariaLabel="调整底部时间线高度"
@@ -2061,7 +2300,9 @@ export function App() {
                 onToggleA1Muted={() => setA1Muted((v) => !v)}
                 onToggleA1Solo={() => setA1Solo((v) => !v)}
                 onCycleA1Gain={() =>
-                  setA1GainMilli((current) => nextSequenceGain(current === "0" ? undefined : current))
+                  setA1GainMilli((current) =>
+                    nextSequenceGain(current === "0" ? undefined : current),
+                  )
                 }
                 onSelectObjectTrack={() => setRightTab("object")}
                 onAnalyzeWaveform={() => void handleAnalyzeWaveform()}
@@ -2070,7 +2311,9 @@ export function App() {
                 sequence={sequenceView.view.clips}
                 sequenceRate={sequenceView.view.rate}
                 sequenceTotalSec={sequenceView.view.totalSec}
-                sequenceError={sequenceError || sequenceView.error || sequenceLockNotice}
+                sequenceError={
+                  sequenceError || sequenceView.error || sequenceLockNotice
+                }
                 sequenceBusy={sequenceBusy}
                 onAppendSequenceClip={addSequenceClip}
                 onRemoveSequenceClip={removeSequenceClip}
@@ -2150,13 +2393,20 @@ export function App() {
                 onRemoveSequenceOverlay={removeSequenceOverlay}
                 onCycleSequenceOverlayCorner={() =>
                   setSequenceOverlay((prev) =>
-                    prev ? { ...prev, corner: nextOverlayCorner(prev.corner) } : prev,
+                    prev
+                      ? { ...prev, corner: nextOverlayCorner(prev.corner) }
+                      : prev,
                   )
                 }
                 onSequenceOverlayStartChange={setSequenceOverlayStart}
                 onCycleSequenceOverlaySize={() =>
                   setSequenceOverlay((prev) =>
-                    prev ? { ...prev, sizePercent: nextOverlaySize(prev.sizePercent) } : prev,
+                    prev
+                      ? {
+                          ...prev,
+                          sizePercent: nextOverlaySize(prev.sizePercent),
+                        }
+                      : prev,
                   )
                 }
                 // A fade on the card is an alpha ramp: 0 → 0.2 → 0.5 → 1 s, the same
@@ -2188,9 +2438,13 @@ export function App() {
                 onSequenceTransitionInChange={setSequenceTransitionIn}
                 onSequenceTransitionLengthChange={setSequenceTransitionLength}
                 sequenceCaptionsOpen={sequenceCaptionsOpen}
-                onToggleSequenceCaptions={() => setSequenceCaptionsOpen((v) => !v)}
+                onToggleSequenceCaptions={() =>
+                  setSequenceCaptionsOpen((v) => !v)
+                }
                 sequenceCaptionMode={sequenceCaptionMode}
-                onSequenceCaptionModeChange={(mode) => setSequenceCaptionMode(mode)}
+                onSequenceCaptionModeChange={(mode) =>
+                  setSequenceCaptionMode(mode)
+                }
                 sequenceCaptionStyle={sequenceCaptionStyle}
                 onSequenceCaptionStyleChange={setSequenceCaptionStyle}
                 onSequenceCaptionChange={setSequenceCaption}
@@ -2224,7 +2478,9 @@ export function App() {
                               ...clip,
                               framing: {
                                 aspect: clip.framing?.aspect ?? "source",
-                                rotation: nextSequenceRotation(clip.framing?.rotation),
+                                rotation: nextSequenceRotation(
+                                  clip.framing?.rotation,
+                                ),
                               },
                             }
                           : clip,
@@ -2239,181 +2495,221 @@ export function App() {
                   capabilities?.features.includes("burn-in-subtitles"),
                 )}
               />
-            </>
-          )}
+            </RetainedView>
+          </div>
         </div>
 
-        {showAgent && (
-          <>
-            <ResizeHandle
-              axis="x"
-              ariaLabel="调整右侧 Agent 栏宽度"
-              onDelta={(dx) =>
-                setAgentWidth((w) => Math.max(300, Math.min(500, w - dx)))
-              }
-              onReset={() => setAgentWidth(330)}
-            />
-            <AgentDock
-              key={snapshot?.projectId ?? "empty"}
-              capabilities={capabilities}
-              capabilitiesError={capabilitiesError}
-              onRefreshCapabilities={() => {
-                setCapabilitiesError("");
-                void clientRef.current?.getCapabilities().then(value => { setCapabilities(value); setCapabilitiesError(""); })
-                  .catch(error => setCapabilitiesError(`读取运行条件失败：${formatError(error)}`));
-              }}
-              onRefreshRun={() => { if (snapshot) void refreshProject(snapshot.projectId).catch(error => setStatus(formatError(error))); }}
-              onChooseAsset={assetId => { setSelectedAssetId(assetId); setSourceConfirmed(false); setSourceRequest(n => n + 1); }}
-              watchingProgram={Boolean(previewJob && monitorView === "program")}
-              sourceConfirmed={sourceConfirmed}
-              onConfirmSource={() => setSourceConfirmed(true)}
-              onInspectApproval={(approval, adjust) =>
-                void inspectApproval(approval, adjust)
-              }
-              width={agentWidth}
-              focused={focusedPane === "agent"}
-              onFocus={() => setFocusedPane("agent")}
-              tab={agentTab}
-              onTabChange={setAgentTab}
-              client={clientRef.current}
-              desktopBridge={window.aveDesktop}
-              snapshot={snapshot}
-              selectedAsset={selectedAsset}
-              startSec={startSec}
-              durSec={durSec}
-              queue={queue}
-              onDecideApproval={(a, dec) => void handleDecideApproval(a, dec)}
-              onRevokeApproval={(a) => void handleRevokeApproval(a)}
-              onCancelJob={(j) => void handleJobControl(j, "cancel")}
-              onRetryJob={(j) => void handleJobControl(j, "retry")}
-              onSaveJobArtifact={(j) => void handleDownloadJobArtifact(j, true)}
-              onSaveCaptionSidecar={(j) => void handleSaveCaptionSidecar(j)}
-              onDownloadJobArtifact={(j) => void handleDownloadJobArtifact(j)}
-              onInspectQa={(j) => {
-                setRightTab("qa");
-                void handleLoadQa(j);
-              }}
-              messages={messages}
-              runId={activeRunId}
-              runState={activeRunState}
-              runStartedAt={runStartedAt}
-              runEvents={runEvents}
-              runQuestions={runQuestions}
-              onAnswerQuestion={(questionId, answer) => {
-                const client = clientRef.current;
-                if (!client || !snapshot || !activeRunId) return;
-                void client
-                  .call("video.v1.answer_run_question", {
-                    requestId: nextReqId("ans"),
-                    projectId: snapshot.projectId,
-                    runId: activeRunId,
-                    questionId,
-                    answer,
-                  })
-                  .then(() => {
-                    pushMessage("user", `回答提问：${answer}`);
-                  })
-                  .catch((e) => setStatus(formatError(e)));
-              }}
-              onStopRun={() => {
-                const client = clientRef.current;
-                if (!client || !snapshot || !activeRunId) return;
-                void client
-                  .call("video.v1.stop_planning_run", {
-                    projectId: snapshot.projectId,
-                    runId: activeRunId,
-                  })
-                  .then(() => setStatus("已请求停止规划运行"))
-                  .catch((e) => setStatus(formatError(e)));
-              }}
-              onSteerRun={handleSteerRun}
-              queuedMessages={queuedMessages}
-              onQueueFollowUp={(text) => {
-                if (!snapshot || parseComposerCommand(text).kind !== "prompt") throw new Error("排队仅接受自然语言追问，快捷命令请直接执行。");
-                const bound = snapshot.planningRuns?.find(run => run.runId === activeRunId);
-                const model = bound?.model;
-                if (!model) throw new Error("无法确认本轮模型，请在规划结束后重新发送。");
-                const input: StartPlanningRunInput = { requestId: nextReqId("queued"), projectId: snapshot.projectId, model, prompt: text,
-                  ...(bound.scope ? { objectEditScope: bound.scope } : {}),
-                };
-                setQueuedMessages((prev) => [
-                  ...prev,
-                  { id: input.requestId, text, input },
-                ]);
-              }}
-              onSendQueuedNow={(id) => {
-                const target = queuedMessages.find((m) => m.id === id);
-                if (!target) return;
-                setQueuedMessages((prev) => prev.filter((m) => m.id !== id));
-                void handleSteerRun(target.text);
-              }}
-              onRemoveQueued={(id) =>
-                setQueuedMessages((prev) => prev.filter((m) => m.id !== id))
-              }
-              onSendComposer={handleSendComposer}
-              policies={policies}
-              planningModel={planningModel}
-              onPlanningModelChange={setPlanningModel}
-              onPoliciesChange={(next) => {
-                if (next.projectId === selectedProject.current)
-                  setPolicies(next);
-              }}
-              onSavePolicy={async (provider, modelId, location) => {
-                const client = clientRef.current;
-                if (!client || !snapshot) return;
-                await client.call("video.v1.set_model_policy", {
-                  requestId: nextReqId("mp"),
+        <div
+          className="ave-agent-slot"
+          hidden={mode === "manual" && (!showAgent || agentTab === "stream")}
+        >
+          {mode === "manual" && (
+            <button
+              type="button"
+              className="ghost ave-drawer-close"
+              onClick={() => setShowAgent(false)}
+            >
+              关闭面板 ×
+            </button>
+          )}
+          <ResizeHandle
+            axis="x"
+            ariaLabel="调整视频与对话面板宽度"
+            onDelta={(dx) =>
+              setAgentWidth((w) => Math.max(300, Math.min(720, w - dx)))
+            }
+            onReset={() => setAgentWidth(330)}
+          />
+          <AgentDock
+            key={snapshot?.projectId ?? "empty"}
+            capabilities={capabilities}
+            capabilitiesError={capabilitiesError}
+            onRefreshCapabilities={() => {
+              setCapabilitiesError("");
+              void clientRef.current
+                ?.getCapabilities()
+                .then((value) => {
+                  setCapabilities(value);
+                  setCapabilitiesError("");
+                })
+                .catch((error) =>
+                  setCapabilitiesError(
+                    `读取运行条件失败：${formatError(error)}`,
+                  ),
+                );
+            }}
+            onRefreshRun={() => {
+              if (snapshot)
+                void refreshProject(snapshot.projectId).catch((error) =>
+                  setStatus(formatError(error)),
+                );
+            }}
+            onChooseAsset={(assetId) => {
+              setSelectedAssetId(assetId);
+              setSourceConfirmed(false);
+              setSourceRequest((n) => n + 1);
+            }}
+            watchingProgram={Boolean(previewJob && monitorView === "program")}
+            sourceConfirmed={sourceConfirmed}
+            onConfirmSource={() => setSourceConfirmed(true)}
+            onInspectApproval={(approval, adjust) =>
+              void inspectApproval(approval, adjust)
+            }
+            width={undefined}
+            hideComposer={mode === "manual"}
+            onOpenConversation={() => switchMode("ai")}
+            focused={focusedPane === "agent"}
+            onFocus={() => setFocusedPane("agent")}
+            tab={agentTab}
+            onTabChange={setAgentTab}
+            client={clientRef.current}
+            desktopBridge={window.aveDesktop}
+            snapshot={snapshot}
+            selectedAsset={selectedAsset}
+            startSec={startSec}
+            durSec={durSec}
+            queue={queue}
+            onDecideApproval={(a, dec) => void handleDecideApproval(a, dec)}
+            onRevokeApproval={(a) => void handleRevokeApproval(a)}
+            onCancelJob={(j) => void handleJobControl(j, "cancel")}
+            onRetryJob={(j) => void handleJobControl(j, "retry")}
+            onSaveJobArtifact={(j) => void handleDownloadJobArtifact(j, true)}
+            onSaveCaptionSidecar={(j) => void handleSaveCaptionSidecar(j)}
+            onDownloadJobArtifact={(j) => void handleDownloadJobArtifact(j)}
+            onInspectQa={(j) => {
+              setRightTab("qa");
+              void handleLoadQa(j);
+            }}
+            messages={messages}
+            runId={activeRunId}
+            runState={activeRunState}
+            runStartedAt={runStartedAt}
+            runEvents={runEvents}
+            runQuestions={runQuestions}
+            onAnswerQuestion={(questionId, answer) => {
+              const client = clientRef.current;
+              if (!client || !snapshot || !activeRunId) return;
+              void client
+                .call("video.v1.answer_run_question", {
+                  requestId: nextReqId("ans"),
                   projectId: snapshot.projectId,
-                  policy: {
-                    provider,
-                    modelId,
-                    stages: ["planning"],
-                    enabled: true,
-                    location,
-                  },
-                });
-                await refreshPolicies(snapshot.projectId);
-                setStatus(`已登记模型策略 ${provider}/${modelId}`);
-              }}
-              onRemovePolicy={async (provider, modelId) => {
-                const client = clientRef.current;
-                if (!client || !snapshot) return;
-                await client.call("video.v1.remove_model_policy", {
-                  requestId: nextReqId("rmp"),
+                  runId: activeRunId,
+                  questionId,
+                  answer,
+                })
+                .then(() => {
+                  pushMessage("user", `回答提问：${answer}`);
+                })
+                .catch((e) => setStatus(formatError(e)));
+            }}
+            onStopRun={() => {
+              const client = clientRef.current;
+              if (!client || !snapshot || !activeRunId) return;
+              void client
+                .call("video.v1.stop_planning_run", {
                   projectId: snapshot.projectId,
+                  runId: activeRunId,
+                })
+                .then(() => setStatus("已请求停止规划运行"))
+                .catch((e) => setStatus(formatError(e)));
+            }}
+            onSteerRun={handleSteerRun}
+            queuedMessages={queuedMessages}
+            onQueueFollowUp={(text) => {
+              if (!snapshot || parseComposerCommand(text).kind !== "prompt")
+                throw new Error("排队仅接受自然语言追问，快捷命令请直接执行。");
+              const bound = snapshot.planningRuns?.find(
+                (run) => run.runId === activeRunId,
+              );
+              const model = bound?.model;
+              if (!model)
+                throw new Error("无法确认本轮模型，请在规划结束后重新发送。");
+              const input: StartPlanningRunInput = {
+                requestId: nextReqId("queued"),
+                projectId: snapshot.projectId,
+                model,
+                prompt: text,
+                ...(bound.scope ? { objectEditScope: bound.scope } : {}),
+              };
+              setQueuedMessages((prev) => [
+                ...prev,
+                { id: input.requestId, text, input },
+              ]);
+            }}
+            onSendQueuedNow={(id) => {
+              const target = queuedMessages.find((m) => m.id === id);
+              if (!target) return;
+              setQueuedMessages((prev) => prev.filter((m) => m.id !== id));
+              void handleSteerRun(target.text);
+            }}
+            onRemoveQueued={(id) =>
+              setQueuedMessages((prev) => prev.filter((m) => m.id !== id))
+            }
+            onSendComposer={handleSendComposer}
+            policies={policies}
+            planningModel={planningModel}
+            onPlanningModelChange={setPlanningModel}
+            onPoliciesChange={(next) => {
+              if (next.projectId === selectedProject.current) setPolicies(next);
+            }}
+            onSavePolicy={async (provider, modelId, location) => {
+              const client = clientRef.current;
+              if (!client || !snapshot) return;
+              await client.call("video.v1.set_model_policy", {
+                requestId: nextReqId("mp"),
+                projectId: snapshot.projectId,
+                policy: {
                   provider,
                   modelId,
-                });
-                await refreshPolicies(snapshot.projectId);
-                setStatus(`已移除模型策略 ${provider}/${modelId}`);
-              }}
-              onToggleCloudModels={async (allow) => {
-                const client = clientRef.current;
-                if (!client || !snapshot) return;
-                await client.call("video.v1.set_project_cloud_policy", {
-                  requestId: nextReqId("cp"),
-                  projectId: snapshot.projectId,
-                  allowCloudModels: allow,
-                });
-                await refreshPolicies(snapshot.projectId);
-                setStatus(
-                  allow ? "已允许此项目使用云模型" : "已关闭此项目云模型许可",
-                );
-              }}
-            />
-          </>
-        )}
+                  stages: ["planning"],
+                  enabled: true,
+                  location,
+                },
+              });
+              await refreshPolicies(snapshot.projectId);
+              setStatus(`已登记模型策略 ${provider}/${modelId}`);
+            }}
+            onRemovePolicy={async (provider, modelId) => {
+              const client = clientRef.current;
+              if (!client || !snapshot) return;
+              await client.call("video.v1.remove_model_policy", {
+                requestId: nextReqId("rmp"),
+                projectId: snapshot.projectId,
+                provider,
+                modelId,
+              });
+              await refreshPolicies(snapshot.projectId);
+              setStatus(`已移除模型策略 ${provider}/${modelId}`);
+            }}
+            onToggleCloudModels={async (allow) => {
+              const client = clientRef.current;
+              if (!client || !snapshot) return;
+              await client.call("video.v1.set_project_cloud_policy", {
+                requestId: nextReqId("cp"),
+                projectId: snapshot.projectId,
+                allowCloudModels: allow,
+              });
+              await refreshPolicies(snapshot.projectId);
+              setStatus(
+                allow ? "已允许此项目使用云模型" : "已关闭此项目云模型许可",
+              );
+            }}
+          />
+        </div>
       </main>
 
       <footer className="ave-statusbar">
         <span className="ave-shortcuts">
-          Space 播放 · I / O 入出点 · ← / → 逐帧 · ⌘K 命令
+          {mode === "ai" ? "AI 工作台" : "手动剪辑"} ·{" "}
+          {tabSwitch ? "Tab 切换 · " : ""}Space 播放 · I / O 入出点 · ⌘K 命令
         </span>
         <span role="status" className="ave-live-status" title={status}>
           {status}
         </span>
       </footer>
       <SettingsDialog
+        tabSwitch={tabSwitch}
+        onTabSwitchChange={setTabSwitch}
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         connected={connected}

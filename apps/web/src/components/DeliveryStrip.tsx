@@ -88,7 +88,9 @@ const silent = (state: DeliveryStripState) => state.outputMedia === "audio";
  * text, choice list and the rule that greys it out — the three things that
  * actually differ between delivery knobs.
  */
-export function deliveryControls(state: DeliveryStripState): DeliveryControlView[] {
+export function deliveryControls(
+  state: DeliveryStripState,
+): DeliveryControlView[] {
   return [
     {
       aria: "成片尺寸",
@@ -97,7 +99,10 @@ export function deliveryControls(state: DeliveryStripState): DeliveryControlView
         "成片尺寸：每段裁剪/旋转后装入该画幅（怎么装由右边的「铺满」决定），预览始终是 640x360 代理",
       kind: "select",
       value: state.outputFrame,
-      choices: SEQUENCE_OUTPUT_FRAMES.map((frame) => ({ key: frame.key, label: frame.label })),
+      choices: SEQUENCE_OUTPUT_FRAMES.map((frame) => ({
+        key: frame.key,
+        label: frame.label,
+      })),
       onSelect: state.onOutputFrame,
     },
     {
@@ -124,7 +129,10 @@ export function deliveryControls(state: DeliveryStripState): DeliveryControlView
       kind: "select",
       value: state.pixelAspect,
       disabled: silent(state),
-      choices: SEQUENCE_PIXEL_ASPECTS.map((choice) => ({ key: choice.key, label: choice.label })),
+      choices: SEQUENCE_PIXEL_ASPECTS.map((choice) => ({
+        key: choice.key,
+        label: choice.label,
+      })),
       onSelect: state.onPixelAspect,
     },
     {
@@ -135,7 +143,10 @@ export function deliveryControls(state: DeliveryStripState): DeliveryControlView
       kind: "select",
       value: state.h264Level,
       disabled: silent(state),
-      choices: SEQUENCE_H264_LEVELS.map((choice) => ({ key: choice.key, label: choice.label })),
+      choices: SEQUENCE_H264_LEVELS.map((choice) => ({
+        key: choice.key,
+        label: choice.label,
+      })),
       onSelect: state.onH264Level,
     },
     {
@@ -147,7 +158,10 @@ export function deliveryControls(state: DeliveryStripState): DeliveryControlView
       value: state.quality,
       choices: [
         { key: "default", label: "默认" },
-        ...SEQUENCE_OUTPUT_QUALITIES.map((tier) => ({ key: tier.key, label: tier.label })),
+        ...SEQUENCE_OUTPUT_QUALITIES.map((tier) => ({
+          key: tier.key,
+          label: tier.label,
+        })),
       ],
       onSelect: state.onQuality,
     },
@@ -207,7 +221,7 @@ export function deliveryControls(state: DeliveryStripState): DeliveryControlView
       aria: "交付字幕文件",
       label: "字幕文件",
       title:
-        "交付字幕文件（FilmCraft 的 Captions ▸ Create Sidecar File）：把 cue 列表写成独立 .srt/.vtt 随交付文件一起保存，时间走成片时钟并随交付区间平移裁剪；纯音频交付只能靠它带字幕",
+        "将字幕另存为 SRT/VTT 文件，随交付文件一起保存。字幕按成片时间及交付区间对齐；纯音频交付通过该文件提供字幕。",
       kind: "select",
       value: state.captionSidecar,
       disabled: state.captionCount === 0,
@@ -247,7 +261,10 @@ export function deliveryControls(state: DeliveryStripState): DeliveryControlView
         "交付介质（FilmCraft 的 Format::is_audio_only）：纯音频只写出一条音轨（.m4a），预览仍是有画面的代理，供审片",
       kind: "select",
       value: state.outputMedia,
-      choices: SEQUENCE_OUTPUT_MEDIA.map((choice) => ({ key: choice.key, label: choice.label })),
+      choices: SEQUENCE_OUTPUT_MEDIA.map((choice) => ({
+        key: choice.key,
+        label: choice.label,
+      })),
       onSelect: state.onOutputMedia,
     },
     {
@@ -278,7 +295,11 @@ export function DeliveryStrip({
   return (
     <>
       {controls.map((control) => (
-        <label className="ave-seq-output" key={control.aria} title={control.title}>
+        <label
+          className="ave-seq-output"
+          key={control.aria}
+          title={control.title}
+        >
           {control.kind === "checkbox" ? (
             <>
               <input
@@ -300,7 +321,11 @@ export function DeliveryStrip({
                 onChange={(event) => control.onSelect?.(event.target.value)}
               >
                 {(control.choices ?? []).map((choice) => (
-                  <option key={choice.key} value={choice.key} disabled={choice.disabled}>
+                  <option
+                    key={choice.key}
+                    value={choice.key}
+                    disabled={choice.disabled}
+                  >
                     {choice.label}
                   </option>
                 ))}

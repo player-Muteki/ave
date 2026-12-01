@@ -1,32 +1,50 @@
 import React from "react";
-import type { CapabilitySet, ProjectSnapshot } from "@ave/contracts";
+import type { ProjectSnapshot } from "@ave/contracts";
+import type { WorkspaceMode } from "../workspace-mode.js";
+import { ModeSwitch, ToolButton } from "./WorkspaceControls.js";
 import { Icon } from "./Icon.js";
-export type WorkspaceMode = "edit" | "object" | "delivery";
+
 interface TopBarProps {
-  workspace: WorkspaceMode;
-  onWorkspaceChange: (mode: WorkspaceMode) => void;
+  mode: WorkspaceMode;
+  onModeChange: (mode: WorkspaceMode) => void;
+  tabSwitch: boolean;
   connected: boolean;
   snapshot: ProjectSnapshot | null;
-  capabilities: CapabilitySet | null;
   showRail: boolean;
   showTimeline: boolean;
-  showAgent: boolean;
+  showPreview: boolean;
+  compactPreview: boolean;
+  onCompactPreview: () => void;
   maximizedPane: "none" | "source" | "program";
   onToggleRail: () => void;
   onToggleTimeline: () => void;
-  onToggleAgent: () => void;
+  onTogglePreview: () => void;
   onToggleMaximize: () => void;
   onOpenPalette: () => void;
+  onOpenPanel: (tab: "approvals" | "jobs" | "models") => void;
   onSettings: () => void;
   onExport: () => void;
 }
+
 export function TopBar(p: TopBarProps) {
+  const pending =
+    p.snapshot?.approvals.filter((a) => a.status === "pending").length ?? 0;
   return (
     <header className="ave-topbar" aria-label="AVE Studio 顶栏">
-      <div className="ave-brand" aria-label="AVE Studio">
+      <ToolButton
+        icon="panels"
+        label="显示或收起项目与素材"
+        pressed={p.showRail}
+        onClick={p.onToggleRail}
+      />
+      <span className="ave-brand" aria-label="AVE Studio">
         AVE
-        <span className="ave-brand-divider" />
-      </div>
+      </span>
+      <ModeSwitch
+        mode={p.mode}
+        onChange={p.onModeChange}
+        tabSwitch={p.tabSwitch}
+      />
       <div className="ave-project-title">
         <strong>{p.snapshot?.title ?? "未命名项目"}</strong>
         <span className="ave-status-msg">
@@ -35,35 +53,6 @@ export function TopBar(p: TopBarProps) {
             : "本地视频编辑"}
         </span>
       </div>
-      <nav className="ave-workspaces" aria-label="工作区切换">
-        {(
-          [
-            ["edit", "剪辑"],
-            ["object", "对象编辑"],
-            ["delivery", "审片与交付"],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className={`ghost ${p.workspace === id ? "active" : ""}`}
-            aria-pressed={p.workspace === id}
-            onClick={() => p.onWorkspaceChange(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
-      <select
-        className="ave-compact-workspaces"
-        aria-label="切换工作区"
-        value={p.workspace}
-        onChange={(e) => p.onWorkspaceChange(e.target.value as WorkspaceMode)}
-      >
-        <option value="edit">剪辑</option>
-        <option value="object">对象编辑</option>
-        <option value="delivery">审片与交付</option>
-      </select>
       <div className="ave-topbar-right">
         <span
           className={`ave-connection ${p.connected ? "connected" : ""}`}
@@ -73,13 +62,29 @@ export function TopBar(p: TopBarProps) {
         </span>
         <button
           type="button"
-          className="ghost icon-button"
-          aria-label="命令 ⌘K"
-          title="命令面板 · ⌘ / Ctrl K"
-          onClick={p.onOpenPalette}
+          className="ghost ave-pending-button"
+          onClick={() => p.onOpenPanel("approvals")}
         >
-          <Icon name="search" />
+          审批{pending > 0 && <span className="ave-count">{pending}</span>}
         </button>
+        <button
+          type="button"
+          className="ghost"
+          onClick={() => p.onOpenPanel("jobs")}
+        >
+          任务
+        </button>
+        {p.mode === "ai" && (
+          <button
+            type="button"
+            className="ghost ave-compact-preview"
+            aria-pressed={p.compactPreview}
+            onClick={p.onCompactPreview}
+          >
+            {p.compactPreview ? "返回对话" : "查看视频"}
+          </button>
+        )}
+        <ToolButton icon="search" label="命令 ⌘K" onClick={p.onOpenPalette} />
         <details className="ave-view-menu">
           <summary aria-label="显示与布局" title="显示与布局">
             <Icon name="panels" />
@@ -93,22 +98,25 @@ export function TopBar(p: TopBarProps) {
             >
               素材栏
             </button>
-            <button
-              type="button"
-              className="ghost"
-              aria-pressed={p.showTimeline}
-              onClick={p.onToggleTimeline}
-            >
-              时间线
-            </button>
-            <button
-              type="button"
-              className="ghost"
-              aria-pressed={p.showAgent}
-              onClick={p.onToggleAgent}
-            >
-              AI 协作栏
-            </button>
+            {p.mode === "manual" ? (
+              <button
+                type="button"
+                className="ghost"
+                aria-pressed={p.showTimeline}
+                onClick={p.onToggleTimeline}
+              >
+                时间线
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="ghost"
+                aria-pressed={p.showPreview}
+                onClick={p.onTogglePreview}
+              >
+                视频预览
+              </button>
+            )}
             <button
               type="button"
               className="ghost"
@@ -116,16 +124,16 @@ export function TopBar(p: TopBarProps) {
             >
               {p.maximizedPane === "none" ? "专注预览" : "还原布局"}
             </button>
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => p.onOpenPanel("models")}
+            >
+              模型与授权
+            </button>
           </div>
         </details>
-        <button
-          type="button"
-          className="ghost icon-button"
-          aria-label="应用设置"
-          onClick={p.onSettings}
-        >
-          <Icon name="settings" />
-        </button>
+        <ToolButton icon="settings" label="应用设置" onClick={p.onSettings} />
         <button
           type="button"
           className="ave-export-button"

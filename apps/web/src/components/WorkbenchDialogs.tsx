@@ -16,12 +16,16 @@ import {
 import { Modal } from "./Modal.js";
 
 export function SettingsDialog({
+  tabSwitch = true,
+  onTabSwitchChange,
   open,
   onClose,
   capabilities,
   connected,
   onModels,
 }: {
+  tabSwitch?: boolean;
+  onTabSwitchChange?: (value: boolean) => void;
   open: boolean;
   onClose: () => void;
   capabilities: CapabilitySet | null;
@@ -84,9 +88,21 @@ export function SettingsDialog({
       </section>
       <section className="ave-settings-section">
         <h3>快捷操作</h3>
+        <label className="ave-preference-row">
+          <span>Tab 切换工作模式</span>
+          <input
+            type="checkbox"
+            checked={tabSwitch}
+            onChange={(event) => onTabSwitchChange?.(event.target.checked)}
+          />
+        </label>
         <p>
-          Space 播放 / 暂停 · I / O 入出点 · ← / → 逐帧 · M 标记 · S 吸附 · ⌘ /
-          Ctrl K 命令面板。
+          开启后，非输入状态下按 Tab 切换 AI 工作台与手动剪辑。关闭后恢复原生
+          Tab 焦点导航。输入框、中文输入和弹窗始终保留原有行为。
+        </p>
+        <p>
+          Space 播放 / 暂停 · I / O 入出点 · 左右方向键逐帧 · M 标记 · S 吸附 ·
+          ⌘ / Ctrl K 命令面板。
         </p>
         <p>时间线 M 是试听静音，不改变导出声音。导出修改必须进入方案审批。</p>
       </section>

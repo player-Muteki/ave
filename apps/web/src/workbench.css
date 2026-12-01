@@ -1,26 +1,65 @@
-/* AVE Studio — continuous creative workspace. See DESIGN.md. */
+/* AVE workspace tokens. Layout references and measurements: docs/frontend-reference-map.md. */
+@font-face {
+  font-family: "AVE Inter";
+  src: url("./fonts/Inter-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "AVE Inter";
+  src: url("./fonts/Inter-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "AVE Mono";
+  src: url("./fonts/JetBrainsMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
 :root {
   color-scheme: dark;
-  --bg-canvas: #111315;
-  --bg-panel: #191c1f;
-  --bg-sidebar: #191c1f;
-  --bg-surface: #191c1f;
-  --bg-elevated: #23272b;
-  --bg-hover: #2b3036;
-  --bg-active: #303b48;
-  --bg-matte: #090b0d;
-  --bg-seam: #101214;
-  --text-primary: #e6e9ed;
-  --text-secondary: #aab2bd;
-  --text-muted: #8994a2;
-  --border-subtle: #2a2f35;
-  --border-strong: #414a55;
-  --accent: #a8c2e1;
-  --accent-hover: #c0d2e8;
-  --accent-soft: #263444;
-  --focus-ring: #a8c2e1;
-  --track-target: #30435a;
-  --hot-text: #c0d2e8;
+  --bg-canvas: #171717;
+  --bg-panel: #1d1d1d;
+  --bg-sidebar: #1d1d1d;
+  --bg-surface: #242424;
+  --bg-elevated: #292929;
+  --bg-hover: #2c2c2c;
+  --bg-active: #333333;
+  --bg-matte: #000000;
+  --bg-seam: #000000;
+  --text-primary: #d1d1d1;
+  --text-secondary: #b0b0b0;
+  --text-muted: #888888;
+  --border-subtle: #303030;
+  --border-strong: #505050;
+  --accent: #5794ec;
+  --accent-hover: #72a7f4;
+  --accent-soft: #28354a;
+  --focus-ring: #5794ec;
+  --track-target: #2f6bdf;
+  --hot-text: #4096f3;
+  --button-bg: #2f6bdf;
+  --button-hover: #3f7ce8;
+  --button-text: #ffffff;
+  --send-bg: var(--button-bg);
+  --send-text: #ffffff;
+  --send-danger-bg: var(--danger-soft);
+  --secondary-bg: transparent;
+  --secondary-border: var(--border-strong);
+  --text-placeholder: var(--text-muted);
+  --sidebar-selected: var(--bg-active);
+  --clip-bg: #213d57;
+  --clip-edge: #2d557a;
+  --clip-fx-edge: #64657c;
+  --shade: #00000059;
+  --backdrop: #00000080;
+  --control-radius: 4px;
+  --control-height: 30px;
+  --icon-control: 30px;
+  --control-small: 26px;
+  --header-height: 38px;
+  --pane-header-height: 30px;
   --ok: #9cbea9;
   --ok-text: #b1d2be;
   --ok-soft: #24352c;
@@ -56,8 +95,83 @@
   background: var(--bg-canvas);
   color: var(--text-primary);
 }
+.ave-studio[data-workspace="ai"] {
+  color-scheme: light;
+  --bg-canvas: #ffffff;
+  --bg-panel: #ffffff;
+  --bg-sidebar: #f4f4f5;
+  --bg-surface: #fafafa;
+  --bg-elevated: #f4f4f5;
+  --bg-hover: #f4f4f5;
+  --bg-active: #e4e4e7;
+  --bg-matte: #fafafa;
+  --bg-seam: #e4e4e7;
+  --text-primary: #1a1a1e;
+  --text-secondary: #71717a;
+  --text-muted: #71717a;
+  --text-placeholder: #a1a1aa;
+  --border-subtle: #e4e4e7;
+  --border-strong: #ececf1;
+  --accent: #20744a;
+  --accent-hover: #20744a;
+  --accent-soft: var(--bg-active);
+  --focus-ring: #20744a;
+  --send-bg: #20744a;
+  --send-text: #ffffff;
+  --send-danger-bg: #b04138;
+  --button-bg: #e4e4e7;
+  --button-hover: #e4e4e7;
+  --button-text: #1a1a1e;
+  --secondary-bg: #e4e4e7;
+  --secondary-border: transparent;
+  --hot-text: #1a1a1e;
+  --track-target: #20744a;
+  --sidebar-selected: #d4d4d5;
+  --ok: #3e704a;
+  --ok-text: #3e704a;
+  --ok-soft: #3e704a1f;
+  --warn: #7b5d39;
+  --warn-soft: #7b5d391f;
+  --danger: #9d433b;
+  --danger-soft: #9d433b1f;
+  --violet: #7347af;
+  --violet-soft: #7347af1f;
+  --render-green: #3e704a;
+  --render-yellow: #7b5d39;
+  --render-red: #9d433b;
+  --waveform: #71717a;
+  --dot-ok: #299f51;
+  --dot-running: #268ae0;
+  --dot-warn: #b37824;
+  --dot-danger: #f12e2f;
+  --clip-bg: var(--bg-active);
+  --clip-edge: var(--border-strong);
+  --clip-fx-edge: var(--border-strong);
+  --control-radius: 999px;
+  --control-height: 32px;
+  --icon-control: 28px;
+  --control-small: 28px;
+  --header-height: 40px;
+  --pane-header-height: 36px;
+}
+.ave-studio[data-workspace="manual"] {
+  --font-mono: "AVE Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: "AVE Inter", var(--font-ui);
+}
 * {
   box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 html,
 body,
@@ -103,6 +217,9 @@ input,
 select,
 textarea,
 summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   outline-offset: 3px;
 }
 button:focus-visible,
@@ -118,12 +235,12 @@ button {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 30px;
+  min-height: var(--control-height);
   padding: 5px 11px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: #dde3eb;
-  color: #171c22;
+  border-radius: var(--control-radius);
+  background: var(--button-bg);
+  color: var(--button-text);
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -133,10 +250,10 @@ button {
   font-weight: 500;
 }
 button:hover:not(:disabled) {
-  background: #f0f3f6;
+  background: var(--button-hover);
 }
 button:active:not(:disabled) {
-  transform: translateY(0.5px);
+  opacity: 0.85;
 }
 button:disabled {
   opacity: 0.42;
@@ -144,8 +261,8 @@ button:disabled {
 }
 button.secondary,
 button.ghost {
-  background: transparent;
-  border-color: var(--border-strong);
+  background: var(--secondary-bg);
+  border-color: var(--secondary-border);
   color: var(--text-primary);
   font-weight: 400;
 }
@@ -154,6 +271,7 @@ button.ghost:hover:not(:disabled) {
   background: var(--bg-hover);
 }
 button.ghost {
+  background: transparent;
   border-color: transparent;
   color: var(--text-secondary);
 }
@@ -173,12 +291,21 @@ button.danger:hover:not(:disabled) {
   background: var(--danger-soft);
 }
 button.sm {
-  min-height: 26px;
+  min-height: var(--control-small);
   padding: 3px 8px;
   font-size: 12px;
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::marker {
+  content: "";
 }
 .icon-button {
-  width: 30px;
+  width: var(--icon-control);
+  height: var(--icon-control);
+  min-height: var(--icon-control);
   padding: 5px;
   flex-shrink: 0;
 }
@@ -201,21 +328,21 @@ textarea {
 }
 input::placeholder,
 textarea::placeholder {
-  color: var(--text-muted);
+  color: var(--text-placeholder);
 }
 input:focus,
 textarea:focus,
 select:focus {
-  border-color: var(--accent);
+  border-color: var(--focus-ring);
 }
 input[type="number"] {
   font-variant-numeric: tabular-nums;
 }
 input[type="range"] {
-  accent-color: var(--accent);
+  accent-color: var(--focus-ring);
 }
 input[type="checkbox"] {
-  accent-color: var(--accent);
+  accent-color: var(--focus-ring);
 }
 textarea {
   resize: vertical;
@@ -266,7 +393,7 @@ code {
   height: 7px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #41474f;
+  background: var(--bg-active);
   border: 2px solid var(--bg-panel);
   border-radius: 5px;
 }
@@ -279,21 +406,26 @@ code {
   flex-direction: column;
   min-width: 0;
   background: var(--bg-canvas);
+  color: var(--text-primary);
+  position: relative;
 }
 .ave-topbar {
-  height: 52px;
+  height: var(--header-height);
   flex: none;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 0 14px;
+  gap: 10px;
+  padding: 0 12px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border-subtle);
 }
+.ave-studio[data-workspace="ai"] .ave-topbar {
+  --icon-control: 26px;
+}
 .ave-brand {
-  font-size: 16px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 2.5px;
+  letter-spacing: 1px;
   display: flex;
   align-items: center;
   gap: 17px;
@@ -307,7 +439,7 @@ code {
   display: flex;
   flex-direction: column;
   min-width: 90px;
-  max-width: 240px;
+  max-width: 220px;
   gap: 1px;
 }
 .ave-project-title strong {
@@ -317,7 +449,7 @@ code {
   font-size: 13px;
 }
 .ave-project-title .ave-status-msg {
-  font-size: 10.5px;
+  display: none;
 }
 .ave-compact-workspaces {
   display: none;
@@ -431,6 +563,291 @@ code {
   flex-direction: column;
   overflow: hidden;
 }
+.ave-mode-switch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.ave-mode-switch button {
+  border-radius: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.ave-mode-switch button[aria-pressed="true"] {
+  background: transparent;
+  border-color: transparent;
+  border-bottom-color: var(--text-primary);
+}
+.ave-mode-switch kbd {
+  color: var(--text-muted);
+  font-size: 10px;
+  margin-inline: 4px 10px;
+}
+.ave-count {
+  border-radius: 99px;
+  min-width: 18px;
+  padding: 0 4px;
+  font-size: 10px;
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+.ave-rail-slot {
+  display: flex;
+  flex: none;
+  min-height: 0;
+  min-width: 0;
+  width: var(--rail-width);
+}
+.ave-rail-slot > .ave-rail {
+  width: 100%;
+  max-width: none;
+  flex: 1;
+}
+.ave-timeline-slot {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: none;
+}
+.ave-agent-slot {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: none;
+}
+.ave-studio[data-workspace] .ave-agent-dock {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  width: 100%;
+}
+.ave-studio[data-workspace="ai"] .ave-rail-slot {
+  order: 1;
+}
+.ave-studio[data-workspace="ai"] .ave-agent-slot {
+  order: 2;
+  flex: 1;
+}
+.ave-studio[data-workspace="ai"] .ave-agent-slot > .ave-agent-dock {
+  order: 1;
+  border-left: 0;
+}
+.ave-studio[data-workspace="ai"] .ave-agent-slot > .ave-resize-handle {
+  order: 2;
+}
+.ave-studio[data-workspace="ai"] .ave-center {
+  order: 3;
+  flex: none;
+  width: clamp(340px, var(--preview-width), 48vw);
+  border-left: 1px solid var(--border-subtle);
+}
+.ave-studio[data-workspace="ai"] .ave-mode-switch button {
+  border-radius: 6px;
+}
+.ave-studio[data-workspace="ai"] .ave-mode-switch button[aria-pressed="true"] {
+  background: var(--bg-elevated);
+  border-bottom-color: transparent;
+}
+.ave-studio[data-workspace="manual"] .ave-body {
+  display: grid;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.ave-studio[data-workspace="manual"] .ave-center {
+  display: contents;
+}
+.ave-studio[data-workspace="manual"] .ave-rail-slot {
+  grid-column: 1;
+  grid-row: 1;
+  width: auto;
+}
+.ave-studio[data-workspace="manual"] .ave-monitors {
+  grid-column: 2;
+  grid-row: 1;
+}
+.ave-studio[data-workspace="manual"] .ave-timeline-slot {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.ave-studio[data-workspace="manual"][data-show-rail="false"] .ave-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ave-studio[data-workspace="manual"][data-show-rail="false"] .ave-monitors {
+  grid-column: 1;
+}
+.ave-studio[data-workspace="manual"] .ave-agent-slot {
+  position: absolute;
+  inset: var(--header-height) 0 25px auto;
+  width: min(480px, 94vw);
+  flex-direction: column;
+  z-index: 60;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-strong);
+  box-shadow: -12px 0 28px #0006;
+}
+.ave-studio[data-workspace="manual"] .ave-agent-slot > .ave-resize-handle {
+  display: none;
+}
+.ave-drawer-close {
+  align-self: flex-end;
+  margin: 8px;
+}
+.ave-studio[data-workspace="manual"] .ave-project-title {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 210px;
+  text-align: center;
+}
+.ave-monitors[data-dual="true"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.ave-monitors[data-dual="true"] > .ave-monitor-nav {
+  grid-column: 1 / -1;
+}
+.ave-monitors[data-dual="true"] > [data-monitor="program"] {
+  border-left: 3px solid var(--bg-seam);
+}
+.ave-monitor-label {
+  padding: 6px 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.ave-rail-nav {
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.ave-rail-nav button {
+  width: 100%;
+  justify-content: flex-start;
+  font-weight: 400;
+  min-height: 32px;
+  margin-block: 1px;
+  border-radius: 8px;
+}
+.ave-rail-bottom {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.ave-rail-bottom button {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.ave-studio[data-workspace="ai"] .ave-rail {
+  background: var(--bg-sidebar);
+}
+.ave-studio[data-workspace="ai"] .ave-project-item {
+  border-radius: 8px;
+  min-height: 36px;
+}
+.ave-studio[data-workspace="ai"] .ave-project-item.active {
+  background: var(--sidebar-selected);
+}
+.ave-studio[data-workspace="ai"] .ave-agent-stream {
+  padding: 24px 28px;
+}
+.ave-studio[data-workspace="ai"] .ave-agent-stream > * {
+  width: 100%;
+  max-width: 800px;
+  margin-inline: auto;
+}
+.ave-studio[data-workspace="ai"] .ave-request {
+  gap: 12px;
+  border-bottom: 0;
+  padding-block: 20px;
+}
+.ave-studio[data-workspace="ai"] .ave-user-prompt {
+  align-self: flex-end;
+  max-width: 90%;
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: var(--bg-active);
+  font-size: 14px;
+  white-space: pre-wrap;
+}
+.ave-studio[data-workspace="ai"] .ave-request-answer {
+  padding-block: 12px;
+  font-size: 14px;
+  line-height: 1.8;
+}
+.ave-studio[data-workspace="ai"] .ave-composer-wrap {
+  border-top: 0;
+  padding: 12px 24px 24px;
+  width: 100%;
+  max-width: 848px;
+  margin-inline: auto;
+}
+.ave-studio[data-workspace="ai"] .ave-composer {
+  border-radius: 16px;
+  background: var(--bg-surface);
+}
+.ave-studio[data-workspace="ai"] .ave-composer textarea {
+  padding: 16px;
+  font-size: 14px;
+}
+.ave-studio[data-workspace="ai"] .ave-composer-meta {
+  padding: 0 10px 10px 16px;
+}
+.ave-studio[data-workspace="ai"] .ave-send-button {
+  background: var(--send-bg);
+  color: var(--send-text);
+  min-height: 28px;
+  width: 28px;
+  height: 28px;
+}
+.ave-studio[data-workspace="ai"] .ave-send-button.danger {
+  background: var(--send-danger-bg);
+  border-color: transparent;
+}
+.ave-studio[data-workspace="ai"] .ave-send-button:disabled {
+  opacity: 0.5;
+}
+.ave-send-button {
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+.ave-preference-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.ave-compact-preview {
+  display: none;
+}
+.ave-inspector {
+  flex: 1;
+  overflow: auto;
+  padding: 16px 12px;
+}
+.ave-source-properties {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.ave-source-properties > strong {
+  overflow-wrap: anywhere;
+}
+.ave-source-properties details > summary {
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 8px;
+}
+.ave-source-properties .ave-hot-number {
+  margin: 10px 0;
+}
+.ave-source-properties details > button {
+  margin-block: 12px;
+}
 .ave-panel-frame {
   min-width: 0;
   min-height: 0;
@@ -441,7 +858,7 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 40px;
+  min-height: var(--pane-header-height);
   flex-shrink: 0;
   border-bottom: 1px solid var(--border-subtle);
   padding: 0 12px;
@@ -454,8 +871,8 @@ code {
 }
 .ave-pane-tab {
   border-radius: 0;
-  min-height: 40px;
-  padding: 9px 9px;
+  min-height: var(--pane-header-height);
+  padding: 5px 9px;
   background: transparent;
   color: var(--text-muted);
   border: 0;
@@ -473,6 +890,17 @@ code {
 }
 .ave-pane-header .ave-pane-tabs {
   gap: 0;
+}
+.ave-studio[data-workspace="ai"] .ave-pane-tab {
+  min-height: 28px;
+  padding: 4px 8px;
+  margin-block: 4px;
+  border: 0;
+  border-radius: 6px;
+}
+.ave-studio[data-workspace="ai"] .ave-pane-tab.active {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
 }
 .ave-section-head {
   display: flex;
@@ -583,11 +1011,18 @@ code {
   list-style: none;
   margin: 0;
 }
-.ave-project-manager > summary:after {
-  content: "⌄";
-  color: var(--text-muted);
-}
 .ave-project-create {
+  padding-top: 8px;
+}
+.ave-project-create > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  min-height: 28px;
+  list-style: none;
+}
+.ave-project-create-fields {
   display: flex;
   gap: 5px;
   flex-wrap: wrap;
@@ -886,6 +1321,12 @@ code {
   flex-direction: column;
   gap: 7px;
 }
+.ave-preview-seek {
+  width: 100%;
+  padding: 0;
+  height: 12px;
+  cursor: pointer;
+}
 .ave-transport-row {
   display: flex;
   align-items: center;
@@ -894,6 +1335,7 @@ code {
   min-height: 31px;
 }
 .ave-timecode {
+  color: var(--hot-text);
   font-size: 12px;
   letter-spacing: 0.1px;
   white-space: nowrap;
@@ -919,6 +1361,7 @@ code {
   color: var(--text-muted);
 }
 .ave-hot-input {
+  color: var(--hot-text);
   font-family: var(--font-mono);
   font-size: 12px;
   padding: 4px 6px;
@@ -1170,6 +1613,7 @@ code {
   justify-content: space-between;
   gap: 10px;
   min-height: 39px;
+  flex-shrink: 0;
   padding: 5px 12px;
   border-bottom: 1px solid var(--border-subtle);
   flex-wrap: wrap;
@@ -1304,8 +1748,8 @@ code {
   position: absolute;
   top: 17px;
   bottom: 4px;
-  background: #35475a;
-  border: 1px solid #8ba2ba;
+  background: var(--clip-bg);
+  border: 1px solid var(--clip-edge);
   border-radius: 2px;
   cursor: grab;
   min-width: 7px;
@@ -1324,7 +1768,7 @@ code {
   overflow: hidden;
   text-overflow: ellipsis;
   padding: 0 9px;
-  color: #e1e7ee;
+  color: var(--text-primary);
   user-select: none;
 }
 .ave-trim-handle {
@@ -1440,7 +1884,7 @@ code {
   top: 5px;
   bottom: 5px;
   background: var(--violet-soft);
-  border: 1px solid #64657c;
+  border: 1px solid var(--clip-fx-edge);
   border-radius: 2px;
   font-size: 10px;
   display: flex;
@@ -1498,9 +1942,9 @@ code {
 .ave-stream-card.approval {
   margin: 10px 0;
   padding: 13px;
-  border: 1px solid #655a45;
+  border: 1px solid var(--warn);
   border-radius: 6px;
-  background: #24231f;
+  background: var(--warn-soft);
 }
 .ave-stream-card.approval.approved {
   background: var(--bg-surface);
@@ -1826,7 +2270,7 @@ code {
   box-shadow: 0 20px 80px #0009;
 }
 .ave-dialog::backdrop {
-  background: #080b10aa;
+  background: var(--backdrop);
 }
 .ave-dialog-header {
   display: flex;
@@ -1913,7 +2357,7 @@ code {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  background: #070a10aa;
+  background: var(--backdrop);
   z-index: 100;
   padding-top: min(15vh, 100px);
 }
@@ -2007,6 +2451,28 @@ code {
   }
 }
 @media (max-width: 1100px) {
+  .ave-studio[data-workspace="ai"] .ave-center {
+    display: none;
+  }
+  .ave-studio[data-workspace="ai"] .ave-compact-preview {
+    display: inline-flex;
+  }
+  .ave-studio[data-workspace="ai"][data-compact-preview="true"] .ave-center {
+    display: flex;
+    flex: 1;
+    width: auto;
+  }
+  .ave-studio[data-workspace="ai"][data-compact-preview="true"]
+    .ave-agent-slot {
+    display: none;
+  }
+  .ave-studio[data-workspace="manual"] .ave-project-title {
+    position: static;
+    transform: none;
+  }
+  .ave-mode-switch kbd {
+    display: none;
+  }
   .ave-connection {
     display: none;
   }
@@ -2052,6 +2518,30 @@ code {
   }
 }
 @media (max-width: 850px) {
+  .ave-studio[data-workspace] .ave-rail-slot {
+    position: absolute;
+    inset: var(--header-height) auto 25px 0;
+    width: 240px;
+    z-index: 50;
+    box-shadow: 12px 0 32px #0005;
+  }
+  .ave-studio[data-workspace] .ave-rail-slot > .ave-rail {
+    position: static;
+    width: auto;
+  }
+  .ave-studio[data-workspace="manual"] .ave-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ave-studio[data-workspace="manual"] .ave-monitors {
+    grid-column: 1;
+  }
+  .ave-studio[data-workspace] .ave-project-title {
+    display: none;
+  }
+  .ave-studio[data-workspace] .ave-agent-dock {
+    position: static;
+    box-shadow: none;
+  }
   .ave-workspaces {
     display: none;
   }
@@ -2169,24 +2659,24 @@ code {
 
 /* Record-order concatenation band: one proportional block per main-track clip. */
 .ave-seq-band {
-  display: flex;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-rows: 32px auto;
   align-items: center;
-  flex-wrap: wrap;
-  align-content: center;
+  align-content: start;
   column-gap: 8px;
   row-gap: 3px;
-  /* Always two rows: the action row keeps its own line instead of being pushed
-     over the clip blocks when the summary grows. */
-  height: 74px;
+  /* Independent rows: scrolling output controls never scrolls clip actions
+     out of view or centres overflowing content above the timeline toolbar. */
+  min-height: 74px;
   flex-shrink: 0;
-  padding: 0 9px;
+  padding: 4px 9px;
   border-bottom: 1px solid var(--border-subtle);
-  background: rgba(31, 79, 99, 0.14);
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: thin;
+  background: var(--bg-surface);
 }
 .ave-seq-band-head {
+  grid-column: 1;
+  grid-row: 1;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2205,12 +2695,14 @@ code {
   max-width: clamp(120px, 42vw, 560px);
 }
 .ave-seq-strip {
+  grid-column: 2;
+  grid-row: 1;
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: stretch;
   gap: 4px;
-  height: 26px;
+  height: 32px;
   overflow: hidden;
 }
 /* PiP start: a compact field so the overlay can appear mid-program. */
@@ -2226,7 +2718,7 @@ code {
   width: 42px;
   padding: 1px 3px;
   font-size: 10px;
-  background: rgba(0, 0, 0, 0.35);
+  background: var(--shade);
   border: 1px solid var(--border-subtle);
   border-radius: 3px;
   color: var(--text-primary);
@@ -2235,8 +2727,8 @@ code {
 .ave-seq-block.pip {
   flex-grow: 0;
   border-style: dashed;
-  border-color: #7c5cd6;
-  background: rgba(61, 44, 99, 0.35);
+  border-color: var(--violet);
+  background: var(--violet-soft);
 }
 .ave-seq-block {
   display: flex;
@@ -2246,9 +2738,9 @@ code {
   flex-shrink: 1;
   flex-basis: 0;
   padding: 0 5px;
-  border: 1px solid #2d557a;
+  border: 1px solid var(--clip-edge);
   border-radius: 3px;
-  background: linear-gradient(180deg, #213d57 0%, #192e42 100%);
+  background: var(--clip-bg);
   font-size: 10.5px;
   overflow: hidden;
 }
@@ -2256,7 +2748,7 @@ code {
   font-family: var(--font-mono);
   font-size: 9.5px;
   font-weight: 700;
-  color: #a5f3fc;
+  color: var(--accent);
   flex-shrink: 0;
 }
 .ave-seq-name {
@@ -2293,7 +2785,7 @@ code {
 .ave-seq-speed,
 .ave-seq-mute {
   flex-shrink: 0;
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  border: 1px solid var(--border-subtle);
   border-radius: 2px;
   background: transparent;
   color: var(--text-muted);
@@ -2306,9 +2798,9 @@ code {
 .ave-seq-gain[aria-pressed="true"],
 .ave-seq-speed[aria-pressed="true"],
 .ave-seq-mute.on {
-  border-color: #d8a24a;
-  color: #f3c983;
-  background: rgba(216, 162, 74, 0.14);
+  border-color: var(--warn);
+  color: var(--warn);
+  background: var(--warn-soft);
 }
 .ave-seq-gain.muted {
   border-color: var(--danger);
@@ -2318,9 +2810,9 @@ code {
 .ave-seq-range {
   flex-shrink: 0;
   width: 32px;
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  border: 1px solid var(--border-subtle);
   border-radius: 2px;
-  background: rgba(15, 16, 20, 0.6);
+  background: var(--bg-canvas);
   color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: 9px;
@@ -2330,7 +2822,7 @@ code {
 .ave-seq-framing,
 .ave-seq-rotate {
   flex-shrink: 0;
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  border: 1px solid var(--border-subtle);
   border-radius: 2px;
   background: transparent;
   color: var(--text-muted);
@@ -2344,9 +2836,9 @@ code {
   padding: 1px 1px;
 }
 .ave-seq-rotate.on {
-  border-color: #d8a24a;
-  color: #f3c983;
-  background: rgba(216, 162, 74, 0.14);
+  border-color: var(--warn);
+  color: var(--warn);
+  background: var(--warn-soft);
 }
 .ave-seq-remove {
   margin-left: auto;
@@ -2373,7 +2865,7 @@ code {
   flex-shrink: 0;
   padding: 0 9px;
   border-bottom: 1px solid var(--border-subtle);
-  background: rgba(87, 148, 236, 0.05);
+  background: var(--bg-surface);
   overflow: hidden;
 }
 .ave-seq-caption-mode {
@@ -2405,7 +2897,7 @@ code {
 .ave-seq-caption-index {
   font-family: var(--font-mono);
   font-size: 9.5px;
-  color: #a5f3fc;
+  color: var(--accent);
 }
 .ave-seq-caption-item input {
   width: 150px;
@@ -2421,7 +2913,7 @@ code {
   flex-shrink: 0;
   padding: 0 4px;
   border-radius: 4px;
-  background: rgba(87, 148, 236, 0.08);
+  background: var(--bg-surface);
 }
 .ave-seq-caption-line input[type="number"] {
   width: 52px;
@@ -2440,16 +2932,27 @@ code {
 }
 .ave-seq-add:hover,
 .ave-seq-add:focus-visible {
-  color: #a5f3fc;
-  border-color: #a5f3fc;
+  color: var(--accent);
+  border-color: var(--accent);
 }
 .ave-seq-actions {
+  grid-column: 1 / -1;
+  grid-row: 2;
   display: flex;
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
+  min-width: 0;
+  overflow-x: auto;
+  padding-block: 4px;
+  scrollbar-width: thin;
+}
+.ave-seq-actions > * {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .ave-seq-error {
+  grid-column: 1 / -1;
   font-size: 10.5px;
   color: var(--danger);
   white-space: nowrap;
@@ -2491,22 +2994,22 @@ code {
   font-size: 9.5px;
   padding: 1px 5px;
   border-radius: 2px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
+  border: 1px solid var(--border-subtle);
   color: var(--text-muted);
 }
 .ave-delivery-step.warn {
-  border-color: rgba(216, 162, 74, 0.45);
-  color: #f3c983;
+  border-color: var(--warn);
+  color: var(--warn);
 }
 .ave-delivery-step.accent {
   border-color: var(--focus-ring);
   color: var(--text-secondary);
 }
 .ave-delivery-step.ok {
-  border-color: rgba(107, 168, 122, 0.5);
-  color: #9ed4ac;
+  border-color: var(--ok);
+  color: var(--ok-text);
 }
 .ave-delivery-step.danger {
-  border-color: rgba(200, 92, 92, 0.5);
-  color: #e39a9a;
+  border-color: var(--danger);
+  color: var(--danger);
 }

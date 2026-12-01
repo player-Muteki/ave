@@ -19,7 +19,11 @@ interface ProjectItem {
 }
 
 interface ProjectRailProps {
-  width: number;
+  inspector?: React.ReactNode;
+  mode?: "ai" | "manual";
+  onOpenSettings?: () => void;
+  onOpenPanel?: (tab: "approvals" | "jobs" | "models") => void;
+  width: number | undefined;
   focused: boolean;
   onFocus: () => void;
   connected: boolean;
@@ -103,6 +107,10 @@ const AssetCard = React.memo(function AssetCard({
 });
 
 export function ProjectRail({
+  inspector,
+  mode = "manual",
+  onOpenSettings,
+  onOpenPanel,
   width,
   focused,
   onFocus,
@@ -126,6 +134,7 @@ export function ProjectRail({
   analyzingMedia,
 }: ProjectRailProps) {
   const fileInput = useRef<HTMLInputElement>(null);
+  const [railTab, setRailTab] = useState<"assets" | "properties">("assets");
   const [dragging, setDragging] = useState(false);
   const [binQuery, setBinQuery] = useState("");
   const [binView, setBinView] = useState<"list" | "grid">("list");
@@ -164,9 +173,79 @@ export function ProjectRail({
       aria-label="项目与素材栏"
       onPointerDown={onFocus}
     >
+      {mode === "manual" && inspector && (
+        <div className="ave-pane-header">
+          <div
+            className="ave-pane-tabs"
+            role="tablist"
+            aria-label="素材面板标签"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={railTab === "assets"}
+              className={`ave-pane-tab ${railTab === "assets" ? "active" : ""}`}
+              onClick={() => setRailTab("assets")}
+            >
+              素材
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={railTab === "properties"}
+              className={`ave-pane-tab ${railTab === "properties" ? "active" : ""}`}
+              onClick={() => setRailTab("properties")}
+            >
+              属性
+            </button>
+          </div>
+        </div>
+      )}
+      {mode === "manual" && (
+        <div className="ave-inspector" hidden={railTab !== "properties"}>
+          {inspector}
+        </div>
+      )}
+      {mode === "ai" && (
+        <nav className="ave-rail-nav" aria-label="项目导航">
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => fileInput.current?.click()}
+            disabled={!snapshot}
+          >
+            <Icon name="plus" />
+            导入素材
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => onOpenPanel?.("approvals")}
+          >
+            <Icon name="check" />
+            需要处理
+            {snapshot?.approvals.some((a) => a.status === "pending") && (
+              <span className="ave-count">
+                {
+                  snapshot.approvals.filter((a) => a.status === "pending")
+                    .length
+                }
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => onOpenPanel?.("jobs")}
+          >
+            <Icon name="clock" />
+            任务历史
+          </button>
+        </nav>
+      )}
       <details
         className="ave-rail-section ave-project-manager"
-        open={!snapshot}
+        open={mode === "ai" || !snapshot}
       >
         <summary className="ave-section-head">
           <span>
@@ -174,21 +253,26 @@ export function ProjectRail({
           </span>
           <span>{projects.length}</span>
         </summary>
-        <div className="ave-project-create">
-          <input
-            aria-label="项目名称"
-            value={newTitle}
-            onChange={(e) => onNewTitleChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (!e.nativeEvent.isComposing && e.key === "Enter")
-                onCreateProject();
-            }}
-            placeholder="项目名称…"
-          />
-          <button type="button" onClick={onCreateProject}>
-            新建项目
-          </button>
-        </div>
+        <details className="ave-project-create" open={!snapshot}>
+          <summary>
+            <Icon name="plus" /> 新建项目
+          </summary>
+          <div className="ave-project-create-fields">
+            <input
+              aria-label="项目名称"
+              value={newTitle}
+              onChange={(e) => onNewTitleChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (!e.nativeEvent.isComposing && e.key === "Enter")
+                  onCreateProject();
+              }}
+              placeholder="项目名称…"
+            />
+            <button type="button" onClick={onCreateProject}>
+              新建项目
+            </button>
+          </div>
+        </details>
         <div className="ave-project-list">
           {projects.length === 0 ? (
             <p className="ave-status-msg" style={{ padding: "6px 4px" }}>
@@ -231,7 +315,10 @@ export function ProjectRail({
         </div>
       </details>
 
-      <div className="ave-rail-section grow">
+      <div
+        className="ave-rail-section grow"
+        hidden={mode === "manual" && railTab !== "assets"}
+      >
         <div className="ave-section-head">
           <span>素材库</span>
           <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
@@ -378,6 +465,26 @@ export function ProjectRail({
       </div>
 
       <div className="ave-rail-footer">
+        {mode === "ai" && (
+          <div className="ave-rail-bottom">
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => onOpenPanel?.("models")}
+            >
+              <Icon name="sparkle" />
+              模型与授权
+            </button>
+            <button
+              type="button"
+              className="ghost icon-button"
+              aria-label="侧栏应用设置"
+              onClick={onOpenSettings}
+            >
+              <Icon name="settings" />
+            </button>
+          </div>
+        )}
         <div className="ave-conn-line" title={status}>
           <span
             className={`ave-status-dot ${connected ? "attention" : "needs_input"}`}

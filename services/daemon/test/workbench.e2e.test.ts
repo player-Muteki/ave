@@ -11,6 +11,111 @@ import { expect, it } from "vitest";
 import { makePeopleClip, recordedWorker } from "./recorded-object-worker.js";
 import { AveDaemon } from "../src/index.js";
 
+it("keeps one project and both drafts across Tab modes, protects inputs, and captures both native layouts", async () => {
+  await withWorkbench(async (page, home, daemon) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const root = page.locator(".ave-studio");
+    expect(await root.getAttribute("data-workspace")).toBe("ai");
+    const clip = path.join(home, "dual-real.mp4");
+    await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25", "-f", "lavfi", "-i", "sine=sample_rate=48000", "-t", "3", "-c:v", "libx264", "-c:a", "aac", clip]);
+    await page.locator('input[type="file"]').setInputFiles(clip);
+    await page.getByText("已导入 dual-real.mp4", { exact: true }).waitFor();
+    const composer = page.getByLabel("Agent 剪辑指令", { exact: true });
+    await composer.fill("保留这个尚未发送的输入");
+    await composer.press("Control+k");
+    await page.getByRole("dialog", { name: "命令面板", exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    expect(await composer.inputValue()).toBe("保留这个尚未发送的输入");
+    // Locked Paseo light theme, including the actual composer surface and send disc.
+    // These expected values come from the reference, not AVE's CSS variables.
+    await expect.poll(() => page.locator(".ave-send-button").evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgb(32, 116, 74)");
+    expect(await page.locator(".ave-composer").evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgb(250, 250, 250)");
+    expect(await root.evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgb(255, 255, 255)");
+    expect(await composer.evaluate(node => getComputedStyle(node).color)).toBe("rgb(26, 26, 30)");
+    expect(await page.locator(".ave-send-button").evaluate(node => node.getBoundingClientRect().width)).toBe(28);
+    await composer.press("Tab");
+    expect(await root.getAttribute("data-workspace")).toBe("ai");
+    await composer.focus();
+    await composer.dispatchEvent("keydown", { key: "Tab", code: "Tab", isComposing: true, bubbles: true });
+    expect(await root.getAttribute("data-workspace")).toBe("ai");
+    const project = daemon.store.projects.listProjects(daemon.ownerPrincipal())[0]!;
+    const before = daemon.store.projects.getProjectSnapshot(project.projectId, daemon.ownerPrincipal());
+    await root.focus();
+    await page.keyboard.press("Tab");
+    expect(await root.getAttribute("data-workspace")).toBe("manual");
+    expect(await page.getByText("Source · 原素材", { exact: true }).isVisible()).toBe(true);
+    expect(await page.getByText("Program · 成片", { exact: true }).isVisible()).toBe(true);
+    await page.getByRole("tab", { name: "属性", exact: true }).click();
+    await page.getByLabel("属性裁剪长度", { exact: true }).fill("1.6");
+    await page.getByRole("tab", { name: "属性", exact: true }).press("ArrowLeft");
+    expect(await page.getByRole("tab", { name: "素材", exact: true }).getAttribute("aria-selected")).toBe("true");
+    await page.getByRole("button", { name: "+序列", exact: true }).click();
+    expect(await page.getByTestId("sequence-clip").count()).toBe(1);
+    await page.getByLabel("时长秒数", { exact: true }).fill("1.2");
+    await root.focus();
+    await page.keyboard.press("Tab");
+    expect(await root.getAttribute("data-workspace")).toBe("ai");
+    expect(await composer.inputValue()).toBe("保留这个尚未发送的输入");
+    await page.keyboard.press("Tab");
+    expect(await root.getAttribute("data-workspace")).toBe("manual");
+    expect(await page.getByLabel("时长秒数", { exact: true }).inputValue()).toBe("1.2");
+    expect(await page.getByTestId("sequence-clip").count()).toBe(1);
+    const after = daemon.store.projects.getProjectSnapshot(project.projectId, daemon.ownerPrincipal());
+    expect(after.revision).toBe(before.revision);
+    expect(after.jobs).toEqual(before.jobs);
+    expect(after.plans).toEqual(before.plans);
+    await page.getByRole("button", { name: "应用设置", exact: true }).click();
+    await page.keyboard.press("Tab");
+    expect(await root.getAttribute("data-workspace")).toBe("manual");
+    await page.getByLabel("Tab 切换工作模式", { exact: true }).uncheck();
+    await page.keyboard.press("Escape");
+    await root.focus();
+    await page.keyboard.press("Tab");
+    expect(await root.getAttribute("data-workspace")).toBe("manual");
+    await page.getByRole("button", { name: "AI 工作台", exact: true }).click();
+    await composer.fill("");
+    await page.getByRole("button", { name: "提交裁剪方案", exact: true }).click();
+    await approvePending(page);
+    await waitForChainState(page, "preview", "awaiting_review");
+    await page.getByRole("button", { name: "查看预览", exact: true }).click();
+    await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('video[aria-label="成片预览"]')?.readyState ?? 0) >= 4);
+    await page.getByRole("button", { name: "播放成片", exact: true }).click();
+    await expect.poll(() => page.getByLabel("成片播放位置", { exact: true }).inputValue().then(Number)).toBeGreaterThan(0);
+    await page.getByRole("button", { name: "暂停成片", exact: true }).click();
+    await page.getByLabel("成片播放位置", { exact: true }).press("Home");
+    await mkdir(".tools/dual-workspace", { recursive: true });
+    for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080], [800, 700]]) {
+      await page.setViewportSize({ width, height });
+      for (const mode of ["ai", "manual"] as const) {
+        await page.getByRole("button", { name: mode === "ai" ? "AI 工作台" : "手动剪辑", exact: true }).click();
+        if (width === 800 && await page.getByLabel("项目与素材栏", { exact: true }).isVisible())
+          await page.getByRole("button", { name: "显示或收起项目与素材", exact: true }).click();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: `.tools/dual-workspace/${mode}-${width}x${height}.png`, animations: "disabled" });
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("button", { name: "AI 工作台", exact: true }).click();
+    await composer.fill("仍然保留的草稿");
+    await page.getByRole("button", { name: "手动剪辑", exact: true }).click();
+    await page.getByRole("button", { name: "撤销上一步", exact: true }).click();
+    expect(await page.getByTestId("sequence-clip").count()).toBe(0);
+    await page.getByRole("button", { name: "AI 工作台", exact: true }).click();
+    expect(await composer.inputValue()).toBe("仍然保留的草稿");
+    const highDpi = await page.context().browser()!.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
+    try {
+      await highDpi.goto(page.url());
+      await highDpi.getByLabel("后台已连接", { exact: true }).waitFor();
+      expect(await highDpi.evaluate(() => devicePixelRatio)).toBe(2);
+      for (const name of ["AI 工作台", "手动剪辑"]) {
+        await highDpi.getByRole("button", { name, exact: true }).click();
+        await highDpi.screenshot({ path: `.tools/dual-workspace/${name === "AI 工作台" ? "ai" : "manual"}-high-dpi.png`, animations: "disabled" });
+      }
+    } finally { await highDpi.close(); }
+  }, { mediaWorkerTestAdapter: undefined });
+}, 90_000);
+
 it("freezes the queued follow-up asset and model while browsing another source", async () => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -207,7 +312,14 @@ async function withWorkbench(run: (page: Page, home: string, daemon: AveDaemon) 
         .getByText("浏览器回归", { exact: true })
         .waitFor();
       expect(daemon.store.projects.listProjects({ principalId: "owner", role: "owner", projectIds: null })[0]?.title).toBe("浏览器回归");
-      await run(page, home, daemon);
+      try {
+        await run(page, home, daemon);
+      } catch (error) {
+        await mkdir(".tools/dual-workspace", { recursive: true });
+        await page.screenshot({ path: ".tools/dual-workspace/browser-failure.png" });
+        console.error("layout diagnostic", await page.locator(".ave-timeline,.ave-timeline-toolbar,.ave-seq-band,.ave-seq-band-head,.ave-seq-strip,.ave-seq-summary,.ave-seq-remove").evaluateAll(nodes => nodes.map(node => ({className:node.className,rect:node.getBoundingClientRect().toJSON(),scrollTop:node.scrollTop,scrollLeft:node.scrollLeft,scrollHeight:node.scrollHeight}))));
+        throw error;
+      }
       expect(errors).toEqual([]);
     } finally { await browser.close(); }
   } finally {
@@ -250,6 +362,8 @@ async function waitForChainState(
 
 /** Approve through the card's own action, named by its purpose. */
 async function approvePending(page: Page, purpose = "预览方案") {
+  await page.getByRole("button", { name: "AI 工作台", exact: true }).click();
+  await page.getByRole("tab", { name: "AI 助手", exact: true }).click();
   await page
     .getByRole("article", { name: `${purpose} · 待确认` })
     .getByRole("button", { name: "批准并执行", exact: true })
@@ -308,7 +422,7 @@ it("previews an imported NTSC clip and submits the default two-second trim for r
     await waitForChainState(page, "preview", "awaiting_review");
     await page.getByRole("button", { name: /查看预览|查看成片/ }).click();
     await page.waitForFunction(() => {
-      const video = document.querySelector<HTMLVideoElement>('video[controls]:not([aria-label="素材预览"])');
+      const video = document.querySelector<HTMLVideoElement>('video[aria-label="成片预览"]');
       return video && video.videoWidth === 640 && video.videoHeight === 360 && Math.abs(video.duration - 2.002) < 0.001;
     });
     // Loading a candidate moves the monitor to the cut, so the suite returns to
@@ -438,8 +552,10 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
   await withWorkbench(async (page, home) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByLabel("AVE Studio 顶栏").waitFor();
-    await page.getByLabel("多轨非线性时间线").waitFor();
     await page.getByLabel("Agent 对话与审批面板").waitFor();
+    await page.getByRole("button", { name: "手动剪辑", exact: true }).click();
+    await page.getByLabel("多轨非线性时间线").waitFor();
+    await page.getByRole("button", { name: "AI 工作台", exact: true }).click();
 
     const clip = path.join(home, "studio-demo.mp4");
     await promisify(execFile)("ffmpeg", [
@@ -454,7 +570,9 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
     const composer = page.getByLabel("Agent 剪辑指令");
     await composer.fill("/waveform");
     await page.getByRole("button", { name: "发送" }).click();
+    await page.getByRole("button", { name: "手动剪辑", exact: true }).click();
     await page.getByLabel("音频波形图").waitFor();
+    await page.getByRole("button", { name: "AI 工作台", exact: true }).click();
 
     // Submit trim plan and approve directly through Agent composer slash commands
     await composer.fill("/trim 0.4 1.6 保留中段一点六秒");
@@ -486,7 +604,8 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
     await composer.press("ArrowUp");
     expect(await composer.inputValue()).toBe("/approve");
 
-    // Verify Timeline marker, snapping toggle, and resize handles
+    // Verify Timeline marker, snapping toggle, and resize handles in the editor.
+    await page.getByRole("button", { name: "手动剪辑", exact: true }).click();
     await page.getByRole("button", { name: "+标记" }).click();
     await page.getByText("1M", { exact: true }).waitFor();
     await page.getByRole("separator", { name: "调整左侧素材栏宽度" }).waitFor();
@@ -503,6 +622,7 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
 
 it("builds a two-clip concatenation in the timeline band and submits it for approval", async () => {
   await withWorkbench(async (page, home) => {
+    await page.getByRole("button", { name: "手动剪辑", exact: true }).click();
     await page.setViewportSize({ width: 1440, height: 900 });
     const clip = path.join(home, "sequence-demo.mp4");
     await promisify(execFile)("ffmpeg", [
@@ -1016,6 +1136,7 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
 
 it("delivers the caption list as a .srt next to the media from the band", async () => {
   await withWorkbench(async (page, home) => {
+    await page.getByRole("button", { name: "手动剪辑", exact: true }).click();
     const clip = path.join(home, "sidecar.mp4");
     await promisify(execFile)("ffmpeg", [
       "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25",
@@ -1069,6 +1190,7 @@ it("delivers the caption list as a .srt next to the media from the band", async 
 
 it("places an imported still picture for the still default duration, without an in-point", async () => {
   await withWorkbench(async (page, home) => {
+    await page.getByRole("button", { name: "手动剪辑", exact: true }).click();
     const card = path.join(home, "card.png");
     await promisify(execFile)("ffmpeg", [
       "-v", "error", "-f", "lavfi", "-i", "color=c=orange:s=320x180:d=1",
@@ -1108,6 +1230,7 @@ it("places an imported still picture for the still default duration, without an 
 
 it("unwinds and reapplies the band's named edits, including the clear that hides the band", async () => {
   await withWorkbench(async (page, home) => {
+    await page.getByRole("button", { name: "手动剪辑", exact: true }).click();
     const clip = path.join(home, "undo-demo.mp4");
     await promisify(execFile)("ffmpeg", [
       "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25",

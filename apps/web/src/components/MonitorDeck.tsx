@@ -24,10 +24,12 @@ import {
 import { Icon } from "./Icon.js";
 import { AudioMeter } from "./AudioMeter.js";
 import { HotNumberInput } from "./HotNumberInput.js";
+import { PreviewTransport } from "./PreviewTransport.js";
 
 export type RightMonitorTab = "program" | "object" | "qa";
 
 interface MonitorDeckProps {
+  mode?: "ai" | "manual";
   onViewChange?: (view: "source" | RightMonitorTab) => void;
   sourceRequest: number;
   inspectionTime?: number;
@@ -93,11 +95,37 @@ interface MonitorDeckProps {
 }
 
 export function MonitorDeck(p: MonitorDeckProps) {
+  const [wide, setWide] = useState(() => window.innerWidth > 1360);
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 1361px)");
+    const update = () => setWide(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
   const [view, setView] = useState<"source" | RightMonitorTab>("source");
-  useEffect(() => { p.onViewChange?.(view); }, [view, p.onViewChange]);
+  useEffect(() => {
+    p.onViewChange?.(view);
+  }, [view, p.onViewChange]);
   useEffect(() => {
     setView("source");
   }, [p.sourceRequest]);
+  const modeViews = useRef({ ai: "source", manual: "source" } as Record<
+    "ai" | "manual",
+    typeof view
+  >);
+  const previousMode = useRef(p.mode ?? "ai");
+  useEffect(() => {
+    const next = p.mode ?? "ai";
+    modeViews.current[previousMode.current] = view;
+    previousMode.current = next;
+    setView(modeViews.current[next]);
+    comparison.current?.pause();
+  }, [p.mode]);
+  const dual =
+    p.mode === "manual" &&
+    wide &&
+    p.maximizedPane === "none" &&
+    (view === "source" || view === "program");
   const [compareMode, setCompareMode] = useState(false);
   const [splitPct, setSplitPct] = useState(50);
   const comparison = useRef<HTMLVideoElement>(null);
@@ -167,6 +195,7 @@ export function MonitorDeck(p: MonitorDeckProps) {
   return (
     <section
       className="ave-monitors"
+      data-dual={dual}
       aria-label="视频预览工作区"
       data-focus-scope="monitor"
     >
@@ -220,10 +249,15 @@ export function MonitorDeck(p: MonitorDeckProps) {
       </header>
       <div
         className="ave-monitor-view"
-        hidden={view !== "source"}
+        data-monitor="source"
+        hidden={view !== "source" && !dual}
         aria-label="源监视器"
-        onPointerDown={() => p.onFocusPane("source")}
+        onPointerDown={() => {
+          p.onFocusPane("source");
+          if (dual) setView("source");
+        }}
       >
+        {dual && <div className="ave-monitor-label">Source · 原素材</div>}
         <div className="ave-monitor-stage">
           {p.snapshot && p.selectedAsset && p.client ? (
             <SourcePreview
@@ -507,10 +541,15 @@ export function MonitorDeck(p: MonitorDeckProps) {
       </div>
       <div
         className="ave-monitor-view"
-        hidden={view !== "program"}
+        data-monitor="program"
+        hidden={view !== "program" && !dual}
         aria-label="成片审片"
-        onPointerDown={() => p.onFocusPane("program")}
+        onPointerDown={() => {
+          p.onFocusPane("program");
+          if (dual) setView("program");
+        }}
       >
+        {dual && <div className="ave-monitor-label">Program · 成片</div>}
         <div className="ave-monitor-stage">
           {p.previewUrl ? (
             <div className="ave-program-deck">
@@ -520,7 +559,6 @@ export function MonitorDeck(p: MonitorDeckProps) {
                     ref={p.programVideoRef}
                     aria-label="成片预览"
                     src={p.previewUrl}
-                    controls
                     playsInline
                     onTimeUpdate={syncComparison}
                     onSeeked={syncComparison}
@@ -622,6 +660,19 @@ export function MonitorDeck(p: MonitorDeckProps) {
             </div>
           )}
         </div>
+        {p.previewUrl && (
+          <PreviewTransport
+            videoRef={p.programVideoRef}
+            source={p.previewUrl}
+            playing={p.programPlaying}
+            fps={
+              p.previewPlan?.outputRate
+                ? Number(p.previewPlan.outputRate.num) /
+                  Number(p.previewPlan.outputRate.den)
+                : fps
+            }
+          />
+        )}
         <div className="ave-review-toolbar">
           <span className="ave-status-msg">
             {p.previewUrl ? "文件完整性已校验" : "尚未加载成片"}

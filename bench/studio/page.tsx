@@ -836,21 +836,17 @@ async function run(options: BenchOptions): Promise<BenchResult> {
 }
 
 function Studio({ rail, timeline, agent }: { rail: RailProps; timeline: TimelineProps; agent: AgentProps }) {
-  // Mirrors the app shell (.ave-studio > .ave-body > rail | .ave-center | dock)
-  // so the panels are viewport-bounded and scroll internally like the real studio.
+  // Composite stress fixture: the AI shell with the real manual timeline kept
+  // visible too, so the historical cuts/waveform integrity workload is unchanged.
   return React.createElement(
     "div",
-    { className: "ave-studio" },
+    { className: "ave-studio", "data-workspace": "ai", style: { "--rail-width": "268px", "--preview-width": "400px" } },
     React.createElement(
       "div",
       { className: "ave-body" },
-      React.createElement(ProjectRail, rail),
-      React.createElement(
-        "div",
-        { className: "ave-center" },
-        React.createElement(TimelineDeck, timeline),
-      ),
-      React.createElement(AgentDock, agent),
+      React.createElement("div", { className: "ave-rail-slot" }, React.createElement(ProjectRail, { ...rail, mode: "ai" })),
+      React.createElement("div", { className: "ave-center" }, React.createElement(TimelineDeck, timeline)),
+      React.createElement("div", { className: "ave-agent-slot" }, React.createElement(AgentDock, { ...agent, width: undefined })),
     ),
   );
 }
