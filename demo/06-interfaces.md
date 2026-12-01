@@ -191,20 +191,22 @@ type TrimOperation = OperationBase & {
 type TransformOperation = TrimOperation & {
   crop: { x: string; y: string; width: string; height: string };
   scale: { width: string; height: string };
-  rotationDegrees: string;
+  rotationDegrees: RotationDegrees; // 只能是 ROTATIONS 之一
 };
 type AudioOperation = TrimOperation & { gainMilli: string; mute: boolean }; // fadeIn/fadeOut 同样可用（afade）
 type TransitionOperation = OperationBase & {
   leftClipId: string;
   rightClipId: string;
-  kind: "crossfade" | "fade";
+  kind: TransitionKind; // TRANSITION_KINDS：crossfade | fade | fadeWhite | wipe | slide
   duration: Rational;
+  audioCurve?: TransitionAudioCurve; // constantGain（缺省）| constantPower
 };
 type SubtitleOperation = OperationBase & {
   cueId: string;
   range: TimeRange;
   text: string;
-  mode: "metadata" | "burn-in";
+  mode: SubtitleMode; // metadata | burn-in
+  style?: CaptionStyle; // burn-in 专用；各字段取 CAPTION_* 元组
 };
 
 type AcceptedEditPlan = EditPlanDraftV1 & {
