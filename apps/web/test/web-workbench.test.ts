@@ -244,10 +244,11 @@ describe("@ave/web workbench", () => {
     const approval = (purpose: "preview" | "final" | "export", status: "pending" | "approved" | "rejected") => ({
       approvalId: `ap-${purpose}`,
       projectId: "p",
-      subjectType: "edit_plan" as const,
-      subjectId: "s",
+      subjectType: purpose === "preview" ? "edit_plan" : purpose === "final" ? "candidate_revision" : "export",
+      subjectId: purpose === "preview" ? "s" : purpose === "final" ? "job-preview" : "job-final",
       subjectRevision: "0",
       subjectHash: hash64,
+      planHash: hash64,
       baseTimelineRevision: "0",
       purpose,
       requiredInputs: [],
