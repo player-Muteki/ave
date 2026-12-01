@@ -1,14 +1,35 @@
 import {
+  CAPTION_BACKGROUNDS,
+  CAPTION_COLORS,
+  CAPTION_OUTLINES,
+  CAPTION_SIZES,
+  CAPTION_ANCHORS,
+  ROTATIONS,
   STILL_DEFAULT_SECONDS,
   STILL_ONLY_SEQUENCE_RATE,
+  TRANSITION_KINDS,
   type AssetMetadata,
+  type CaptionAnchor,
+  type CaptionBackground,
+  type CaptionColor,
+  type CaptionOutline,
+  type CaptionSidecarFormat,
+  type CaptionSize,
   type EditPlanDraftV1,
   type EditorEvent,
   type JobSnapshot,
+  type OutputAudioChannels,
+  type OutputMediaKind,
+  type OutputQuality,
+  type OutputScaling,
   type ProjectSnapshot,
   type Rational,
+  type RotationDegrees,
   type SourceAsset,
+  type SubtitleMode,
   type TimeRange,
+  type TransitionAudioCurve,
+  type TransitionKind,
 } from "@ave/contracts";
 
 function parseSeconds(value: string): Rational {
@@ -500,7 +521,8 @@ export interface SequenceFraming {
 }
 
 export type SequenceFrameAspect = "source" | "9:16" | "1:1" | "4:5";
-export type SequenceRotation = "0" | "90" | "180" | "270";
+/** Quarter turns, in the contract's own vocabulary. */
+export type SequenceRotation = RotationDegrees;
 
 export const SEQUENCE_ASPECT_LABEL: Record<SequenceFrameAspect, string> = {
   source: "原画",
@@ -564,12 +586,12 @@ export function parseTransitionSeconds(value: string): Rational {
 
 /** Quarter turns in click order, so one button cycles through all four. */
 export function nextSequenceRotation(current: SequenceRotation | undefined): SequenceRotation {
-  const order: SequenceRotation[] = ["0", "90", "180", "270"];
+  const order: readonly SequenceRotation[] = ROTATIONS;
   return order[(order.indexOf(current ?? "0") + 1) % order.length]!;
 }
 
 /** Sidecar (`mov_text`) or burned-in subtitles, mirroring the plan's cue mode. */
-export type SequenceCaptionMode = "metadata" | "burn-in";
+export type SequenceCaptionMode = SubtitleMode;
 
 /**
  * Where a burned-in cue is drawn and how large it is. `size` is a tier, not a
@@ -577,19 +599,22 @@ export type SequenceCaptionMode = "metadata" | "burn-in";
  * and the exported cut read the same.
  */
 export interface SequenceCaptionStyle {
-  anchor: "bottom" | "top";
-  size: "small" | "medium" | "large";
+  anchor: CaptionAnchor;
+  size: CaptionSize;
   /** Text colour; `white` is the renderer's default and stays out of the plan. */
-  color?: "white" | "yellow" | "black";
+  color?: CaptionColor;
   /** Edge width; `thin` is the renderer's hairline default. */
-  outline?: "none" | "thin" | "thick";
+  outline?: CaptionOutline;
   /** FilmCraft's `background`: a 75 % black box behind the line instead of an edge. */
-  background?: "none" | "box";
+  background?: CaptionBackground;
 }
 
-export const SEQUENCE_CAPTION_COLORS = ["white", "yellow", "black"] as const;
-export const SEQUENCE_CAPTION_OUTLINES = ["none", "thin", "thick"] as const;
-export const SEQUENCE_CAPTION_BACKGROUNDS = ["none", "box"] as const;
+/** The band's pickers read the contract's tuples, so a new tier cannot be missed. */
+export const SEQUENCE_CAPTION_COLORS = CAPTION_COLORS;
+export const SEQUENCE_CAPTION_OUTLINES = CAPTION_OUTLINES;
+export const SEQUENCE_CAPTION_BACKGROUNDS = CAPTION_BACKGROUNDS;
+export const SEQUENCE_CAPTION_ANCHORS = CAPTION_ANCHORS;
+export const SEQUENCE_CAPTION_SIZES = CAPTION_SIZES;
 
 export const DEFAULT_SEQUENCE_CAPTION_STYLE: SequenceCaptionStyle = {
   anchor: "bottom",
@@ -616,9 +641,15 @@ export interface SequenceCaptionSettings {
  * restricted to the direction this profile draws (the boundary moves right, so
  * the new shot arrives from the left).
  */
-export type SequenceTransitionKind = "crossfade" | "fade" | "fadeWhite" | "wipe" | "slide";
+export type SequenceTransitionKind = TransitionKind;
 
-export const SEQUENCE_TRANSITION_LABEL: Record<SequenceTransitionKind, string> = {
+/** Every kind the label map must name, in the contract's order. */
+export const SEQUENCE_TRANSITION_KINDS = TRANSITION_KINDS;
+
+/** What the band's transition picker holds: one of the contract kinds, or "none". */
+export type SequenceTransitionChoice = SequenceTransitionKind | "none";
+
+export const SEQUENCE_TRANSITION_LABEL: Record<TransitionKind, string> = {
   crossfade: "交叉淡化",
   fade: "黑场过渡",
   fadeWhite: "白场过渡",
@@ -670,7 +701,7 @@ export function outputFrameFor(key: string): { width: number; height: number } |
 export interface SequenceOutputScaling {
   key: "fit" | "fill" | "stretch";
   label: string;
-  plan: "scaleToFit" | "scaleToFill" | "stretchToFill";
+  plan: OutputScaling;
 }
 
 export const SEQUENCE_OUTPUT_SCALINGS: readonly SequenceOutputScaling[] = [
@@ -706,7 +737,7 @@ export const SEQUENCE_DELIVERY_RATES: readonly SequenceDeliveryRate[] = [
  * out", which is what every earlier plan did.
  */
 export interface SequenceOutputMedia {
-  key: "video" | "audio";
+  key: OutputMediaKind;
   label: string;
 }
 
@@ -1057,7 +1088,7 @@ export function nextOverlaySize(percent: OverlaySizePercent): OverlaySizePercent
  * profile authors a CRF tier because the encoder is constant-quality anyway.
  */
 export interface SequenceOutputQuality {
-  key: "high" | "standard" | "light";
+  key: OutputQuality;
   label: string;
   crf: number;
 }
@@ -1103,7 +1134,7 @@ export interface SequenceCaptionSidecar {
   key: string;
   label: string;
   /** `null` writes no file; otherwise the extension/format of the sidecar. */
-  format: "srt" | "vtt" | null;
+  format: CaptionSidecarFormat | null;
 }
 
 export const SEQUENCE_CAPTION_SIDECARS: readonly SequenceCaptionSidecar[] = [
@@ -1221,7 +1252,7 @@ export interface SequenceAudioChannels {
   key: string;
   label: string;
   /** Channels for the delivered stream; `null` leaves the mix's own layout. */
-  channels: "mono" | "stereo" | null;
+  channels: OutputAudioChannels | null;
 }
 
 export const SEQUENCE_AUDIO_CHANNELS: readonly SequenceAudioChannels[] = [
@@ -1230,7 +1261,7 @@ export const SEQUENCE_AUDIO_CHANNELS: readonly SequenceAudioChannels[] = [
   { key: "stereo", label: "立体声", channels: "stereo" },
 ];
 
-export function audioChannelsFor(key: string): "mono" | "stereo" | null {
+export function audioChannelsFor(key: string): OutputAudioChannels | null {
   const choice = SEQUENCE_AUDIO_CHANNELS.find((candidate) => candidate.key === key);
   if (!choice) throw new Error(`未知的声道档位：${key}。`);
   return choice.channels;
@@ -1243,7 +1274,7 @@ export function audioChannelsFor(key: string): "mono" | "stereo" | null {
  * `constantGain` is what every earlier plan rendered.
  */
 export interface SequenceAudioCurve {
-  key: "constantGain" | "constantPower";
+  key: TransitionAudioCurve;
   label: string;
 }
 
@@ -1252,7 +1283,7 @@ export const SEQUENCE_AUDIO_CURVES: readonly SequenceAudioCurve[] = [
   { key: "constantPower", label: "等功率" },
 ];
 
-export function audioCurveFor(key: string): "constantGain" | "constantPower" {
+export function audioCurveFor(key: string): TransitionAudioCurve {
   const choice = SEQUENCE_AUDIO_CURVES.find((candidate) => candidate.key === key);
   if (!choice) throw new Error(`未知的转场音频曲线：${key}。`);
   return choice.key;

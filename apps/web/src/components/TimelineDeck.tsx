@@ -8,6 +8,7 @@ import type {
   WaveformSummary,
 } from "@ave/contracts";
 import { snapToTargets } from "../keyboard-scope.js";
+import { DeliveryStrip, deliveryControls } from "./DeliveryStrip.js";
 import {
   OVERLAY_CORNER_LABEL,
   SEQUENCE_ASPECT_LABEL,
@@ -25,6 +26,7 @@ import {
   SEQUENCE_H264_LEVELS,
   SEQUENCE_OUTPUT_LOUDNESS,
   SEQUENCE_OUTPUT_QUALITIES,
+  SEQUENCE_TRANSITION_KINDS,
   SEQUENCE_TRANSITION_LABEL,
   clampTrimWindow,
   describeAssetMeta,
@@ -1216,11 +1218,11 @@ export function TimelineDeck({
                 }
               >
                 <option value="none">无</option>
-                <option value="crossfade">{SEQUENCE_TRANSITION_LABEL.crossfade}</option>
-                <option value="fade">{SEQUENCE_TRANSITION_LABEL.fade}</option>
-                <option value="fadeWhite">{SEQUENCE_TRANSITION_LABEL.fadeWhite}</option>
-                <option value="wipe">{SEQUENCE_TRANSITION_LABEL.wipe}</option>
-                <option value="slide">{SEQUENCE_TRANSITION_LABEL.slide}</option>
+                {SEQUENCE_TRANSITION_KINDS.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {SEQUENCE_TRANSITION_LABEL[kind]}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="ave-seq-transition">
@@ -1253,249 +1255,39 @@ export function TimelineDeck({
                 ))}
               </select>
             </label>
-            <label className="ave-seq-output">
-              成片
-              <select
-                aria-label="成片尺寸"
-                value={sequenceOutputFrame}
-                title="成片尺寸：每段裁剪/旋转后装入该画幅（怎么装由右边的「铺满」决定），预览始终是 640x360 代理"
-                onChange={(e) => onSequenceOutputFrameChange(e.target.value)}
-              >
-                {SEQUENCE_OUTPUT_FRAMES.map((frame) => (
-                  <option key={frame.key} value={frame.key}>
-                    {frame.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="ave-seq-output">
-              铺满
-              <select
-                aria-label="铺满"
-                value={sequenceOutputScaling}
-                disabled={sequenceOutputFrame === "source"}
-                title={
-                  sequenceOutputFrame === "source"
-                    ? "铺满方式只在选了成片尺寸时才有意义：原素材按素材自己的画幅交付"
-                    : "画面怎么装进成片尺寸（FilmCraft 的 ExportSettings.scaling）：信箱=整幅可见补黑边；裁满=填满画幅、裁掉超出的部分；拉伸=填满但变形"
-                }
-                onChange={(e) => onSequenceOutputScalingChange(e.target.value)}
-              >
-                {SEQUENCE_OUTPUT_SCALINGS.map((choice) => (
-                  <option key={choice.key} value={choice.key}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label
-              className="ave-seq-output"
-              title="交付像素比（FilmCraft 的 ExportSettings.pixel_aspect，写进 H.264 VUI）：画面尺寸不变，只改变播放器该把每个像素画成什么形状；方形以外是变形宽银幕/HDV 母版的做法，预览始终方形"
-            >
-              像素比
-              <select
-                aria-label="交付像素比"
-                value={sequencePixelAspect}
-                disabled={sequenceOutputMedia === "audio"}
-                onChange={(e) => onSequencePixelAspectChange(e.target.value)}
-              >
-                {SEQUENCE_PIXEL_ASPECTS.map((choice) => (
-                  <option key={choice.key} value={choice.key}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label
-              className="ave-seq-output"
-              title="交付声明的 H.264 级别（FilmCraft 的 ExportSettings.h264_level）：写进码流的 level 字段，给按级别验收的平台/播放器用；级别低于画面本身需要的会被抬到最低可行级别，QA 报告里同时记下写的和实际声明的"
-            >
-              级别
-              <select
-                aria-label="H.264 级别"
-                value={sequenceH264Level}
-                disabled={sequenceOutputMedia === "audio"}
-                onChange={(e) => onSequenceH264LevelChange(e.target.value)}
-              >
-                {SEQUENCE_H264_LEVELS.map((choice) => (
-                  <option key={choice.key} value={choice.key}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="ave-seq-output">
-              画质
-              <select
-                aria-label="画质"
-                value={sequenceQuality}
-                title="成片编码档位（libx264 恒定质量：CRF 越小越清晰、文件越大；预览始终是廉价代理）"
-                onChange={(e) => onSequenceQualityChange(e.target.value)}
-              >
-                <option value="default">默认</option>
-                {SEQUENCE_OUTPUT_QUALITIES.map((tier) => (
-                  <option key={tier.key} value={tier.key}>
-                    {tier.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label
-              className="ave-seq-output"
-              title="交付关键帧间隔（FilmCraft 的 ExportSettings.keyframe_distance）：关闭场景切换检测，保证写出的是严格等距的关键帧，平台拖动进度条时才有可跳的点"
-            >
-              关键帧
-              <select
-                aria-label="关键帧间隔"
-                value={sequenceKeyframe}
-                onChange={(e) => onSequenceKeyframeChange(e.target.value)}
-              >
-                {SEQUENCE_KEYFRAME_CHOICES.map((choice) => (
-                  <option
-                    key={choice.key}
-                    value={choice.key}
-                    disabled={
-                      (sequenceOutputMedia === "audio" || sequenceIntraOnly) && choice.key !== "auto"
-                    }
-                  >
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label
-              className="ave-seq-output"
-              title="全帧内交付（FilmCraft 的 ExportSettings.h264_intra_only）：每帧都写成 IDR，文件可以随处起播、随处下刀，代价是体积；与关键帧间隔互斥"
-            >
-              <input
-                type="checkbox"
-                aria-label="全帧内交付"
-                checked={sequenceIntraOnly}
-                disabled={sequenceOutputMedia === "audio"}
-                onChange={(e) => onSequenceIntraOnlyChange(e.target.checked)}
-              />
-              全帧内
-            </label>
-            <label
-              className="ave-seq-output"
-              title="交付码率上限（FilmCraft 的 ExportSettings.max_bitrate_kbps）：成片仍按画质档位恒定质量编码，但任何一秒的画面码率都不越过这条上限，给有上传限额的平台用；预览不受影响"
-            >
-              码率上限
-              <select
-                aria-label="交付码率上限"
-                value={sequenceBitrateCap}
-                onChange={(e) => onSequenceBitrateCapChange(e.target.value)}
-              >
-                {SEQUENCE_BITRATE_CAPS.map((choice) => (
-                  <option
-                    key={choice.key}
-                    value={choice.key}
-                    disabled={sequenceOutputMedia === "audio" && choice.key !== "auto"}
-                  >
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label
-              className="ave-seq-output"
-              title="交付响度（FilmCraft 的 ExportSettings.audio.loudness）：成片渲染完后测一次整体响度（EBU R128），再按差值线性增益到目标值，峰值压到 −1 dBTP 以下；预览始终是原始混音，不参与归一"
-            >
-              响度
-              <select
-                aria-label="交付响度"
-                value={sequenceOutputLoudness}
-                onChange={(e) => onSequenceOutputLoudnessChange(e.target.value)}
-              >
-                {SEQUENCE_OUTPUT_LOUDNESS.map((choice) => (
-                  <option
-                    key={choice.key}
-                    value={choice.key}
-                    disabled={!sequenceAudio && choice.key !== "off"}
-                  >
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label
-              className="ave-seq-output"
-              title="交付字幕文件（FilmCraft 的 Captions ▸ Create Sidecar File）：把 cue 列表写成独立 .srt/.vtt 随交付文件一起保存，时间走成片时钟并随交付区间平移裁剪；纯音频交付只能靠它带字幕"
-            >
-              字幕文件
-              <select
-                aria-label="交付字幕文件"
-                value={sequenceCaptionSidecar}
-                disabled={captionCount === 0}
-                onChange={(e) => onSequenceCaptionSidecarChange(e.target.value)}
-              >
-                {SEQUENCE_CAPTION_SIDECARS.map((choice) => (
-                  <option key={choice.key} value={choice.key}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label
-              className="ave-seq-output"
-              title="交付带声音（FilmCraft 的 ExportSettings.include_audio）：关掉后文件里没有音轨，不是静音的音轨；推子/静音/淡变都无处可听"
-            >
-              <input
-                type="checkbox"
-                aria-label="交付带声音"
-                checked={sequenceAudio}
-                onChange={(e) => onSequenceAudioChange(e.target.checked)}
-              />
-              声音
-            </label>
-            <label
-              className="ave-seq-output"
-              title="交付声道（FilmCraft 的 AudioSettings.channels）：混音是多少声道就写多少，还是折成单声道/立体声；单声道是左右声道的算术平均（0.5·(L+R)，不是 −3 dB 功率和），预览始终是原始混音"
-            >
-              声道
-              <select
-                aria-label="交付声道"
-                value={sequenceAudioChannels}
-                disabled={!sequenceAudio}
-                onChange={(e) => onSequenceAudioChannelsChange(e.target.value)}
-              >
-                {SEQUENCE_AUDIO_CHANNELS.map((choice) => (
-                  <option key={choice.key} value={choice.key}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="ave-seq-output">
-              介质
-              <select
-                aria-label="交付介质"
-                value={sequenceOutputMedia}
-                title="交付介质（FilmCraft 的 Format::is_audio_only）：纯音频只写出一条音轨（.m4a），预览仍是有画面的代理，供审片"
-                onChange={(e) => onSequenceOutputMediaChange(e.target.value)}
-              >
-                {SEQUENCE_OUTPUT_MEDIA.map((choice) => (
-                  <option key={choice.key} value={choice.key}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="ave-seq-output">
-              交付
-              <select
-                aria-label="交付速率"
-                value={sequenceDeliveryRate}
-                title="交付速率（FilmCraft 的 ExportSettings.frame_rate，缺省=跟随栅格）：只重采样写出去的文件，时间线仍是原来的栅格，剪辑点不变。名字里不带「帧率」，因为序列带的「帧率」是剪辑栅格，两个控件不能被同一个标签命中"
-                onChange={(e) => onSequenceDeliveryRateChange(e.target.value)}
-              >
-                {SEQUENCE_DELIVERY_RATES.map((choice) => (
-                  <option key={choice.key} value={choice.key}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <DeliveryStrip
+              controls={deliveryControls({
+                outputFrame: sequenceOutputFrame,
+                onOutputFrame: onSequenceOutputFrameChange,
+                outputScaling: sequenceOutputScaling,
+                onOutputScaling: onSequenceOutputScalingChange,
+                pixelAspect: sequencePixelAspect,
+                onPixelAspect: onSequencePixelAspectChange,
+                h264Level: sequenceH264Level,
+                onH264Level: onSequenceH264LevelChange,
+                quality: sequenceQuality,
+                onQuality: onSequenceQualityChange,
+                keyframe: sequenceKeyframe,
+                onKeyframe: onSequenceKeyframeChange,
+                intraOnly: sequenceIntraOnly,
+                onIntraOnly: onSequenceIntraOnlyChange,
+                bitrateCap: sequenceBitrateCap,
+                onBitrateCap: onSequenceBitrateCapChange,
+                loudness: sequenceOutputLoudness,
+                onLoudness: onSequenceOutputLoudnessChange,
+                captionSidecar: sequenceCaptionSidecar,
+                onCaptionSidecar: onSequenceCaptionSidecarChange,
+                audio: sequenceAudio,
+                onAudio: onSequenceAudioChange,
+                audioChannels: sequenceAudioChannels,
+                onAudioChannels: onSequenceAudioChannelsChange,
+                outputMedia: sequenceOutputMedia,
+                onOutputMedia: onSequenceOutputMediaChange,
+                deliveryRate: sequenceDeliveryRate,
+                onDeliveryRate: onSequenceDeliveryRateChange,
+                captionCount,
+              })}
+            />
             <label
               className="ave-seq-start"
               title="成片游标（FilmCraft 的序列播放头）：切开、入点、出点都读这个秒数，按序列帧栅格向下取整"

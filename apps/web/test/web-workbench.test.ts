@@ -1,4 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { OUTPUT_AUDIO_CHANNELS, OUTPUT_MEDIA_KINDS, OUTPUT_QUALITIES } from "@ave/contracts";
+import { deliveryControls } from "../src/components/DeliveryStrip.js";
+import {
+  SEQUENCE_CAPTION_SIDECARS,
+  SEQUENCE_DELIVERY_RATES,
+  SEQUENCE_OUTPUT_FRAMES,
+} from "../src/workbench-state.js";
 import {
   nextShuttleSpeed,
   shouldIgnoreSingleKeyShortcut,
@@ -2144,5 +2151,108 @@ describe("@ave/web workbench", () => {
     expect(bounded.undo[bounded.undo.length - 1]!.label).toBe(
       `改第 ${SEQUENCE_HISTORY_LIMIT + 8} 次`,
     );
+  });
+});
+
+describe("delivery strip rows", () => {
+  const base = {
+    outputFrame: "source",
+    onOutputFrame: () => {},
+    outputScaling: "fit",
+    onOutputScaling: () => {},
+    pixelAspect: "auto",
+    onPixelAspect: () => {},
+    h264Level: "auto",
+    onH264Level: () => {},
+    quality: "default",
+    onQuality: () => {},
+    keyframe: "auto",
+    onKeyframe: () => {},
+    intraOnly: false,
+    onIntraOnly: () => {},
+    bitrateCap: "auto",
+    onBitrateCap: () => {},
+    loudness: "off",
+    onLoudness: () => {},
+    captionSidecar: "none",
+    onCaptionSidecar: () => {},
+    audio: true,
+    onAudio: () => {},
+    audioChannels: "mix",
+    onAudioChannels: () => {},
+    outputMedia: "video",
+    onOutputMedia: () => {},
+    deliveryRate: "grid",
+    onDeliveryRate: () => {},
+    captionCount: 3,
+  };
+
+  it("keeps one row per delivery knob, in the band's order, with the same labels", () => {
+    const rows = deliveryControls(base);
+    expect(rows.map((row) => row.aria)).toEqual([
+      "成片尺寸",
+      "铺满",
+      "交付像素比",
+      "H.264 级别",
+      "画质",
+      "关键帧间隔",
+      "全帧内交付",
+      "交付码率上限",
+      "交付响度",
+      "交付字幕文件",
+      "交付带声音",
+      "交付声道",
+      "交付介质",
+      "交付速率",
+    ]);
+    expect(rows.filter((row) => row.kind === "checkbox").map((row) => row.aria)).toEqual([
+      "全帧内交付",
+      "交付带声音",
+    ]);
+  });
+
+  it("greys out the knobs the current delivery cannot honour", () => {
+    const rows = (state: typeof base) =>
+      Object.fromEntries(deliveryControls(state).map((row) => [row.aria, row]));
+
+    // A source-sized delivery has nothing to fill, and an audio-only file has no
+    // picture knob to set.
+    const sourceSize = rows(base);
+    expect(sourceSize["铺满"]!.disabled).toBe(true);
+    const audioOnly = rows({ ...base, outputMedia: "audio" });
+    expect(audioOnly["交付像素比"]!.disabled).toBe(true);
+    expect(audioOnly["H.264 级别"]!.disabled).toBe(true);
+    expect(audioOnly["全帧内交付"]!.disabled).toBe(true);
+    // ...and its per-choice rules, not just the control.
+    const cap = audioOnly["交付码率上限"]!.choices!;
+    expect(cap.find((choice) => choice.key === "auto")!.disabled).toBe(false);
+    expect(cap.filter((choice) => choice.key !== "auto").every((choice) => choice.disabled)).toBe(true);
+
+    // Muting the delivery greys the loudness ladder except "off", and the sidecar
+    // cannot be asked for when the program has no cues at all.
+    const silent = rows({ ...base, audio: false });
+    expect(silent["交付声道"]!.disabled).toBe(true);
+    const loudness = silent["交付响度"]!.choices!;
+    expect(loudness.find((choice) => choice.key === "off")!.disabled).toBe(false);
+    expect(loudness.filter((choice) => choice.key !== "off").every((c) => c.disabled)).toBe(true);
+    expect(rows({ ...base, captionCount: 0 })["交付字幕文件"]!.disabled).toBe(true);
+
+    // An all-intra delivery owns the keyframe grid, so the interval is not offered.
+    const intra = rows({ ...base, intraOnly: true })["关键帧间隔"]!.choices!;
+    expect(intra.filter((choice) => choice.key !== "auto").every((c) => c.disabled)).toBe(true);
+  });
+
+  it("offers exactly the contract's choices for each row", () => {
+    const choiceKeys = Object.fromEntries(
+      deliveryControls(base)
+        .filter((row) => row.choices)
+        .map((row) => [row.aria, row.choices!.map((choice) => choice.key)]),
+    );
+    expect(choiceKeys["成片尺寸"]).toEqual(SEQUENCE_OUTPUT_FRAMES.map((frame) => frame.key));
+    expect(choiceKeys["交付介质"]).toEqual(OUTPUT_MEDIA_KINDS);
+    expect(choiceKeys["交付声道"]).toEqual(["mix", ...OUTPUT_AUDIO_CHANNELS]);
+    expect(choiceKeys["画质"]).toEqual(["default", ...OUTPUT_QUALITIES]);
+    expect(choiceKeys["交付速率"]).toEqual(SEQUENCE_DELIVERY_RATES.map((choice) => choice.key));
+    expect(choiceKeys["交付字幕文件"]).toEqual(SEQUENCE_CAPTION_SIDECARS.map((c) => c.key));
   });
 });
