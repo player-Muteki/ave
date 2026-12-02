@@ -531,6 +531,53 @@ export const AcceptedEditPlanSchema = EditPlanDraftV1Schema.extend({
 }).strict();
 export type AcceptedEditPlan = z.infer<typeof AcceptedEditPlanSchema>;
 
+/** Project-owned editable media, independent of the project's service revision. */
+export const EditingDocumentSchema = z.object({
+  schemaVersion: z.literal("ave.editing/v1"),
+  sequenceId: id,
+  draft: EditPlanDraftV1Schema,
+  protectedClips: z.array(z.object({ clipId: id, mode: z.enum(["content", "position"]) }).strict()).max(64),
+  lockedTrackIds: z.array(id).max(16),
+  manualClipIds: z.array(id).max(64),
+  splitSources: z.array(z.object({ clipId: id, parentClipId: id }).strict()).max(64),
+}).strict();
+export type EditingDocument = z.infer<typeof EditingDocumentSchema>;
+
+export const EditingScopeSchema = z.object({
+  clipIds: z.array(id).max(64), range: TimeRangeSchema.optional(),
+}).strict();
+export type EditingScope = z.infer<typeof EditingScopeSchema>;
+export const PlanningEditingContextSchema = z.object({
+  baseVersion: z.number().int().nonnegative(), scope: EditingScopeSchema,
+}).strict();
+
+export const EditingDifferenceSchema = z.object({
+  kind: z.enum(["added", "removed", "changed", "moved"]),
+  clipId: id.optional(), trackId: id.optional(), range: TimeRangeSchema.optional(),
+  fields: z.array(z.string().min(1)), manual: z.boolean(),
+}).strict();
+export type EditingDifference = z.infer<typeof EditingDifferenceSchema>;
+
+export const EditingOperationSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("insert"), clipId: id, source: AssetStreamRefSchema,
+    sourceRange: TimeRangeSchema, beforeClipId: id.optional() }).strict(),
+  z.object({ kind: z.literal("remove"), clipId: id }).strict(),
+  z.object({ kind: z.literal("trim"), clipId: id, sourceRange: TimeRangeSchema }).strict(),
+  z.object({ kind: z.literal("split"), clipId: id, at: RationalSchema, newClipId: id }).strict(),
+  z.object({ kind: z.literal("move"), clipId: id, beforeClipId: id.optional() }).strict(),
+  z.object({ kind: z.literal("audio"), clipId: id, source: AssetStreamRefSchema,
+    gainMilli: AudioOperationSchema.shape.gainMilli, mute: z.boolean() }).strict(),
+  z.object({ kind: z.literal("subtitle"), clipId: id, cueId: id, text: SubtitleOperationSchema.shape.text,
+    range: TimeRangeSchema, mode: z.enum(SUBTITLE_MODES).optional(), style: CaptionStyleSchema.optional() }).strict(),
+  z.object({ kind: z.literal("removeSubtitle"), cueId: id }).strict(),
+  z.object({ kind: z.literal("transition"), leftClipId: id, rightClipId: id, look: z.enum(TRANSITION_KINDS),
+    duration: RationalSchema, audioCurve: z.enum(TRANSITION_AUDIO_CURVES).optional() }).strict(),
+  z.object({ kind: z.literal("removeTransition"), leftClipId: id, rightClipId: id }).strict(),
+  z.object({ kind: z.literal("protect"), clipId: id, mode: z.enum(["content", "position", "none"]) }).strict(),
+  z.object({ kind: z.literal("lockTrack"), trackId: id, locked: z.boolean() }).strict(),
+]);
+export type EditingOperation = z.infer<typeof EditingOperationSchema>;
+
 export const EditorRoleSchema = z.enum(["viewer", "operator", "owner"]);
 export type EditorRole = z.infer<typeof EditorRoleSchema>;
 export const EditorPrincipalSchema = z
@@ -773,6 +820,7 @@ export const PlanningRunSummarySchema = z.object({
   requestId: requestId.optional(),
   prompt: z.string().optional(),
   scope: PlanningScopeSchema.optional(),
+  editing: PlanningEditingContextSchema.optional(),
   model: ModelRefSchema.optional(),
   detail: z.string().optional(),
   error: EditorErrorSchema.optional(),
@@ -1408,6 +1456,7 @@ export const StartPlanningRunInputSchema = z
     prompt: z.string().min(1).max(64_000),
     conversationId: id.optional(),
     objectEditScope: PlanningScopeSchema.optional(),
+    editing: PlanningEditingContextSchema.optional(),
     model: z
       .object({ provider: z.string().min(1), id: z.string().min(1) })
       .strict()

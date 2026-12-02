@@ -1,3 +1,4 @@
+import { editingRenderForPlan } from "../editing-renders.js";
 import { randomUUID } from "node:crypto";
 import {
   AcceptedEditPlanSchema,
@@ -33,6 +34,9 @@ export interface StoredApproval {
 }
 
 export interface CreatePlanInput {
+  /** Host-assigned provenance keeps independent version/candidate jobs separate. */
+  editingRequest?: string;
+  renderOnly?: boolean;
   requestId: string;
   runId: string;
   toolCallId: string;
@@ -318,12 +322,13 @@ export class PlanApprovalRepository {
     return this.tx.mutate({
       projectId: draft.projectId,
       requestId: input.requestId,
-      payload: { draft, runId: input.runId, toolCallId: input.toolCallId },
+      payload: { draft, runId: input.runId, toolCallId: input.toolCallId, ...(input.editingRequest ? { editingRequest: input.editingRequest } : {}) },
       execute: () => {
         const existing = this.tx.db
           .prepare("SELECT plan_id FROM plans WHERE plan_id = ?")
           .get(idempotencyKey) as { plan_id: string } | undefined;
         const planHash = sha256Json({
+          ...(input.editingRequest ? { editingRequest: input.editingRequest } : {}),
           draft,
           deterministicBackendId: draft.preferredDeterministicBackendId ?? "ffmpeg",
         });
@@ -355,7 +360,7 @@ export class PlanApprovalRepository {
           .run(plan.planId, plan.projectId, planHash, plan.revision, JSON.stringify(plan));
         this.insertApproval(approval);
         const cause = { runId: input.runId, causationId: input.toolCallId };
-        this.tx.emit(draft.projectId, "plan.proposed", { planId: plan.planId, planHash }, cause);
+        this.tx.emit(draft.projectId, "plan.proposed", { planId: plan.planId, planHash, ...(input.renderOnly ? { renderOnly: true } : {}) }, cause);
         this.tx.emit(
           draft.projectId,
           "approval.requested",
@@ -519,6 +524,11 @@ export class PlanApprovalRepository {
             decision: "approved",
           });
           return { approval: approved };
+        }
+        if (current.purpose === "final" || current.purpose === "export") {
+          const plan = this.planForApproval(current);
+          if (editingRenderForPlan(this.tx, current.projectId, plan.planId)?.purpose === "preview")
+            editorFailure("PERMISSION_DENIED", "此方案仅获准生成预览。请从已保存的工程版本发起导出。");
         }
         const grant = ApprovalGrantSchema.parse({
           grantId: randomUUID(),

@@ -17,6 +17,43 @@ CREATE TABLE IF NOT EXISTS projects (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS editing_versions (
+  project_id TEXT NOT NULL REFERENCES projects(project_id),
+  version INTEGER NOT NULL,
+  metadata TEXT NOT NULL,
+  document TEXT NOT NULL,
+  PRIMARY KEY(project_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS editing_heads (
+  project_id TEXT PRIMARY KEY REFERENCES projects(project_id),
+  version INTEGER NOT NULL,
+  cursor INTEGER NOT NULL,
+  FOREIGN KEY(project_id, version) REFERENCES editing_versions(project_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS editing_undo_path (
+  project_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  version INTEGER NOT NULL,
+  PRIMARY KEY(project_id, position),
+  FOREIGN KEY(project_id, version) REFERENCES editing_versions(project_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS editing_candidates (
+  project_id TEXT NOT NULL REFERENCES projects(project_id),
+  candidate_id TEXT NOT NULL,
+  conversation_id TEXT NOT NULL REFERENCES conversations(conversation_id),
+  plan_id TEXT NOT NULL REFERENCES plans(plan_id),
+  base_version INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  PRIMARY KEY(project_id, candidate_id),
+  UNIQUE(project_id, plan_id)
+);
+CREATE INDEX IF NOT EXISTS editing_candidates_by_chat ON editing_candidates(project_id, conversation_id);
+CREATE INDEX IF NOT EXISTS editing_candidates_by_status ON editing_candidates(project_id, status);
+
 CREATE TABLE IF NOT EXISTS project_grants (
   project_id TEXT NOT NULL REFERENCES projects(project_id),
   principal_id TEXT NOT NULL,
@@ -209,6 +246,13 @@ CREATE TABLE IF NOT EXISTS project_settings (
   project_id TEXT PRIMARY KEY REFERENCES projects(project_id),
   document TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS editing_renders (
+  project_id TEXT NOT NULL REFERENCES projects(project_id),
+  plan_id TEXT PRIMARY KEY REFERENCES plans(plan_id),
+  document TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS editing_renders_by_project ON editing_renders(project_id);
 
 CREATE TABLE IF NOT EXISTS upload_receipts (
   upload_id TEXT PRIMARY KEY,

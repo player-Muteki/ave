@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { z } from "zod";
-import * as contracts from "../src/v1.ts";
+import { tsImport } from "tsx/esm/api";
+const contracts = await tsImport("../src/index.ts", import.meta.url);
 
 // Each entry is independently addressable by Worker and client validators.
 // Binary bodies are framed bytes; only their JSON headers belong here.

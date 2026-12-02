@@ -451,7 +451,7 @@ export class JobOutboxRepository {
     });
   }
 
-  private planForJob(job: JobSnapshot) {
+  planForJob(job: JobSnapshot) {
     if (this.grants.requireProjectRow(job.projectId).revision !== job.revision || !job.approvalId) {
       editorFailure("REVISION_CONFLICT", "The project changed during the job");
     }
@@ -797,6 +797,7 @@ export class JobOutboxRepository {
     model?: { provider: string; id: string },
     objectEditScope?: StartPlanningRunInput["objectEditScope"],
     conversationId?: string,
+    editing?: StartPlanningRunInput["editing"],
   ) {
     this.grants.authorizeProject(projectId, principal, "operator");
     if (conversationId) this.projects.requireConversation(projectId, conversationId, principal);
@@ -816,6 +817,7 @@ export class JobOutboxRepository {
         principalId: principal.principalId,
         ...(model ? { model } : {}),
         ...(objectEditScope ? { objectEditScope } : {}),
+        ...(editing ? { editing } : {}),
         ...(conversationId ? { conversationId } : {}),
       },
       execute: () => {
@@ -831,6 +833,7 @@ export class JobOutboxRepository {
           prompt,
           ...(model ? { model } : {}),
           ...(objectEditScope ? { scope: objectEditScope } : {}),
+          ...(editing ? { editing } : {}),
           ...(conversationId ? { conversationId } : {}),
         });
         created = true;

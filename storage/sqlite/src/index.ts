@@ -7,3 +7,4 @@ export * from "./repositories/project-asset-repository.js";
 export * from "./repositories/plan-approval-repository.js";
 export * from "./repositories/job-outbox-repository.js";
 export * from "./repositories/object-edit-repository.js";
+export * from "./editing-renders.js";

@@ -471,3 +471,90 @@ describe("@ave/sqlite 5-repository coordinator", () => {
     }
   });
 });
+
+describe("shared editing versions", () => {
+  it("reconciles a lost receipt, isolates competing chats, and restores the active undo path after restart", async () => {
+    const {root, store, cas} = await createTempEnv();
+    const {projectId} = store.projects.createProject({requestId:"project", title:"剪辑", principal:OWNER});
+    const chat = store.projects.createConversation({requestId:"a", projectId,title:"A"}, OWNER).conversationId;
+    const other = store.projects.createConversation({requestId:"b", projectId,title:"B"}, OWNER).conversationId;
+    const bytes = Buffer.from("test source");
+    const blob = await cas.putBytes(bytes, "video/mp4");
+    const media = makeAsset("asset", bytes);
+    media.probe = await cas.writeJson({format:{start_time:"0.000000",duration:"8.0"},streams:[{index:0, codec_type:"video",time_base:"1/25", start_pts:0,duration_ts:200}]});
+    media.presentationIndex = await cas.writeJson({frames:[]});
+    store.projects.recordConstantRateStream(media.presentationIndex.sha256, media.streams[0]!.streamUid);
+    store.projects.addAsset(projectId, media, "import", OWNER);
+    const snapshot = store.projects.getProjectSnapshot(projectId, OWNER);
+    const draft = makeDraft(projectId, snapshot.revision, snapshot.baseAssetManifestHash, media);
+    const firstClip = draft.trimOperations[0]!;
+    draft.trimOperations.push({...structuredClone(firstClip), clipId:"clip-2", opId:"op-2", order:"2",
+      recordRange:{start:{num:"2",den:"1"}, duration:firstClip.recordRange.duration}});
+    const submit = (runId:string, baseVersion:number, conversationId:string, proposed:EditPlanDraftV1) => {
+      const plan = store.plans.createPlan({requestId:"plan-"+runId, runId, toolCallId:"submit", draft:proposed, principal:OWNER}).plan;
+      return store.projects.editing.acceptPlan({projectId, planId:plan.planId, runId, requestId:"accept-"+runId,
+        conversationId, scope:{clipIds:[]}, baseVersion}, OWNER);
+    };
+    const editing = store.projects.editing;
+    const first = submit("initial",0,chat,draft);
+    expect(first.current).toMatchObject({version:1, parentVersion:0, source:{runId:"initial", conversationId:chat}});
+    const save = {action:"edit" as const, projectId, requestId:"save", baseVersion:1,
+      changes:[{kind:"protect" as const, clipId:"clip-1", mode:"position" as const}]};
+    expect(editing.change(save, OWNER).current?.version).toBe(2);
+    expect(editing.change(save, OWNER).current?.version).toBe(2);
+    expect(()=>editing.change({...save,requestId:"old-save"}, OWNER)).toThrow(/v2/);
+    expect(()=>editing.change({...save,baseVersion:2}, OWNER)).toThrow(/different content/);
+    expect(()=>editing.change({...save,requestId:"viewer-save"}, {principalId:"reader",role:"viewer",projectIds:[projectId]})).toThrow(/operator/);
+    expect(store.plans.getMutationResult(projectId,"save",OWNER)?.response).toMatchObject({current:{version:2}});
+    expect(submit("late-first",0,other,draft).candidates[0]).toMatchObject({baseVersion:0, status:"stale"});
+    const bad = structuredClone(draft);
+    bad.trimOperations[0]!.sourceRange.start = {num:"1", den:"1"};
+    expect(()=>submit("protected",2,chat,bad)).toThrow();
+    const outside = {kind:"trim" as const,clipId:"clip-2",sourceRange:{start:{num:"40",den:"1"},duration:{num:"2",den:"1"}}};
+    expect(()=>editing.change({...save,baseVersion:2,requestId:"past-end",changes:[outside]},OWNER)).toThrow(/源区间/);
+    const adjusted = structuredClone(draft);
+    adjusted.trimOperations[1]!.sourceRange.start = {num:"1",den:"1"};
+    const a = submit("a-adjust",2,chat,adjusted).candidates[0]!;
+    const b = submit("b-adjust",2,other,adjusted).candidates[0]!;
+    expect(a.candidateId).not.toBe(b.candidateId);
+    expect(editing.state(projectId, OWNER,chat).candidates.map(c=>c.candidateId)).toEqual([a.candidateId]);
+    expect(editing.state(projectId, OWNER).current!.document.draft.trimOperations[1]!.sourceRange.start.num).toBe("0");
+    const apply = {action:"apply" as const, projectId, conversationId:chat, baseVersion:2, candidateId:a.candidateId, requestId:"apply"};
+    expect(()=>editing.change({...apply,requestId:"wrong",conversationId:other},OWNER)).toThrow(/聊天/);
+    expect(editing.change(apply,OWNER).current!.version).toBe(3);
+    expect(editing.change(apply,OWNER).current!.version).toBe(3);
+    expect(editing.candidate(projectId,b.candidateId,OWNER).status).toBe("stale");
+    expect(()=>editing.change({...apply, requestId:"race",baseVersion:3,candidateId:b.candidateId, conversationId:other},OWNER)).toThrow(/旧版本/);
+    const undone = editing.change({action:"undo",projectId,requestId:"undo",baseVersion:3},OWNER);
+    expect(undone).toMatchObject({canRedo:true,current:{version:4,kind:"undo",document:{
+      protectedClips:[{clipId:"clip-1",mode:"position"}]}}});
+    expect(undone.current!.document.draft.trimOperations[1]!.sourceRange.start.num).toBe("0");
+    store.close();
+
+    const reopened = await AveStore.create(root);
+    reopened.bindCas(cas);
+    try {
+      const saved = reopened.projects.editing;
+      expect(saved.state(projectId,OWNER)).toMatchObject({canRedo:true, current:{version:4}});
+      expect(reopened.plans.getMutationResult(projectId,"apply",OWNER)?.response).toMatchObject({current:{version:3}});
+      const redo = saved.change({action:"redo",projectId,baseVersion:4,requestId:"redo"},OWNER);
+      expect(redo.current!.document.draft.trimOperations[1]!.sourceRange.start.num).toBe("1");
+      saved.change({action:"undo",projectId,baseVersion:5,requestId:"undo-2"},OWNER);
+      const restored = saved.change({action:"restore",projectId,baseVersion:6,version:1,requestId:"restore"},OWNER);
+      expect(restored).toMatchObject({canRedo:false, current:{version:7, parentVersion:6, kind:"restore",source:{restoredVersion:1}}});
+      const history = saved.history(projectId, OWNER, undefined, 2);
+      expect(history.versions.map(v=>v.version)).toEqual([7,6]);
+      expect(saved.history(projectId, OWNER, history.nextBeforeVersion,2).versions.map(v=>v.version)).toEqual([5,4]);
+      expect(saved.candidate(projectId,a.candidateId,OWNER).status).toBe("applied");
+      expect(saved.change({action:"discard",candidateId:b.candidateId,conversationId:other,
+        projectId,baseVersion:2,requestId:"discard"},OWNER).current?.version).toBe(7);
+      expect(saved.candidate(projectId,b.candidateId,OWNER).status).toBe("discarded");
+
+      await rm(cas.pathFor(blob));
+      expect(()=>saved.change({action:"restore",projectId,baseVersion:7,version:2,requestId:"missing"},OWNER)).toThrow(/素材/);
+      expect(saved.state(projectId,OWNER).current?.version).toBe(7);
+      expect(reopened.plans.getMutationResult(projectId,"missing",OWNER)).toBeNull();
+      expect(reopened.projects.getProjectSnapshot(projectId,OWNER).revision).toBe(snapshot.revision);
+    } finally {reopened.close();}
+  });
+});

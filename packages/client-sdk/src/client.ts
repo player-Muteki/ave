@@ -7,6 +7,9 @@ import {
   type CreateJobRequestSchema,
   type CreateProjectInputSchema,
   type DecideApprovalResultSchema,
+  type EditingState, type EditingVersion, type EditingHistory,
+  type ChangeEditingSequenceInput, type RenderEditingVersionInput, type RenderEditingVersionResultSchema,
+  type GetEditingStateInputSchema, type GetEditingVersionInputSchema, type ListEditingHistoryInputSchema,
   type EditorEvent,
   type EditorPrincipal,
   type EventsResultSchema,
@@ -219,6 +222,26 @@ export class AveClient {
 
   getProject(projectId: string) {
     return this.call<ProjectSnapshot>("video.v1.get_project", { projectId });
+  }
+
+  getEditingState(input: z.infer<typeof GetEditingStateInputSchema>) {
+    return this.call<EditingState>("video.v1.get_editing_state", input);
+  }
+
+  getEditingVersion(input: z.infer<typeof GetEditingVersionInputSchema>) {
+    return this.call<EditingVersion>("video.v1.get_editing_version", input);
+  }
+
+  listEditingHistory(input: z.infer<typeof ListEditingHistoryInputSchema>) {
+    return this.call<EditingHistory>("video.v1.list_editing_history", input);
+  }
+
+  changeEditingSequence(input: ChangeEditingSequenceInput) {
+    return this.call<EditingState>("video.v1.change_editing_sequence", input);
+  }
+
+  renderEditingVersion(input: RenderEditingVersionInput) {
+    return this.call<z.infer<typeof RenderEditingVersionResultSchema>>("video.v1.render_editing_version", input);
   }
 
   submitPlan(input: z.infer<typeof PlanReviewRequestSchema>) {

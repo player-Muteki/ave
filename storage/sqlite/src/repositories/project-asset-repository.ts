@@ -1,3 +1,5 @@
+import { assetTiming, type ProbeDocumentLike } from "../asset-timing.js";
+import { ProjectEditingSequence } from "../project-editing.js";
 import { randomUUID } from "node:crypto";
 import {
   AcceptedEditPlanSchema,
@@ -24,9 +26,6 @@ import {
   alignCfrTrimRange,
   assertPositiveRange,
   assertRoleAtLeast,
-  playbackDurationSeconds,
-  presentationSpans,
-  probeStartTime,
   rationalSub,
   removalTargets,
   sha256Json,
@@ -38,22 +37,14 @@ import { restorePlanningRequests } from "../planning-requests.js";
 
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 
-interface ProbeDocumentLike {
-  format?: { start_time?: string; duration?: string };
-  streams: Array<{
-    index: number;
-    codec_type?: string;
-    time_base?: string;
-    start_pts?: number;
-    duration_ts?: number;
-  }>;
-}
-
 export class ProjectAssetRevisionRepository {
+  readonly editing: ProjectEditingSequence;
   constructor(
     private readonly tx: TransactionCoordinator,
     private readonly grants: DeviceGrantRepository,
-  ) {}
+  ) {
+    this.editing = new ProjectEditingSequence(tx, grants, this);
+  }
 
   createProject(input: {
     requestId: string;
@@ -350,67 +341,7 @@ export class ProjectAssetRevisionRepository {
           0,
         )
       : null;
-    const byIndex = new Map(
-      probe.streams.map((stream) => [stream.index, stream]),
-    );
-    const withoutDuration = asset.streams.filter(
-      ({ streamIndex, kind }) =>
-        (kind === "audio" || kind === "video") &&
-        byIndex.get(streamIndex)?.duration_ts === undefined,
-    );
-    const spans = presentationSpans(index, asset, withoutDuration);
-    const streams = asset.streams.map(
-      ({
-        streamIndex,
-        streamUid,
-        kind,
-        codec,
-        timeBase,
-        averageRate,
-        width,
-        height,
-        sampleRate,
-      }) => {
-        const stream = byIndex.get(streamIndex);
-        const sameClock =
-          stream?.codec_type === kind &&
-          stream.time_base === `${timeBase.num}/${timeBase.den}`;
-        const start = sameClock ? stream.start_pts : undefined;
-        const duration = sameClock ? stream.duration_ts : undefined;
-        const span = sameClock ? spans.get(streamIndex) : undefined;
-        const measured =
-          span &&
-          (start === undefined ||
-            (Number.isSafeInteger(start) && BigInt(start) === span.first))
-            ? span
-            : undefined;
-        return {
-          streamUid,
-          kind,
-          codec,
-          timeBase,
-          averageRate,
-          width,
-          height,
-          sampleRate,
-          startPts: Number.isSafeInteger(start)
-            ? String(start)
-            : measured?.first.toString(),
-          durationTicks:
-            duration !== undefined &&
-            duration >= 0 &&
-            Number.isSafeInteger(duration)
-              ? String(duration)
-              : measured && (measured.end - measured.first).toString(),
-        };
-      },
-    );
-    const inputStartTime = probeStartTime(probe.format?.start_time);
-    const durationSeconds = playbackDurationSeconds(
-      probe.format?.duration,
-      inputStartTime,
-      streams,
-    );
+    const {streams, inputStartTime, durationSeconds} = assetTiming(asset, probe, () => index);
     return {
       asset,
       frameCount,

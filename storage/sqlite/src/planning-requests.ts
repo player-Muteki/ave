@@ -51,6 +51,7 @@ export function restorePlanningRequests(
     const state =
       event.type === "run.started" ? "running" : event.type.slice(4);
     if (event.type === "plan.proposed") {
+      if (payload.renderOnly === true) continue;
       if (!previous) {
         const plan = plans.find(
           (plan) => plan.planId === payload.planId && plan.runId === runId,
@@ -107,6 +108,7 @@ export function restorePlanningRequests(
         : {}),
       ...(typeof payload.prompt === "string" ? { prompt: payload.prompt } : {}),
       ...(payload.scope ? { scope: payload.scope } : {}),
+      ...(payload.editing ? { editing: payload.editing } : {}),
       ...(payload.model ? { model: payload.model } : {}),
       ...(typeof payload.detail === "string" ? { detail: payload.detail } : {}),
       ...(payload.error ? { error: payload.error } : {}),

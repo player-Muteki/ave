@@ -9,3 +9,5 @@ export * from "./object-qa.js";
 export * from "./object-windows.js";
 export * from "./model-gateway.js";
 export * from "./authorization.js";
+export * from "./editing-document.js";
+export * from "./editing-operations.js";
