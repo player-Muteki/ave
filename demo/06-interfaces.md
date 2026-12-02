@@ -547,3 +547,14 @@ type WorkerEvent = WorkerRoute & (
 `error.retryable` 只是调度建议，不能绕过预算/次数上限。`sanitizedDetail` 不包含密钥、源路径或完整 prompt。
 
 旧客户端依靠稳定 coarse state；新增细节放 optional `phaseDetail`。未知可选字段可忽略，未知错误码映射为 INTERNAL 并保留 raw code 供诊断。协议升级用 fixtures 验证旧客户端×新 daemon、新客户端×旧 daemon。
+
+## 可选项目编辑接口
+
+| 接口 | 读写与结果 |
+| --- | --- |
+| `get_editing_state` | viewer 读取当前版本、指定聊天的候选、渲染绑定和撤销/重做可用状态。无序列时 current 为 null。 |
+| `get_editing_version`、`list_editing_history` | viewer 按项目、版本读取不可变快照或分页摘要。 |
+| `change_editing_sequence` | operator 以 requestId、baseVersion 提交初始化、操作批次、应用、放弃、恢复、撤销及重做。 |
+| `render_editing_version` | operator 为指定版本或候选申请整片、节目选区预览，或导出当前已保存版本。输出关联 planId，用此 ID 跟踪审批、任务和校验产物。 |
+
+`start_planning_run.editing` 为可选输入，与 conversationId 一起指定 baseVersion 及结构化 scope。模型通过现有工具获得冻结文档。审批仍检查项目 revision、素材和 purpose grant。编辑写入有独立版本，并使用既有 get_mutation_result 对账。项目／编辑版本均不可用于推断另一次请求的归属。具体字段由 `packages/contracts` 生成。

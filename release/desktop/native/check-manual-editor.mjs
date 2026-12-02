@@ -19,7 +19,13 @@ try {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.getByLabel("后台已连接", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "手动剪辑", exact: true }).click();
+  const openLegacy = async () => {
+    const menu = page.getByLabel("显示与布局", {exact:true});
+    if (!(await page.getByRole("button", {name:"旧版独立草稿",exact:true}).isVisible())) await menu.click();
+    await page.getByRole("button", {name:"旧版独立草稿",exact:true}).click();
+  };
+  await page.getByRole("button", { name: "精剪", exact: true }).click();
+  await openLegacy();
   const iframe = page.locator("iframe[title='AVE 手动剪辑']");
   const frame = await (await iframe.elementHandle()).contentFrame();
   await frame.waitForFunction(() => {
@@ -27,7 +33,11 @@ try {
     return window.filmcraftLoad?.readyMs && !!window.filmcraft?.info();
   }, null, { timeout: 35000 });
   const info = await frame.evaluate(() => window.filmcraft.info());
-  assert.equal(frame.url(), "ave-editor://local/");
+  const editorUrl = new URL(frame.url());
+  assert.equal(editorUrl.protocol, "ave-editor:");
+  assert.equal(editorUrl.host, "local");
+  assert.equal(editorUrl.pathname, "/");
+  assert.match(editorUrl.hash, /^#session=[0-9a-f-]{36}$/i);
   assert.equal(await frame.title(), "AVE");
   assert.equal(await frame.evaluate(() => window.isSecureContext), true);
   assert.equal(await frame.evaluate(() => typeof window.aveDesktop), "undefined");
@@ -47,9 +57,10 @@ try {
   assert.notEqual(edited.revision, project.revision);
   await frame.evaluate(() => window.filmcraft.request("ui.playback", { action: "play" }));
   await frame.waitForFunction(async (head) => (await window.filmcraft.inspect()).playhead !== head, before.playhead);
-  await page.getByRole("button", { name: "AI 工作台", exact: true }).click();
+  await page.getByRole("button", { name: "审片", exact: true }).click();
   assert.equal(await iframe.isVisible(), false);
-  await page.getByRole("button", { name: "手动剪辑", exact: true }).click();
+  await page.getByRole("button", { name: "精剪", exact: true }).click();
+  if (!(await iframe.isVisible())) await openLegacy();
   const after = await inspect();
   assert.equal(after.activeSequence, before.activeSequence);
   assert.equal((await frame.evaluate(() => window.filmcraft.execute("project.inspect"))).revision, edited.revision);
@@ -58,9 +69,9 @@ try {
   if (process.env.AVE_DESKTOP_SCREENSHOT) {
     await page.screenshot({ path: process.env.AVE_DESKTOP_SCREENSHOT });
   }
-  await page.getByRole("button", { name: "AVE 项目剪辑", exact: true }).click();
+  await page.getByRole("button", { name: "返回共享工程", exact: true }).click();
   assert.equal(await iframe.isVisible(), false);
-  await page.getByRole("button", { name: "打开手动剪辑", exact: true }).click();
+  await openLegacy();
   assert.equal(await iframe.isVisible(), true);
   assert.deepEqual(errors, []);
   const versions = await app.evaluate(() => process.versions.electron);
