@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { EditorError } from "@ave/contracts";
+import { changeEditingSequenceRpc, getEditingVersionRpc, getEditingStateRpc, listEditingHistoryRpc, renderEditingVersionRpc, EditorError } from "@ave/contracts";
 import { MANAGE_METHODS, READ_METHODS } from "@ave/domain";
 import { AveRpcRegistry, type AveRpcDependencies } from "../src/rpc-registry.js";
 
@@ -93,8 +93,8 @@ describe("AveRpcRegistry authorization boundary", () => {
     const { registry } = build();
     const methods = registry.listRegisteredMethods();
     const baseline = JSON.parse(readFileSync(new URL("../../../conformance/r0-baseline/baseline-spec.json", import.meta.url), "utf8"));
-    expect(methods).toEqual([...baseline.rpcSurface.mainSwitchMethods, "video.v1.create_conversation", "video.v1.rename_project"].sort());
-    expect(methods).toHaveLength(65);
+    expect(methods).toEqual([...baseline.rpcSurface.mainSwitchMethods, "video.v1.create_conversation", "video.v1.rename_project", changeEditingSequenceRpc.name, getEditingStateRpc.name, getEditingVersionRpc.name, listEditingHistoryRpc.name, renderEditingVersionRpc.name].sort());
+    expect(methods).toHaveLength(70);
     expect(methods).toEqual([...methods].sort());
     for (const method of READ_METHODS) expect(methods).toContain(method);
   });
@@ -185,7 +185,7 @@ describe("AveRpcRegistry authorization boundary", () => {
     };
     expect(plainFeatures.features).not.toContain("native-planner");
     expect(plainFeatures.features).not.toContain("mask-tracking");
-    expect(plainFeatures.operations).toHaveLength(65);
+    expect(plainFeatures.operations).toEqual(plain.registry.listRegisteredMethods());
 
     const attached = build({
       mediaWorker: {

@@ -17,6 +17,8 @@ def main() -> int:
     auth_txt = (ROOT / "packages/domain/src/authorization.ts").read_text(encoding="utf-8")
     v1_txt = (ROOT / "packages/contracts/src/v1.ts").read_text(encoding="utf-8")
 
+    v1_txt += (ROOT / "packages/contracts/src/editing-rpc.ts").read_text(encoding="utf-8")
+
     registered = set(re.findall(r'this\.register\(\s*"(video\.v1\.[a-z_]+)"', rpc_txt))
     expected_main = set(spec["rpcSurface"]["mainSwitchMethods"])
 
@@ -36,6 +38,9 @@ def main() -> int:
     errors: list[str] = []
     # Optional native workspace extension; the frozen R0 methods remain unchanged.
     expected_main |= {"video.v1.create_conversation", "video.v1.rename_project"}
+    editing_reads = {"video.v1.get_editing_state", "video.v1.get_editing_version", "video.v1.list_editing_history"}
+    expected_main |= editing_reads | {"video.v1.change_editing_sequence", "video.v1.render_editing_version"}
+    expected_read |= editing_reads
     if registered != expected_main:
         missing = sorted(expected_main - registered)
         extra = sorted(registered - expected_main)

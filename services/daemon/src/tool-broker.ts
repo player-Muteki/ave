@@ -3,7 +3,10 @@ import { sha256Json } from "@ave/domain";
 import type { AveStore } from "@ave/sqlite";
 import type { DaemonQueries } from "./store-queries.js";
 
+import { submitEditingProposal, validateEditingProposal, type FrozenEditingContext } from "./editing-planning.js";
+
 export interface PlannerScope {
+  editing?: FrozenEditingContext;
   projectId: string;
   runId: string;
   principal: EditorPrincipal;
@@ -37,8 +40,9 @@ export class AveToolBroker {
         const workflows = this.store.objectEdits.listObjectEdits(projectId, undefined, principal);
         return {
           projectId,
-          revision: p.revision,
-          baseAssetManifestHash: p.baseAssetManifestHash,
+          ...(this.scope.editing ? { editing: this.scope.editing } : {}),
+          revision: this.scope.editing?.revision ?? p.revision,
+          baseAssetManifestHash: this.scope.editing?.baseAssetManifestHash ?? p.baseAssetManifestHash,
           assetCount: p.assets.length,
           assets: p.assets.slice(0, 64).map((a) => ({
             assetId: a.assetId,
@@ -234,6 +238,7 @@ export class AveToolBroker {
       case "get_plan":
         return this.store.plans.getPlan(projectId, call.args.planId, principal);
       case "validate_edit_plan":
+        if (this.scope.editing) validateEditingProposal(call.args, this.scope.editing);
         this.store.plans.validateProposal(call.args, principal);
         return { valid: true };
       case "estimate_timeline":
@@ -247,20 +252,7 @@ export class AveToolBroker {
           principal,
         );
       case "submit_edit_plan": {
-        const { plan } = this.store.plans.createPlan({
-          runId,
-          toolCallId: call.toolCallId,
-          draft: call.args,
-          principal,
-          requestId: sha256Json([
-            "video-planner",
-            projectId,
-            principal.principalId,
-            runId,
-            call.toolCallId,
-          ]),
-        });
-        return { planId: plan.planId, planHash: plan.planHash, status: plan.status };
+        return submitEditingProposal(this.store, call.args, runId, call.toolCallId, principal, this.scope.editing);
       }
     }
   }

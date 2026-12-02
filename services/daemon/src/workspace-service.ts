@@ -17,7 +17,7 @@ import {
   type EditorPrincipal,
   type JobSnapshot,
 } from "@ave/contracts";
-import type { AveStore } from "@ave/sqlite";
+import { editingRenderForPlan, hasEditingRenders, type AveStore } from "@ave/sqlite";
 import type { AveJobSupervisor } from "./job-supervisor.js";
 
 const OWNER: EditorPrincipal = {
@@ -89,8 +89,8 @@ export class WorkspaceService {
   private async drain(): Promise<void> {
     for (const { projectId } of this.store.projects.listProjects(OWNER)) {
       const config = this.store.projects.workspace(projectId);
-      if (!config?.automaticExecution || !config.directory || config.error)
-        continue;
+      const automatic = Boolean(config?.automaticExecution && config.directory && !config.error);
+      if (!automatic && !hasEditingRenders(this.store.coordinator, projectId)) continue;
       const snapshot = this.store.projects.getProjectSnapshot(projectId, OWNER);
       for (const approval of snapshot.approvals) {
         if (
@@ -114,8 +114,9 @@ export class WorkspaceService {
         try {
           const plan = this.store.plans.planForApproval(approval);
           runId = plan.runId;
-          if (!this.store.projects.automaticPlanAllowed(projectId, plan.planId))
-            continue;
+          const render = editingRenderForPlan(this.store.coordinator, projectId, plan.planId);
+          if (render?.purpose === "preview" && approval.purpose !== "preview") continue;
+          if (!render && (!automatic || !this.store.projects.automaticPlanAllowed(projectId, plan.planId))) continue;
           if (
             plan.externalDestinations.length ||
             plan.generationRequests.length
@@ -133,7 +134,7 @@ export class WorkspaceService {
                       approvalId: approval.approvalId,
                       expectedRevision: approval.baseTimelineRevision,
                       decision: "approve",
-                      comment: "项目已启用本地自动执行",
+                      comment: render ? "执行指定编辑版本的本地渲染" : "项目已启用本地自动执行",
                     },
                     OWNER,
                   )
@@ -165,18 +166,18 @@ export class WorkspaceService {
           this.notify(projectId);
         }
       }
+      if (!config?.directory || config.error) continue;
       for (const job of snapshot.jobs) {
         if (
           job.kind !== "export" ||
           job.state !== "completed" ||
           job.savedFile ||
-          this.blocked.has(job.jobId)
+          job.saveError
         )
           continue;
         try {
           await this.saveExport(job, config.directory);
         } catch (error) {
-          this.blocked.add(job.jobId);
           const detail = describeEditorError(error).sanitizedDetail;
           this.store.jobs.updateJob(projectId, job.jobId, (current) => ({
             ...current,

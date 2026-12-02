@@ -1,8 +1,11 @@
+import { renderEditingVersion } from "./editing-render.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { ContentAddressedStore } from "@ave/cas";
 import {
   AnalyzeAssetInputSchema,
+  GetEditingStateInputSchema, GetEditingVersionInputSchema, ListEditingHistoryInputSchema,
+  ChangeEditingSequenceInputSchema, RenderEditingVersionInputSchema,
   AnswerRunQuestionInputSchema,
   ApprovalDecisionSchema,
   CancelUploadRequestSchema,
@@ -233,6 +236,7 @@ export class AveRpcRegistry {
         features: [
           "deterministic-editing",
           "persistent-jobs",
+          "shared-editing-sequence",
           "chunked-media",
           "device-channel",
           "deterministic-analysis",
@@ -306,6 +310,31 @@ export class AveRpcRegistry {
       onProjectEvent(parsed.projectId);
       return result;
     });
+
+    this.register("video.v1.get_editing_state", (input, principal) => {
+      const { projectId, conversationId, beforeCandidateId } = this.parse(GetEditingStateInputSchema, input);
+      return store.projects.editing.state(projectId, principal, conversationId, beforeCandidateId);
+    });
+
+    this.register("video.v1.get_editing_version", (input, principal) => {
+      const { projectId, version } = this.parse(GetEditingVersionInputSchema, input);
+      return store.projects.editing.version(projectId, version, principal);
+    });
+
+    this.register("video.v1.list_editing_history", (input, principal) => {
+      const { projectId, beforeVersion, limit } = this.parse(ListEditingHistoryInputSchema, input);
+      return store.projects.editing.history(projectId, principal, beforeVersion, limit);
+    });
+
+    this.register("video.v1.change_editing_sequence", (input, principal) => {
+      const parsed = this.parse(ChangeEditingSequenceInputSchema, input);
+      const state = store.projects.editing.change(parsed, principal);
+      onProjectEvent(parsed.projectId);
+      return state;
+    });
+
+    this.register("video.v1.render_editing_version", (input, principal) =>
+      renderEditingVersion(store, jobs, this.parse(RenderEditingVersionInputSchema, input), principal, onProjectEvent));
 
     this.register("video.v1.get_project", (input, principal) => {
       const { projectId } = this.parse(ProjectRequestSchema, input);

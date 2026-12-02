@@ -107,6 +107,12 @@ export interface FfmpegTools {
   ffprobe: string;
 }
 
+function deliveredCues(plan: AcceptedEditPlan) {
+  const start = plan.outputRange?.start ?? { num: "0", den: "1" };
+  return plan.subtitleOperations.map(cue => sharedDeliveredCue(cue, start, plan.outputRange?.duration))
+    .filter(cue => cue !== null);
+}
+
 export class FfmpegBackend implements DeterministicBackend {
   readonly id = "ffmpeg" as const;
   private fontconfigSupport?: Promise<boolean>;
@@ -481,9 +487,7 @@ export class FfmpegBackend implements DeterministicBackend {
     // the delivery, timed on the delivered clock (the export range rebases and
     // crops the cues exactly like the picture).
     const sidecarCues = plan.outputCaptionSidecar
-      ? plan.subtitleOperations
-          .map((cue) => sharedDeliveredCue(cue, plan.outputRange?.start ?? { num: "0", den: "1" }, plan.outputRange?.duration))
-          .filter((cue) => cue !== null)
+      ? deliveredCues(plan)
       : [];
     const sidecarText = plan.outputCaptionSidecar
       ? captionFileText(
@@ -1198,8 +1202,9 @@ ops.forEach((op, i) => {
     if (plan.deterministicBackendId !== "ffmpeg") {
       editorFailure("CAPABILITY_UNAVAILABLE", "The approved backend is unavailable");
     }
+    const cues = deliveredCues(plan);
     if (
-      plan.subtitleOperations.some((c) => c.mode === "burn-in") &&
+      cues.some((c) => c.mode === "burn-in") &&
       !(await this.burnInSubtitlesAvailable())
     ) {
       editorFailure(
@@ -1435,16 +1440,14 @@ ops.forEach((op, i) => {
     // that starts before the slice loses its head, one that ends after it is cut,
     // and one entirely outside disappears — FilmCraft burns only what the export
     // range contains.
-    const delivered = (cue: (typeof plan.subtitleOperations)[number]) =>
-      sharedDeliveredCue(cue, plan.outputRange?.start ?? { num: "0", den: "1" }, plan.outputRange?.duration);
     // A sound-only delivery has nowhere to put a subtitle stream; the cue list can
     // still leave as a sidecar file on the export job.
     const burnCues = audioOnly
       ? []
-      : plan.subtitleOperations.filter((c) => c.mode === "burn-in").map(delivered).filter((cue) => cue !== null);
+      : cues.filter((cue) => cue.mode === "burn-in");
     const metaCues = audioOnly
       ? []
-      : plan.subtitleOperations.filter((c) => c.mode === "metadata").map(delivered).filter((cue) => cue !== null);
+      : cues.filter((cue) => cue.mode === "metadata");
     const toSrt = (list: typeof plan.subtitleOperations) =>
       captionFileText(
         list.map((cue) => ({
@@ -2517,7 +2520,7 @@ function checkCandidate(
   // A sound-only delivery writes no subtitle stream at all, even when the plan
   // carries cues: they leave as a caption sidecar file instead.
   const metaSubs =
-    !audioOnly && expectSubtitles && plan.subtitleOperations.some((op) => op.mode === "metadata")
+    !audioOnly && expectSubtitles && deliveredCues(plan).some((op) => op.mode === "metadata")
       ? 1
       : 0;
   if (audioOnly) {

@@ -231,7 +231,7 @@ export class AveJobSupervisor {
       return;
     }
 
-    const plan = project.plans.find((p) => p.planHash === job.planHash);
+    const plan = this.store.jobs.planForJob(job);
     if (!plan) editorFailure("PROJECT_NOT_FOUND", "The approved plan is unavailable");
 
     if (job.kind === "export") {

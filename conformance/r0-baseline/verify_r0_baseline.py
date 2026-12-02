@@ -51,8 +51,10 @@ def main() -> int:
     # 3. Verify native RPC surface + authorization matrix
     rpc_txt = (ROOT / "services" / "daemon" / "src" / "rpc-registry.ts").read_text(encoding="utf-8")
     live_rpc_cases = sorted(set(re.findall(r'this\.register\(\s*"(video\.v1\.[a-z_]+)"', rpc_txt)))
-    if live_rpc_cases != sorted(set(spec["rpcSurface"]["mainSwitchMethods"]) | {"video.v1.create_conversation", "video.v1.rename_project"}):
-        errors.append("Native rpc-registry.ts must preserve R0 methods and the declared conversation extension")
+    editing_reads = {"video.v1.get_editing_state", "video.v1.get_editing_version", "video.v1.list_editing_history"}
+    extensions = {"video.v1.create_conversation", "video.v1.rename_project", "video.v1.change_editing_sequence", "video.v1.render_editing_version"} | editing_reads
+    if live_rpc_cases != sorted(set(spec["rpcSurface"]["mainSwitchMethods"]) | extensions):
+        errors.append("Native rpc-registry.ts must preserve R0 methods and the declared workspace extensions")
 
     auth_txt = (ROOT / "packages" / "domain" / "src" / "authorization.ts").read_text(encoding="utf-8")
     live_read = sorted(set(re.findall(
@@ -63,7 +65,7 @@ def main() -> int:
         r'"(video\.v1\.[a-z_]+)"',
         re.search(r"MANAGE_METHODS = new Set\(\[(.*?)\]\)", auth_txt, re.S).group(1),
     )))
-    if live_read != sorted(spec["rpcSurface"]["authorizationMatrix"]["readMethods"]):
+    if live_read != sorted(set(spec["rpcSurface"]["authorizationMatrix"]["readMethods"]) | editing_reads):
         errors.append("Native READ_METHODS mismatch vs R0 baseline")
     if live_manage != sorted(spec["rpcSurface"]["authorizationMatrix"]["manageMethods"]):
         errors.append("Native MANAGE_METHODS mismatch vs R0 baseline")

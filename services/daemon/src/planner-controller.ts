@@ -25,6 +25,7 @@ import type { PlannerControllerHook } from "./rpc-registry.js";
 import type { DaemonQueries } from "./store-queries.js";
 import { AveToolBroker } from "./tool-broker.js";
 import { sha256Json } from "@ave/domain";
+import { freezeEditingContext, type FrozenEditingContext } from "./editing-planning.js";
 import { isPeopleRemovalIntent } from "./people-removal-intent.js";
 
 export interface PlannerDefaults {
@@ -120,6 +121,8 @@ export class AvePlannerController implements PlannerControllerHook {
     this.store.devices.authorizeProject(input.projectId, principal, "operator");
     if (input.conversationId) this.store.projects.requireConversation(input.projectId, input.conversationId, principal);
     if (isPeopleRemovalIntent(input.prompt)) {
+      if (input.editing?.baseVersion || input.editing?.scope.range || input.editing?.scope.clipIds.length)
+        editorFailure("CAPABILITY_UNAVAILABLE", "人物移除需要单独的对象审片流程，当前剪辑版本保留");
       const scope = input.objectEditScope;
       if (!scope) editorFailure("INVALID_ARGUMENT", "请先选择要分析的视频素材和时间范围");
       const projectId = input.projectId;
@@ -186,15 +189,15 @@ export class AvePlannerController implements PlannerControllerHook {
       );
     }
 
-    const { receipt, created } = this.store.jobs.reservePlanningRun(
-      input.projectId,
-      input.requestId,
-      input.prompt,
-      principal,
-      input.model,
-      input.objectEditScope,
-      input.conversationId,
-    );
+    let editing: FrozenEditingContext | undefined;
+    const { receipt, created } = this.store.coordinator.runInTransaction(() => {
+      const reservation = this.store.jobs.reservePlanningRun(
+        input.projectId, input.requestId, input.prompt, principal, input.model,
+        input.objectEditScope, input.conversationId, input.editing,
+      );
+      if (reservation.created) editing = freezeEditingContext(this.store, input, principal);
+      return reservation;
+    });
     if (!created) {
       return {
         projectId: input.projectId,
@@ -229,6 +232,7 @@ export class AvePlannerController implements PlannerControllerHook {
       closed,
       channel: undefined as never,
       broker: new AveToolBroker(this.store, this.queries, {
+        editing,
         projectId: input.projectId,
         runId,
         principal,
