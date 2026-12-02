@@ -28,8 +28,8 @@ export function ModeSwitch({
     <nav className="ave-mode-switch" aria-label="工作模式">
       {(
         [
-          ["ai", "AI 工作台"],
-          ["manual", "手动剪辑"],
+          ["ai", "审片"],
+          ["manual", "精剪"],
         ] as const
       ).map(([value, title]) => (
         <button
@@ -42,7 +42,7 @@ export function ModeSwitch({
           {title}
         </button>
       ))}
-      {tabSwitch && <kbd title="非输入状态下切换工作模式">Tab 切换</kbd>}
+      {tabSwitch && <kbd title="非输入状态下切换工作模式">F6 切换</kbd>}
     </nav>
   );
 }

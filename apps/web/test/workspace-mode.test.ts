@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 import { shouldSwitchWorkspace } from "../src/workspace-mode.js";
 
-it("switches once on plain Tab and yields to input, modal, gesture and native shortcuts", () => {
+it("switches once on F6 and yields to input, modal, gesture and native shortcuts", () => {
   const tab = {
-    key: "Tab",
+    key: "F6",
     shiftKey: false,
     ctrlKey: false,
     metaKey: false,
@@ -27,7 +27,7 @@ it("switches once on plain Tab and yields to input, modal, gesture and native sh
     expect(shouldSwitchWorkspace({ ...tab, [key]: true }, false, false)).toBe(
       false,
     );
-  expect(shouldSwitchWorkspace({ ...tab, key: "Enter" }, false, false)).toBe(
+  expect(shouldSwitchWorkspace({ ...tab, key: "Tab" }, false, false)).toBe(
     false,
   );
 });

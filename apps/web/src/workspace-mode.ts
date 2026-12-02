@@ -10,7 +10,7 @@ export function readWorkspaceMode(): WorkspaceMode {
   }
 }
 
-/** Tab belongs to the workspace only outside text, modal and composite controls. */
+/** F6 changes layouts outside text, menus, dialogs and active gestures. */
 export function shouldSwitchWorkspace(
   event: Pick<
     KeyboardEvent,
@@ -27,7 +27,7 @@ export function shouldSwitchWorkspace(
   gestureActive: boolean,
 ): boolean {
   return (
-    event.key === "Tab" &&
+    event.key === "F6" &&
     !event.shiftKey &&
     !event.ctrlKey &&
     !event.metaKey &&

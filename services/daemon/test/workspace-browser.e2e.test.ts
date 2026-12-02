@@ -83,7 +83,7 @@ it("creates an automatic workspace with separate persistent chats, GFM messages,
       await page.getByRole("button", { name: "新建项目", exact: true }).click();
       await page.locator(".ave-project-title").getByText("项目多聊验收", { exact: true }).waitFor();
       expect(await page.locator(".ave-chat-item[aria-current=page]").innerText()).toBe("新聊天");
-      expect(await page.locator(".ave-topbar-right").isVisible()).toBe(false);
+      expect(await page.locator(".ave-topbar-right").getByRole("button",{name:"导出",exact:true}).isVisible()).toBe(true);
       const appNav = page.getByRole("navigation", { name: "应用导航", exact: true });
       const projectRail = page.getByLabel("项目与素材栏", { exact: true });
       expect(await appNav.getByRole("button", { name: "登录与模型授权", exact: true }).count()).toBe(1);
@@ -219,16 +219,22 @@ it("creates an automatic workspace with separate persistent chats, GFM messages,
       await page.waitForTimeout(60);
       expect(await page.evaluate(() => (window as unknown as { projectReads: number }).projectReads)).toBe(0);
       await composer.fill("保留前2秒"); await page.getByRole("button", { name: "发送", exact: true }).click();
+      await page.getByRole("button",{name:"已保存 · v1",exact:true}).waitFor();
+      await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('video[aria-label="当前工程 v1视频"]')?.readyState ?? 0) >= 2);
+      expect(daemon.store.projects.getProjectSnapshot(project.projectId,daemon.ownerPrincipal()).jobs.some(job=>job.kind==="export")).toBe(false);
+      const activity = page.locator(".ave-request").last().locator(".ave-run-activity");
+      await activity.locator("summary").click();
+      await activity.getByText("检查素材信息", { exact: true }).waitFor();
+      await activity.getByText("提交视频编辑", { exact: true }).waitFor();
+      // Keep the legacy explicit trim-and-deliver command and its file/reader regression alongside editable initial drafts.
+      await composer.fill("/trim 0 2 交付前两秒");
+      await page.getByRole("button", {name:"发送",exact:true}).click();
       const output = page.locator(".ave-chat-file-link").filter({ hasText: /^AVE-/ }).first();
       await output.waitFor({ timeout: 30000 });
       await expect.poll(() => page.locator(".ave-chat-item[aria-current=page] .ave-chat-activity").count()).toBe(0);
       const snapshot = daemon.store.projects.getProjectSnapshot(project.projectId, daemon.ownerPrincipal());
       const exported = snapshot.jobs.find(job => job.savedFile)!;
       expect(sha256Buf(await readFile(path.join(snapshot.workspace!.directory!, exported.savedFile!.relativePath)))).toBe(exported.savedFile!.sha256);
-      const activity = page.locator(".ave-request").last().locator(".ave-run-activity");
-      await activity.locator("summary").click();
-      await activity.getByText("检查素材信息", { exact: true }).waitFor();
-      await activity.getByText("提交视频编辑", { exact: true }).waitFor();
       await output.click();
       await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('video[aria-label="成片预览"]')?.readyState ?? 0) >= 2);
       expect(await page.locator(".ave-preview-file-header").innerText()).toContain(exported.savedFile!.name);

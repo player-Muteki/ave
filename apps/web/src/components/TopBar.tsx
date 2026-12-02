@@ -24,7 +24,8 @@ interface TopBarProps {
   onOpenPalette: () => void;
   onOpenDesktopEditor?: () => void;
   onOpenPanel: (tab: "approvals" | "jobs" | "models") => void;
-  onSettings: () => void;
+  editorActions: React.ReactNode;
+  onAssistant: () => void;
   onExport: () => void;
 }
 
@@ -50,7 +51,11 @@ export function TopBar(p: TopBarProps) {
       <div className="ave-project-title">
         <strong>{p.snapshot?.title ?? "未命名项目"}</strong>
         {p.mode === "ai" && p.chatTitle && (
-          <span className="ave-current-chat" aria-label="当前聊天" title={p.chatTitle}>
+          <span
+            className="ave-current-chat"
+            aria-label="当前聊天"
+            title={p.chatTitle}
+          >
             {p.chatTitle}
           </span>
         )}
@@ -60,32 +65,31 @@ export function TopBar(p: TopBarProps) {
             : "本地视频编辑"}
         </span>
       </div>
-      <div className="ave-topbar-right" hidden={p.mode === "ai"}>
-        {p.onOpenDesktopEditor && (
-          <button type="button" className="ghost" onClick={p.onOpenDesktopEditor}>
-            打开手动剪辑
+      <div className="ave-topbar-right">
+        {p.editorActions}
+        {p.mode === "manual" && (
+          <button className="ghost" onClick={p.onAssistant}>
+            助手
           </button>
         )}
-        <span
-          className={`ave-connection ${p.connected ? "connected" : ""}`}
-          aria-label={p.mode === "ai" ? undefined : p.connected ? "后台已连接" : "后台未连接"}
-        >
-          {p.connected ? "已连接" : "未连接"}
-        </span>
-        <button
-          type="button"
-          className="ghost ave-pending-button"
-          onClick={() => p.onOpenPanel("approvals")}
-        >
-          审批{pending > 0 && <span className="ave-count">{pending}</span>}
-        </button>
-        <button
-          type="button"
-          className="ghost"
-          onClick={() => p.onOpenPanel("jobs")}
-        >
-          任务
-        </button>
+        {p.mode === "manual" && (
+          <>
+            <button
+              type="button"
+              className="ghost ave-pending-button"
+              onClick={() => p.onOpenPanel("approvals")}
+            >
+              审批{pending > 0 && <span className="ave-count">{pending}</span>}
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => p.onOpenPanel("jobs")}
+            >
+              任务
+            </button>
+          </>
+        )}
         {p.mode === "ai" && (
           <button
             type="button"
@@ -102,6 +106,16 @@ export function TopBar(p: TopBarProps) {
             <Icon name="panels" />
           </summary>
           <div className="ave-menu-content">
+            {p.onOpenDesktopEditor && (
+              <button
+                type="button"
+                className="ghost"
+                onClick={p.onOpenDesktopEditor}
+              >
+                旧版独立草稿
+              </button>
+            )}
+
             <button
               type="button"
               className="ghost"
@@ -145,7 +159,7 @@ export function TopBar(p: TopBarProps) {
             </button>
           </div>
         </details>
-        <ToolButton icon="settings" label="应用设置" onClick={p.onSettings} />
+
         <button
           type="button"
           className="ave-export-button"

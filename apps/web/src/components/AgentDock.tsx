@@ -891,6 +891,7 @@ interface AgentDockProps {
   onOpenArtifact?: (job: JobSnapshot) => void;
   onOpenSource?: (assetId: string) => void;
   width: number | undefined;
+  scopeControl?: React.ReactNode;
   hideComposer?: boolean;
   conversationOnly?: boolean;
   onOpenConversation?: () => void;
@@ -983,6 +984,7 @@ export function AgentDock({
   onOpenArtifact,
   onOpenSource,
   width,
+  scopeControl,
   hideComposer = false,
   conversationOnly = false,
   onOpenConversation,
@@ -2178,6 +2180,7 @@ export function AgentDock({
           </div>
         )}
 
+        {scopeControl}
         <div className="ave-composer">
           {!conversationOnly && boundRun && (
             <p className="ave-status-msg ave-bound-request">

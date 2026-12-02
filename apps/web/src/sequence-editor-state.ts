@@ -785,16 +785,8 @@ export function useSequenceEditor(deps: SequenceEditorDeps) {
     }
   };
 
-  const handleSubmitSequence = async () => {
-    const client = clientRef.current;
-    if (!client || !snapshot || sequence.length < 2 || sequenceBusy) return;
-    const projectId = snapshot.projectId;
-    const selection = projectSelection.current;
-    setSequenceBusy(true);
-    setSequenceError("");
-    try {
-      const resolved = await resolveSequence(client, snapshot);
-      const draft = buildSequenceDraft(
+  const draftFromSequence = (snapshot: ProjectSnapshot, resolved: SequenceClip[]) => {
+    return buildSequenceDraft(
         snapshot,
         resolved,
         trimIntent.trim() || `多片段串联序列（${resolved.length} 段）`,
@@ -830,6 +822,18 @@ export function useSequenceEditor(deps: SequenceEditorDeps) {
           audioTrack: { gainMilli: a1GainMilli, mute: a1Muted },
         },
       );
+  };
+
+  const handleSubmitSequence = async () => {
+    const client = clientRef.current;
+    if (!client || !snapshot || sequence.length < 2 || sequenceBusy) return;
+    const projectId = snapshot.projectId;
+    const selection = projectSelection.current;
+    setSequenceBusy(true);
+    setSequenceError("");
+    try {
+      const resolved = await resolveSequence(client, snapshot);
+      const draft = draftFromSequence(snapshot, resolved);
       const view = describeSequence(snapshot, resolved, authoredSequenceRate);
       await client.submitPlan({
         requestId: nextReqId("plan-seq"),
@@ -945,6 +949,7 @@ export function useSequenceEditor(deps: SequenceEditorDeps) {
     cycleSequenceSpeed,
     handleEstimateSequence,
     handleSubmitSequence,
+    draftFromSequence,
     markSequenceIn,
     markSequenceOut,
     moveSequenceClipSlot,

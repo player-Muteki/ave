@@ -33,6 +33,7 @@ const jobActivity: Partial<Record<JobState, Activity>> = {
 export function summarizeSidebarActivity(snapshot: ProjectSnapshot) {
   const byChat = new Map<string, Activity>();
   const chatForRun = new Map<string, string>();
+  const editingRuns = new Set<string>();
   const mark = (chat: string | undefined, state: Activity) => {
     if (!chat) return;
     const prior = byChat.get(chat);
@@ -42,6 +43,7 @@ export function summarizeSidebarActivity(snapshot: ProjectSnapshot) {
     if (run.kind === "manual" && !run.conversationId) continue;
     const chat = run.conversationId ?? "legacy";
     chatForRun.set(run.runId, chat);
+    if(run.editing) editingRuns.add(run.runId);
     if (run.state === "awaiting_input") mark(chat, "input");
     if (run.state === "running") mark(chat, "running");
   }
@@ -63,6 +65,9 @@ export function summarizeSidebarActivity(snapshot: ProjectSnapshot) {
   }
   const relevantJobs: JobSnapshot[] = [];
   for (const job of snapshot.jobs) {
+    // A version-bound preview is complete at review. Only an explicit export starts its own delivery chain.
+    const runId = job.planId && planRuns.get(job.planId);
+    if (job.kind === "preview" && job.state === "awaiting_review" && runId && editingRuns.has(runId)) continue;
     // Preview/final jobs retain their review state after the next stage is approved.
     if (
       (job.state === "awaiting_review" ||

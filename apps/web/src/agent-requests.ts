@@ -151,7 +151,19 @@ export function conversationReply(
     phase = "commentary";
     answer = "正在分析画面中的人物。";
   }
-  if (automatic && work.plans.length && run.state !== "failed") {
+  if (run.editing && work.plans.length && run.state !== "failed") {
+    const label = run.editing.baseVersion === 0 ? "初稿" : "候选修改";
+    const ready = work.jobs.some(job => job.kind === "preview" && job.state === "awaiting_review" &&
+      job.artifacts.some(artifact => artifact.kind === "candidate"));
+    if (run.executionError || failed || cancelled) {
+      answer = run.executionError ?? failed?.error?.sanitizedDetail ?? (cancelled ? "本轮预览已取消。" : "预览生成失败。");
+    } else if (ready) {
+      answer = label + "的预览已生成，可在工程预览中查看。";
+    } else {
+      answer = "已保存" + label + "，正在准备预览。";
+      phase = "commentary";
+    }
+  } else if (automatic && work.plans.length && run.state !== "failed") {
     if (snapshot.workspace?.error) answer = snapshot.workspace.error;
     else if (run.executionError) answer = run.executionError;
     else if (failed)

@@ -161,6 +161,8 @@
   --pane-header-height: 36px;
 }
 .ave-studio[data-workspace="manual"] {
+  --app-nav-width: 48px;
+  --bg-sidebar: var(--bg-panel);
   --font-mono: "AVE Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
   font-family: "AVE Inter", var(--font-ui);
 }
@@ -697,32 +699,182 @@ code {
   background: var(--bg-elevated);
   border-bottom-color: transparent;
 }
+.ave-source-workspace {
+  display: contents;
+}
 .ave-studio[data-workspace="manual"] .ave-body {
   display: grid;
-  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  grid-template-columns: var(--app-nav-width) var(--rail-width) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
+}
+.ave-studio[data-workspace="manual"] .ave-app-nav {
+  grid-column: 1;
+  grid-row: 1 / -1;
 }
 .ave-studio[data-workspace="manual"] .ave-center {
   display: contents;
 }
 .ave-studio[data-workspace="manual"] .ave-rail-slot {
-  grid-column: 1;
+  grid-column: 2;
   grid-row: 1;
   width: auto;
 }
 .ave-studio[data-workspace="manual"] .ave-monitors {
-  grid-column: 2;
+  grid-column: -2;
   grid-row: 1;
 }
 .ave-studio[data-workspace="manual"] .ave-timeline-slot {
-  grid-column: 1 / -1;
+  grid-column: 2 / -1;
   grid-row: 2;
 }
 .ave-studio[data-workspace="manual"][data-show-rail="false"] .ave-body {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: var(--app-nav-width) minmax(0, 1fr);
 }
-.ave-studio[data-workspace="manual"][data-show-rail="false"] .ave-monitors {
-  grid-column: 1;
+.ave-studio[data-workspace="manual"][data-shared="true"] .ave-center {
+  display: flex;
+  grid-column: -2;
+  grid-row: 1 / -1;
+}
+.ave-edit-view-select,
+.ave-edit-row,
+.ave-edit-candidate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.ave-edit-view-select {
+  flex: none;
+  padding: 3px var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.ave-shared-workspace {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.ave-edit-player {
+  position: relative;
+  min-height: 110px;
+  flex: 1;
+  background: var(--bg-matte);
+  display: flex;
+  flex-direction: column;
+}
+.ave-edit-player-title {
+  padding: 4px var(--space-3);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.ave-edit-player video {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  object-fit: contain;
+  background: var(--bg-matte);
+}
+.ave-edit-player-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+}
+.ave-edit-scroll {
+  flex: none;
+  max-height: 49%;
+  overflow: auto;
+  padding: var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+}
+.ave-edit-row {
+  margin-block: var(--space-2);
+}
+.ave-edit-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.ave-edit-row input[type="number"] {
+  width: 6.5em;
+}
+.ave-edit-row input[type="range"] {
+  width: 8em;
+}
+.ave-edit-fields {
+  margin-block: var(--space-2);
+  padding: var(--space-2) 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+.ave-edit-summary,
+.ave-scope-control {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.ave-scope-control {
+  padding: 4px var(--space-3);
+}
+.ave-edit-candidate {
+  border: 1px solid var(--border-subtle);
+  padding: var(--space-2);
+  margin-block: var(--space-2);
+}
+.ave-shared-timeline {
+  width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.ave-shared-timeline > div {
+  display: flex;
+  padding: 4px 0;
+  gap: 2px;
+}
+.ave-shared-timeline button {
+  min-width: 70px;
+  flex-basis: 0;
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  padding: var(--space-2);
+  background: var(--clip-bg);
+  color: var(--text-primary);
+  border-radius: var(--radius-sm);
+}
+.ave-shared-timeline button[aria-pressed="true"] {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.ave-shared-timeline span {
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ave-shared-timeline small {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.ave-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ave-history-list button {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: var(--space-2);
+}
+.ave-history-list time {
+  color: var(--text-muted);
+}
+.ave-studio[data-workspace="ai"][data-shared="true"] .ave-center {
+  width: clamp(420px, 48%, 980px);
 }
 .ave-studio[data-workspace="manual"] .ave-agent-slot {
   position: absolute;
@@ -734,6 +886,38 @@ code {
   border-left: 1px solid var(--border-strong);
   box-shadow: -12px 0 28px #0006;
 }
+.ave-studio[data-workspace="manual"][data-shared="true"][data-show-agent="true"]
+  .ave-body {
+  grid-template-columns: var(--app-nav-width) var(--rail-width) minmax(
+      0,
+      1fr
+    ) minmax(280px, 28%);
+}
+.ave-studio[data-workspace="manual"][data-shared="true"][data-show-agent="true"][data-show-rail="false"]
+  .ave-body {
+  grid-template-columns: var(--app-nav-width) minmax(0, 1fr) minmax(280px, 28%);
+}
+.ave-studio[data-workspace="manual"][data-shared="true"][data-show-agent="true"]
+  .ave-center {
+  grid-column: -3;
+}
+.ave-studio[data-workspace="manual"][data-shared="true"] .ave-agent-slot {
+  position: static;
+  grid-column: -2;
+  grid-row: 1/-1;
+  width: auto;
+  box-shadow: none;
+}
+.ave-edit-fields button,
+.ave-edit-scroll button:not(.ave-shared-timeline button):not(.primary) {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.ave-edit-fields button:hover:not(:disabled),
+.ave-edit-scroll button:not(.ave-shared-timeline button):hover:not(:disabled) {
+  background: var(--bg-hover);
+}
 .ave-studio[data-workspace="manual"] .ave-agent-slot > .ave-resize-handle {
   display: none;
 }
@@ -742,11 +926,7 @@ code {
   margin: 8px;
 }
 .ave-studio[data-workspace="manual"] .ave-project-title {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
   max-width: 210px;
-  text-align: center;
 }
 .ave-monitors[data-dual="true"] {
   display: grid;
@@ -3082,6 +3262,11 @@ button.ave-chat-item.active:hover:not(:disabled) {
   }
 }
 @media (max-width: 850px) {
+  .ave-studio[data-workspace="manual"][data-shared="true"][data-show-agent="true"] .ave-body,
+  .ave-studio[data-workspace="manual"][data-shared="true"][data-show-agent="true"][data-show-rail="false"] .ave-body {
+    grid-template-columns: var(--app-nav-width) minmax(0,1fr);
+  }
+  .ave-studio[data-workspace="manual"][data-shared="true"][data-show-agent="true"] .ave-center { display: none; }
   .ave-studio[data-workspace] .ave-rail-slot {
     position: absolute;
     inset: var(--header-height) auto 25px var(--app-nav-width, 0px);
@@ -3094,10 +3279,10 @@ button.ave-chat-item.active:hover:not(:disabled) {
     width: auto;
   }
   .ave-studio[data-workspace="manual"] .ave-body {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: var(--app-nav-width) minmax(0, 1fr);
   }
   .ave-studio[data-workspace="manual"] .ave-monitors {
-    grid-column: 1;
+    grid-column: -2;
   }
   .ave-studio[data-workspace="manual"] .ave-project-title {
     display: none;

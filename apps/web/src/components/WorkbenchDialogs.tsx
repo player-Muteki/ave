@@ -89,7 +89,7 @@ export function SettingsDialog({
       <section className="ave-settings-section">
         <h3>快捷操作</h3>
         <label className="ave-preference-row">
-          <span>Tab 切换工作模式</span>
+          <span>F6 切换工作模式</span>
           <input
             type="checkbox"
             checked={tabSwitch}
@@ -97,8 +97,8 @@ export function SettingsDialog({
           />
         </label>
         <p>
-          开启后，非输入状态下按 Tab 切换 AI 工作台与手动剪辑。关闭后恢复原生
-          Tab 焦点导航。输入框、中文输入和弹窗始终保留原有行为。
+          开启后，非输入状态下按 F6 切换审片与精剪。
+          Tab 在控件间移动焦点。输入框、中文输入和弹窗始终保留原有行为。
         </p>
         <p>
           Space 播放 / 暂停 · I / O 入出点 · 左右方向键逐帧 · M 标记 · S 吸附 ·
