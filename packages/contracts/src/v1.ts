@@ -554,7 +554,7 @@ export const PlanningEditingContextSchema = z.object({
 export const EditingDifferenceSchema = z.object({
   kind: z.enum(["added", "removed", "changed", "moved"]),
   clipId: id.optional(), trackId: id.optional(), range: TimeRangeSchema.optional(),
-  fields: z.array(z.string().min(1)), manual: z.boolean(),
+  fields: z.array(z.string().min(1)), manual: z.boolean(), description: z.string().max(2048).optional(),
 }).strict();
 export type EditingDifference = z.infer<typeof EditingDifferenceSchema>;
 

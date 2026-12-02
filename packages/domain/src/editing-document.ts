@@ -77,6 +77,9 @@ interface ClipView {
   range: TimeRange;
   fields: Record<string, unknown>;
   cues: EditPlanDraftV1["subtitleOperations"];
+  trim: EditPlanDraftV1["trimOperations"][number];
+  audio: EditPlanDraftV1["audioOperations"];
+  transitions: EditPlanDraftV1["transitionOperations"];
   effectTracks: Record<string, string[]>;
 }
 
@@ -99,7 +102,7 @@ function clipViews(doc: EditingDocument): Map<string, ClipView> {
     const transforms = draft.transformOperations.filter(op => op.clipId === clipId);
     const transitions = draft.transitionOperations.filter(op => op.leftClipId === clipId || op.rightClipId === clipId);
     const cues = draft.subtitleOperations.filter(op => op.clipId === clipId);
-    result.set(clipId, { trackId, range, cues, effectTracks: {
+    result.set(clipId, { trackId, range, cues, trim, audio, transitions, effectTracks: {
         "音频": audio.map(op => op.trackId), "画面变换": transforms.map(op => op.trackId),
         "转场": transitions.map(op => op.trackId), "字幕": cues.map(op => op.trackId),
       },
@@ -135,6 +138,38 @@ function changedCueRanges(before: ClipView | undefined, after: ClipView | undefi
   return before?.cues.filter(cue => !same(cue, other.get(cue.cueId))).map(cue => cue.range) ?? [];
 }
 
+function displayTime(value: Rational) {
+  const seconds = Number(value.num) / Number(value.den);
+  return Number.isFinite(seconds) ? seconds.toFixed(3).replace(/\.?0+$/, "") + "s" : value.num + "/" + value.den + "s";
+}
+
+function describeChange(fields: string[], before?: ClipView, after?: ClipView): string {
+  const segment = (r: TimeRange) => displayTime(r.start) + "–" + displayTime(end(r));
+  const location = (view: ClipView) => view.trim.source.assetId + " " + segment(view.trim.sourceRange);
+  if (!before || !after) return (after ? "加入 " : "移除 ") + location((after ?? before)!);
+  const display = (view: ClipView, field: string) => {
+    switch (field) {
+      case "节目位置": return displayTime(view.range.start);
+      case "时长": return displayTime(view.range.duration);
+      case "源区间": return segment(view.trim.sourceRange);
+      case "素材": return view.trim.source.assetId + "/" + view.trim.source.streamUid;
+      case "轨道": return view.trackId;
+      case "音频": return view.audio.map(a => a.mute ? "静音" : Number(a.gainMilli) / 1000 + " dB").join("、") || "原音";
+      case "转场": return view.transitions.map(t => t.kind + " " + displayTime(t.duration)).join("、") || "直切";
+      case "字幕": {
+        const other = view === before ? after : before;
+        const changed = view.cues.filter(c => !same(c, other.cues.find(v => v.cueId === c.cueId)));
+        return changed.slice(0, 3).map(c => "「" + c.text.slice(0, 36) + "」 " + segment(c.range)).join("、") || "无";
+      }
+      default: return "";
+    }
+  };
+  return fields.map(field => {
+    const left = display(before, field), right = display(after, field);
+    return left !== right ? field + " " + left + " → " + right : field;
+  }).join("；").slice(0, 2048);
+}
+
 function mediaChanges(before: EditingDocument, after: EditingDocument): Change[] {
   const oldClips = clipViews(before);
   const newClips = clipViews(after);
@@ -152,7 +187,7 @@ function mediaChanges(before: EditingDocument, after: EditingDocument): Change[]
     const oldFootprint = footprint(prev, next), newFootprint = footprint(next, prev);
     changes.push({ difference: {
       clipId, trackId: view.trackId, range: newFootprint[0] ?? oldFootprint[0] ?? view.range, fields,
-      manual: before.manualClipIds.includes(clipId),
+      manual: before.manualClipIds.includes(clipId), description: describeChange(fields, prev, next),
       kind: !prev ? "added" : !next ? "removed" : fields.length === 1 && moved ? "moved" : "changed",
     }, before: prev, after: next, oldFootprint, newFootprint });
   }

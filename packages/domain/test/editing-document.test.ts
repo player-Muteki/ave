@@ -103,7 +103,9 @@ describe("共享剪辑文档", () => {
     const altered = editingToPlan(base);
     altered.subtitleOperations[0].text = "修改";
     const after = planToEditingDocument(altered,"main",base);
-    expect(assertEditingCandidate(base,after,{clipIds:["c2"],range:range(5,1)})[0].fields).toEqual(["字幕"]);
+    const [change] = assertEditingCandidate(base,after,{clipIds:["c2"],range:range(5,1)});
+    expect(change.fields).toEqual(["字幕"]);
+    expect(change.description).toContain("「原字幕」 5s–6s → 「修改」 5s–6s");
     after.draft.subtitleOperations[0].range.start = time(1);
     expect(() => assertEditingCandidate(base,after,{clipIds:["c2"]})).toThrow(/选区外/);
     const locked = applyEditingPatches(base,[{kind:"lockTrack",trackId:"s1",locked:true}]);
