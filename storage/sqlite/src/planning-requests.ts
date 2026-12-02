@@ -1,3 +1,5 @@
+import type { TransactionCoordinator } from "./coordinator.js";
+import { editorFailure } from "@ave/contracts";
 import {
   PlanningRunSummarySchema,
   planningCommentary,
@@ -124,4 +126,18 @@ export function restorePlanningRequests(
     if (run) run.commentary = messages;
   }
   return [...runs.values()];
+}
+
+
+/** The plan event binds new proposals to a chat. Older receipts can identify a chat only when the run is unambiguous. */
+export function planConversation(tx: TransactionCoordinator, projectId: string, planId: string, runId: string): string | undefined {
+  const exact = tx.rows(`SELECT json_extract(document,'$.payload.conversationId') FROM events WHERE project_id=?
+    AND json_extract(document,'$.type')='plan.proposed' AND json_extract(document,'$.payload.planId')=?
+    AND json_extract(document,'$.payload.conversationId') IS NOT NULL LIMIT 1`,projectId,planId)[0];
+  if (exact) return exact;
+  const legacy = tx.rows(`SELECT DISTINCT json_extract(document,'$.payload.conversationId') FROM events WHERE project_id=?
+    AND json_extract(document,'$.runId')=? AND json_extract(document,'$.type') IN ('run.started','run.settled')
+    AND json_extract(document,'$.payload.conversationId') IS NOT NULL LIMIT 2`,projectId,runId);
+  if (legacy.length > 1) editorFailure("NEEDS_RECONCILIATION", "历史方案的请求涉及多个聊天，无法确认方案来源");
+  return legacy[0];
 }

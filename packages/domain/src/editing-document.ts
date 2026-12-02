@@ -35,6 +35,39 @@ export function assertEditablePlan(draft: EditPlanDraftV1): void {
   if (new Set(cues).size !== cues.length) editorFailure("CAPABILITY_UNAVAILABLE", "字幕标识重复，无法唯一编辑。");
 }
 
+/** Preserve parentage when a proposal divides an existing shot into contiguous pieces
+ * on both clocks. Reused footage elsewhere on the timeline has no implied ancestry. */
+function splitLineage(draft: EditPlanDraftV1, base: EditingDocument) {
+  const previous = new Map(base.draft.trimOperations.map(op=>[op.clipId,op]));
+  const ids = new Set(draft.trimOperations.map(op=>op.clipId));
+  const lineage = base.splitSources.filter(link=>ids.has(link.clipId));
+  const trims = draft.trimOperations;
+  for (const [i,left] of trims.entries()) {
+    const parent = previous.get(left.clipId);
+    if (!parent || parent.reverse || !same(left.source,parent.source) || left.trackId !== parent.trackId ||
+        rationalCompare(left.sourceRange.start,parent.sourceRange.start) !== 0 ||
+        rationalCompare(left.sourceRange.duration,parent.sourceRange.duration) >= 0) continue;
+    const children: typeof lineage = [];
+    let sourceEnd = end(left.sourceRange), recordEnd = end(left.recordRange);
+    let recordDuration = left.recordRange.duration;
+    for (const right of trims.slice(i+1)) {
+      if (right.trackId !== left.trackId) continue;
+      if (previous.has(right.clipId) || !same(right.source,parent.source) || right.reverse ||
+          rationalCompare(right.sourceRange.start,sourceEnd) !== 0 ||
+          rationalCompare(right.recordRange.start,recordEnd) !== 0) break;
+      children.push({clipId:right.clipId,parentClipId:parent.clipId});
+      sourceEnd = end(right.sourceRange); recordEnd = end(right.recordRange);
+      recordDuration = addEditingTime(recordDuration,right.recordRange.duration);
+      if (rationalCompare(sourceEnd,end(parent.sourceRange)) === 0 &&
+          rationalCompare(recordDuration,parent.recordRange.duration) === 0) {
+        lineage.push(...children);
+        break;
+      }
+    }
+  }
+  return lineage;
+}
+
 export function planToEditingDocument(plan: EditPlanDraftV1 | AcceptedEditPlan, sequenceId: string, base?: EditingDocument): EditingDocument {
   const draft = editableDraft(plan);
   assertEditablePlan(draft);
@@ -47,7 +80,7 @@ export function planToEditingDocument(plan: EditPlanDraftV1 | AcceptedEditPlan, 
     protectedClips: base?.protectedClips.filter(op => ids.has(op.clipId)) ?? [],
     lockedTrackIds: base?.lockedTrackIds ?? [],
     manualClipIds: base?.manualClipIds.filter(id => ids.has(id)) ?? [],
-    splitSources: base?.splitSources.filter(op => ids.has(op.clipId)) ?? [],
+    splitSources: base ? splitLineage(draft,base) : [],
   });
 }
 
@@ -241,6 +274,8 @@ export function assertEditingCandidate(before: EditingDocument, after: EditingDo
   const allowed = new Set(scope.clipIds), locked = new Set(before.lockedTrackIds);
   const protectedClips = new Map(before.protectedClips.map(p => [p.clipId, p.mode]));
   const oldRanges = editingProgramRanges(before), newRanges = editingProgramRanges(after);
+  const selectedTracks = new Set(before.draft.trimOperations.filter(clip=>allowed.has(clip.clipId)).map(clip=>clip.trackId));
+  const protectedPictures = new Set([...protectedClips.keys(), ...before.draft.trimOperations.filter(clip=>locked.has(clip.trackId)).map(clip=>clip.clipId)]);
   const selection = [...allowed].map(id => oldRanges.get(id)!).sort((a, b) => rationalCompare(a.start, b.start));
   if (before.sequenceId !== after.sequenceId || before.draft.projectId !== after.draft.projectId ||
       !same(before.lockedTrackIds, after.lockedTrackIds) || !same(before.protectedClips, after.protectedClips)) {
@@ -268,12 +303,14 @@ export function assertEditingCandidate(before: EditingDocument, after: EditingDo
     if ([...tracks].some(track => locked.has(track))) {
       editorFailure("PLAN_SEMANTIC_INVALID", "候选影响了已锁轨道上的片段 " + d.clipId);
     }
-    if ((allowed.size && (!allowed.has(d.clipId) || [...oldFootprint, ...newFootprint].some(range => !withinSelectedRanges(range, selection)))) ||
+    // A split or replacement may create new clip identities, but only on a selected track and inside its frozen footprint.
+    const selectedObject = allowed.has(d.clipId) || (d.kind === "added" && selectedTracks.has(next!.trackId));
+    if ((allowed.size && (!selectedObject || [...oldFootprint, ...newFootprint].some(range => !withinSelectedRanges(range, selection)))) ||
         (scope.range && [...oldFootprint, ...newFootprint].some(range => !contains(scope.range!, range)))) {
       editorFailure("PLAN_SEMANTIC_INVALID", "候选影响本次选区外的片段或节目位置：" + d.clipId);
     }
     // Cues and overlays can target a protected picture even when the model assigns a different clipId.
-    for (const [id] of protectedClips) {
+    for (const id of protectedPictures) {
       if (id === d.clipId) continue;
       for (const [view, ranges, footprint] of [[prev, oldRanges, oldFootprint], [next, newRanges, newFootprint]] as const) {
         const protectedRange = ranges.get(id);

@@ -1,3 +1,4 @@
+import { planConversation } from "./planning-requests.js";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import type { ContentAddressedStore } from "@ave/cas";
@@ -307,6 +308,7 @@ export class ProjectEditingSequence {
         actor: principal.principalId,
       },
       execute: () => {
+        this.grants.authorizeProject(projectId, principal, "operator");
         const head = this.head(projectId);
         if (input.action === "discard") {
           const candidate = this.forConversation(
@@ -335,7 +337,8 @@ export class ProjectEditingSequence {
           )
             editorFailure("CAPABILITY_UNAVAILABLE", "导入草稿包含无法验证的版本或保护来源，请保留原草稿");
           const document = planToEditingDocument(plan ?? supplied!.draft, `seq-${projectId}`.slice(0, 128));
-          const ownership = plan && this.planConversation(projectId, plan.runId);
+          if (!plan) document.manualClipIds = document.draft.trimOperations.map(clip=>clip.clipId);
+          const ownership = plan && planConversation(this.tx, projectId, plan.planId, plan.runId);
           if (ownership && conversationId && conversationId !== ownership)
             editorFailure("INVALID_ARGUMENT", "所选方案属于其他聊天");
           this.append(
@@ -419,16 +422,6 @@ export class ProjectEditingSequence {
     });
   }
 
-  private planConversation(projectId: string, runId: string): string | undefined {
-    return this.tx.rows(
-      `SELECT json_extract(document,'$.payload.conversationId') FROM events WHERE project_id=?
-      AND json_extract(document,'$.runId')=? AND json_extract(document,'$.payload.conversationId') IS NOT NULL
-      ORDER BY CAST(seq AS INTEGER) LIMIT 1`,
-      projectId,
-      runId,
-    )[0];
-  }
-
   private forConversation(
     projectId: string,
     id: string,
@@ -464,9 +457,10 @@ export class ProjectEditingSequence {
         actor: principal.principalId,
       },
       execute: () => {
+        this.projects.requireConversation(projectId, conversationId, principal);
         const head = this.head(projectId);
         const plan = this.plan(projectId, planId);
-        const ownership = this.planConversation(projectId, runId);
+        const ownership = planConversation(this.tx, projectId, planId, runId);
         if (plan.runId !== runId || (ownership && ownership !== conversationId))
           editorFailure("INVALID_ARGUMENT", "方案来源与规划请求不匹配");
         const base = baseVersion ? this.version(projectId, baseVersion, principal).document : undefined;

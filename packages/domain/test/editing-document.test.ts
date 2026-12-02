@@ -112,3 +112,17 @@ describe("共享剪辑文档", () => {
     expect(() => assertEditingCandidate(locked,planToEditingDocument(altered,"main",locked),all)).toThrow(/已锁轨道/);
   });
 });
+
+it("checks split children against the selected track and programme footprint",()=>{
+  const before = make();
+  const split = applyEditingPatches(before,[{kind:"split",clipId:"c1",at:time(2),newClipId:"right"}]);
+  const proposal = planToEditingDocument(split.draft,before.sequenceId,before);
+  expect(proposal.splitSources).toEqual([{clipId:"right",parentClipId:"c1"}]);
+  expect(assertEditingCandidate(before,proposal,{clipIds:["c1"]}).find(change=>change.clipId==="right")?.kind).toBe("added");
+  expect(()=>assertEditingCandidate(before,proposal,{clipIds:["c2"]})).toThrow(/选区外/);
+  const overlay=editingToPlan(before);
+  overlay.trimOperations.push({...overlay.trimOperations[0]!,clipId:"overlay",trackId:"v2",sourceRange:range(0,1),recordRange:range(0,1)});
+  expect(()=>assertEditingCandidate(before,planToEditingDocument(overlay,"main",before),{clipIds:["c1"]})).toThrow(/选区外/);
+  const locked = applyEditingPatches(before,[{kind:"lockTrack",trackId:"v1",locked:true}]);
+  expect(()=>assertEditingCandidate(locked,planToEditingDocument(overlay,"main",locked),all)).toThrow(/保护|锁/);
+});

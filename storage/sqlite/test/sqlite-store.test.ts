@@ -552,11 +552,59 @@ describe("shared editing versions", () => {
         projectId,baseVersion:2,requestId:"discard"},OWNER).current?.version).toBe(7);
       expect(saved.candidate(projectId,b.candidateId,OWNER).status).toBe("discarded");
 
+      const peer = await AveStore.create(root);
+      try {
+        peer.bindCas(cas);
+        peer.projects.editing.change({...save,requestId:"peer-save",baseVersion:7},OWNER);
+        expect(()=>saved.change({action:"restore",projectId,version:1,baseVersion:7,requestId:"restore-race"},OWNER)).toThrow(/v8/);
+        expect(saved.state(projectId,OWNER).current).toMatchObject({version:8,kind:"manual",document:{protectedClips:[{clipId:"clip-1",mode:"position"}]}});
+      } finally {peer.close();}
       await rm(cas.pathFor(blob));
-      expect(()=>saved.change({action:"restore",projectId,baseVersion:7,version:2,requestId:"missing"},OWNER)).toThrow(/素材/);
-      expect(saved.state(projectId,OWNER).current?.version).toBe(7);
+      expect(()=>saved.change({action:"restore",projectId,baseVersion:8,version:2,requestId:"missing"},OWNER)).toThrow(/素材/);
+      expect(saved.state(projectId,OWNER).current?.version).toBe(8);
       expect(reopened.plans.getMutationResult(projectId,"missing",OWNER)).toBeNull();
       expect(reopened.projects.getProjectSnapshot(projectId,OWNER).revision).toBe(snapshot.revision);
     } finally {reopened.close();}
   });
+});
+
+it("keeps explicit plan and manual provenance even when two chats reuse a run label", async () => {
+  const {store,cas} = await createTempEnv();
+  try {
+    const open = async (tag: string) => {
+      const {projectId} = store.projects.createProject({requestId:tag,title:tag,principal:OWNER});
+      const a = store.projects.createConversation({projectId,requestId:"a",title:"A"},OWNER).conversationId;
+      const b = store.projects.createConversation({projectId,requestId:"b",title:"B"},OWNER).conversationId;
+      const bytes = Buffer.from(tag);
+      const asset = makeAsset(tag,bytes);
+      await cas.putBytes(bytes,"video/mp4");
+      asset.probe = await cas.writeJson({format:{start_time:"0.000000",duration:"4.0"},streams:[{index:0,codec_type:"video",time_base:"1/25",start_pts:0,duration_ts:100}]});
+      asset.presentationIndex = await cas.writeJson({frames:[]});
+      store.projects.addAsset(projectId,asset,"asset",OWNER);
+      const snapshot = store.projects.getProjectSnapshot(projectId,OWNER);
+      return {projectId,a,b,draft:makeDraft(projectId,snapshot.revision,snapshot.baseAssetManifestHash,asset)};
+    };
+    const {projectId,a,b,draft} = await open("provenance");
+    const legacy = store.plans.createPlan({draft,principal:OWNER,runId:"reused",toolCallId:"old",requestId:"old"}).plan;
+    const source = (chat:string,request:string) => ({draft,principal:OWNER,runId:"reused",toolCallId:request,requestId:request,conversationId:chat});
+    store.plans.createPlan(source(a,"first"));
+    const precise = store.plans.createPlan(source(b,"second")).plan;
+    expect(()=>store.plans.createPlan(source(a,"second"))).toThrow(/其他聊天/);
+    for (const conversationId of [a,b]) store.jobs.recordExternalEvent(projectId,"run.settled",{runId:"reused",conversationId,kind:"manual"},OWNER);
+    const init = {action:"initialize" as const,projectId,requestId:"recover",baseVersion:0};
+    expect(()=>store.projects.editing.change({...init,planId:legacy.planId},OWNER)).toThrow(/无法确认/);
+    expect(()=>store.projects.editing.change({...init,planId:precise.planId,conversationId:a},OWNER)).toThrow(/其他聊天/);
+    const initial = store.projects.editing.change({...init,planId:precise.planId,conversationId:b},OWNER);
+    expect(initial.current?.source).toEqual({planId:precise.planId,runId:"reused",conversationId:b});
+    const manual = await open("hand");
+    const result = store.projects.editing.change({...init,projectId:manual.projectId,document:{
+      schemaVersion:"ave.editing/v1",sequenceId:"manual",draft:manual.draft,manualClipIds:[],lockedTrackIds:[],protectedClips:[],splitSources:[],
+    }},OWNER);
+    expect(result.current?.document.manualClipIds).toEqual(["clip-1"]);
+    const proposed = structuredClone(manual.draft);
+    proposed.trimOperations[0]!.sourceRange.start={num:"1",den:"1"};
+    const nextPlan = store.plans.createPlan({draft:proposed,principal:OWNER,runId:"next",toolCallId:"next",requestId:"next",conversationId:manual.a}).plan;
+    const candidate = store.projects.editing.acceptPlan({projectId:manual.projectId,requestId:"candidate",baseVersion:1,planId:nextPlan.planId,runId:"next",conversationId:manual.a,scope:{clipIds:[]}},OWNER).candidates[0]!;
+    expect(candidate.differences[0]?.manual).toBe(true);
+  } finally { store.close(); }
 });

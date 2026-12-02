@@ -28,6 +28,7 @@ export function renderEditingVersion(
     requestId,
     payload: { method: "render_editing_version", input, actor: principal.principalId },
     execute: () => {
+      store.devices.authorizeProject(projectId, principal, "operator");
       if (purpose === "export" && (candidateId || range))
         editorFailure("INVALID_ARGUMENT", "请先应用候选，然后导出选定的完整版本");
       const editing = store.projects.editing;

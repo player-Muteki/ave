@@ -208,6 +208,9 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_by_run_seq
   ON events(project_id, json_extract(document, '$.runId'), CAST(seq AS INTEGER));
 
+CREATE INDEX IF NOT EXISTS events_by_proposed_plan
+  ON events(project_id,json_extract(document,'$.payload.planId')) WHERE json_extract(document,'$.type')='plan.proposed';
+
 CREATE TABLE IF NOT EXISTS outbox (
   event_id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL,

@@ -1,3 +1,4 @@
+import { planConversation } from "../planning-requests.js";
 import { editingRenderForPlan } from "../editing-renders.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -34,6 +35,7 @@ export interface StoredApproval {
 }
 
 export interface CreatePlanInput {
+  conversationId?: string;
   /** Host-assigned provenance keeps independent version/candidate jobs separate. */
   editingRequest?: string;
   renderOnly?: boolean;
@@ -319,6 +321,13 @@ export class PlanApprovalRepository {
       input.runId,
       input.toolCallId,
     ]);
+    if (input.conversationId) {
+      this.projects.requireConversation(draft.projectId, input.conversationId, input.principal);
+      if (this.tx.db.prepare("SELECT 1 FROM plans WHERE plan_id=? AND project_id=?").get(idempotencyKey,draft.projectId)) {
+        const owner = planConversation(this.tx,draft.projectId,idempotencyKey,input.runId);
+        if (owner && owner!==input.conversationId) editorFailure("IDEMPOTENCY_CONFLICT","该方案请求已经归属于其他聊天");
+      }
+    }
     return this.tx.mutate({
       projectId: draft.projectId,
       requestId: input.requestId,
@@ -360,7 +369,9 @@ export class PlanApprovalRepository {
           .run(plan.planId, plan.projectId, planHash, plan.revision, JSON.stringify(plan));
         this.insertApproval(approval);
         const cause = { runId: input.runId, causationId: input.toolCallId };
-        this.tx.emit(draft.projectId, "plan.proposed", { planId: plan.planId, planHash, ...(input.renderOnly ? { renderOnly: true } : {}) }, cause);
+        this.tx.emit(draft.projectId, "plan.proposed", { planId: plan.planId, planHash,
+          ...(input.conversationId && {conversationId:input.conversationId}),
+          ...(input.renderOnly ? { renderOnly: true } : {}) }, cause);
         this.tx.emit(
           draft.projectId,
           "approval.requested",
