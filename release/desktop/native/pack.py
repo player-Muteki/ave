@@ -13,6 +13,11 @@ ROOT = HERE.parents[2]
 
 
 def stage(payload):
+    editor = ROOT / "apps/desktop/dist/manual-editor"
+    for resource in ("index.html", "ave-host.js", "filmcraft_web_bg.wasm", "NOTICE", "LICENSE-MIT", "LICENSE-APACHE"):
+        if not (editor / resource).is_file():
+            raise RuntimeError("缺少桌面手动剪辑资源，请先运行 release/desktop/native/build-manual-editor.sh")
+
     modules = payload / "node_modules"
     modules.mkdir(parents=True)
     shutil.copy2(ROOT / "package.json", payload)
@@ -86,10 +91,12 @@ def main():
             image_root.mkdir()
             subprocess.run(["ditto", str(app), str(image_root / "AVE.app")], check=True)
             (image_root / "Applications").symlink_to("/Applications")
-            raw = work / "native.dmg"
-            subprocess.run(["hdiutil","makehybrid","-hfs","-hfs-volume-name","AVE","-o",str(raw),str(image_root)],check=True)
             final = args.output.resolve() / f"AVE-{sha[:8]}-{platform.machine()}.dmg"
-            subprocess.run(["hdiutil","convert",str(raw),"-format","UDZO","-o",str(final)],check=True)
+            subprocess.run(
+                ["hdiutil", "create", "-fs", "APFS", "-volname", "AVE", "-format", "UDZO",
+                 "-srcfolder", str(image_root), str(final)],
+                check=True,
+            )
             subprocess.run(["hdiutil","verify",str(final)],check=True)
 
 

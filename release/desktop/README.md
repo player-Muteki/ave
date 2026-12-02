@@ -40,3 +40,6 @@ sudo apparmor_parser -r /etc/apparmor.d/ave-appimage
 ### 生成候选依赖清单
 
 在已按对应提交恢复、应用身份补丁并完成 npm ci 的 runtime 上运行 `python3 release/desktop/make-sbom.py RUNTIME CANDIDATE_SHA SBOM.cdx.json`。CycloneDX 1.5 清单包含桌面与前端工作区的生产 npm 依赖、Electron、FFmpeg、x264、zlib 及四种 CPython 构建档案的来源与摘要。npm 重复安装路径保存在组件属性中。随包 Python 和 Chromium 的第三方许可继续保存在各自发行包，操作系统提供的共享库版本取决于目标平台。
+
+
+桌面「手动剪辑」资源随安装包分发，运行时由 Electron 提供本地资源。构建安装包前，在仓库根目录运行 `bash release/desktop/native/build-manual-editor.sh`。该步骤需要 Rust 的 `wasm32-unknown-unknown` 目标和 `wasm-bindgen-cli 0.2.129`，CI 已包含。独立剪辑工程可以在该工作区保存。「AVE 项目剪辑」入口继续提供现有项目、方案和渲染流程。

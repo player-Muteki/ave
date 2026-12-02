@@ -19,6 +19,7 @@ try {
       globalThis.aveSmokeStarted=true;
     };
   });
+  await page.getByRole("tab",{name:"模型",exact:true}).click();
   await page.getByRole("button",{name:"使用 ChatGPT 继续"}).click();
   for(let i=0;i<100 && !await app.evaluate(()=>Boolean(globalThis.aveSmokeStarted));i++){
     await new Promise(resolve=>setTimeout(resolve,100));
