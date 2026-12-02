@@ -1,4 +1,4 @@
-import { useEffect, useState, type SetStateAction } from "react";
+import { useEffect, useMemo, useState, type SetStateAction } from "react";
 import { readWorkspaceMode, type WorkspaceMode } from "./workspace-mode.js";
 
 interface Layout {
@@ -66,30 +66,31 @@ export function useWorkspaceLayout() {
       /* Preferences are optional. */
     }
   }, [mode, layouts, tabSwitch]);
-  const update =
-    <K extends keyof Layout>(key: K) =>
-    (value: SetStateAction<Layout[K]>) =>
-      setLayouts((previous) => ({
-        ...previous,
-        [mode]: {
-          ...previous[mode],
-          [key]:
-            typeof value === "function"
-              ? (value as (old: Layout[K]) => Layout[K])(previous[mode][key])
-              : value,
-        },
-      }));
+  const controls = useMemo(() => {
+    const update =
+      <K extends keyof Layout>(key: K) =>
+      (value: SetStateAction<Layout[K]>) =>
+        setLayouts((previous) => {
+          const current = previous[mode][key];
+          const next = typeof value === "function" ? value(current) : value;
+          if (next === current) return previous;
+          return { ...previous, [mode]: { ...previous[mode], [key]: next } };
+        });
+    return {
+      setRailWidth: update("railWidth"),
+      setAgentWidth: update("agentWidth"),
+      setTimelineHeight: update("timelineHeight"),
+      setShowRail: update("showRail"),
+      setShowTimeline: update("showTimeline"),
+      setShowAgent: update("showAgent"),
+    };
+  }, [mode]);
   return {
     mode,
     setMode,
     tabSwitch,
     setTabSwitch,
     ...layouts[mode],
-    setRailWidth: update("railWidth"),
-    setAgentWidth: update("agentWidth"),
-    setTimelineHeight: update("timelineHeight"),
-    setShowRail: update("showRail"),
-    setShowTimeline: update("showTimeline"),
-    setShowAgent: update("showAgent"),
+    ...controls,
   };
 }

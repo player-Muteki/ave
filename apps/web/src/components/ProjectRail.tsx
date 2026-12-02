@@ -15,7 +15,10 @@ import { Icon } from "./Icon.js";
 import { Modal } from "./Modal.js";
 import { Popover } from "./Popover.js";
 import {
-  deriveProjectHealth,
+  CHAT_ACTIVITY,
+  summarizeSidebarActivity,
+} from "../sidebar-activity.js";
+import {
   describeAssetMeta,
   formatBytes,
   type ProjectHealthBucket,
@@ -90,7 +93,7 @@ const ProjectFile = React.memo(function ProjectFile({
 });
 
 const HEALTH_LABEL: Record<ProjectHealthBucket, string> = {
-  needs_input: "待审批确认",
+  needs_input: "待处理",
   failed: "存在失败任务",
   running: "后台处理中",
   attention: "有待审片成片",
@@ -259,8 +262,9 @@ export function ProjectRail({
   // bring the rest in.
   const [assetPage, setAssetPage] = useState(RAIL_PAGE);
 
-  const activeHealth = useMemo(() => deriveProjectHealth(snapshot), [snapshot]);
-
+  const activityCache = useRef(
+    new WeakMap<ProjectSnapshot, ReturnType<typeof summarizeSidebarActivity>>(),
+  );
   const filteredAssets = useMemo(() => {
     const assets = snapshot?.assets ?? [];
     const q = binQuery.trim().toLowerCase();
@@ -405,9 +409,47 @@ export function ProjectRail({
                         .toLowerCase()
                         .includes(chatQuery.trim().toLowerCase()),
                     );
-              const health: ProjectHealthBucket = active
-                ? activeHealth
-                : "done";
+              let activity = details && activityCache.current.get(details);
+              if (details && !activity) {
+                activity = summarizeSidebarActivity(details);
+                activityCache.current.set(details, activity);
+              }
+              const live = active && connected;
+              const health = activity?.health ?? "unknown";
+              const healthLabel =
+                health === "unknown"
+                  ? "状态未同步"
+                  : live
+                    ? HEALTH_LABEL[health]
+                    : `上次同步：${HEALTH_LABEL[health]}`;
+              const renderChat = (id: string, title: string) => {
+                const selected = active && conversationId === id;
+                const state = activity?.byChat.get(id);
+                const label =
+                  state &&
+                  (live
+                    ? CHAT_ACTIVITY[state]
+                    : `上次：${CHAT_ACTIVITY[state]}`);
+                return (
+                  <button
+                    type="button"
+                    key={id}
+                    className={`ghost ave-chat-item ${selected ? "active" : ""}`}
+                    aria-current={selected ? "page" : undefined}
+                    aria-label={title}
+                    aria-description={label}
+                    title={label ? `${title} · ${label}` : title}
+                    onClick={() => onSelectConversation?.(id, p.projectId)}
+                  >
+                    <span className="ave-chat-name">{title}</span>
+                    {label && (
+                      <span className={`ave-chat-activity ${state}`}>
+                        {label}
+                      </span>
+                    )}
+                  </button>
+                );
+              };
               return (
                 <div className="ave-project-group" key={p.projectId}>
                   <div className="ave-project-heading">
@@ -431,7 +473,7 @@ export function ProjectRail({
                         if (!active || mode === "manual")
                           onSelectProject(p.projectId);
                       }}
-                      title={`${p.title} · ${HEALTH_LABEL[health]}`}
+                      title={`${p.title} · ${healthLabel}`}
                     >
                       <span
                         style={{
@@ -451,6 +493,16 @@ export function ProjectRail({
                           />
                         )}
                         <span className="title">{p.title}</span>
+                        {mode === "ai" &&
+                          (health === "needs_input" ||
+                            health === "running" ||
+                            health === "unknown") && (
+                            <span
+                              className={`ave-status-dot ${health}`}
+                              role="img"
+                              aria-label={healthLabel}
+                            />
+                          )}
                       </span>
                       {mode === "manual" && (
                         <span className="ave-badge">rev {p.revision}</span>
@@ -610,43 +662,13 @@ export function ProjectRail({
                         {details?.planningRuns?.some(
                           (run) => !run.conversationId,
                         ) &&
-                          !chatQuery && (
-                            <button
-                              type="button"
-                              className={`ghost ave-chat-item ${active && conversationId === "legacy" ? "active" : ""}`}
-                              aria-current={
-                                active && conversationId === "legacy"
-                                  ? "page"
-                                  : undefined
-                              }
-                              onClick={() =>
-                                onSelectConversation?.("legacy", p.projectId)
-                              }
-                            >
-                              以前的对话
-                            </button>
+                          !chatQuery &&
+                          renderChat("legacy", "以前的对话")}
+                        {projectChats
+                          .slice(0, chatPage)
+                          .map((chat) =>
+                            renderChat(chat.conversationId, chat.title),
                           )}
-                        {projectChats.slice(0, chatPage).map((chat) => (
-                          <button
-                            type="button"
-                            key={chat.conversationId}
-                            className={`ghost ave-chat-item ${active && conversationId === chat.conversationId ? "active" : ""}`}
-                            aria-current={
-                              active && conversationId === chat.conversationId
-                                ? "page"
-                                : undefined
-                            }
-                            title={chat.title}
-                            onClick={() =>
-                              onSelectConversation?.(
-                                chat.conversationId,
-                                p.projectId,
-                              )
-                            }
-                          >
-                            {chat.title}
-                          </button>
-                        ))}
                         {projectChats.length > chatPage && (
                           <button
                             type="button"

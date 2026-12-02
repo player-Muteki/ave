@@ -10,6 +10,7 @@ interface TopBarProps {
   tabSwitch: boolean;
   connected: boolean;
   snapshot: ProjectSnapshot | null;
+  chatTitle?: string;
   showRail: boolean;
   showTimeline: boolean;
   showPreview: boolean;
@@ -47,6 +48,11 @@ export function TopBar(p: TopBarProps) {
       />
       <div className="ave-project-title">
         <strong>{p.snapshot?.title ?? "未命名项目"}</strong>
+        {p.mode === "ai" && p.chatTitle && (
+          <span className="ave-current-chat" aria-label="当前聊天" title={p.chatTitle}>
+            {p.chatTitle}
+          </span>
+        )}
         <span className="ave-status-msg">
           {p.snapshot
             ? `版本 ${p.snapshot.revision} · 原片保留`

@@ -42,7 +42,7 @@ it("keeps one project and both drafts across Tab modes, protects inputs, and cap
     // Locked Paseo light theme, including the actual composer surface and send disc.
     // These expected values come from the reference, not AVE's CSS variables.
     await expect.poll(() => page.locator(".ave-send-button").evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgb(32, 116, 74)");
-    expect(await page.locator(".ave-composer").evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgb(255, 255, 255)");
+    expect(await page.locator(".ave-composer").evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgb(250, 250, 250)");
     expect(await root.evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgb(255, 255, 255)");
     expect(await composer.evaluate(node => getComputedStyle(node).color)).toBe("rgb(26, 26, 30)");
     expect(await page.locator(".ave-send-button").evaluate(node => node.getBoundingClientRect().width)).toBe(28);

@@ -5,6 +5,7 @@ import type {
   ProjectSnapshot,
 } from "@ave/contracts";
 import {
+  conversationReply,
   requestOutcome,
   requestWork,
   visualCapabilityAdvice,
@@ -114,9 +115,22 @@ describe("per-request results", () => {
     expect(
       requestOutcome({ ...run, state: "awaiting_input" }, false).label,
     ).toBe("需要补充信息");
-    expect(requestOutcome({ ...run, state: "running" }, false).text).toContain(
-      "尚未代表剪辑完成",
-    );
+    expect(requestOutcome({ ...run, state: "running" }, false).label).toBe("正在规划");
+  });
+
+  it("keeps automatic video work in progress until the daemon confirms its saved export", () => {
+    const snapshot = { workspace: { automaticExecution: true }, revision: "1", objectEdits: [], approvals: [],
+      jobs: [], plans: [{ planId: "plan", runId: run.runId, revision: "1" }] } as unknown as ProjectSnapshot;
+    expect(conversationReply(snapshot, run).phase).toBe("commentary");
+    const exportJob = { jobId: "export", runId: run.runId, kind: "export", state: "completed" } as const;
+    expect(conversationReply({ ...snapshot, jobs: [exportJob] } as ProjectSnapshot, run).phase).toBe("commentary");
+    const saved = { ...exportJob, savedFile: { relativePath: "剪辑.mp4" } };
+    expect(conversationReply({ ...snapshot, jobs: [saved] } as ProjectSnapshot, run)).toMatchObject({
+      phase: "final_answer", outputs: [saved],
+    });
+    expect(conversationReply({ ...snapshot, plans: [] }, { ...run, detail: "素材有两段。" })).toMatchObject({
+      phase: "final_answer", answer: "素材有两段。",
+    });
   });
 
   it("never promotes a model registration or configuration to verified inference", () => {

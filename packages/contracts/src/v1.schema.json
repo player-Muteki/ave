@@ -7042,10 +7042,39 @@
               },
               "text": {
                 "type": "string"
+              },
+              "seq": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
               }
             },
             "required": [
               "kind",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "commentary": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "eventId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+              },
+              "seq": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "eventId",
+              "seq",
               "text"
             ],
             "additionalProperties": false

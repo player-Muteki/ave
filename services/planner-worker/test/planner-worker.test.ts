@@ -374,3 +374,28 @@ it("keeps complete parallel tool groups across the 32-message boundary", async (
   expect(outcome).toMatchObject({ status: "settled", planId: "saved" });
   expect(turn).toBe(10);
 });
+
+it("distinguishes explicit progress, legacy tool preambles, and quiet final replies on the compatible transport", async () => {
+  const mock = vi.spyOn(globalThis, "fetch");
+  try {
+    for (const message of [
+      { role: "assistant", phase: "commentary", content: "先核对素材。", reasoning_content: "private" },
+      { role: "assistant", content: "读取项目。", tool_calls: [{ id: "lookup", type: "function", function: { name: "get_project_snapshot", arguments: '{"projectId":"project"}' } }] },
+      { role: "assistant", content: "素材已确认。", reasoning_content: "private" },
+      { role: "assistant", content: "可以。", reasoning_content: "private" },
+    ]) mock.mockResolvedValueOnce(Response.json({ choices: [{ message }] }));
+    const messages: unknown[] = [];
+    const create = () => new NativePlannerLoop({
+      projectId: "project", runId: "run", sessionId: "session", promptSignature: videoPlannerPromptSignature(),
+      provider: new OpenAiCompatibleProvider({ baseUrl: "https://provider.invalid/v1", model: "fixture" }),
+      callTool: async () => ({}),
+      onEvent: event => { if (event.type === "agent.message") messages.push(event.payload); },
+    });
+    expect(await create().execute("检查")).toMatchObject({ status: "settled", summary: "素材已确认。" });
+    expect(messages).toEqual([{ text: "先核对素材。" }, { text: "读取项目。" }]);
+    messages.length = 0;
+    expect(await create().execute("简答")).toMatchObject({ status: "settled", summary: "可以。" });
+    expect(messages).toEqual([]);
+    expect(JSON.parse(String(mock.mock.calls[1][1]?.body)).messages.at(-1)).toEqual({ role: "assistant", content: "先核对素材。", phase: "commentary" });
+  } finally { mock.mockRestore(); }
+});

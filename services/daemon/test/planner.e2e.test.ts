@@ -428,7 +428,7 @@ describe("@ave/daemon R3 Native Planner E2E", () => {
     const instruction = { requestId: "r3-steer-once", projectId: project.projectId, runId: hangStarted.runId, text: "保留原声" };
     await client.call("video.v1.steer_planning_run", instruction);
     await client.call("video.v1.steer_planning_run", instruction);
-    expect((await client.getProject(project.projectId)).planningRuns!.find(run => run.runId === hangStarted.runId)?.instructions).toEqual([{ kind: "steer", text: "保留原声" }]);
+    expect((await client.getProject(project.projectId)).planningRuns!.find(run => run.runId === hangStarted.runId)?.instructions).toEqual([{ kind: "steer", text: "保留原声", seq: expect.stringMatching(/^\d+$/) }]);
     const stopped = await client.call<PlanningRunStatus>("video.v1.stop_planning_run", {
       projectId: project.projectId,
       runId: hangStarted.runId,
@@ -483,7 +483,9 @@ it("authorizes a desktop Responses run, submits once, and renders exactly 50 mut
       const draft = JSON.parse(readFileSync(${JSON.stringify(draftFile)}, "utf8"));
       const first = turn++ === 0;
       if (!first && !body.input.some(item => item.type === "function_call_output" && item.call_id === "validate")) throw Error("missing result");
-      const output = [{type:"function_call",namespace:"ave",name:first?"validate_edit_plan":"submit_edit_plan",
+      const progress = { id: "progress", type: "message", role: "assistant", phase: "commentary",
+        content: [{ type: "output_text", text: "我会先校验剪辑范围。" }] };
+      const output = [...(first ? [progress] : []), {type:"function_call",namespace:"ave",name:first?"validate_edit_plan":"submit_edit_plan",
         call_id:first?"validate":"submit",arguments:JSON.stringify(draft)}];
       return new Response("data: " + JSON.stringify({type:"response.completed",response:{output}}) + "\\n\\n");
     };
@@ -526,9 +528,12 @@ it("authorizes a desktop Responses run, submits once, and renders exactly 50 mut
     const run=await daemon.planner.startRun(input,owner,access);
     expect((await daemon.planner.startRun(input,owner,access)).runId).toBe(run.runId);
     expect((await waitForRunTerminal(client,projectId,run.runId)).state).toBe("settled");
-    const events=await client.call<{events:Array<{type:string;payload:{planId?:string}}>}>(
+    const events=await client.call<{events:Array<{type:string;payload:{planId?:string;text?:string;detail?:string}}>}>(
       "video.v1.get_run_events",{projectId,runId:run.runId,requestId:"terminal"});
-    expect(events.events.find(e=>e.type==="run.settled")?.payload.planId).toBeTruthy();
+    expect(events.events.filter(e=>e.type==="agent.message").map(e=>e.payload.text)).toEqual(["我会先校验剪辑范围。"]);
+    const settled = events.events.find(e=>e.type==="run.settled");
+    expect(settled?.payload.planId).toBeTruthy();
+    expect(settled?.payload.detail).not.toContain("我会先校验剪辑范围。");
     const pending=await client.getProject(projectId);
     expect(pending.jobs).toHaveLength(0);
     expect(pending.plans).toHaveLength(1);

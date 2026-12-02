@@ -33,12 +33,21 @@ import {
   jobAwaitsUser,
 } from "../review-model.js";
 import { Icon } from "./Icon.js";
+import {
+  chronologicalConversation,
+  confirmedSubmission,
+  conversationTranscript,
+  mergeRunEvents,
+  PlanningSubmissionError,
+  type LocalAgentMessage,
+} from "../conversation-feed.js";
 import { ChatMarkdown } from "./ChatMarkdown.js";
 import { RunActivity } from "./RunActivity.js";
+import { ConversationDisclosureProvider, ConversationFinder, useConversationReader } from "./ConversationReading.js";
 import { ModelPicker } from "./ModelPicker.js";
 import { Modal } from "./Modal.js";
 import {
-  requestOutcome,
+  conversationReply,
   requestWork,
   visualCapabilityAdvice,
 } from "../agent-requests.js";
@@ -60,13 +69,7 @@ import {
 export type AgentDockTab = "stream" | "approvals" | "jobs" | "models";
 type ModelPolicies = z.infer<typeof ModelPolicyListResultSchema>;
 
-export interface LocalAgentMessage {
-  id: string;
-  role: "user" | "assistant" | "system";
-  text: string;
-  timestamp: string;
-  conversationId?: string;
-}
+export type { LocalAgentMessage } from "../conversation-feed.js";
 
 export interface QueuedFollowUp {
   id: string;
@@ -417,6 +420,42 @@ const JobCard = React.memo(function JobCard({
   );
 });
 
+const UserPrompt = React.memo(function UserPrompt({ text }: { text: string }) {
+  const body = useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+  useLayoutEffect(() => {
+    const node = body.current;
+    if (!node) return;
+    const measure = () => {
+      const line = parseFloat(getComputedStyle(node).lineHeight);
+      if (line > 0) setOverflowing(node.scrollHeight > line * 7 + 1);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    const reveal = () => setExpanded(true);
+    node.addEventListener("beforematch", reveal);
+    return () => {
+      observer.disconnect();
+      node.removeEventListener("beforematch", reveal);
+    };
+  }, [text]);
+  return (
+    <div className="ave-user-prompt">
+      <div className="ave-user-prompt-body" data-expanded={expanded}>
+        <p ref={body}>{text}</p>
+      </div>
+      {overflowing && (
+        <button type="button" className="ghost sm" aria-expanded={expanded}
+          onClick={() => setExpanded(value => !value)}>
+          {expanded ? "收起指令" : "展开完整指令"}
+        </button>
+      )}
+    </div>
+  );
+});
+
 const MessageRow = React.memo(function MessageRow({
   message: m,
   onOpenLink,
@@ -425,7 +464,7 @@ const MessageRow = React.memo(function MessageRow({
   onOpenLink?: (href: string) => boolean;
 }) {
   return (
-    <div className={`ave-stream-card ${m.role}`}>
+    <div className={`ave-stream-card ${m.role}`} data-message-id={m.id} data-submission-state={m.submission?.state}>
       <div className="ave-stream-head">
         <span>
           {m.role === "user"
@@ -437,16 +476,21 @@ const MessageRow = React.memo(function MessageRow({
         <span>{m.timestamp}</span>
       </div>
       {m.role === "user" ? (
-        <div style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>{m.text}</div>
+        <UserPrompt text={m.text} />
       ) : (
         <ChatMarkdown text={m.text} onOpenLink={onOpenLink} />
       )}
+      {m.submission && <span className={m.submission.state === "failed" ? "ave-error-msg" : "ave-status-msg"}
+        role={m.submission.state === "failed" ? "alert" : "status"}>
+        {m.submission.state === "sending" ? "正在提交…" : m.submission.state === "accepted" ? "后台已接收" : `未能提交 · ${m.submission.error}`}
+      </span>}
     </div>
   );
 });
 
 const RequestCard = React.memo(function RequestCard({
   run,
+  liveEvents,
   snapshot,
   capabilities,
   latest,
@@ -459,6 +503,7 @@ const RequestCard = React.memo(function RequestCard({
   ...actions
 }: {
   run: PlanningRunSummary;
+  liveEvents?: EditorEvent[];
   snapshot: ProjectSnapshot;
   capabilities?: CapabilitySet | null;
   latest: boolean;
@@ -483,54 +528,44 @@ const RequestCard = React.memo(function RequestCard({
     if (latest) setExpanded(true);
   }, [latest]);
   const work = useMemo(
-    () => requestWork(snapshot, run.runId),
-    [snapshot, run.runId],
+    () => requestWork(snapshot, run),
+    [snapshot, run],
   );
   const advice = visualCapabilityAdvice(
     capabilities,
     `${run.prompt ?? ""}\n${run.detail ?? ""}`,
   );
-  const workflow = snapshot.objectEdits.find(
-    (item) => item.workflowId === run.objectWorkflowId,
-  );
-  const outcome =
-    workflow?.state === "failed"
-      ? {
-          label: "对象处理失败",
-          tone: "danger",
-          text: "对象处理未完成，请在对象编辑面板查看原因；已结束的规划不代表媒体处理成功。",
-        }
-      : requestOutcome(run, work.plans.length > 0);
-  const asset = snapshot.assets.find((a) => a.assetId === run.scope?.assetId);
-  if (conversationOnly) {
-    const automatic = snapshot.workspace?.automaticExecution;
-    const outputs = work.jobs.filter(
-      (job) =>
-        job.kind === "export" && job.state === "completed" && job.savedFile,
-    );
-    const failed = work.jobs.findLast(
-      (job) => job.state === "failed" || job.saveError,
-    );
-    const cancelled = work.jobs.findLast((job) => job.state === "cancelled");
-    let answer = outcome.text;
-    if (automatic && work.plans.length && run.state !== "failed") {
-      if (snapshot.workspace?.error) answer = snapshot.workspace.error;
-      else if (run.executionError) answer = run.executionError;
-      else if (failed)
-        answer =
-          failed.saveError ??
-          failed.error?.sanitizedDetail ??
-          "视频处理失败，请调整要求后重试。";
-      else if (outputs.length)
-        answer = "视频已生成并保存到工作文件夹。点击下面的文件即可预览。";
-      else if (cancelled) answer = "本轮视频处理已停止。";
-      else if (work.plans.every((plan) => plan.revision !== snapshot.revision))
-        answer = "项目已发生新的修改，本轮尚未执行的编辑已失效。";
-      else
-        answer = work.jobs.some((job) => job.kind === "final")
-          ? "正在生成视频，完成后会自动保存到工作文件夹。"
-          : "正在准备并处理视频…";
+  // Older daemons can expose commentary only in the paged execution history.
+  // Keep just the recovered public messages when that history is opened.
+  const [archivedMessages, setArchivedMessages] = useState<EditorEvent[]>([]);
+  const recoverMessages = useCallback((events: EditorEvent[]) => {
+    const publicMessages = events.filter((event) => event.type === "agent.message");
+    if (publicMessages.length) {
+      setArchivedMessages((previous) => mergeRunEvents(previous, publicMessages));
     }
+  }, []);
+  const reply = useMemo(
+    () => conversationReply(snapshot, run, work),
+    [snapshot, run, work],
+  );
+  const { outcome, answer, phase, outputs, automatic } = reply;
+  const transcript = useMemo(() => {
+    if (!conversationOnly) return undefined;
+    const events = archivedMessages.length
+      ? mergeRunEvents(archivedMessages, liveEvents ?? [])
+      : liveEvents;
+    return conversationTranscript(run, events, reply);
+  }, [conversationOnly, run, archivedMessages, liveEvents, reply]);
+  const [announce, setAnnounce] = useState(false);
+  useEffect(() => {
+    if (conversationOnly && liveEvents !== undefined) {
+      setAnnounce(true);
+      if (run.commentary === undefined) recoverMessages(liveEvents);
+    }
+  }, [conversationOnly, run.commentary, liveEvents, recoverMessages]);
+  const asset = snapshot.assets.find((a) => a.assetId === run.scope?.assetId);
+  if (transcript) {
+    const { items, finalMessageId, showReply } = transcript;
     return (
       <article
         className="ave-stream-card ave-request"
@@ -538,23 +573,51 @@ const RequestCard = React.memo(function RequestCard({
         aria-label="剪辑请求"
       >
         {run.prompt && (
-          <p className="ave-plan-intent ave-user-prompt">{run.prompt}</p>
+          <UserPrompt text={run.prompt} />
         )}
-        {run.instructions?.map((instruction, index) => (
-          <p className="ave-plan-intent ave-user-prompt" key={index}>
-            {instruction.text}
-          </p>
-        ))}
+        <div
+          className="ave-conversation-turns"
+          aria-live={announce ? "polite" : "off"}
+          aria-relevant="additions"
+          aria-atomic="false"
+        >
+          {items.map((item) =>
+            item.kind === "instruction" ? (
+              <UserPrompt
+                key={`instruction-${item.index}`}
+                text={item.instruction.text}
+              />
+            ) : (
+              <div
+                className="ave-assistant-stage"
+                data-phase="commentary"
+                data-commentary-id={item.message.eventId}
+                key={item.message.eventId}
+              >
+                <ChatMarkdown text={item.message.text} onOpenLink={onOpenLink} />
+              </div>
+            ),
+          )}
+        </div>
         <RunActivity
           client={client ?? null}
           projectId={snapshot.projectId}
           runId={run.runId}
+          liveEvents={liveEvents}
+          onHistoricalPage={run.commentary === undefined ? recoverMessages : undefined}
           active={run.state === "running" || run.state === "awaiting_input"}
         />
-        <div className="ave-request-answer" role="status">
-          {run.state === "failed" && <p>{outcome.label}</p>}
-          <ChatMarkdown text={answer} onOpenLink={onOpenLink} />
-        </div>
+        {showReply && (
+          <div
+            className="ave-request-answer"
+            role={announce ? "status" : undefined}
+            data-phase={phase}
+            data-commentary-id={finalMessageId}
+          >
+            {run.state === "failed" && <p>{outcome.label}</p>}
+            <ChatMarkdown text={answer} onOpenLink={onOpenLink} />
+          </div>
+        )}
         {!automatic &&
           work.jobs
             .filter((job) => canPreviewJob(job))
@@ -743,8 +806,6 @@ const RequestCard = React.memo(function RequestCard({
 // tool/plan row again.
 const EMPTY_JOBS: JobSnapshot[] = [];
 
-// Messages mounted by default, and how many more each "载入更早" click adds.
-const MESSAGE_WINDOW = 100;
 
 // Autocomplete suggestions rendered at once; the rest are reachable by typing more.
 const AUTOCOMPLETE_LIMIT = 12;
@@ -1025,9 +1086,19 @@ export function AgentDock({
     return false;
   }, []);
   const [composerError, setComposerError] = useState("");
-  const [sending, setSending] = useState(false);
+  const [submittingText, setSending] = useState(false);
+  const sending = submittingText || messages.some(message => message.submission?.state === "sending");
+  // A response can arrive after the operator has switched conversations.
+  useEffect(() => {
+    if (!draftKey) return;
+    const restore = (event: Event) => {
+      const details = (event as CustomEvent<{ key: string; text: string }>).detail;
+      if (details.key === draftKey) setComposerText(current => current || details.text);
+    };
+    window.addEventListener("ave:restore-draft", restore);
+    return () => window.removeEventListener("ave:restore-draft", restore);
+  }, [draftKey]);
   const sendingRef = useRef(false);
-  const [requestWindow, setRequestWindow] = useState(20);
   const [approvalFilter, setApprovalFilter] = useState("all");
   const [jobFilter, setJobFilter] = useState("all");
   const [cursorPos, setCursorPos] = useState(0);
@@ -1043,10 +1114,21 @@ export function AgentDock({
   );
   const [elapsedSec, setElapsedSec] = useState(0);
 
-  // Sticky-bottom scroll controller (Paseo bottom-anchor pattern)
-  const streamRef = useRef<HTMLDivElement>(null);
-  const [stickyBottom, setStickyBottom] = useState(true);
-  const [nearBottom, setNearBottom] = useState(true);
+  const conversationMessages = useMemo(
+    () =>
+      conversationOnly
+        ? messages.filter((message) => message.role !== "system" && !confirmedSubmission(message, snapshot?.planningRuns ?? []))
+        : messages,
+    [conversationOnly, messages, snapshot?.planningRuns],
+  );
+  const requests = snapshot?.planningRuns ?? [];
+  const reader = useConversationReader(
+    draftKey,
+    conversationOnly || tab === "stream",
+    { request: requests, message: conversationMessages },
+    `${snapshot?.latestSeq ?? ""}/${runEvents.at(-1)?.seq ?? ""}/${runQuestions.length}/${queue.length}`,
+  );
+  const { streamRef, nearBottom, jumpToBottom } = reader;
   const scrollPositions = useRef<Partial<Record<AgentDockTab, number>>>({});
   const changeTab = (next: AgentDockTab) => {
     if (!conversationOnly && streamRef.current)
@@ -1217,19 +1299,9 @@ export function AgentDock({
   );
   // The conversation itself is the last unbounded list in the panel: mount the
   // newest messages and let the reader load earlier ones on demand.
-  const [messageWindow, setMessageWindow] = useState(MESSAGE_WINDOW);
-  const conversationMessages = useMemo(
-    () =>
-      conversationOnly
-        ? messages.filter((message) => message.role !== "system")
-        : messages,
-    [conversationOnly, messages],
-  );
-  const visibleMessages =
-    conversationMessages.length > messageWindow
-      ? conversationMessages.slice(-messageWindow)
-      : conversationMessages;
-  const hiddenMessages = conversationMessages.length - visibleMessages.length;
+  const messagePage = reader.bounds("message");
+  const visibleMessages = conversationMessages.slice(messagePage.start, messagePage.end);
+  const hiddenMessages = messagePage.start;
   const messageChunks = useRef(
     new Map<
       string,
@@ -1263,40 +1335,6 @@ export function AgentDock({
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [activeRun, runStartedAt]);
-
-  // Auto-stick to bottom when stickyBottom is true
-  useEffect(() => {
-    if ((!conversationOnly && tab !== "stream") || !stickyBottom) return;
-    const el = streamRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  }, [
-    tab,
-    conversationOnly,
-    stickyBottom,
-    messages.length,
-    runEvents.length,
-    queue.length,
-    snapshot?.jobs.length,
-    snapshot?.latestSeq,
-  ]);
-
-  const handleStreamScroll = () => {
-    if (!conversationOnly && tab !== "stream") return;
-    const el = streamRef.current;
-    if (!el) return;
-    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const isNear = dist <= 24;
-    setNearBottom(isNear);
-    setStickyBottom(isNear);
-  };
-
-  const jumpToBottom = () => {
-    const el = streamRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-    setStickyBottom(true);
-    setNearBottom(true);
-  };
 
   const pendingCount = useMemo(
     () => queue.filter((a) => a.status === "pending").length,
@@ -1426,11 +1464,14 @@ export function AgentDock({
 
   const submitText = async (mode: "send" | "steer" | "queue") => {
     const trimmed = composerText.trim();
-    if (!trimmed || sendingRef.current) return;
+    if (!trimmed || sendingRef.current || sending) return;
     sendingRef.current = true;
     setSending(true);
     setComposerError("");
     changeTab("stream");
+    setComposerText("");
+    setCursorPos(0);
+    jumpToBottom();
     try {
       if (mode === "steer") await onSteerRun(trimmed);
       else if (mode === "queue") await onQueueFollowUp(trimmed);
@@ -1438,17 +1479,22 @@ export function AgentDock({
       setPromptHistory((prev) => [...prev.slice(-29), trimmed]);
       setHistoryIdx(-1);
       setDraftBackup("");
-      setComposerText((current) => (current === composerText ? "" : current));
-      setCursorPos(0);
-      setStickyBottom(true);
     } catch (error) {
-      setComposerError(error instanceof Error ? error.message : String(error));
+      if (draftKey) {
+        try {
+          const key = `ave.draft.${draftKey}`;
+          if (!localStorage.getItem(key)) localStorage.setItem(key, composerText);
+        } catch {}
+        window.dispatchEvent(new CustomEvent("ave:restore-draft", { detail: { key: draftKey, text: composerText } }));
+      }
+      setComposerText(current => current || composerText);
+      if (!(error instanceof PlanningSubmissionError))
+        setComposerError(error instanceof Error ? error.message : String(error));
     } finally {
       sendingRef.current = false;
       setSending(false);
     }
   };
-  const requests = snapshot?.planningRuns ?? [];
   const boundRun = activeRun
     ? requests.find((request) => request.runId === runId)
     : undefined;
@@ -1463,7 +1509,39 @@ export function AgentDock({
   const editingDuration = boundRun?.scope
     ? rationalToSeconds(boundRun.scope.sourceRange.duration).toFixed(3)
     : durSec;
-  const visibleRequests = requests.slice(-requestWindow);
+  const requestPage = reader.bounds("request");
+  const visibleRequests = requests.slice(requestPage.start, requestPage.end);
+  const renderRequest = (request: PlanningRunSummary) => snapshot && (
+    <RequestCard
+      key={request.runId}
+      run={request}
+      liveEvents={request.runId === runId && (request.state === "running" || request.state === "awaiting_input") ? runEvents : undefined}
+      snapshot={snapshot}
+      capabilities={capabilities}
+      latest={request.runId === requests.at(-1)?.runId}
+      conversationOnly={conversationOnly}
+      client={client}
+      onOpenArtifact={onOpenArtifact}
+      onOpenLink={openMessageLink}
+      onRefresh={onRefreshRun}
+      onInspect={onInspectApproval}
+      onDecide={rows.onDecide}
+      onRevoke={rows.onRevoke}
+      onCancel={rows.onCancel}
+      onRetry={rows.onRetry}
+      onSave={rows.onSave}
+      onSaveCaptions={onSaveCaptionSidecar}
+      onDownload={rows.onDownload}
+      onInspectQa={rows.onInspectQa}
+    >
+      {request.runId === runId && (
+        <details className="ave-technical">
+          <summary>工具与规划步骤</summary>
+          {streamRows}
+        </details>
+      )}
+    </RequestCard>
+  );
   const advice = visualCapabilityAdvice(capabilities, composerText);
 
   const hasContent = composerText.trim().length > 0;
@@ -1801,11 +1879,18 @@ export function AgentDock({
         </div>
       )}
 
+      <ConversationDisclosureProvider value={reader.disclosures}>
+      {(conversationOnly || tab === "stream") && (conversationMessages.length > 0 || requests.length > 0) && (
+        <div className="ave-reading-actions">
+          {!nearBottom && <button type="button" className="ghost sm ave-scroll-bottom-btn" onClick={jumpToBottom}>回到最新</button>}
+          {conversationOnly && <ConversationFinder messages={conversationMessages} requests={requests} snapshot={snapshot} jump={reader.jump} />}
+        </div>
+      )}
       <div className="ave-agent-stream-wrap">
         <div
           ref={streamRef}
           className="ave-agent-stream"
-          onScroll={handleStreamScroll}
+          onScroll={reader.handleStreamScroll}
         >
           {(conversationOnly || tab === "stream") && (
             <>
@@ -1856,76 +1941,31 @@ export function AgentDock({
                   <button
                     type="button"
                     className="ghost sm"
-                    onClick={() =>
-                      (() => {
-                        const el = streamRef.current;
-                        const height = el?.scrollHeight ?? 0;
-                        const top = el?.scrollTop ?? 0;
-                        setStickyBottom(false);
-                        setMessageWindow((count) => count + MESSAGE_WINDOW);
-                        requestAnimationFrame(() => {
-                          if (el) el.scrollTop = top + el.scrollHeight - height;
-                        });
-                      })()
-                    }
+                    onClick={() => reader.loadEarlier(["message"])}
                   >
                     载入更早
                   </button>
                 </div>
               )}
 
-              {messageRows}
+              {(!conversationOnly || !visibleRequests.length) && messageRows}
 
-              {requests.length > visibleRequests.length && (
+              {requestPage.start > 0 && (
                 <button
                   type="button"
                   className="ghost sm"
-                  onClick={() => {
-                    const el = streamRef.current;
-                    const height = el?.scrollHeight ?? 0;
-                    const top = el?.scrollTop ?? 0;
-                    setStickyBottom(false);
-                    setRequestWindow((n) => n + 20);
-                    requestAnimationFrame(() => {
-                      if (el) el.scrollTop = top + el.scrollHeight - height;
-                    });
-                  }}
+                  onClick={() => reader.loadEarlier(["request"])}
                 >
-                  载入更早请求（剩余 {requests.length - visibleRequests.length}
+                  载入更早请求（剩余 {requestPage.start}
                   ）
                 </button>
               )}
-              {snapshot &&
-                visibleRequests.map((request) => (
-                  <RequestCard
-                    key={request.runId}
-                    run={request}
-                    snapshot={snapshot}
-                    capabilities={capabilities}
-                    latest={request.runId === requests.at(-1)?.runId}
-                    conversationOnly={conversationOnly}
-                    client={client}
-                    onOpenArtifact={onOpenArtifact}
-                    onOpenLink={openMessageLink}
-                    onRefresh={onRefreshRun}
-                    onInspect={onInspectApproval}
-                    onDecide={rows.onDecide}
-                    onRevoke={rows.onRevoke}
-                    onCancel={rows.onCancel}
-                    onRetry={rows.onRetry}
-                    onSave={rows.onSave}
-                    onSaveCaptions={onSaveCaptionSidecar}
-                    onDownload={rows.onDownload}
-                    onInspectQa={rows.onInspectQa}
-                  >
-                    {request.runId === runId && (
-                      <details className="ave-technical">
-                        <summary>工具与规划步骤</summary>
-                        {streamRows}
-                      </details>
-                    )}
-                  </RequestCard>
-                ))}
+              {conversationOnly && visibleRequests.length
+                ? chronologicalConversation(visibleMessages, visibleRequests).map(item => item.kind === "request"
+                  ? renderRequest(item.run)
+                  : <MessageRow key={item.message.id} message={item.message} onOpenLink={openMessageLink} />)
+                : visibleRequests.map(renderRequest)}
+              {reader.hasNewer && <button type="button" className="ghost sm" onClick={reader.loadNewer}>载入较新记录</button>}
               {!requests.length && runId && (
                 <div className="ave-stream-card">
                   <div className="ave-stream-head">
@@ -2056,17 +2096,8 @@ export function AgentDock({
           {!conversationOnly && managementContent}
         </div>
 
-        {(conversationOnly || tab === "stream") && !nearBottom && (
-          <button
-            type="button"
-            className="ave-scroll-bottom-btn"
-            onClick={jumpToBottom}
-            aria-label="回到最新"
-          >
-            回到最新
-          </button>
-        )}
       </div>
+      </ConversationDisclosureProvider>
 
       {/* Paseo-inspired Pinned Bottom Composer */}
       <div
@@ -2214,6 +2245,7 @@ export function AgentDock({
             </p>
           )}
           <textarea
+            rows={1}
             aria-label="Agent 剪辑指令"
             value={composerText}
             onChange={(e) => {

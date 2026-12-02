@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { AveClient } from "@ave/client-sdk";
 import type { EditorEvent } from "@ave/contracts";
-import { ChatMarkdown } from "./ChatMarkdown.js";
 import { Icon } from "./Icon.js";
+import { useToolDisclosure } from "./ConversationReading.js";
+import { ACTIVE_RUN_WINDOW, mergeRunEvents } from "../conversation-feed.js";
 
 const TOOL_LABELS: Record<string, string> = {
   get_project_snapshot: "读取项目信息",
@@ -24,29 +25,56 @@ const TOOL_LABELS: Record<string, string> = {
   get_analysis: "读取素材分析",
 };
 
+const STEP_STATES = {
+  running: "进行中",
+  done: "已完成",
+  ended: "已结束",
+  failed: "失败",
+  unconfirmed: "未收到结束记录",
+} as const;
+
 export function RunActivity({
   client,
   projectId,
   runId,
   active,
+  liveEvents,
+  onHistoricalPage,
 }: {
   client: AveClient | null;
   projectId: string;
   runId: string;
   active: boolean;
+  liveEvents?: EditorEvent[];
+  onHistoricalPage?: (events: EditorEvent[]) => void;
 }) {
-  const [expanded, setExpanded] = useState(active);
+  const [expanded, toggleExpanded] = useToolDisclosure(runId, active);
   const [events, setEvents] = useState<EditorEvent[]>([]);
   const [error, setError] = useState("");
   const [visible, setVisible] = useState(50);
   const [hasMore, setHasMore] = useState(false);
+  const [readHistory, setReadHistory] = useState(false);
   const cursor = useRef("0");
   const loadRef = useRef<() => Promise<void>>(async () => {});
+  const [readEarlier, setReadEarlier] = useState(false);
+  const followingFeed = liveEvents !== undefined;
+  const live = useMemo(
+    () =>
+      liveEvents?.filter((event) => {
+        const payload = event.payload as { runId?: string } | null;
+        return (
+          event.projectId === projectId &&
+          (event.runId ?? payload?.runId) === runId
+        );
+      }),
+    [liveEvents, projectId, runId],
+  );
+  const earlierAvailable =
+    live &&
+    live.length >= ACTIVE_RUN_WINDOW &&
+    BigInt(cursor.current) < BigInt(live[0]!.seq);
   useEffect(() => {
-    setExpanded(active);
-  }, [active]);
-  useEffect(() => {
-    if (!expanded || !client) return;
+    if (!expanded || !client || (followingFeed && !readEarlier)) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     let loading = false;
@@ -65,17 +93,12 @@ export function RunActivity({
         });
         if (disposed) return;
         if (result.events.length) cursor.current = result.events.at(-1)!.seq;
-        setEvents((previous) => [
-          ...new Map(
-            [...previous, ...result.events].map((event) => [
-              event.eventId,
-              event,
-            ]),
-          ).values(),
-        ]);
+        setEvents((previous) => mergeRunEvents(previous, result.events));
+        onHistoricalPage?.(result.events);
+        setReadHistory(true);
         setHasMore(result.events.length === 200);
         setError("");
-        if (active || result.events.length === 200)
+        if (!followingFeed && (active || result.events.length === 200))
           timer = setTimeout(() => void load(), 900);
       } catch (error) {
         if (!disposed)
@@ -90,41 +113,47 @@ export function RunActivity({
       disposed = true;
       clearTimeout(timer);
     };
-  }, [client, projectId, runId, active, expanded]);
+  }, [
+    client,
+    projectId,
+    runId,
+    active,
+    expanded,
+    followingFeed,
+    readEarlier,
+    onHistoricalPage,
+  ]);
 
   const steps = useMemo(() => {
     const items: Array<{
       id: string;
-      tool: string;
       label: string;
-      state: "running" | "done" | "failed";
+      state: keyof typeof STEP_STATES;
       detail?: string;
     }> = [];
     const byCall = new Map<string, number>();
-    for (const event of events) {
+    for (const event of live
+      ? events.length
+        ? mergeRunEvents(events, live)
+        : live
+      : events) {
       const payload = event.payload as {
         tool?: string;
         ok?: boolean;
         summary?: string;
         code?: string;
-        text?: string;
+        reason?: string;
         error?: { sanitizedDetail?: string };
       } | null;
       if (!payload) continue;
-      if (event.type === "agent.message" && payload.text) {
-        items.push({
-          id: event.eventId,
-          tool: "message",
-          label: payload.text,
-          state: "done",
-        });
-      } else if (event.type === "agent.tool_execution_start") {
+      const label =
+        TOOL_LABELS[payload.tool ?? ""] ?? payload.tool ?? "工具调用";
+      if (event.type === "agent.tool_execution_start") {
         byCall.set(event.causationId ?? event.eventId, items.length);
         items.push({
           id: event.eventId,
-          tool: payload.tool ?? "",
-          label: TOOL_LABELS[payload.tool ?? ""] ?? payload.tool ?? "调用工具",
-          state: "running",
+          label,
+          state: active ? "running" : "unconfirmed",
           detail: payload.summary,
         });
       } else if (
@@ -132,39 +161,54 @@ export function RunActivity({
         event.type === "agent.tool_rejected"
       ) {
         const index = byCall.get(event.causationId ?? "");
-        if (index !== undefined)
-          items[index] = {
-            ...items[index]!,
-            state:
-              payload.ok === false || event.type.endsWith("rejected")
-                ? "failed"
-                : "done",
-            detail: payload.summary ?? payload.code ?? items[index]!.detail,
-          };
+        const state =
+          payload.ok === false ||
+          event.type === "agent.tool_rejected" ||
+          payload.error
+            ? "failed"
+            : payload.ok === true
+              ? "done"
+              : "ended";
+        const detail =
+          payload.summary ??
+          payload.error?.sanitizedDetail ??
+          payload.code ??
+          payload.reason;
+        if (index !== undefined) {
+          const step = items[index]!;
+          items[index] = { ...step, state, detail: detail ?? step.detail };
+        } else {
+          // The matching start can be outside the bounded live window.
+          items.push({ id: event.eventId, label, state, detail });
+        }
       } else if (event.type === "workspace.execution.failed") {
         items.push({
           id: event.eventId,
-          tool: "error",
           label: payload.error?.sanitizedDetail ?? "视频处理未能完成",
           state: "failed",
         });
       }
     }
     return items;
-  }, [events]);
-  const tools = steps.filter((step) => step.tool !== "message");
+  }, [live, events, active]);
+  const latest = steps.at(-1);
+  const summary =
+    active && latest
+      ? `${latest.label} · ${STEP_STATES[latest.state]}`
+      : steps.length
+        ? `查看执行过程 · ${steps.length} 个步骤`
+        : "查看执行过程";
+  if (active && followingFeed && !steps.length && !earlierAvailable && !error)
+    return null;
   return (
-    <details
-      className="ave-run-activity"
-      open={expanded}
-      onToggle={(event) => setExpanded(event.currentTarget.open)}
-    >
-      <summary>
-        {active
-          ? "正在处理请求…"
-          : tools.length
-            ? `查看执行过程 · ${tools.length} 个步骤`
-            : "查看执行过程"}
+    <details className="ave-run-activity" open={expanded}>
+      <summary
+        onClick={(event) => {
+          event.preventDefault();
+          toggleExpanded(!expanded);
+        }}
+      >
+        {summary}
       </summary>
       <ol>
         {steps.slice(0, visible).map((step) => (
@@ -173,27 +217,31 @@ export function RunActivity({
               name={
                 step.state === "failed"
                   ? "close"
-                  : step.state === "running"
+                  : step.state === "running" || step.state === "unconfirmed"
                     ? "clock"
                     : "check"
               }
             />
             <div>
-              {step.tool === "message" ? (
-                <ChatMarkdown text={step.label} />
-              ) : (
-                <>
-                  <span>{step.label}</span>
-                  {step.detail && <p>{step.detail}</p>}
-                </>
-              )}
+              <span>{step.label}</span>
+              <small
+                className={step.state === "unconfirmed" ? undefined : "sr-only"}
+              >
+                {" · "}
+                {STEP_STATES[step.state]}
+              </small>
+              {step.detail && <p>{step.detail}</p>}
             </div>
           </li>
         ))}
       </ol>
       {!steps.length && (
         <p className="ave-status-msg">
-          {active ? "等待工具执行事件…" : "本轮没有工具调用记录。"}
+          {active
+            ? "等待工具执行事件…"
+            : readHistory
+              ? "本轮没有工具调用记录。"
+              : "正在读取执行过程…"}
         </p>
       )}
       {steps.length > visible && (
@@ -205,13 +253,16 @@ export function RunActivity({
           显示更多步骤（{steps.length - visible}）
         </button>
       )}
-      {hasMore && (
+      {(followingFeed ? earlierAvailable : hasMore) && (
         <button
           type="button"
           className="ghost sm"
-          onClick={() => void loadRef.current()}
+          onClick={() => {
+            if (followingFeed && !readEarlier) setReadEarlier(true);
+            else void loadRef.current();
+          }}
         >
-          继续载入执行过程
+          {followingFeed ? "载入较早执行过程" : "继续载入执行过程"}
         </button>
       )}
       {error && (

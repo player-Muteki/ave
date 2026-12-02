@@ -778,9 +778,18 @@ export const PlanningRunSummarySchema = z.object({
   error: EditorErrorSchema.optional(),
   objectWorkflowId: id.optional(),
   executionError: z.string().optional(),
-  instructions: z.array(z.object({ kind: z.enum(["steer", "follow_up"]), text: z.string() }).strict()).optional(),
+  instructions: z.array(z.object({ kind: z.enum(["steer", "follow_up"]), text: z.string(), seq: uint.optional() }).strict()).optional(),
+  commentary: z.array(z.object({ eventId: id, seq: uint, text: z.string() }).strict()).optional(),
 }).strict();
 export type PlanningRunSummary = z.infer<typeof PlanningRunSummarySchema>;
+/** A public planner update has the same identity in a live push and a restored turn. */
+export function planningCommentary(event: EditorEvent) {
+  if (event.type !== "agent.message") return;
+  const payload = event.payload as { text?: unknown; phase?: unknown } | null;
+  if (payload?.phase !== undefined && payload.phase !== "commentary") return;
+  if (typeof payload?.text === "string" && payload.text.trim())
+    return { eventId: event.eventId, seq: event.seq, text: payload.text };
+}
 export const ProjectSnapshotSchema = z
   .object({
     protocolVersion: z.literal(VIDEO_PROTOCOL_VERSION),

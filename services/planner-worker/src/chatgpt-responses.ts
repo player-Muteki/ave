@@ -8,22 +8,60 @@ import type { OpenAiToolDefinition } from "./tool-schemas.js";
 
 interface OutputItem {
   type: string;
+  id?: string;
+  role?: string;
+  status?: string;
+  phase?: string | null;
   name?: string;
   namespace?: string;
   arguments?: string;
   call_id?: string;
-  content?: Array<{ type: string; text?: string; refusal?: string }>;
+  content?: Array<{ type?: string; text?: string; refusal?: string }>;
+}
+
+function messageText(item: OutputItem): string {
+  if (
+    item.type !== "message" ||
+    (item.role && item.role !== "assistant") ||
+    (item.status && item.status !== "completed")
+  )
+    return "";
+  const parts = Array.isArray(item.content) ? item.content : [];
+  return parts
+    .map((part) => {
+      // Untyped text parts occur on older compatible endpoints.
+      if (part.type === "output_text" || part.type == null)
+        return typeof part.text === "string" ? part.text : "";
+      if (part.type === "refusal" && typeof part.refusal === "string")
+        return part.refusal;
+      return "";
+    })
+    .join("");
 }
 
 // Only a completed response can dispatch tools. Its output contains the assembled
 // arguments, even when individual SSE deltas split a UTF-8 character.
 export async function completedOutput(
   response: Response,
+  onCommentary?: (text: string) => void,
 ): Promise<OutputItem[]> {
   if (!response.body) throw new Error("模型响应缺少事件流");
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   let size = 0;
+  const reported = new Set<string>();
+  const reportItem = (item: OutputItem, index?: number) => {
+    if (item?.phase !== "commentary" || !onCommentary) return;
+    const text = messageText(item);
+    if (!text.trim()) return;
+    const keys = [
+      ...(typeof item.id === "string" ? ["id:" + item.id] : []),
+      ...(typeof index === "number" ? ["index:" + index] : []),
+    ];
+    if (!keys.length || keys.some((key) => reported.has(key))) return;
+    for (const key of keys) reported.add(key);
+    onCommentary(text);
+  };
   try {
     for (;;) {
       const { value, done } = await reader.read();
@@ -42,11 +80,16 @@ export async function completedOutput(
           .join("\n");
         if (!data || data === "[DONE]") continue;
         const event = JSON.parse(data);
+        if (event.type === "response.output_item.done")
+          reportItem(event.item, event.output_index);
         if (
           event.type === "response.completed" &&
           Array.isArray(event.response?.output)
-        )
-          return event.response.output;
+        ) {
+          const items: OutputItem[] = event.response.output;
+          items.forEach(reportItem);
+          return items;
+        }
         if (
           ["response.failed", "response.incomplete", "error"].includes(
             event.type,
@@ -74,6 +117,7 @@ export class ChatGptResponses implements PlannerProvider {
     messages: PlannerMessage[],
     tools: readonly OpenAiToolDefinition[],
     signal: AbortSignal,
+    onCommentary?: (text: string) => void,
   ): Promise<PlannerCompletionResult> {
     const input: unknown[] = [];
     let instructions = "";
@@ -85,9 +129,13 @@ export class ChatGptResponses implements PlannerProvider {
           call_id: m.tool_call_id,
           output: m.content,
         });
-      else if (m.role === "assistant" && m.tool_calls?.length) {
-        const items = this.history.get(m.tool_calls[0].id);
-        if (!items) throw new Error("缺少上一轮工具调用记录");
+      else if (
+        m.role === "assistant" &&
+        (m.responseHistoryKey || m.tool_calls?.length)
+      ) {
+        const key = m.responseHistoryKey ?? "tool:" + m.tool_calls![0].id;
+        const items = this.history.get(key);
+        if (!items) throw new Error("缺少上一轮模型响应记录");
         input.push(...items);
       } else if (m.content) input.push({ role: m.role, content: m.content });
     }
@@ -129,13 +177,18 @@ export class ChatGptResponses implements PlannerProvider {
         res.status >= 500 || res.status === 429,
       );
     }
-    const output = await completedOutput(res);
+    const output = await completedOutput(res, onCommentary);
     const toolCalls = [];
-    let content = "";
+    const commentary: string[] = [];
+    const final: string[] = [];
+    const legacy: string[] = [];
     for (const item of output) {
-      if (item.type === "message")
-        for (const part of item.content ?? [])
-          content += part.text ?? part.refusal ?? "";
+      const text = messageText(item);
+      if (text) {
+        if (item.phase === "commentary") commentary.push(text);
+        else if (item.phase === "final_answer") final.push(text);
+        else if (item.phase == null) legacy.push(text);
+      }
       if (item.type !== "function_call") continue;
       if (
         (item.namespace && item.namespace !== "ave") ||
@@ -152,7 +205,28 @@ export class ChatGptResponses implements PlannerProvider {
         argumentsJson: item.arguments,
       });
     }
-    if (toolCalls.length) this.history.set(toolCalls[0].id, output);
-    return { content: content || null, toolCalls };
+    let content = legacy.join("\n\n") || null;
+    let phase: "commentary" | "final_answer" | undefined;
+    if (final.length) {
+      phase = "final_answer";
+      content = final.join("\n\n");
+    } else if (!content && commentary.length) {
+      phase = "commentary";
+      content = commentary.join("\n\n");
+    }
+    // With store:false, replay the original phase and opaque reasoning items.
+    // Tool-call IDs already identify prior tool turns. A phase-only turn needs its own key.
+    let responseHistoryKey: string | undefined;
+    if (toolCalls.length) this.history.set("tool:" + toolCalls[0].id, output);
+    else if (phase) {
+      responseHistoryKey = "turn:" + this.history.size;
+      this.history.set(responseHistoryKey, output);
+    }
+    return {
+      content,
+      toolCalls,
+      ...(phase && { phase }),
+      ...(responseHistoryKey && { responseHistoryKey }),
+    };
   }
 }

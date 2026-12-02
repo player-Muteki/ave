@@ -188,7 +188,7 @@ export class ProjectAssetRevisionRepository {
         this.tx
           .rows(
             `SELECT document FROM events WHERE project_id = ? AND
-         (json_extract(document, '$.type') LIKE 'run.%' OR json_extract(document, '$.type') = 'plan.proposed' OR json_extract(document, '$.type') = 'workspace.execution.failed')
+         (json_extract(document, '$.type') LIKE 'run.%' OR json_extract(document, '$.type') IN ('agent.message', 'plan.proposed', 'workspace.execution.failed'))
          ORDER BY CAST(seq AS INTEGER)`,
             projectId,
           )

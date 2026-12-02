@@ -1,12 +1,17 @@
 import { editorFailure } from "@ave/contracts";
 import type { OpenAiToolDefinition } from "./tool-schemas.js";
 
+export type AssistantPhase = "commentary" | "final_answer";
+
 export type PlannerMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string }
   | {
       role: "assistant";
       content: string | null;
+      phase?: AssistantPhase;
+      /** Opaque Responses replay key, used inside the worker only. */
+      responseHistoryKey?: string;
       tool_calls?: Array<{
         id: string;
         type: "function";
@@ -24,13 +29,17 @@ export interface PlannerToolCall {
 export interface PlannerCompletionResult {
   content: string | null;
   toolCalls: PlannerToolCall[];
+  phase?: AssistantPhase;
+  responseHistoryKey?: string;
 }
 
 export interface PlannerProvider {
+  /** Report complete, explicitly public progress items. Final answers stay in the result. */
   complete(
     messages: PlannerMessage[],
     tools: readonly OpenAiToolDefinition[],
     signal: AbortSignal,
+    onCommentary?: (text: string) => void,
   ): Promise<PlannerCompletionResult>;
 }
 
@@ -74,6 +83,7 @@ interface ChatCompletionResponse {
   choices?: Array<{
     message?: {
       role?: string;
+      phase?: string | null;
       content?: string | null;
       tool_calls?: Array<{
         id?: string;
@@ -153,9 +163,13 @@ export class OpenAiCompatibleProvider implements PlannerProvider {
           argumentsJson: tc.function.arguments ?? "{}",
         });
       }
+      if ((msg.role && msg.role !== "assistant") || (msg.phase != null && msg.phase !== "commentary" && msg.phase !== "final_answer")) {
+        editorFailure("WORKER_FAILED", "Model response did not include a public assistant message");
+      }
       return {
-        content: msg.content ?? null,
+        content: typeof msg.content === "string" ? msg.content : null,
         toolCalls,
+        ...(msg.phase ? { phase: msg.phase } : {}),
       };
     } catch (error) {
       if (signal.aborted) {
