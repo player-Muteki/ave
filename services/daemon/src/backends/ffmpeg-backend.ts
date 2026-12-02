@@ -115,7 +115,7 @@ function deliveredCues(plan: AcceptedEditPlan) {
 
 export class FfmpegBackend implements DeterministicBackend {
   readonly id = "ffmpeg" as const;
-  private fontconfigSupport?: Promise<boolean>;
+  private subtitleSupport?: Promise<boolean>;
 
   constructor(
     private readonly tools: FfmpegTools = {
@@ -144,10 +144,13 @@ export class FfmpegBackend implements DeterministicBackend {
   }
 
   burnInSubtitlesAvailable(): Promise<boolean> {
-    this.fontconfigSupport ??= this.run("fc-list", ["--version"])
-      .then(() => true)
+    this.subtitleSupport ??= Promise.all([
+      this.run("fc-list", ["--version"]),
+      this.run(this.tools.ffmpeg, ["-hide_banner", "-filters"]),
+    ])
+      .then(([, filters]) => /^\s*\S+\s+ass\s+V->V\s/m.test(filters.stdout))
       .catch(() => false);
-    return this.fontconfigSupport;
+    return this.subtitleSupport;
   }
 
   async probeAndIndex(input: {
@@ -1209,7 +1212,7 @@ ops.forEach((op, i) => {
     ) {
       editorFailure(
         "CAPABILITY_UNAVAILABLE",
-        "Burn-in subtitles need fontconfig fonts; use mode=metadata (mov_text sidecar) on this host",
+        "Burn-in subtitles require the FFmpeg ass filter and fontconfig fonts. Use metadata subtitles on this host.",
       );
     }
 

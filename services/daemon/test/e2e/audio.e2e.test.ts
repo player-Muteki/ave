@@ -726,13 +726,27 @@ describe("@ave/daemon R2 real FFmpeg E2E — audio", () => {
       ) as { streams?: Array<{ channels?: number; sample_rate?: string }> };
       const count = probed.streams?.[0]?.channels;
       const rate = Number(probed.streams?.[0]?.sample_rate);
-      // The peak is measured past the first 0.2 s: re-encoding AAC puts a priming
-      // transient at the head of the stream whose peak says nothing about the fold.
-      const detail = await execFileAsync("ffmpeg", [
-        "-nostdin", "-v", "info", "-ss", "0.2", "-i", file, "-af", "volumedetect", "-f", "null", "-",
-      ]);
-      const peak = /max_volume:\s*(-?[0-9.]+) dB/.exec(detail.stderr)?.[1];
-      return { file, channels: count, rate, peak: Number(peak) };
+      // Decode the uninterrupted stream, then measure the known tone in a one-second
+      // interior window. AAC priming, seek preroll and end padding are outside it.
+      const { stdout } = await execFileAsync("ffmpeg", [
+        "-nostdin", "-v", "error", "-i", file, "-map", "0:a:0", "-af", "atrim=start=0.4:end=1.4",
+        "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1",
+      ], { encoding: "buffer", maxBuffer: 1_000_000 });
+      expect(count).toBeDefined();
+      const channelCount = count!;
+      const sampleBytes = Float32Array.BYTES_PER_ELEMENT;
+      const frames = stdout.length / (sampleBytes * channelCount);
+      expect(frames).toBe(rate);
+      const levels = Array.from({ length: channelCount }, (_, channel) => {
+        let sumSquares = 0;
+        for (let frame = 0; frame < frames; frame++) {
+          const sample = stdout.readFloatLE(sampleBytes * (frame * channelCount + channel));
+          sumSquares += sample * sample;
+        }
+        // A pure sine has peak amplitude sqrt(2) times its RMS.
+        return 20 * Math.log10(Math.sqrt(2 * sumSquares / frames));
+      });
+      return { file, channels: count, rate, levels };
     };
 
     // The plan that says nothing keeps the mix's own layout, which is what every
@@ -743,18 +757,23 @@ describe("@ave/daemon R2 real FFmpeg E2E — audio", () => {
     expect(mono.channels).toBe(1);
     expect(mix.rate).toBe(48000);
     expect(mono.rate).toBe(48000);
-    expect(Math.abs(mix.peak)).toBeLessThan(1);
+    expect(Math.abs(mix.levels[0]!)).toBeLessThan(1);
     // −6.02 dB in theory, ±0.5 dB for AAC's quantisation; a −3 dB power sum would
     // land outside this window, which is the whole point of the measurement.
-    expect(mono.peak).toBeGreaterThan(-6.6);
-    expect(mono.peak).toBeLessThan(-5.5);
+    expect(mono.levels[0]!).toBeGreaterThan(-6.6);
+    expect(mono.levels[0]!).toBeLessThan(-5.5);
 
     // Stereo authored on a mix that already is stereo is not a change: the file
     // still carries two channels, so the knob cannot silently reshape the sound
     // when it asks for what is already there.
     const stereo = await shape("fd-stereo", "stereo");
     expect(stereo.channels).toBe(2);
-    expect(Math.abs(stereo.peak)).toBeLessThan(1);
+    expect(Math.abs(stereo.levels[0]!)).toBeLessThan(1);
+    expect(mix.levels[1]!).toBeLessThan(-60);
+    expect(stereo.levels[1]!).toBeLessThan(-60);
+    // Also compare the actual coefficients against the unmodified stereo delivery.
+    expect(mono.levels[0]! - mix.levels[0]!).toBeCloseTo(20 * Math.log10(0.5), 1);
+    expect(stereo.levels[0]! - mix.levels[0]!).toBeCloseTo(0, 1);
 
     // Folding and normalizing in one delivery: the loudness target is met *after* the
     // fold, so the −14 LUFS the operator asked for is what the mono file measures.

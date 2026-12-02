@@ -621,6 +621,14 @@ describe("@ave/daemon R2 real FFmpeg E2E — caption", () => {
       grantId: decided.grant!.grantId,
       expectedRevision: snapshot.revision,
     });
+    const capabilities = await client.getCapabilities();
+    if (!capabilities.features.includes("burn-in-subtitles")) {
+      const failed = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, ["failed"]);
+      expect(failed.error?.code).toBe("CAPABILITY_UNAVAILABLE");
+      expect(failed.error?.sanitizedDetail).toContain("ass filter");
+      client.close();
+      return;
+    }
     const done = await waitForJobTerminal(client, project.projectId, jobRes.job.jobId, [
       "awaiting_review",
     ]);
