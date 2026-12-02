@@ -675,7 +675,10 @@ describe("@ave/domain", () => {
   });
 
   it("enforces R0 authorization matrix for viewer, operator, owner and unauthenticated", () => {
-    expect([...READ_METHODS].sort()).toEqual([...R0_SPEC.rpcSurface.authorizationMatrix.readMethods].sort());
+    expect([...READ_METHODS].sort()).toEqual([
+      ...R0_SPEC.rpcSurface.authorizationMatrix.readMethods,
+      "video.v1.get_editing_state", "video.v1.get_editing_version", "video.v1.list_editing_history",
+    ].sort());
     expect([...MANAGE_METHODS].sort()).toEqual([...R0_SPEC.rpcSurface.authorizationMatrix.manageMethods].sort());
 
     expect(() => authorizeVideoMethod("video.v1.get_project", { principalId: "anon" })).toThrow();

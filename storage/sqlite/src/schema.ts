@@ -253,6 +253,14 @@ CREATE TABLE IF NOT EXISTS editing_renders (
   document TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS editing_renders_by_project ON editing_renders(project_id);
+CREATE INDEX IF NOT EXISTS editing_renders_by_source
+  ON editing_renders(project_id,json_extract(document,'$.version'),json_extract(document,'$.candidateId'));
+CREATE INDEX IF NOT EXISTS editing_renders_by_candidate
+  ON editing_renders(project_id,json_extract(document,'$.candidateId'));
+CREATE INDEX IF NOT EXISTS editing_versions_by_candidate
+  ON editing_versions(project_id,json_extract(metadata,'$.source.candidateId'));
+CREATE INDEX IF NOT EXISTS jobs_by_editing_plan
+  ON jobs(project_id,kind,json_extract(document,'$.planId'));
 
 CREATE TABLE IF NOT EXISTS upload_receipts (
   upload_id TEXT PRIMARY KEY,

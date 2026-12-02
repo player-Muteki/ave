@@ -517,6 +517,8 @@ describe("shared editing versions", () => {
     const a = submit("a-adjust",2,chat,adjusted).candidates[0]!;
     const b = submit("b-adjust",2,other,adjusted).candidates[0]!;
     expect(a.candidateId).not.toBe(b.candidateId);
+    expect(editing.state(projectId, OWNER, other, b.candidateId).candidates.map(item=>item.runId)).toEqual(["late-first"]);
+    expect(editing.state(projectId, OWNER, other, a.candidateId).candidates).toEqual([]);
     expect(editing.state(projectId, OWNER,chat).candidates.map(c=>c.candidateId)).toEqual([a.candidateId]);
     expect(editing.state(projectId, OWNER).current!.document.draft.trimOperations[1]!.sourceRange.start.num).toBe("0");
     const apply = {action:"apply" as const, projectId, conversationId:chat, baseVersion:2, candidateId:a.candidateId, requestId:"apply"};

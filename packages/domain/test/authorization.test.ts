@@ -27,6 +27,8 @@ const R0_SPEC = JSON.parse(
 };
 
 const ALL_METHODS = [
+  "video.v1.get_editing_state", "video.v1.get_editing_version", "video.v1.list_editing_history",
+  "video.v1.change_editing_sequence", "video.v1.render_editing_version",
   ...R0_SPEC.rpcSurface.mainSwitchMethods,
   ...R0_SPEC.rpcSurface.disabledStubs,
   ...R0_SPEC.rpcSurface.deviceOnlyMethods,
@@ -51,7 +53,10 @@ function codeOf(fn: () => unknown): string | null {
 
 describe("@ave/domain authorization boundary", () => {
   it("read and manage sets are disjoint and match the frozen R0 matrix", () => {
-    expect([...READ_METHODS].sort()).toEqual([...R0_SPEC.rpcSurface.authorizationMatrix.readMethods].sort());
+    expect([...READ_METHODS].sort()).toEqual([
+      ...R0_SPEC.rpcSurface.authorizationMatrix.readMethods,
+      "video.v1.get_editing_state", "video.v1.get_editing_version", "video.v1.list_editing_history",
+    ].sort());
     expect([...MANAGE_METHODS].sort()).toEqual([...R0_SPEC.rpcSurface.authorizationMatrix.manageMethods].sort());
     expect([...READ_METHODS].filter((m) => MANAGE_METHODS.has(m))).toEqual([]);
   });

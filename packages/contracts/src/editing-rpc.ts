@@ -71,13 +71,17 @@ export type RenderEditingVersionInput = z.infer<
 >;
 export const EditingRenderSchema = RenderEditingVersionInputSchema.omit({
   projectId: true,
-}).extend({ planId: id });
+}).extend({
+  planId: id, previewJobId: id.optional(),
+  projectedFrom: z.object({version:baseVersion,candidateId:id.optional()}).strict().optional(),
+});
 export type EditingRender = z.infer<typeof EditingRenderSchema>;
 
 export const EditingStateSchema = z
   .object({
     current: EditingVersionSchema.nullable(),
     candidates: z.array(EditingCandidateSchema),
+    nextBeforeCandidateId: id.optional(),
     canUndo: z.boolean(),
     canRedo: z.boolean(),
     renders: z.array(EditingRenderSchema),
@@ -85,7 +89,7 @@ export const EditingStateSchema = z
   .strict();
 export type EditingState = z.infer<typeof EditingStateSchema>;
 export const GetEditingStateInputSchema = z
-  .object({ projectId, conversationId: id.optional() })
+  .object({ projectId, conversationId: id.optional(), beforeCandidateId: id.optional() })
   .strict();
 export const GetEditingVersionInputSchema = z
   .object({ projectId, version })

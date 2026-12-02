@@ -125,7 +125,13 @@ it("renders the same cross-cut picture, subtitle and sound in a version-bound ra
     qaRequirements: [],
     maxCostMicros: "0",
   };
-  const submit = (run: string, proposed: EditPlanDraftV1, baseVersion: number, ids: string[]) => {
+  const submit = (
+    run: string,
+    proposed: EditPlanDraftV1,
+    baseVersion: number,
+    ids: string[],
+    wake = true,
+  ) => {
     const frozen = freezeEditingContext(
       daemon.store,
       {
@@ -140,7 +146,7 @@ it("renders the same cross-cut picture, subtitle and sound in a version-bound ra
     const send = () => submitEditingProposal(daemon.store, proposed, run, "tool", principal, frozen);
     const result = send();
     expect(send()).toEqual(result);
-    daemon.workspaces.wake();
+    if (wake) daemon.workspaces.wake();
     return result;
   };
   const first = submit("initial", draft, 0, []);
@@ -203,7 +209,15 @@ it("renders the same cross-cut picture, subtitle and sound in a version-bound ra
     const forbidden = structuredClone(revised);
     forbidden.subtitleOperations[0]!.text = "ERASED";
     expect(() => submit("out-of-scope", forbidden, 2, ["clip-2"])).toThrow();
-    const proposal = submit("candidate", revised, 2, ["clip-2"]);
+    const manualRender = await client.renderEditingVersion({
+      projectId,
+      requestId: "manual-preview",
+      version: 2,
+      purpose: "preview",
+    });
+    await output(manualRender.planId, "preview", path.join(mediaDir, "manual.mp4"));
+    await daemon.workspaces.stop();
+    const proposal = submit("candidate", revised, 2, ["clip-2"], false);
     const isolated = await client.getEditingState({
       projectId,
       conversationId,
@@ -211,7 +225,7 @@ it("renders the same cross-cut picture, subtitle and sound in a version-bound ra
     const candidate = isolated.candidates.find((c) => c.planId === proposal.planId)!;
     expect(isolated.current?.version).toBe(2);
     expect(candidate.differences.map((d) => d.clipId)).toEqual(["clip-2"]);
-    await output(proposal.planId, "preview", path.join(mediaDir, "candidate.mp4"));
+    expect((await client.getProject(projectId)).jobs.some((j) => j.planId === proposal.planId)).toBe(false);
     expect((await client.getProject(projectId)).jobs.some((job) => job.kind === "export")).toBe(false);
     await client.changeEditingSequence({
       action: "apply",
@@ -227,6 +241,13 @@ it("renders the same cross-cut picture, subtitle and sound in a version-bound ra
       version: 3,
       purpose: "preview",
     });
+    expect(full).toMatchObject({
+      version: 3,
+      planId: proposal.planId,
+      projectedFrom: { version: 2, candidateId: candidate.candidateId },
+    });
+    expect(full.candidateId).toBeUndefined();
+    daemon.workspaces.start();
     const fullFile = await output(full.planId, "preview", path.join(mediaDir, "full.mp4"));
     const rpc = {
       projectId,
@@ -360,6 +381,43 @@ it("renders the same cross-cut picture, subtitle and sound in a version-bound ra
       candidateId: candidate.candidateId,
       purpose: "preview",
     });
+    const jobsBefore = (await client.getProject(projectId)).jobs.length;
+    const undo = await client.changeEditingSequence({
+      action: "undo",
+      projectId,
+      baseVersion: 3,
+      requestId: "undo",
+    });
+    expect(undo.renders.findLast((r) => r.version === 4 && !r.range)).toMatchObject({
+      version: 4,
+      planId: manualRender.planId,
+      projectedFrom: { version: 2 },
+    });
+    const redo = await client.changeEditingSequence({
+      action: "redo",
+      projectId,
+      baseVersion: 4,
+      requestId: "redo",
+    });
+    const provenance = { version: 2, candidateId: candidate.candidateId };
+    expect(redo.renders.find((r) => r.version === 5 && r.planId === proposal.planId)).toMatchObject({
+      projectedFrom: provenance,
+    });
+    const restored = await client.changeEditingSequence({
+      action: "restore",
+      projectId,
+      baseVersion: 5,
+      version: 5,
+      requestId: "restore-redo",
+    });
+    expect(restored.renders.find((r) => r.version === 6 && r.planId === partial.planId)).toMatchObject({
+      projectedFrom: { version: 3 },
+      range: rpc.range,
+    });
+    expect(restored.renders.some((r) => r.purpose === "export" && r.version === 6)).toBe(false);
+    const reuse = await client.renderEditingVersion({ ...rpc, version: 6, requestId: "restore-preview" });
+    expect(reuse).toMatchObject({ version: 6, planId: partial.planId, projectedFrom: { version: 3 } });
+    expect((await client.getProject(projectId)).jobs).toHaveLength(jobsBefore);
   } finally {
     client.close();
   }
