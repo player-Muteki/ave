@@ -21,6 +21,7 @@ interface TopBarProps {
   onTogglePreview: () => void;
   onToggleMaximize: () => void;
   onOpenPalette: () => void;
+  onOpenDesktopEditor?: () => void;
   onOpenPanel: (tab: "approvals" | "jobs" | "models") => void;
   onSettings: () => void;
   onExport: () => void;
@@ -54,6 +55,11 @@ export function TopBar(p: TopBarProps) {
         </span>
       </div>
       <div className="ave-topbar-right">
+        {p.onOpenDesktopEditor && (
+          <button type="button" className="ghost" onClick={p.onOpenDesktopEditor}>
+            打开手动剪辑
+          </button>
+        )}
         <span
           className={`ave-connection ${p.connected ? "connected" : ""}`}
           aria-label={p.connected ? "后台已连接" : "后台未连接"}

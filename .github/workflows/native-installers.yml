@@ -47,6 +47,13 @@ jobs:
           node apps/web/scripts/build.mjs
           npm run typecheck
           python release/desktop/bundle-python.py native-media
+      - name: Build the desktop manual editor
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version '=0.2.129' --locked
+          bash release/desktop/native/build-manual-editor.sh
       - name: Install native tools on macOS
         if: runner.os == 'macOS'
         run: brew install nasm pkgconf
@@ -77,6 +84,7 @@ jobs:
           trap 'hdiutil detach "$mount_dir"' EXIT
           ditto "$mount_dir/AVE.app" "$RUNNER_TEMP/AVE.app"
           node release/desktop/native/check-mac.mjs "$RUNNER_TEMP/AVE.app/Contents/MacOS/AVE"
+          node release/desktop/native/check-manual-editor.mjs "$RUNNER_TEMP/AVE.app/Contents/MacOS/AVE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: AVE-native-${{ github.sha }}-${{ matrix.platform }}-${{ matrix.arch }}

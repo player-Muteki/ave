@@ -3,6 +3,7 @@ import { StartPlanningRunInputSchema } from "@ave/contracts";
 import { ChatGptAccount, type SecretStorage } from "./chatgpt-account.js";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { launchDesktopDaemon } from "./daemon-launcher.js";
+import { manualEditorScheme, registerManualEditor } from "./manual-editor.js";
 import { buildDesktopWindowOptions, isAllowedIpcChannel } from "./security.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -16,6 +17,10 @@ export async function startElectronDesktopApp(): Promise<void> {
       on(event: string, listener: () => void): void;
       quit(): void;
       getPath(name: string): string;
+    };
+    net: { fetch(url: string): Promise<Response> };
+    protocol: Parameters<typeof registerManualEditor>[0] & {
+      registerSchemesAsPrivileged(schemes: (typeof manualEditorScheme)[]): void;
     };
     safeStorage: SecretStorage;
     shell: { openExternal(url: string): Promise<void> };
@@ -48,7 +53,13 @@ export async function startElectronDesktopApp(): Promise<void> {
     electron.app.quit();
     return;
   }
+  electron.protocol.registerSchemesAsPrivileged([manualEditorScheme]);
   await electron.app.whenReady();
+  const manualEditorUrl = registerManualEditor(
+    electron.protocol,
+    (url) => electron.net.fetch(url),
+    path.join(__dirname, "manual-editor"),
+  );
   const aveHome = path.join(electron.app.getPath("userData"), "ave-home");
   const daemon = await launchDesktopDaemon({ aveHome });
 
@@ -85,6 +96,7 @@ export async function startElectronDesktopApp(): Promise<void> {
     wsUrl: daemon.wsUrl,
     ownerToken: daemon.ownerToken,
     aveHome: daemon.aveHome,
+    manualEditorUrl,
   }));
 
   registerSafe("ave:pick-source-file", async () => {

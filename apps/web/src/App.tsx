@@ -55,7 +55,7 @@ import {
   TimelineDeck,
   type TimelineMarker,
 } from "./components/TimelineDeck.js";
-import { RetainedView } from "./components/WorkspaceControls.js";
+import { ModeSwitch, RetainedView } from "./components/WorkspaceControls.js";
 import { TopBar } from "./components/TopBar.js";
 import { useWorkspaceLayout } from "./use-workspace-layout.js";
 import {
@@ -144,6 +144,7 @@ declare global {
         wsUrl: string;
         ownerToken: string;
         aveHome: string;
+        manualEditorUrl?: string;
       }>;
       pickSourceFile(): Promise<string | null>;
     };
@@ -176,6 +177,15 @@ export function App() {
     timelineHeight,
     setTimelineHeight,
   } = useWorkspaceLayout();
+  const [desktopEditorUrl, setDesktopEditorUrl] = useState<string>();
+  const [projectEditor, setProjectEditor] = useState(false);
+  const desktopEditorVisible = Boolean(desktopEditorUrl && mode === "manual" && !projectEditor);
+  const [desktopEditorOpened, setDesktopEditorOpened] = useState(false);
+  const desktopEditorFrame = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    if (desktopEditorVisible) setDesktopEditorOpened(true);
+    else desktopEditorFrame.current?.contentWindow?.postMessage({ type: "ave:pause-editor" }, "*");
+  }, [desktopEditorVisible]);
   const clientRef = useRef<AveClient | null>(null);
   const sourceVideoRef = useRef<HTMLVideoElement | null>(null);
   const programVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -590,8 +600,10 @@ export function App() {
                 new URLSearchParams(window.location.search).get("token") ??
                 "dev-token",
               aveHome: "browser",
+              manualEditorUrl: undefined,
             };
         if (!active) return;
+        setDesktopEditorUrl(cfg.manualEditorUrl);
         const client = new AveClient({
           url: cfg.wsUrl,
           auth: { kind: "localOwner", token: cfg.ownerToken },
@@ -811,6 +823,7 @@ export function App() {
       programVideoRef.current?.pause();
       setShuttleSpeed(0);
       setMaximizedPane("none");
+      if (next === "manual") setProjectEditor(false);
       setMode(next);
       requestAnimationFrame(() => {
         const remembered = lastModeFocus.current[next];
@@ -891,6 +904,7 @@ export function App() {
       }
       setWorkspace("edit");
       switchMode("manual");
+      setProjectEditor(true);
       setSourceRequest((v) => v + 1);
       setStatus(
         adjust
@@ -1697,7 +1711,7 @@ export function App() {
         switchMode(mode === "ai" ? "manual" : "ai");
         return;
       }
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || desktopEditorVisible) return;
       if (
         (e.metaKey || e.ctrlKey) &&
         e.key.toLowerCase() === "k" &&
@@ -1792,6 +1806,7 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    desktopEditorVisible,
     mode,
     tabSwitch,
     switchMode,
@@ -2032,35 +2047,66 @@ export function App() {
         } as React.CSSProperties
       }
     >
-      <TopBar
-        onSettings={() => setSettingsOpen(true)}
-        onExport={() => setDeliveryOpen(true)}
-        mode={mode}
-        tabSwitch={tabSwitch}
-        onModeChange={switchMode}
-        connected={connected}
-        snapshot={snapshot}
-        showRail={showRail}
-        showTimeline={showTimeline}
-        showPreview={showAgent}
-        compactPreview={compactPreview}
-        onCompactPreview={() => {
-          setShowAgent(true);
-          setCompactPreview((value) => !value);
-        }}
-        maximizedPane={maximizedPane}
-        onToggleRail={() => setShowRail((v) => !v)}
-        onToggleTimeline={() => setShowTimeline((v) => !v)}
-        onTogglePreview={() => setShowAgent((v) => !v)}
-        onOpenPanel={(tab) => {
-          setAgentTab(tab);
-          if (mode === "manual") setShowAgent(true);
-        }}
-        onToggleMaximize={toggleMaximizePane}
-        onOpenPalette={() => setPaletteOpen(true)}
-      />
+      {desktopEditorVisible ? (
+        <header className="ave-topbar" aria-label="AVE Studio 顶栏">
+          <span className="ave-brand">AVE</span>
+          <ModeSwitch mode={mode} onChange={switchMode} tabSwitch={false} />
+          <div className="ave-topbar-right">
+            <button type="button" className="ghost" onClick={() => setProjectEditor(true)}>
+              AVE 项目剪辑
+            </button>
+          </div>
+        </header>
+      ) : (
+        <TopBar
+          onSettings={() => setSettingsOpen(true)}
+          onExport={() => setDeliveryOpen(true)}
+          mode={mode}
+          tabSwitch={tabSwitch}
+          onModeChange={switchMode}
+          connected={connected}
+          snapshot={snapshot}
+          showRail={showRail}
+          showTimeline={showTimeline}
+          showPreview={showAgent}
+          compactPreview={compactPreview}
+          onCompactPreview={() => {
+            setShowAgent(true);
+            setCompactPreview((value) => !value);
+          }}
+          maximizedPane={maximizedPane}
+          onToggleRail={() => setShowRail((v) => !v)}
+          onToggleTimeline={() => setShowTimeline((v) => !v)}
+          onTogglePreview={() => setShowAgent((v) => !v)}
+          onOpenPanel={(tab) => {
+            setAgentTab(tab);
+            if (mode === "manual") setShowAgent(true);
+          }}
+          onToggleMaximize={toggleMaximizePane}
+          onOpenPalette={() => setPaletteOpen(true)}
+          onOpenDesktopEditor={mode === "manual" && desktopEditorUrl ? () => {
+            sourceVideoRef.current?.pause();
+            programVideoRef.current?.pause();
+            setShuttleSpeed(0);
+            setProjectEditor(false);
+          } : undefined}
+        />
+      )}
 
-      <main className="ave-body">
+      {desktopEditorUrl && (desktopEditorOpened || desktopEditorVisible) && (
+        <iframe
+          ref={desktopEditorFrame}
+          className="ave-desktop-editor"
+          title="AVE 手动剪辑"
+          hidden={!desktopEditorVisible}
+          src={desktopEditorUrl}
+          referrerPolicy="no-referrer"
+          sandbox="allow-scripts allow-same-origin allow-downloads"
+          allow="fullscreen"
+        />
+      )}
+
+      <main className="ave-body" hidden={desktopEditorVisible}>
         <div className="ave-rail-slot" hidden={!showRail}>
           <ProjectRail
             inspector={
@@ -2698,7 +2744,7 @@ export function App() {
         </div>
       </main>
 
-      <footer className="ave-statusbar">
+      <footer className="ave-statusbar" hidden={desktopEditorVisible}>
         <span className="ave-shortcuts">
           {mode === "ai" ? "AI 工作台" : "手动剪辑"} ·{" "}
           {tabSwitch ? "Tab 切换 · " : ""}Space 播放 · I / O 入出点 · ⌘K 命令
