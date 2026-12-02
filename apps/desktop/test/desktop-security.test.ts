@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -86,4 +86,21 @@ describe("@ave/desktop security & daemon launcher", () => {
     client.close();
     await daemon.stop();
   }, 20_000);
+  it("binds a native-picked folder through daemon IPC and keeps host paths outside the renderer RPC surface", async () => {
+    const aveHome = await mkdtemp(path.join(os.tmpdir(), "ave-workspace-home-"));
+    const directory = await mkdtemp(path.join(os.tmpdir(), "ave-user-directory-"));
+    tempDirs.push(aveHome, directory);
+    const daemon = await launchDesktopDaemon({ aveHome });
+    daemons.push(daemon);
+    const project = await daemon.createWorkspaceProject({ requestId: "desktop-workspace", title: "本地工作文件夹", directory });
+    expect(project.workspace).toEqual({ directory: await realpath(directory), automaticExecution: true });
+    expect(await daemon.workspaceDirectory(project.projectId)).toBe(await realpath(directory));
+    expect(project.conversations).toHaveLength(1);
+    const client = new AveClient({ url: daemon.wsUrl, auth: { kind: "localOwner", token: daemon.ownerToken }, WebSocketImpl: WebSocket as never, reconnect: false });
+    await client.connect();
+    await expect(client.call("video.v1.create_project", { requestId: "bad-path", title: "不可选择宿主路径", directory })).rejects.toThrow();
+    expect((await client.getProject(project.projectId)).workspace).toEqual(project.workspace);
+    client.close();
+  }, 20000);
+
 });

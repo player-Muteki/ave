@@ -35,8 +35,11 @@ it("restores request context and answers, and links equal-hash plans through the
   const shared = store.jobs.createJob({ requestId: "render1", projectId: project.projectId, approvalId: plan1.approval.approvalId, expectedRevision: snapshot.revision, grantId: grant1.grantId, principal: OWNER });
   expect(shared.deduplicated).toBe(true);
   expect(shared.job.requestRunIds).toEqual([second.runId, first.runId]);
-  store.jobs.recordSettledPlanningTurn(project.projectId, OWNER, "fixture", "保留前两秒", { ...first, sessionId: first.sessionId, detail: "已收到请求，请检查方案。" });
+  store.jobs.recordExternalEvent(project.projectId, "agent.message", { runId: first.runId, text: "我先查看素材。" }, OWNER);
   store.jobs.recordExternalEvent(project.projectId, "run.instruction", { runId: first.runId, kind: "steer", text: "保持原声" }, OWNER);
+  store.jobs.recordExternalEvent(project.projectId, "agent.message", { runId: first.runId, text: "我会保留这段音轨。" }, OWNER);
+  store.jobs.recordSettledPlanningTurn(project.projectId, OWNER, "fixture", "保留前两秒", { ...first, sessionId: first.sessionId, detail: "已收到请求，请检查方案。" });
+  store.jobs.recordExternalEvent(project.projectId, "agent.message", { runId: "legacy-run", text: "旧版已保存的进展" }, OWNER);
   store.jobs.recordExternalEvent(project.projectId, "run.settled", { runId: "legacy-run", detail: "这是旧版保存的答复" }, OWNER);
   store.close();
   const reopened = await AveStore.create(root);
@@ -48,8 +51,15 @@ it("restores request context and answers, and links equal-hash plans through the
     expect(request.model).toEqual(model);
     expect(request.detail).toBe("已收到请求，请检查方案。");
     expect(request.state).toBe("settled");
-    expect(request.instructions).toEqual([{ kind: "steer", text: "保持原声" }]);
+    expect(request.instructions).toEqual([{ kind: "steer", text: "保持原声", seq: expect.stringMatching(/^\d+$/) }]);
+    expect(request.commentary?.map(message => message.text)).toEqual(["我先查看素材。", "我会保留这段音轨。"]);
+    const [before, after] = request.commentary!;
+    const instructionSeq = BigInt(request.instructions![0]!.seq!);
+    expect(BigInt(before!.seq)).toBeLessThan(instructionSeq);
+    expect(BigInt(after!.seq)).toBeGreaterThan(instructionSeq);
+    expect(restored.planningRuns!.find(run => run.runId === second.runId)?.commentary).toBeUndefined();
     expect(restored.planningRuns!.find(run => run.runId === "legacy-run")?.prompt).toBeUndefined();
+    expect(restored.planningRuns!.find(run => run.runId === "legacy-run")?.commentary?.[0]?.text).toBe("旧版已保存的进展");
     expect(reopened.projects.getProjectSnapshot(reopened.projects.createProject({ requestId: "other-request", title: "其他项目", principal: OWNER }).projectId, OWNER).planningRuns).toEqual([]);
   } finally { reopened.close(); }
 });

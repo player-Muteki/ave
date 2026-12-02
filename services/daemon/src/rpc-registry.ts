@@ -9,6 +9,8 @@ import {
   CommitUploadRequestSchema,
   ContactSheetRequestSchema,
   CreateJobRequestSchema,
+  CreateConversationInputSchema,
+  RenameProjectInputSchema,
   CreateMaskRevisionRequestSchema,
   CreateProjectInputSchema,
   CreateUploadRequestSchema,
@@ -65,7 +67,12 @@ import {
   type StartPlanningRunInput,
   type SteerPlanningRunInput,
 } from "@ave/contracts";
-import { MODEL_REGISTRY, authorizeVideoMethod, sha256Json, type AveCaller } from "@ave/domain";
+import {
+  MODEL_REGISTRY,
+  authorizeVideoMethod,
+  sha256Json,
+  type AveCaller,
+} from "@ave/domain";
 import type { AveStore } from "@ave/sqlite";
 import type { DeterministicBackendRegistry } from "./backends/deterministic-backend.js";
 import type { AveJobSupervisor } from "./job-supervisor.js";
@@ -73,18 +80,48 @@ import type { DaemonQueries } from "./store-queries.js";
 import type { UploadManager } from "./upload-manager.js";
 
 export interface PlannerControllerHook {
-  startRun(input: StartPlanningRunInput, principal: EditorPrincipal): Promise<PlanningRunStatus>;
-  steerRun(input: SteerPlanningRunInput, principal: EditorPrincipal): Promise<PlanningRunStatus>;
-  followUpRun(input: SteerPlanningRunInput, principal: EditorPrincipal): Promise<PlanningRunStatus>;
-  stopRun(projectId: string, runId: string, principal: EditorPrincipal): Promise<PlanningRunStatus>;
-  status(projectId: string, runId: string, principal: EditorPrincipal): PlanningRunStatus;
+  startRun(
+    input: StartPlanningRunInput,
+    principal: EditorPrincipal,
+  ): Promise<PlanningRunStatus>;
+  steerRun(
+    input: SteerPlanningRunInput,
+    principal: EditorPrincipal,
+  ): Promise<PlanningRunStatus>;
+  followUpRun(
+    input: SteerPlanningRunInput,
+    principal: EditorPrincipal,
+  ): Promise<PlanningRunStatus>;
+  stopRun(
+    projectId: string,
+    runId: string,
+    principal: EditorPrincipal,
+  ): Promise<PlanningRunStatus>;
+  status(
+    projectId: string,
+    runId: string,
+    principal: EditorPrincipal,
+  ): PlanningRunStatus;
 }
 
 export interface MediaWorkerHook {
-  inspectFrame(input: z.infer<typeof InspectFrameRequestSchema>, principal: EditorPrincipal): Promise<Uint8Array>;
-  createMaskRevision(input: z.infer<typeof CreateMaskRevisionRequestSchema>, principal: EditorPrincipal): Promise<ApprovalRequest>;
-  readMaskRevision(projectId: string, maskRevisionId: string, principal: EditorPrincipal): Promise<Uint8Array>;
-  proposeVacePreview(input: z.infer<typeof ProposeVacePreviewSchema>, principal: EditorPrincipal): Promise<unknown>;
+  inspectFrame(
+    input: z.infer<typeof InspectFrameRequestSchema>,
+    principal: EditorPrincipal,
+  ): Promise<Uint8Array>;
+  createMaskRevision(
+    input: z.infer<typeof CreateMaskRevisionRequestSchema>,
+    principal: EditorPrincipal,
+  ): Promise<ApprovalRequest>;
+  readMaskRevision(
+    projectId: string,
+    maskRevisionId: string,
+    principal: EditorPrincipal,
+  ): Promise<Uint8Array>;
+  proposeVacePreview(
+    input: z.infer<typeof ProposeVacePreviewSchema>,
+    principal: EditorPrincipal,
+  ): Promise<unknown>;
   hasMaskTracking(): boolean;
   hasVace(): boolean;
 }
@@ -106,10 +143,19 @@ const RedeemInvitationSchema = z
 
 const RevokeDeviceSchema = z.object({ deviceId: z.string().min(1) }).strict();
 
-type RpcHandler = (input: unknown, principal: EditorPrincipal) => Promise<unknown> | unknown;
+type RpcHandler = (
+  input: unknown,
+  principal: EditorPrincipal,
+) => Promise<unknown> | unknown;
 
 export interface AveRpcDependencies {
   store: AveStore;
+  workspaces?: {
+    prepareProject(
+      projectId: string,
+      principal: EditorPrincipal,
+    ): Promise<void>;
+  };
   cas: ContentAddressedStore;
   backends: DeterministicBackendRegistry;
   jobs: AveJobSupervisor;
@@ -143,11 +189,18 @@ export class AveRpcRegistry {
     return [...this.handlers.keys()].sort();
   }
 
-  async invoke(method: string, input: unknown, caller: AveCaller): Promise<unknown> {
+  async invoke(
+    method: string,
+    input: unknown,
+    caller: AveCaller,
+  ): Promise<unknown> {
     const principal = authorizeVideoMethod(method, caller);
     const handler = this.handlers.get(method);
     if (!handler) {
-      editorFailure("CAPABILITY_UNAVAILABLE", `Unsupported video editor RPC: ${method}`);
+      editorFailure(
+        "CAPABILITY_UNAVAILABLE",
+        `Unsupported video editor RPC: ${method}`,
+      );
     }
     return handler(input, principal);
   }
@@ -159,13 +212,17 @@ export class AveRpcRegistry {
   private parse<S extends z.ZodTypeAny>(schema: S, input: unknown): z.infer<S> {
     const parsed = schema.safeParse(input);
     if (!parsed.success) {
-      editorFailure("INVALID_ARGUMENT", parsed.error.issues[0]?.message ?? "Invalid RPC payload");
+      editorFailure(
+        "INVALID_ARGUMENT",
+        parsed.error.issues[0]?.message ?? "Invalid RPC payload",
+      );
     }
     return parsed.data;
   }
 
   private registerAll(): void {
-    const { store, cas, backends, jobs, uploads, queries, onProjectEvent } = this.deps;
+    const { store, cas, backends, jobs, uploads, queries, onProjectEvent } =
+      this.deps;
 
     this.register("video.v1.get_capabilities", async () => {
       const ffmpeg = backends.get("ffmpeg");
@@ -197,14 +254,22 @@ export class AveRpcRegistry {
         operations: this.listRegisteredMethods(),
         deterministicBackends,
         visualEditing: {
-          maskTracking: this.mediaWorker?.hasMaskTracking() ? "configured" : "unavailable",
-          generation: this.mediaWorker?.hasVace() ? "configured" : "unavailable",
+          maskTracking: this.mediaWorker?.hasMaskTracking()
+            ? "configured"
+            : "unavailable",
+          generation: this.mediaWorker?.hasVace()
+            ? "configured"
+            : "unavailable",
           maxFrames: "9",
           maxTargets: "1",
           inferenceVerified: false,
         },
         workerProfiles: [
-          { profileId: "ffmpeg-deterministic-v1", engine: "ffmpeg", colorSpaces: ["bt709"] },
+          {
+            profileId: "ffmpeg-deterministic-v1",
+            engine: "ffmpeg",
+            colorSpaces: ["bt709"],
+          },
           ...MODEL_REGISTRY.map((m) => ({
             profileId: m.id,
             engine: m.engine,
@@ -215,15 +280,31 @@ export class AveRpcRegistry {
       };
     });
 
-    this.register("video.v1.create_project", (input, principal) => {
+    this.register("video.v1.create_project", async (input, principal) => {
       const parsed = this.parse(CreateProjectInputSchema, input);
       const snapshot = store.projects.createProject({
         requestId: parsed.requestId,
         title: parsed.title,
+        automaticExecution: parsed.automaticExecution,
         principal,
       });
+      await this.deps.workspaces?.prepareProject(snapshot.projectId, principal);
       onProjectEvent(snapshot.projectId);
-      return snapshot;
+      return store.projects.getProjectSnapshot(snapshot.projectId, principal);
+    });
+
+    this.register("video.v1.create_conversation", (input, principal) => {
+      const parsed = this.parse(CreateConversationInputSchema, input);
+      const result = store.projects.createConversation(parsed, principal);
+      onProjectEvent(parsed.projectId);
+      return result;
+    });
+
+    this.register("video.v1.rename_project", (input, principal) => {
+      const parsed = this.parse(RenameProjectInputSchema, input);
+      const result = store.projects.renameProject(parsed, principal);
+      onProjectEvent(parsed.projectId);
+      return result;
     });
 
     this.register("video.v1.get_project", (input, principal) => {
@@ -237,7 +318,32 @@ export class AveRpcRegistry {
 
     this.register("video.v1.submit_plan", (input, principal) => {
       const parsed = this.parse(PlanReviewRequestSchema, input);
+      if (parsed.conversationId)
+        store.projects.requireConversation(
+          parsed.draft.projectId,
+          parsed.conversationId,
+          principal,
+        );
       const result = store.plans.createPlan({ ...parsed, principal });
+      if (parsed.conversationId)
+        store.projects.nameConversation(
+          parsed.draft.projectId,
+          parsed.conversationId,
+          parsed.draft.intent,
+        );
+      if (parsed.conversationId)
+        store.jobs.recordExternalEvent(
+          parsed.draft.projectId,
+          "run.settled",
+          {
+            runId: parsed.runId,
+            conversationId: parsed.conversationId,
+            kind: "manual",
+            prompt: parsed.draft.intent,
+            detail: "编辑已提交，正在执行。",
+          },
+          principal,
+        );
       onProjectEvent(result.plan.projectId);
       return result;
     });
@@ -247,13 +353,21 @@ export class AveRpcRegistry {
       return {
         requestId: parsed.requestId,
         projectId: parsed.projectId,
-        mutation: store.plans.getMutationResult(parsed.projectId, parsed.requestId, principal),
+        mutation: store.plans.getMutationResult(
+          parsed.projectId,
+          parsed.requestId,
+          principal,
+        ),
       };
     });
 
     this.register("video.v1.get_approval", (input, principal) => {
       const parsed = this.parse(GetApprovalInputSchema, input);
-      const approval = store.plans.getApproval(parsed.projectId, parsed.approvalId, principal);
+      const approval = store.plans.getApproval(
+        parsed.projectId,
+        parsed.approvalId,
+        principal,
+      );
       return { ...approval, requestId: parsed.requestId };
     });
 
@@ -266,18 +380,30 @@ export class AveRpcRegistry {
 
     this.register("video.v1.decide_approval", async (input, principal) => {
       const parsed = this.parse(ApprovalDecisionSchema, input);
-      if (parsed.decision === "approve") await store.objectEdits.verifyPendingMask(parsed.approvalId, principal);
+      if (parsed.decision === "approve")
+        await store.objectEdits.verifyPendingMask(parsed.approvalId, principal);
       const res = store.coordinator.runInTransaction(() => {
         const result = store.plans.decideApproval(parsed, principal);
         if (parsed.decision === "reject") {
           store.objectEdits.reworkRejectedTracking(result.approval, principal);
           return result;
         }
-        store.objectEdits.scheduleGenerationAfterApproval(result.approval, principal);
+        store.objectEdits.scheduleGenerationAfterApproval(
+          result.approval,
+          principal,
+        );
         if (!parsed.startJob || !result.grant) return result;
         const { job } = store.jobs.createJob({
-          projectId: result.approval.projectId, approvalId: parsed.approvalId, expectedRevision: parsed.expectedRevision,
-          grantId: result.grant.grantId, requestId: sha256Json([parsed.requestId, parsed.approvalId, "start-job"]), principal,
+          projectId: result.approval.projectId,
+          approvalId: parsed.approvalId,
+          expectedRevision: parsed.expectedRevision,
+          grantId: result.grant.grantId,
+          requestId: sha256Json([
+            parsed.requestId,
+            parsed.approvalId,
+            "start-job",
+          ]),
+          principal,
         });
         return { ...result, job };
       });
@@ -321,7 +447,11 @@ export class AveRpcRegistry {
       const parsed = this.parse(ListApprovalsInputSchema, input);
       return {
         requestId: parsed.requestId,
-        ...store.plans.listApprovals(parsed.projectId, principal, parsed.status),
+        ...store.plans.listApprovals(
+          parsed.projectId,
+          principal,
+          parsed.status,
+        ),
       };
     });
 
@@ -329,7 +459,11 @@ export class AveRpcRegistry {
       const parsed = this.parse(ListPlansInputSchema, input);
       return {
         requestId: parsed.requestId,
-        ...store.plans.listPlans(parsed.projectId, principal, parsed.afterPlanId),
+        ...store.plans.listPlans(
+          parsed.projectId,
+          principal,
+          parsed.afterPlanId,
+        ),
       };
     });
 
@@ -339,13 +473,22 @@ export class AveRpcRegistry {
         requestId: parsed.requestId,
         projectId: parsed.projectId,
         runId: parsed.runId,
-        ...store.jobs.runEvents(parsed.projectId, parsed.runId, parsed.afterSeq ?? "0", principal),
+        ...store.jobs.runEvents(
+          parsed.projectId,
+          parsed.runId,
+          parsed.afterSeq ?? "0",
+          principal,
+        ),
       };
     });
 
     this.register("video.v1.get_run_questions", (input, principal) => {
       const parsed = this.parse(GetRunQuestionsInputSchema, input);
-      const questions = store.jobs.runQuestions(parsed.projectId, parsed.runId, principal);
+      const questions = store.jobs.runQuestions(
+        parsed.projectId,
+        parsed.runId,
+        principal,
+      );
       return {
         requestId: parsed.requestId,
         projectId: parsed.projectId,
@@ -366,12 +509,19 @@ export class AveRpcRegistry {
       const parsed = this.parse(SetModelPolicyInputSchema, input);
       const policy = store.plans.setModelPolicy(parsed, principal);
       onProjectEvent(parsed.projectId);
-      return { requestId: parsed.requestId, projectId: parsed.projectId, ...policy };
+      return {
+        requestId: parsed.requestId,
+        projectId: parsed.projectId,
+        ...policy,
+      };
     });
 
     this.register("video.v1.get_model_policies", (input, principal) => {
       const parsed = this.parse(GetModelPoliciesInputSchema, input);
-      const policies = store.plans.listModelPolicies(parsed.projectId, principal);
+      const policies = store.plans.listModelPolicies(
+        parsed.projectId,
+        principal,
+      );
       return {
         requestId: parsed.requestId,
         projectId: parsed.projectId,
@@ -385,14 +535,25 @@ export class AveRpcRegistry {
       const parsed = this.parse(RemoveModelPolicyInputSchema, input);
       const { removed } = store.plans.removeModelPolicy(parsed, principal);
       if (removed) onProjectEvent(parsed.projectId);
-      return { requestId: parsed.requestId, projectId: parsed.projectId, removed };
+      return {
+        requestId: parsed.requestId,
+        projectId: parsed.projectId,
+        removed,
+      };
     });
 
     this.register("video.v1.set_project_cloud_policy", (input, principal) => {
       const parsed = this.parse(SetProjectCloudPolicyInputSchema, input);
-      const { allowCloudModels } = store.projects.setProjectCloudPolicy(parsed, principal);
+      const { allowCloudModels } = store.projects.setProjectCloudPolicy(
+        parsed,
+        principal,
+      );
       onProjectEvent(parsed.projectId);
-      return { requestId: parsed.requestId, projectId: parsed.projectId, allowCloudModels };
+      return {
+        requestId: parsed.requestId,
+        projectId: parsed.projectId,
+        allowCloudModels,
+      };
     });
 
     this.register("video.v1.estimate_timeline", async (input, principal) => {
@@ -414,7 +575,11 @@ export class AveRpcRegistry {
       const parsed = this.parse(GetAnalysisInputSchema, input);
       return {
         requestId: parsed.requestId,
-        ...store.jobs.analysisSummary(parsed.projectId, parsed.assetId, principal),
+        ...store.jobs.analysisSummary(
+          parsed.projectId,
+          parsed.assetId,
+          principal,
+        ),
       };
     });
 
@@ -431,7 +596,11 @@ export class AveRpcRegistry {
       const parsed = this.parse(GetExportSummaryInputSchema, input);
       return {
         requestId: parsed.requestId,
-        ...(await queries.exportSummary(parsed.projectId, parsed.jobId, principal)),
+        ...(await queries.exportSummary(
+          parsed.projectId,
+          parsed.jobId,
+          principal,
+        )),
       };
     });
 
@@ -440,7 +609,11 @@ export class AveRpcRegistry {
       return {
         requestId: parsed.requestId,
         projectId: parsed.projectId,
-        ...(await store.jobs.verifyExport(parsed.projectId, parsed.jobId, principal)),
+        ...(await store.jobs.verifyExport(
+          parsed.projectId,
+          parsed.jobId,
+          principal,
+        )),
       };
     });
 
@@ -448,7 +621,11 @@ export class AveRpcRegistry {
       const parsed = this.parse(GetSceneCutsInputSchema, input);
       return {
         requestId: parsed.requestId,
-        ...(await queries.sceneCuts(parsed.projectId, parsed.assetId, principal)),
+        ...(await queries.sceneCuts(
+          parsed.projectId,
+          parsed.assetId,
+          principal,
+        )),
       };
     });
 
@@ -456,7 +633,11 @@ export class AveRpcRegistry {
       const parsed = this.parse(GetWaveformInputSchema, input);
       return {
         requestId: parsed.requestId,
-        ...(await queries.waveform(parsed.projectId, parsed.assetId, principal)),
+        ...(await queries.waveform(
+          parsed.projectId,
+          parsed.assetId,
+          principal,
+        )),
       };
     });
 
@@ -480,15 +661,24 @@ export class AveRpcRegistry {
       const parsed = this.parse(GetAssetMetadataInputSchema, input);
       return {
         requestId: parsed.requestId,
-        ...(await store.projects.assetMetadata(parsed.projectId, parsed.assetId, principal, parsed.requestedTrimRange)),
+        ...(await store.projects.assetMetadata(
+          parsed.projectId,
+          parsed.assetId,
+          principal,
+          parsed.requestedTrimRange,
+        )),
       };
     });
 
     this.register("video.v1.contact_sheet", async (input, principal) => {
       const parsed = this.parse(ContactSheetRequestSchema, input);
-      const project = store.projects.getProjectSnapshot(parsed.projectId, principal);
+      const project = store.projects.getProjectSnapshot(
+        parsed.projectId,
+        principal,
+      );
       const asset = project.assets.find((a) => a.assetId === parsed.assetId);
-      if (!asset) editorFailure("ASSET_NOT_FOUND", "The asset is not in this project");
+      if (!asset)
+        editorFailure("ASSET_NOT_FOUND", "The asset is not in this project");
       const maxTiles = parsed.maxTiles ? Number(parsed.maxTiles) : 12;
       const sheet = await backends.get("ffmpeg").contactSheet({
         asset,
@@ -514,7 +704,11 @@ export class AveRpcRegistry {
 
     this.register("video.v1.preview_frames", async (input, principal) => {
       const parsed = this.parse(PreviewFramesRequestSchema, input);
-      const candidate = store.jobs.reviewablePreview(parsed.projectId, parsed.jobId, principal);
+      const candidate = store.jobs.reviewablePreview(
+        parsed.projectId,
+        parsed.jobId,
+        principal,
+      );
       const maxTiles = parsed.maxTiles ? Number(parsed.maxTiles) : 12;
       const sheet = await backends.get("ffmpeg").previewFrames({
         candidate,
@@ -546,7 +740,11 @@ export class AveRpcRegistry {
         parsed.revision,
         principal,
       );
-      const bytes = await cas.readChunk(blob, BigInt(parsed.offset), BigInt(parsed.length));
+      const bytes = await cas.readChunk(
+        blob,
+        BigInt(parsed.offset),
+        BigInt(parsed.length),
+      );
       return encodeFramedChunk(
         {
           offset: parsed.offset,
@@ -568,7 +766,10 @@ export class AveRpcRegistry {
 
     this.register("video.v1.write_upload_chunk", async (input, principal) => {
       if (!(input instanceof Uint8Array)) {
-        editorFailure("INVALID_ARGUMENT", "Upload chunk must be binary framed bytes");
+        editorFailure(
+          "INVALID_ARGUMENT",
+          "Upload chunk must be binary framed bytes",
+        );
       }
       const { metadata, payload } = decodeFramedChunk(input);
       const header = this.parse(
@@ -576,9 +777,15 @@ export class AveRpcRegistry {
         JSON.parse(new TextDecoder().decode(metadata)),
       );
       if (BigInt(header.length) !== BigInt(payload.byteLength)) {
-        editorFailure("INVALID_ARGUMENT", "Chunk header length does not match payload bytes");
+        editorFailure(
+          "INVALID_ARGUMENT",
+          "Chunk header length does not match payload bytes",
+        );
       }
-      if (createHash("sha256").update(payload).digest("hex") !== header.chunkSha256) {
+      if (
+        createHash("sha256").update(payload).digest("hex") !==
+        header.chunkSha256
+      ) {
         editorFailure("ARTIFACT_HASH_MISMATCH", "Chunk SHA-256 mismatch");
       }
       const nextOffset = await uploads.writeUploadChunk(
@@ -601,7 +808,11 @@ export class AveRpcRegistry {
 
     this.register("video.v1.get_upload_status", (input, principal) => {
       const parsed = this.parse(UploadRequestSchema, input);
-      return store.projects.getUploadStatus(parsed.projectId, parsed.uploadId, principal);
+      return store.projects.getUploadStatus(
+        parsed.projectId,
+        parsed.uploadId,
+        principal,
+      );
     });
 
     this.register("video.v1.commit_upload", async (input, principal) => {
@@ -640,7 +851,9 @@ export class AveRpcRegistry {
       return { deviceId: parsed.deviceId, revoked: true };
     });
 
-    const dispatchObjectWorker = (workflow: ReturnType<typeof store.objectEdits.openObjectEdit>) => {
+    const dispatchObjectWorker = (
+      workflow: ReturnType<typeof store.objectEdits.openObjectEdit>,
+    ) => {
       jobs.wake();
       onProjectEvent(workflow.projectId);
       return { workflow };
@@ -648,33 +861,58 @@ export class AveRpcRegistry {
     // Copilot object-edit state machine
     this.register("video.v1.open_object_edit", (input, principal) => {
       const parsed = this.parse(OpenObjectEditRequestSchema, input);
-      return dispatchObjectWorker(store.objectEdits.openObjectEdit({ ...parsed, actor: principal }));
+      return dispatchObjectWorker(
+        store.objectEdits.openObjectEdit({ ...parsed, actor: principal }),
+      );
     });
 
     this.register("video.v1.record_object_candidates", (input, principal) => {
       const parsed = this.parse(RecordObjectCandidatesRequestSchema, input);
       return {
-        workflow: store.objectEdits.recordObjectCandidates({ ...parsed, actor: principal }),
+        workflow: store.objectEdits.recordObjectCandidates({
+          ...parsed,
+          actor: principal,
+        }),
       };
     });
 
     this.register("video.v1.decide_object_target", (input, principal) => {
       const parsed = this.parse(DecideObjectTargetRequestSchema, input);
-      return dispatchObjectWorker(store.objectEdits.decideObjectTarget({ ...parsed, actor: principal }));
+      return dispatchObjectWorker(
+        store.objectEdits.decideObjectTarget({ ...parsed, actor: principal }),
+      );
     });
 
     this.register("video.v1.review_object_mask", async (input, principal) => {
       const parsed = this.parse(ReviewObjectMaskRequestSchema, input);
-      const workflow = store.objectEdits.getObjectEdit(parsed.projectId, parsed.workflowId, principal);
-      if (parsed.approved && workflow.maskRevisionId === parsed.maskRevisionId && workflow.maskApprovalId) {
-        await store.objectEdits.verifyPendingMask(workflow.maskApprovalId, principal);
+      const workflow = store.objectEdits.getObjectEdit(
+        parsed.projectId,
+        parsed.workflowId,
+        principal,
+      );
+      if (
+        parsed.approved &&
+        workflow.maskRevisionId === parsed.maskRevisionId &&
+        workflow.maskApprovalId
+      ) {
+        await store.objectEdits.verifyPendingMask(
+          workflow.maskApprovalId,
+          principal,
+        );
       }
-      return dispatchObjectWorker(store.objectEdits.reviewObjectMask({ ...parsed, actor: principal }));
+      return dispatchObjectWorker(
+        store.objectEdits.reviewObjectMask({ ...parsed, actor: principal }),
+      );
     });
 
     this.register("video.v1.record_object_qa", (input, principal) => {
       const parsed = this.parse(RecordObjectQaRequestSchema, input);
-      return { workflow: store.objectEdits.recordObjectQa({ ...parsed, actor: principal }) };
+      return {
+        workflow: store.objectEdits.recordObjectQa({
+          ...parsed,
+          actor: principal,
+        }),
+      };
     });
 
     this.register("video.v1.list_object_edits", (input, principal) => {
@@ -691,7 +929,11 @@ export class AveRpcRegistry {
     this.register("video.v1.get_object_edit", (input, principal) => {
       const parsed = this.parse(ObjectEditRequestSchema, input);
       return {
-        workflow: store.objectEdits.getObjectEdit(parsed.projectId, parsed.workflowId, principal),
+        workflow: store.objectEdits.getObjectEdit(
+          parsed.projectId,
+          parsed.workflowId,
+          principal,
+        ),
       };
     });
 
@@ -726,7 +968,11 @@ export class AveRpcRegistry {
           "Mask revision reader is not configured in deterministic R2 mode",
         );
       }
-      return this.mediaWorker.readMaskRevision(parsed.projectId, parsed.maskRevisionId, principal);
+      return this.mediaWorker.readMaskRevision(
+        parsed.projectId,
+        parsed.maskRevisionId,
+        principal,
+      );
     });
 
     this.register("video.v1.track_mask", (input, principal) => {
@@ -738,17 +984,24 @@ export class AveRpcRegistry {
         );
       }
       const created = store.jobs.createTrackingJob(parsed, principal);
-      if (!created.deduplicated) jobs.enqueue(created.job.projectId, created.job.jobId);
+      if (!created.deduplicated)
+        jobs.enqueue(created.job.projectId, created.job.jobId);
       onProjectEvent(created.job.projectId);
       return created;
     });
 
-    this.register("video.v1.request_tracked_mask_review", (input, principal) => {
-      const parsed = this.parse(RequestTrackedMaskReviewSchema, input);
-      const approval = store.objectEdits.requestTrackedMaskReview(parsed, principal);
-      onProjectEvent(parsed.projectId);
-      return approval;
-    });
+    this.register(
+      "video.v1.request_tracked_mask_review",
+      (input, principal) => {
+        const parsed = this.parse(RequestTrackedMaskReviewSchema, input);
+        const approval = store.objectEdits.requestTrackedMaskReview(
+          parsed,
+          principal,
+        );
+        onProjectEvent(parsed.projectId);
+        return approval;
+      },
+    );
 
     this.register("video.v1.propose_vace_preview", async (input, principal) => {
       const parsed = this.parse(ProposeVacePreviewSchema, input);
@@ -758,7 +1011,10 @@ export class AveRpcRegistry {
           "VACE generation worker is not configured in deterministic R2 mode",
         );
       }
-      const result = await this.mediaWorker.proposeVacePreview(parsed, principal);
+      const result = await this.mediaWorker.proposeVacePreview(
+        parsed,
+        principal,
+      );
       onProjectEvent(parsed.projectId);
       return result;
     });
@@ -780,23 +1036,35 @@ export class AveRpcRegistry {
     this.register("video.v1.steer_planning_run", async (input, principal) => {
       const parsed = this.parse(SteerPlanningRunInputSchema, input);
       if (!this.planner) {
-        editorFailure("CAPABILITY_UNAVAILABLE", "Native planner worker is not attached");
+        editorFailure(
+          "CAPABILITY_UNAVAILABLE",
+          "Native planner worker is not attached",
+        );
       }
       return this.planner.steerRun(parsed, principal);
     });
 
-    this.register("video.v1.follow_up_planning_run", async (input, principal) => {
-      const parsed = this.parse(SteerPlanningRunInputSchema, input);
-      if (!this.planner) {
-        editorFailure("CAPABILITY_UNAVAILABLE", "Native planner worker is not attached");
-      }
-      return this.planner.followUpRun(parsed, principal);
-    });
+    this.register(
+      "video.v1.follow_up_planning_run",
+      async (input, principal) => {
+        const parsed = this.parse(SteerPlanningRunInputSchema, input);
+        if (!this.planner) {
+          editorFailure(
+            "CAPABILITY_UNAVAILABLE",
+            "Native planner worker is not attached",
+          );
+        }
+        return this.planner.followUpRun(parsed, principal);
+      },
+    );
 
     this.register("video.v1.stop_planning_run", async (input, principal) => {
       const parsed = this.parse(PlanningRunRequestSchema, input);
       if (!this.planner) {
-        editorFailure("CAPABILITY_UNAVAILABLE", "Native planner worker is not attached");
+        editorFailure(
+          "CAPABILITY_UNAVAILABLE",
+          "Native planner worker is not attached",
+        );
       }
       return this.planner.stopRun(parsed.projectId, parsed.runId, principal);
     });
@@ -806,7 +1074,11 @@ export class AveRpcRegistry {
       if (this.planner) {
         return this.planner.status(parsed.projectId, parsed.runId, principal);
       }
-      return store.jobs.planningRunStatus(parsed.projectId, parsed.runId, principal);
+      return store.jobs.planningRunStatus(
+        parsed.projectId,
+        parsed.runId,
+        principal,
+      );
     });
   }
 }

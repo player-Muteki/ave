@@ -10,6 +10,7 @@ interface TopBarProps {
   tabSwitch: boolean;
   connected: boolean;
   snapshot: ProjectSnapshot | null;
+  chatTitle?: string;
   showRail: boolean;
   showTimeline: boolean;
   showPreview: boolean;
@@ -48,13 +49,18 @@ export function TopBar(p: TopBarProps) {
       />
       <div className="ave-project-title">
         <strong>{p.snapshot?.title ?? "未命名项目"}</strong>
+        {p.mode === "ai" && p.chatTitle && (
+          <span className="ave-current-chat" aria-label="当前聊天" title={p.chatTitle}>
+            {p.chatTitle}
+          </span>
+        )}
         <span className="ave-status-msg">
           {p.snapshot
             ? `版本 ${p.snapshot.revision} · 原片保留`
             : "本地视频编辑"}
         </span>
       </div>
-      <div className="ave-topbar-right">
+      <div className="ave-topbar-right" hidden={p.mode === "ai"}>
         {p.onOpenDesktopEditor && (
           <button type="button" className="ghost" onClick={p.onOpenDesktopEditor}>
             打开手动剪辑
@@ -62,7 +68,7 @@ export function TopBar(p: TopBarProps) {
         )}
         <span
           className={`ave-connection ${p.connected ? "connected" : ""}`}
-          aria-label={p.connected ? "后台已连接" : "后台未连接"}
+          aria-label={p.mode === "ai" ? undefined : p.connected ? "后台已连接" : "后台未连接"}
         >
           {p.connected ? "已连接" : "未连接"}
         </span>

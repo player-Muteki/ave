@@ -5,6 +5,9 @@
  */
 function registerDesktopBridge(contextBridge, ipcRenderer) {
   contextBridge.exposeInMainWorld("aveDesktop", {
+    openExternal: (/** @type {string} */ url) => ipcRenderer.invoke("ave:open-external", url),
+    createWorkspaceProject: (/** @type {unknown} */ input) => ipcRenderer.invoke("ave:create-workspace-project", input),
+    openWorkspace: (/** @type {string} */ projectId) => ipcRenderer.invoke("ave:open-workspace", { projectId }),
     getDaemonConfig: () => ipcRenderer.invoke("ave:get-daemon-config"),
     accountStatus: () => ipcRenderer.invoke("ave:account-status"),
     accountLogin: () => ipcRenderer.invoke("ave:account-login"),

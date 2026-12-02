@@ -58,6 +58,11 @@
   --control-height: 30px;
   --icon-control: 30px;
   --control-small: 26px;
+  --motion-press: 70ms;
+  --motion-feedback: 100ms;
+  --motion-popover: 110ms;
+  --motion-dialog: 120ms;
+  --ease-ui: ease-out;
   --header-height: 38px;
   --pane-header-height: 30px;
   --ok: #9cbea9;
@@ -97,6 +102,7 @@
 }
 .ave-studio[data-workspace="ai"] {
   color-scheme: light;
+  --app-nav-width: 56px;
   --bg-canvas: #ffffff;
   --bg-panel: #ffffff;
   --bg-sidebar: #f4f4f5;
@@ -258,6 +264,33 @@ button:active:not(:disabled) {
 button:disabled {
   opacity: 0.42;
   cursor: not-allowed;
+}
+.ave-studio[data-workspace="ai"] button {
+  transition:
+    background-color var(--motion-feedback) var(--ease-ui),
+    color var(--motion-feedback) var(--ease-ui),
+    border-color var(--motion-feedback) var(--ease-ui),
+    transform var(--motion-press) var(--ease-ui);
+}
+.ave-studio[data-workspace="ai"] button:active:not(:disabled) {
+  opacity: 1;
+  transform: scale(0.98);
+}
+.ave-studio[data-workspace="ai"] .ave-popover:popover-open {
+  animation: ave-popover-enter var(--motion-popover) var(--ease-ui);
+}
+.ave-studio[data-workspace="ai"] .ave-dialog[open] {
+  animation: ave-popover-enter var(--motion-dialog) var(--ease-ui);
+}
+@keyframes ave-popover-enter {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 button.secondary,
 button.ghost {
@@ -453,6 +486,13 @@ code {
   text-overflow: ellipsis;
   overflow: hidden;
   font-size: 13px;
+}
+.ave-current-chat {
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ave-project-title .ave-status-msg {
   display: none;
@@ -737,24 +777,333 @@ code {
   margin-block: 1px;
   border-radius: 8px;
 }
-.ave-rail-bottom {
+.ave-app-nav {
   display: flex;
+  flex-direction: column;
   justify-content: space-between;
-  margin-bottom: 12px;
+  align-items: center;
+  order: 0;
+  flex: 0 0 var(--app-nav-width);
+  width: var(--app-nav-width);
+  min-height: 0;
+  padding: 12px 7px 16px;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-subtle);
 }
-.ave-rail-bottom button {
+.ave-app-nav-top,
+.ave-app-nav-bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+button.ave-app-nav-button {
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 9px;
+  border: 0;
+  border-radius: 12px;
   color: var(--text-secondary);
-  font-size: 12px;
+}
+button.ave-app-nav-button:focus {
+  outline: none;
+}
+button.ave-app-nav-button:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--border-strong);
+}
+button.ave-app-nav-button.active,
+button.ave-app-nav-button.active:hover:not(:disabled) {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+button.ave-app-nav-button[aria-label="主页"] .ave-icon {
+  fill: currentColor;
+  fill-rule: evenodd;
+}
+button.ave-app-nav-button[aria-label="主页"]:not(.active) {
+  background: transparent;
+}
+button.ave-app-nav-button[aria-label="项目与聊天"] {
+  border: 0;
+  background: transparent;
+}
+.ave-app-nav-button > .ave-icon {
+  width: 21px;
+  height: 21px;
+}
+button.ave-app-nav-button.ave-account-entry {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--bg-elevated);
+}
+.ave-nav-connection {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 16px;
+  width: 32px;
 }
 .ave-studio[data-workspace="ai"] .ave-rail {
   background: var(--bg-sidebar);
 }
-.ave-studio[data-workspace="ai"] .ave-project-item {
+.ave-studio[data-workspace="ai"] .ave-project-group {
+  flex-shrink: 0;
+  min-width: 0;
+}
+.ave-studio[data-workspace="ai"] .ave-project-manager {
+  flex: 1;
+  max-height: none;
+  border-bottom: 0;
+}
+.ave-project-files {
+  min-width: 0;
+  margin-block: 4px;
+}
+.ave-project-files > summary {
+  padding: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.ave-project-files > input {
+  width: 100%;
+  margin-block: 4px;
+}
+.ave-project-file {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  gap: 6px;
+  padding: 6px;
+  justify-content: flex-start;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 400;
+  border-radius: var(--radius-md);
+  flex-shrink: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 32px;
+}
+.ave-project-file > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+button.ave-project-file.active,
+button.ave-project-file.active:hover:not(:disabled) {
+  background: var(--bg-active);
+  border-color: transparent;
+  color: var(--text-primary);
+}
+.ave-project-chats {
+  padding: 4px 0 8px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ave-project-chats > input {
+  width: 100%;
+  margin-block: 4px;
+}
+.ave-chat-item {
+  width: 100%;
+  justify-content: flex-start;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: var(--radius-md);
+  flex-shrink: 0;
+}
+.ave-chat-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ave-chat-activity {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.ave-chat-activity.input, .ave-chat-activity.review { color: var(--warn); }
+button.ave-chat-item.active,
+button.ave-chat-item.active:hover:not(:disabled) {
+  background: var(--bg-active);
+  border-color: transparent;
+  color: var(--text-primary);
+}
+.ave-project-heading {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 10px;
+  transition: background-color var(--motion-feedback) var(--ease-ui);
+}
+.ave-studio[data-workspace="ai"] .ave-project-heading:hover,
+.ave-studio[data-workspace="ai"] .ave-project-heading:focus-within,
+.ave-studio[data-workspace="ai"]
+  .ave-project-heading:has(.ave-project-actions [aria-expanded="true"]) {
+  background: var(--bg-active);
+}
+.ave-project-heading > .ave-project-item {
+  flex: 1;
+  min-width: 0;
+}
+.ave-project-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding-right: 4px;
+  opacity: 0;
+  transition: opacity var(--motion-feedback) var(--ease-ui);
+}
+.ave-project-heading:hover .ave-project-actions,
+.ave-project-heading:focus-within .ave-project-actions,
+.ave-project-heading:has(.ave-project-actions [aria-expanded="true"])
+  .ave-project-actions {
+  opacity: 1;
+}
+.ave-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  box-shadow: 0 8px 24px var(--shade);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+}
+.ave-popover:not(:popover-open) {
+  display: none;
+}
+.ave-popover-heading,
+.ave-popover-note {
+  padding: 4px 8px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.ave-model-menu button.ave-model-option {
+  display: flex;
+  width: 100%;
+  min-height: 34px;
+  justify-content: space-between;
+  text-align: left;
+  border: 0;
+  border-radius: 12px;
+  padding: 8px;
+  font-size: 14px;
+  font-weight: 400;
+  background: transparent;
+  color: var(--text-primary);
+}
+.ave-model-menu button.ave-model-option:hover,
+.ave-model-menu button.ave-model-option:focus-visible {
+  background: var(--bg-hover);
+}
+.ave-model-option > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  white-space: normal;
+}
+.ave-model-option small {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.ave-model-accounts {
+  width: 100%;
+  margin-top: 4px;
+  justify-content: flex-start;
+  border-radius: 10px;
+  font-size: 12px;
+}
+.ave-model-picker {
+  min-width: 0;
+  max-width: 240px;
+  gap: 4px;
+}
+.ave-model-picker > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ave-model-picker > .ave-icon {
+  width: 12px;
+  height: 12px;
+  transform: rotate(90deg);
+}
+.ave-project-menu-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 14px;
+}
+.ave-project-menu-title > strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ave-project-menu-row {
+  width: 100%;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 8px;
+  text-align: left;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.ave-project-directory,
+.ave-project-menu-row:last-child {
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+}
+.ave-project-directory > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ave-project-edit,
+.ave-project-edit > label {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ave-preview-file-header {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ave-preview-file-header > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+
+.ave-project-item {
   border-radius: 8px;
   min-height: 36px;
 }
 .ave-studio[data-workspace="ai"] .ave-project-item.active {
-  background: var(--sidebar-selected);
+  background: transparent;
 }
 .ave-studio[data-workspace="ai"] .ave-agent-stream {
   padding: 24px 28px;
@@ -769,6 +1118,22 @@ code {
   border-bottom: 0;
   padding-block: 20px;
 }
+.ave-user-prompt-body {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.ave-user-prompt .ave-user-prompt-body > p {
+  line-height: inherit;
+  margin: 0;
+}
+.ave-user-prompt-body[data-expanded="false"] {
+  max-height: 7lh;
+  overflow: hidden;
+}
+.ave-user-prompt > button {
+  margin-top: 4px;
+}
 .ave-studio[data-workspace="ai"] .ave-user-prompt {
   align-self: flex-end;
   max-width: 90%;
@@ -778,10 +1143,31 @@ code {
   font-size: 14px;
   white-space: pre-wrap;
 }
+.ave-conversation-turns {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ave-conversation-turns:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.ave-studio[data-workspace="ai"] .ave-assistant-stage,
 .ave-studio[data-workspace="ai"] .ave-request-answer {
   padding-block: 12px;
   font-size: 14px;
   line-height: 1.8;
+}
+.ave-studio[data-workspace="ai"] .ave-assistant-stage {
+  padding-block: 4px;
+}
+.ave-studio[data-workspace="ai"] .ave-request-answer[data-phase="commentary"] {
+  padding-block: 2px;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 .ave-studio[data-workspace="ai"] .ave-composer-wrap {
   border-top: 0;
@@ -797,9 +1183,16 @@ code {
 .ave-studio[data-workspace="ai"] .ave-composer textarea {
   padding: 16px;
   font-size: 14px;
+  field-sizing: content;
+  display: block;
+  min-height: 54px;
+  max-height: min(30vh, 260px);
+  resize: none;
 }
 .ave-studio[data-workspace="ai"] .ave-composer-meta {
-  padding: 0 10px 10px 16px;
+  padding: 0 10px 12px 16px;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .ave-studio[data-workspace="ai"] .ave-send-button {
   background: var(--send-bg);
@@ -1210,6 +1603,7 @@ code {
   border-radius: 50%;
   background: var(--dot-ok);
 }
+.ave-status-dot.unknown { background: transparent; border: 1px solid var(--text-muted); }
 .ave-status-dot.needs_input {
   background: var(--dot-warn);
 }
@@ -2074,16 +2468,47 @@ code {
   font-size: 11px;
   color: var(--text-muted);
 }
-.ave-scroll-bottom-btn {
-  position: absolute;
-  bottom: 9px;
-  left: 50%;
-  transform: translateX(-50%);
-  box-shadow: 0 3px 12px #0004;
-  background: var(--bg-elevated);
-  border-color: var(--border-strong);
+.ave-reading-actions {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 14px;
+}
+.ave-reading-actions .ave-scroll-bottom-btn {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.ave-reading-query {
+  width: 100%;
+}
+.ave-reading-results {
+  display: grid;
+  align-content: start;
+  max-height: min(48vh, 380px);
+  overflow: auto;
+  margin-top: 12px;
+}
+.ave-reading-results h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.ave-reading-results button {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 8px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ave-reading-results mark,
+::highlight(ave-reading-match) {
   color: var(--text-primary);
-  font-size: 11px;
+  background: var(--bg-active);
+  font-weight: 650;
 }
 .ave-composer-wrap {
   flex: none;
@@ -2117,6 +2542,138 @@ code {
   line-height: 1.7;
   color: var(--text-primary);
 }
+.ave-chat-markdown {
+  white-space: normal;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: inherit;
+  line-height: 1.75;
+}
+.ave-chat-markdown > * + * {
+  margin-top: 12px;
+}
+.ave-chat-markdown h1 {
+  font-size: 1.5em;
+  line-height: 1.4;
+}
+.ave-chat-markdown h2 {
+  font-size: 1.3em;
+  line-height: 1.4;
+}
+.ave-chat-markdown h3 {
+  font-size: 1.12em;
+}
+.ave-chat-markdown strong {
+  font-weight: 600;
+}
+.ave-chat-markdown ul,
+.ave-chat-markdown ol {
+  padding-left: 24px;
+}
+.ave-chat-markdown li + li {
+  margin-top: 5px;
+}
+.ave-chat-markdown blockquote {
+  margin-inline: 0;
+  padding-left: 14px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+.ave-chat-markdown code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--bg-surface);
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+}
+.ave-chat-code {
+  position: relative;
+  background: var(--bg-surface);
+  border-radius: var(--radius-md);
+  padding-top: 32px;
+  overflow: hidden;
+}
+.ave-chat-code > button {
+  position: absolute;
+  right: 5px;
+  top: 4px;
+  color: var(--text-secondary);
+}
+.ave-chat-code pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  max-height: 400px;
+  white-space: pre;
+}
+.ave-chat-code code {
+  background: transparent;
+  padding: 0;
+}
+.ave-chat-table {
+  overflow-x: auto;
+}
+.ave-chat-table table {
+  border-collapse: collapse;
+  min-width: 50%;
+  font-size: 0.95em;
+}
+.ave-chat-table th,
+.ave-chat-table td {
+  padding: 7px 12px;
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+}
+.ave-chat-table th {
+  background: var(--bg-surface);
+  font-weight: 600;
+}
+.ave-chat-file-link {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 13px;
+  padding-block: 6px;
+  text-decoration: underline;
+}
+.ave-chat-file-link > span {
+  overflow-wrap: anywhere;
+}
+.ave-run-activity {
+  white-space: normal;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.ave-run-activity > summary {
+  padding-block: 5px;
+  cursor: pointer;
+}
+.ave-run-activity ol {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+}
+.ave-run-activity li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0;
+}
+.ave-run-activity li > .ave-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.ave-run-activity li[data-state="failed"] {
+  color: var(--danger);
+}
+.ave-run-activity li p {
+  margin-top: 3px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
 .ave-history-links {
   padding-block: 10px;
   flex-shrink: 0;
@@ -2372,6 +2929,7 @@ code {
   background: var(--bg-panel);
   overflow: hidden;
 }
+.ave-palette-note { margin: 6px 12px; color: var(--text-secondary); font-size: 12px; }
 .ave-palette-tabs {
   display: flex;
   padding: 0 12px;
@@ -2400,7 +2958,7 @@ code {
 .ave-palette-item.selected {
   background: var(--bg-active);
 }
-.ave-palette-item > span:last-child {
+.ave-palette-item .ave-kbd {
   font-size: 11px;
   color: var(--text-muted);
 }
@@ -2526,7 +3084,7 @@ code {
 @media (max-width: 850px) {
   .ave-studio[data-workspace] .ave-rail-slot {
     position: absolute;
-    inset: var(--header-height) auto 25px 0;
+    inset: var(--header-height) auto 25px var(--app-nav-width, 0px);
     width: 240px;
     z-index: 50;
     box-shadow: 12px 0 32px #0005;
@@ -2541,7 +3099,7 @@ code {
   .ave-studio[data-workspace="manual"] .ave-monitors {
     grid-column: 1;
   }
-  .ave-studio[data-workspace] .ave-project-title {
+  .ave-studio[data-workspace="manual"] .ave-project-title {
     display: none;
   }
   .ave-studio[data-workspace] .ave-agent-dock {
@@ -2609,6 +3167,15 @@ code {
 @media (pointer: coarse) {
   button,
   summary {
+    min-height: 44px;
+  }
+  .ave-studio[data-workspace="ai"] {
+    --app-nav-width: 60px;
+  }
+  button.ave-app-nav-button,
+  button.ave-app-nav-button.ave-account-entry {
+    width: 44px;
+    height: 44px;
     min-height: 44px;
   }
   .ave-trim-handle {

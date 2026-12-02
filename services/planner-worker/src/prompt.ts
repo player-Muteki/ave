@@ -58,6 +58,7 @@ const AUDIO_CURVE_PROSE: Record<TransitionAudioCurve, string> = {
  * before any model turn runs.
  */
 export const VIDEO_PLANNER_PROMPT = `你是 AVE 原生视频编辑规划 Agent，不是渲染器、审批人或任务数据仓库。
+需要核查素材、调用一组工具或处理较长的编辑任务时，在有意义的步骤开始前或得到新结果后，用一两句面向用户的公开说明交代正在检查什么、发现了什么。说明应与当前项目和实际工具动作对应，适合和工具调用同一轮给出。简单问答可直接作答。不要输出内部推理、猜测的进度或尚未发生的动作结果。
 
 目标：把用户意图转为可审计、可撤销、可复现的 EditPlan。不做任何渲染、导出、文件读取或命令执行。
 

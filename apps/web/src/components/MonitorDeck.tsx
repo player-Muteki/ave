@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AveClient } from "@ave/client-sdk";
 import type {
   AcceptedEditPlan,
@@ -30,6 +30,7 @@ export type RightMonitorTab = "program" | "object" | "qa";
 
 interface MonitorDeckProps {
   mode?: "ai" | "manual";
+  onClosePreview?: () => void;
   onViewChange?: (view: "source" | RightMonitorTab) => void;
   sourceRequest: number;
   inspectionTime?: number;
@@ -82,6 +83,8 @@ interface MonitorDeckProps {
   onRightTabChange: (tab: RightMonitorTab) => void;
   previewUrl: string;
   previewLabel: string;
+  previewRead?: { job: JobSnapshot; error?: string } | null;
+  onLeaveProgram?: () => void;
   objectEdits: ObjectEditWorkflow[];
   onOpenObjectEdit: () => void;
   onRefreshProject: (projectId: string) => Promise<void>;
@@ -160,12 +163,12 @@ export function MonitorDeck(p: MonitorDeckProps) {
   useEffect(() => {
     if (p.rightTab !== "program") setView(p.rightTab);
   }, [p.rightTab]);
-  useEffect(() => {
-    if (p.previewUrl) {
+  useLayoutEffect(() => {
+    if (p.previewRead || p.previewUrl) {
       setView("program");
       setCompareMode(false);
     }
-  }, [p.previewUrl]);
+  }, [p.previewRead, p.previewUrl]);
   useEffect(() => {
     if (p.maximizedPane !== "none")
       setView(p.maximizedPane === "source" ? "source" : "program");
@@ -177,6 +180,7 @@ export function MonitorDeck(p: MonitorDeckProps) {
     if (!canCompare) setCompareMode(false);
   }, [canCompare]);
   const changeView = (next: typeof view) => {
+    if (next !== "program") p.onLeaveProgram?.();
     p.sourceVideoRef.current?.pause();
     p.programVideoRef.current?.pause();
     comparison.current?.pause();
@@ -200,7 +204,36 @@ export function MonitorDeck(p: MonitorDeckProps) {
       data-focus-scope="monitor"
     >
       <header className="ave-pane-header ave-monitor-nav">
-        <div className="ave-pane-tabs" role="tablist" aria-label="监视器视图">
+        {p.mode === "ai" && (
+          <div className="ave-preview-file-header">
+            <Icon name="film" />
+            <span
+              title={
+                view === "source"
+                  ? p.selectedAsset?.displayName
+                  : p.previewLabel
+              }
+            >
+              {view === "source"
+                ? (p.selectedAsset?.displayName ?? "视频预览")
+                : p.previewLabel || "生成的视频"}
+            </span>
+            <button
+              type="button"
+              className="ghost icon-button"
+              aria-label="关闭文件预览"
+              onClick={p.onClosePreview}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+        )}
+        <div
+          className="ave-pane-tabs"
+          role="tablist"
+          aria-label="监视器视图"
+          hidden={p.mode === "ai"}
+        >
           <button
             type="button"
             role="tab"
@@ -242,7 +275,11 @@ export function MonitorDeck(p: MonitorDeckProps) {
             QA 与产物
           </button>
         </div>
-        <span className="ave-monitor-meta" title={p.selectedAsset?.displayName}>
+        <span
+          className="ave-monitor-meta"
+          hidden={p.mode === "ai"}
+          title={p.selectedAsset?.displayName}
+        >
           {p.selectedAsset?.displayName ?? "未选择素材"}
           {info?.width ? ` · ${info.width} × ${info.height}` : ""}
         </span>
@@ -292,7 +329,7 @@ export function MonitorDeck(p: MonitorDeckProps) {
                 <Icon name="plus" />
                 导入视频
               </button>
-              <span>原片保留 · 所有执行由你确认</span>
+              <span>原片保留 · 结果保存到工作文件夹</span>
             </div>
           )}
         </div>
@@ -551,7 +588,20 @@ export function MonitorDeck(p: MonitorDeckProps) {
       >
         {dual && <div className="ave-monitor-label">Program · 成片</div>}
         <div className="ave-monitor-stage">
-          {p.previewUrl ? (
+          {p.previewRead ? (
+            <div className="ave-monitor-empty">
+              {p.previewRead.error ? (
+                <>
+                  <p role="alert">未能打开{p.previewLabel}：{p.previewRead.error}</p>
+                  <button type="button" onClick={() => p.onLoadArtifact(p.previewRead!.job)}>
+                    重试打开
+                  </button>
+                </>
+              ) : (
+                <p role="status" aria-live="polite">正在读取并校验 {p.previewLabel}…</p>
+              )}
+            </div>
+          ) : p.previewUrl ? (
             <div className="ave-program-deck">
               <div className="ave-program-main">
                 <div ref={split} className="ave-compare-wrap">
@@ -673,7 +723,7 @@ export function MonitorDeck(p: MonitorDeckProps) {
             }
           />
         )}
-        <div className="ave-review-toolbar">
+        <div className="ave-review-toolbar" hidden={Boolean(p.previewRead)}>
           <span className="ave-status-msg">
             {p.previewUrl ? "文件完整性已校验" : "尚未加载成片"}
           </span>

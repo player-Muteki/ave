@@ -10,6 +10,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { AgentDock, type LocalAgentMessage } from "../../apps/web/src/components/AgentDock.js";
 import { ProjectRail } from "../../apps/web/src/components/ProjectRail.js";
+import { AppNavRail } from "../../apps/web/src/components/AppNavRail.js";
 import { TimelineDeck } from "../../apps/web/src/components/TimelineDeck.js";
 import { groupRunEvents, type GroupedRunEvents } from "../../apps/web/src/workbench-state.js";
 import { buildStudioFixture, type StudioFixture, type StudioFixtureOptions } from "./fixture.js";
@@ -610,7 +611,7 @@ async function run(options: BenchOptions): Promise<BenchResult> {
   };
   const cvOff = document.createElement("style");
   cvOff.textContent =
-    ".ave-stream-card, .ave-asset-card { content-visibility: visible !important; contain-intrinsic-size: none !important; }";
+    ".ave-stream-card, .ave-project-file { content-visibility: visible !important; contain-intrinsic-size: none !important; }";
 
   const cvFidelity = async (cardSel: string, atTop: boolean) => {
     const withCv = await lastVisibleBoxes(cardSel, atTop);
@@ -624,13 +625,13 @@ async function run(options: BenchOptions): Promise<BenchResult> {
   const streamCvTop = await cvFidelity(".ave-stream-card.assistant, .ave-stream-card.user, .ave-stream-card.system", true);
   const streamCvBottom = await cvFidelity(".ave-stream-card.ave-request", false);
 
-  const railScroll = await scrollProbe(".ave-bin-body", ".ave-asset-card");
+  const railScroll = await scrollProbe(".ave-project-manager", ".ave-project-file");
   const railCv = await (async () => {
-    const panel = container.querySelector<HTMLElement>(".ave-bin-body");
+    const panel = container.querySelector<HTMLElement>(".ave-project-manager");
     if (!panel) return { withCv: [] as string[], withoutCv: [] as string[], same: false };
     panel.scrollTop = panel.scrollHeight;
     await nextFrames(3);
-    const withCv = Array.from(panel.querySelectorAll<HTMLElement>(".ave-asset-card"))
+    const withCv = Array.from(panel.querySelectorAll<HTMLElement>(".ave-project-file"))
       .filter((el) => el.getBoundingClientRect().height > 0)
       .slice(-5)
       .map((el) => {
@@ -639,7 +640,7 @@ async function run(options: BenchOptions): Promise<BenchResult> {
       });
     document.head.appendChild(cvOff);
     await nextFrames(2);
-    const withoutCv = Array.from(panel.querySelectorAll<HTMLElement>(".ave-asset-card"))
+    const withoutCv = Array.from(panel.querySelectorAll<HTMLElement>(".ave-project-file"))
       .filter((el) => el.getBoundingClientRect().height > 0)
       .slice(-5)
       .map((el) => {
@@ -662,7 +663,7 @@ async function run(options: BenchOptions): Promise<BenchResult> {
     flushSync(() => more.click());
     railClicks += 1;
   }
-  const railCardsAfterLoad = container.querySelectorAll(".ave-asset-card").length;
+  const railCardsAfterLoad = container.querySelectorAll(".ave-project-file").length;
 
   // Autocomplete facts: with a bare "@" the suggestion list is at its longest.
   setComposer("@");
@@ -780,7 +781,7 @@ async function run(options: BenchOptions): Promise<BenchResult> {
   const settled = rendered.filter((e) => e.type === "run.settled");
   const text = container.textContent ?? "";
   const guard: BenchResult["guard"] = {
-    assetCards: container.querySelectorAll(".ave-asset-card").length,
+    assetCards: container.querySelectorAll(".ave-project-file").length,
     jobCards: container.querySelectorAll(".ave-stream-card.job").length,
     messageRows: defaultMessageRows,
     hasLatestMessage: text.includes(latestMessage),
@@ -844,6 +845,7 @@ function Studio({ rail, timeline, agent }: { rail: RailProps; timeline: Timeline
     React.createElement(
       "div",
       { className: "ave-body" },
+      React.createElement(AppNavRail, { homeActive: true, projectsVisible: true, accountActive: false, connected: rail.connected, status: rail.status, onHome: () => {}, onToggleProjects: () => {}, onSearch: () => {}, onSettings: () => {}, onAccount: () => {} }),
       React.createElement("div", { className: "ave-rail-slot" }, React.createElement(ProjectRail, { ...rail, mode: "ai" })),
       React.createElement("div", { className: "ave-center" }, React.createElement(TimelineDeck, timeline)),
       React.createElement("div", { className: "ave-agent-slot" }, React.createElement(AgentDock, { ...agent, width: undefined })),

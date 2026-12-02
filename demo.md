@@ -33,6 +33,7 @@
 | [11 原生收敛与 R0–R5 计划](demo/11-native-migration-plan.md) | 去 Paseo/Pi/FilmCraft 原生化架构、存储拆分与验收记录 | 全员 |
 | [13 ChatGPT 账号登录与 AI 剪辑任务书](demo/13-chatgpt-sign-in-task.md) | Windows、macOS、Linux 三端登录与 AI 剪辑已接入，待 macOS 真实账号实机验收 | K、L、C |
 | [14 AI Agent 工作台交互改进任务书](demo/14-ai-agent-workbench-task.md) | 已实施：请求反馈与归属、对话组织、统一输入、编辑对象与能力提示；含本机验收及限制 | 全员 |
+| [16 项目工作文件夹与多聊天工作台](demo/16-conversation-workspace.md) | 项目绑定文件夹、多聊天、自动执行、格式化消息、工具过程与文件预览 | 全员 |
 | [15 双模式前端改造任务书](demo/15-dual-workspace-frontend-task.md) | 已实施：Paseo 风格 AI 工作台、FilmCraft 风格手动剪辑与非输入状态 Tab 切换；含本机验收及限制 | 全员 |
 
 ## 快速导航

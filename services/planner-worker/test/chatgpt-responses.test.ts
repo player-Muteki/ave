@@ -1,4 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
+import {
+  NativePlannerLoop,
+  videoPlannerPromptSignature,
+} from "../src/index.js";
 import { ChatGptResponses, completedOutput } from "../src/chatgpt-responses.js";
 
 function stream(events: unknown[]) {
@@ -85,4 +89,122 @@ it("rejects an interrupted or failed response before dispatch", async () => {
   await expect(
     completedOutput(stream([{ type: "response.failed" }])),
   ).rejects.toThrow();
+});
+
+it("publishes complete public commentary immediately, once, while the response is still open", async () => {
+  let feed!: ReadableStreamDefaultController<Uint8Array>;
+  const http = new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        feed = controller;
+      },
+    }),
+  );
+  const write = (event: unknown) =>
+    feed.enqueue(
+      new TextEncoder().encode("data: " + JSON.stringify(event) + "\n\n"),
+    );
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(http));
+  let signalProgress!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    signalProgress = resolve;
+  });
+  const received: string[] = [];
+  let complete = false;
+  const result = new ChatGptResponses("test", "sample", 30000)
+    .complete([], [], new AbortController().signal, (text) => {
+      received.push(text);
+      signalProgress();
+    })
+    .then((value) => {
+      complete = true;
+      return value;
+    });
+
+  const progress = {
+    id: "msg-p",
+    type: "message",
+    role: "assistant",
+    phase: "commentary",
+    content: [
+      { type: "reasoning_text", text: "private" },
+      { type: "output_text", text: "正在核对时间范围。" },
+    ],
+  };
+  const final = {
+    id: "msg-f",
+    type: "message",
+    role: "assistant",
+    phase: "final_answer",
+    content: [{ type: "output_text", text: "确认是两秒。" }],
+  };
+  write({ type: "response.reasoning_summary_text.done", text: "private" });
+  write({ type: "response.output_item.done", output_index: 0, item: progress });
+  await ready;
+  expect(complete).toBe(false);
+  expect(received).toEqual(["正在核对时间范围。"]);
+  write({ type: "response.output_item.done", output_index: 0, item: progress });
+  write({ type: "response.output_item.done", output_index: 1, item: final });
+  write({
+    type: "response.completed",
+    response: { output: [progress, final] },
+  });
+  feed.close();
+  expect(await result).toMatchObject({
+    content: "确认是两秒。",
+    phase: "final_answer",
+    toolCalls: [],
+  });
+  expect(received).toEqual(["正在核对时间范围。"]);
+});
+
+it("continues after a completed commentary-only response, preserving phase and opaque reasoning for the next request", async () => {
+  const hidden = { type: "reasoning", encrypted_content: "fixture-private" };
+  const progress = {
+    type: "message",
+    id: "step",
+    role: "assistant",
+    phase: "commentary",
+    content: [{ type: "output_text", text: "我会核对这段素材。" }],
+  };
+  const final = {
+    type: "message",
+    id: "answer",
+    role: "assistant",
+    phase: "final_answer",
+    content: [{ type: "output_text", text: "建议保留原声。" }],
+  };
+  const mock = vi
+    .fn()
+    .mockResolvedValueOnce(
+      stream([
+        {
+          type: "response.completed",
+          response: { output: [hidden, progress] },
+        },
+      ]),
+    )
+    .mockResolvedValueOnce(
+      stream([{ type: "response.completed", response: { output: [final] } }]),
+    );
+  vi.stubGlobal("fetch", mock);
+  const publicMessages: unknown[] = [];
+  const outcome = await new NativePlannerLoop({
+    projectId: "project",
+    runId: "run",
+    sessionId: "session",
+    promptSignature: videoPlannerPromptSignature(),
+    provider: new ChatGptResponses("test", "sample", 30000),
+    callTool: async () => ({}),
+    onEvent: (event) => {
+      if (event.type === "agent.message") publicMessages.push(event.payload);
+    },
+  }).execute("检查素材");
+  expect(mock).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(mock.mock.calls[1][1].body).input.slice(-2)).toEqual([
+    hidden,
+    progress,
+  ]);
+  expect(outcome).toEqual({ status: "settled", summary: "建议保留原声。" });
+  expect(publicMessages).toEqual([{ text: "我会核对这段素材。" }]);
 });

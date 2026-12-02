@@ -4,10 +4,16 @@ import type {
   ProjectSnapshot,
 } from "@ave/contracts";
 
-export function requestWork(snapshot: ProjectSnapshot, runId: string) {
-  const workflowId = snapshot.planningRuns?.find(
-    (run) => run.runId === runId,
-  )?.objectWorkflowId;
+export function requestWork(
+  snapshot: ProjectSnapshot,
+  idOrRun: string | PlanningRunSummary,
+) {
+  const run =
+    typeof idOrRun === "string"
+      ? snapshot.planningRuns?.find((item) => item.runId === idOrRun)
+      : idOrRun;
+  const runId = typeof idOrRun === "string" ? idOrRun : idOrRun.runId;
+  const workflowId = run?.objectWorkflowId;
   const plans = snapshot.plans.filter(
     (plan) =>
       plan.runId === runId ||
@@ -84,7 +90,7 @@ export function requestOutcome(run: PlanningRunSummary, hasPlan: boolean) {
     return {
       label: "正在规划",
       tone: "accent",
-      text: "AI 正在检查项目并组织答复，尚未代表剪辑完成。",
+      text: "正在处理你的请求…",
     };
   if (hasPlan)
     return {
@@ -108,6 +114,65 @@ export function requestOutcome(run: PlanningRunSummary, hasPlan: boolean) {
     tone: "warn",
     text: "规划已结束，尚未收到可确认的结果。请重新同步或查看技术详情；目前不能确认已经完成修改。",
   };
+}
+
+/** Displayed chat text and files have the same authoritative source in the transcript and search. */
+export function conversationReply(
+  snapshot: ProjectSnapshot,
+  run: PlanningRunSummary,
+  work = requestWork(snapshot, run),
+) {
+  const workflow = snapshot.objectEdits.find(
+    (item) => item.workflowId === run.objectWorkflowId,
+  );
+  const outcome =
+    workflow?.state === "failed"
+      ? {
+          label: "对象处理失败",
+          tone: "danger",
+          text: "对象处理未完成，请在对象编辑面板查看原因；已结束的规划不代表媒体处理成功。",
+        }
+      : requestOutcome(run, work.plans.length > 0);
+  const automatic = snapshot.workspace?.automaticExecution;
+  const outputs = work.jobs.filter(
+    (job) =>
+      job.kind === "export" && job.state === "completed" && job.savedFile,
+  );
+  const failed = work.jobs.findLast(
+    (job) => job.state === "failed" || job.saveError,
+  );
+  const cancelled = work.jobs.findLast((job) => job.state === "cancelled");
+  let answer = outcome.text;
+  let phase: "commentary" | "final_answer" =
+    run.state === "running" || run.state === "awaiting_input"
+      ? "commentary"
+      : "final_answer";
+  if (workflow?.state === "analyzing") {
+    phase = "commentary";
+    answer = "正在分析画面中的人物。";
+  }
+  if (automatic && work.plans.length && run.state !== "failed") {
+    if (snapshot.workspace?.error) answer = snapshot.workspace.error;
+    else if (run.executionError) answer = run.executionError;
+    else if (failed)
+      answer =
+        failed.saveError ??
+        failed.error?.sanitizedDetail ??
+        "视频处理失败，请调整要求后重试。";
+    else if (outputs.length)
+      answer = "视频已生成并保存到工作文件夹。点击下面的文件即可预览。";
+    else if (cancelled) answer = "本轮视频处理已停止。";
+    else if (work.plans.every((plan) => plan.revision !== snapshot.revision))
+      answer = "项目已发生新的修改，本轮尚未执行的编辑已失效。";
+    else {
+      phase = "commentary";
+      answer = work.jobs.some((job) => job.kind === "final")
+        ? "正在生成视频，完成后会自动保存到工作文件夹。"
+        : "正在准备并处理视频…";
+    }
+  }
+  const isPlanningStatus = run.state === "running" && !work.plans.length && outcome.label === "正在规划" && answer === outcome.text;
+  return { outcome, answer, outputs, automatic, phase, isPlanningStatus };
 }
 
 export function visualCapabilityAdvice(

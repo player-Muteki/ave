@@ -1,5 +1,6 @@
 import {
   PlanningRunSummarySchema,
+  planningCommentary,
   type AcceptedEditPlan,
   type EditorEvent,
   type PlanningRunSummary,
@@ -12,11 +13,26 @@ export function restorePlanningRequests(
   plans: AcceptedEditPlan[],
 ) {
   const runs = new Map<string, PlanningRunSummary>();
+  const commentary = new Map<string, NonNullable<PlanningRunSummary["commentary"]>>();
   for (const event of events) {
     const payload = event.payload as Record<string, unknown> | null;
     const runId = event.runId ?? payload?.runId;
     if (typeof runId !== "string" || !payload) continue;
     const previous = runs.get(runId);
+    if (event.type === "agent.message") {
+      const message = planningCommentary(event);
+      if (message) {
+        const messages = commentary.get(runId);
+        if (messages) messages.push(message);
+        else commentary.set(runId, [message]);
+      }
+      continue;
+    }
+    if (event.type === "workspace.execution.failed" && previous) {
+      const detail = payload.error as { sanitizedDetail?: string } | undefined;
+      runs.set(runId, { ...previous, executionError: detail?.sanitizedDetail ?? "视频未能执行。" });
+      continue;
+    }
     if (
       event.type === "run.instruction" &&
       previous &&
@@ -27,7 +43,7 @@ export function restorePlanningRequests(
         ...previous,
         instructions: [
           ...(previous.instructions ?? []),
-          { kind: payload.kind, text: payload.text },
+          { kind: payload.kind, text: payload.text, seq: event.seq },
         ],
       });
       continue;
@@ -49,6 +65,7 @@ export function restorePlanningRequests(
           runs.set(runId, {
             runId,
             projectId,
+            ...(typeof payload.conversationId === "string" ? { conversationId: payload.conversationId } : {}),
             kind: "manual",
             state: "settled",
             createdAt: event.occurredAt,
@@ -84,6 +101,7 @@ export function restorePlanningRequests(
       kind: payload.kind ?? previous?.kind ?? "planning",
       state,
       createdAt: previous?.createdAt ?? event.occurredAt,
+      ...(typeof payload.conversationId === "string" ? { conversationId: payload.conversationId } : {}),
       ...(typeof payload.requestId === "string"
         ? { requestId: payload.requestId }
         : {}),
@@ -97,6 +115,11 @@ export function restorePlanningRequests(
         : {}),
     });
     runs.set(runId, result);
+  }
+  // Legacy histories may contain a public message before the first preserved lifecycle event.
+  for (const [runId, messages] of commentary) {
+    const run = runs.get(runId);
+    if (run) run.commentary = messages;
   }
   return [...runs.values()];
 }

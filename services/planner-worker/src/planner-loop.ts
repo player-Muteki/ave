@@ -119,11 +119,19 @@ export class NativePlannerLoop {
         }
 
         const bounded = enforceContextBudget(messages, maxMessages, maxToolResultChars);
+        let reportedCommentary = false;
+        const report = (text: string) => {
+          if (this.abortController.signal.aborted || !text.trim()) return;
+          reportedCommentary = true;
+          this.emit("agent.message", { text });
+        };
         const completion = await this.options.provider.complete(
           bounded,
           PLANNER_OPENAI_TOOLS,
           this.abortController.signal,
+          report,
         );
+        if (this.abortController.signal.aborted) return { status: "interrupted", reason: "aborted during model turn" };
 
         this.emit("agent.turn", {
           turn,
@@ -131,9 +139,15 @@ export class NativePlannerLoop {
           toolCallCount: completion.toolCalls.length,
         });
 
+        if (completion.content && (
+          (completion.phase === "commentary" && !reportedCommentary) ||
+          (!completion.phase && completion.toolCalls.length > 0)
+        )) report(completion.content);
         messages.push({
           role: "assistant",
           content: completion.content,
+          ...(completion.phase ? { phase: completion.phase } : {}),
+          ...(completion.responseHistoryKey ? { responseHistoryKey: completion.responseHistoryKey } : {}),
           ...(completion.toolCalls.length > 0
             ? {
                 tool_calls: completion.toolCalls.map((tc) => ({
@@ -146,6 +160,7 @@ export class NativePlannerLoop {
         });
 
         if (completion.toolCalls.length === 0) {
+          if (completion.phase === "commentary") continue;
           if (this.followUpQueue.length > 0) {
             const followUpText = this.followUpQueue.shift()!;
             const refreshed = await this.fetchCanonicalSnapshot(`followup-${turn}`);
@@ -222,7 +237,7 @@ export class NativePlannerLoop {
               this.emit("agent.end", { turn, submitted: true }, causationId);
               return {
                 status: "settled",
-                summary: `Submitted edit plan ${submitted.planId ?? ""} for human approval`.trim(),
+                summary: (completion.phase === "final_answer" && completion.content?.trim()) || "已提交视频编辑，后台将按项目执行方式处理。",
                 planId: submitted.planId,
                 planHash: submitted.planHash,
               };

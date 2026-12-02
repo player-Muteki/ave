@@ -796,8 +796,10 @@ export class JobOutboxRepository {
     principal: EditorPrincipal,
     model?: { provider: string; id: string },
     objectEditScope?: StartPlanningRunInput["objectEditScope"],
+    conversationId?: string,
   ) {
     this.grants.authorizeProject(projectId, principal, "operator");
+    if (conversationId) this.projects.requireConversation(projectId, conversationId, principal);
     if (model && !this.plans.modelAllowed(projectId, "planning", model, principal)) {
       editorFailure(
         "PERMISSION_DENIED",
@@ -814,10 +816,12 @@ export class JobOutboxRepository {
         principalId: principal.principalId,
         ...(model ? { model } : {}),
         ...(objectEditScope ? { objectEditScope } : {}),
+        ...(conversationId ? { conversationId } : {}),
       },
       execute: () => {
         const runId = randomUUID();
         const sessionId = randomUUID();
+        if (conversationId) this.projects.nameConversation(projectId, conversationId, prompt);
         const result = { projectId, runId, sessionId, state: "running" as const };
         this.tx.emit(projectId, "run.running", {
           runId,
@@ -827,6 +831,7 @@ export class JobOutboxRepository {
           prompt,
           ...(model ? { model } : {}),
           ...(objectEditScope ? { scope: objectEditScope } : {}),
+          ...(conversationId ? { conversationId } : {}),
         });
         created = true;
         return result;

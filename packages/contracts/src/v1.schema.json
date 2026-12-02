@@ -1734,6 +1734,64 @@
       ],
       "additionalProperties": false
     },
+    "ConversationSummary": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:ConversationSummary",
+      "type": "object",
+      "properties": {
+        "conversationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        }
+      },
+      "required": [
+        "conversationId",
+        "projectId",
+        "title",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "CreateConversationInput": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:CreateConversationInput",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "title": {
+          "default": "新聊天",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "requestId",
+        "projectId"
+      ],
+      "additionalProperties": false
+    },
     "CreateJobRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:video-editor:v1:CreateJobRequest",
@@ -1838,6 +1896,9 @@
           "minLength": 1,
           "maxLength": 256,
           "pattern": "\\S"
+        },
+        "automaticExecution": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1944,6 +2005,32 @@
         "workflowId",
         "expectedWorkflowRevision",
         "decisions"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopWorkspaceProjectInput": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:DesktopWorkspaceProjectInput",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "directory": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "requestId",
+        "title",
+        "directory"
       ],
       "additionalProperties": false
     },
@@ -5358,6 +5445,12 @@
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
           }
         },
+        "savedFile": {
+          "$ref": "urn:video-editor:v1:WorkspaceFile"
+        },
+        "saveError": {
+          "type": "string"
+        },
         "candidateRevision": {
           "type": "string",
           "pattern": "^(0|[1-9][0-9]*)$"
@@ -6626,6 +6719,10 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
         },
+        "conversationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
         "draft": {
           "$ref": "urn:video-editor:v1:EditPlanDraftV1"
         }
@@ -6885,6 +6982,10 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
         },
+        "conversationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
         "kind": {
           "type": "string",
           "enum": [
@@ -6924,6 +7025,9 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
         },
+        "executionError": {
+          "type": "string"
+        },
         "instructions": {
           "type": "array",
           "items": {
@@ -6938,10 +7042,39 @@
               },
               "text": {
                 "type": "string"
+              },
+              "seq": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
               }
             },
             "required": [
               "kind",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "commentary": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "eventId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+              },
+              "seq": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "eventId",
+              "seq",
               "text"
             ],
             "additionalProperties": false
@@ -7109,6 +7242,30 @@
           "items": {
             "$ref": "urn:video-editor:v1:PlanningRunSummary"
           }
+        },
+        "conversations": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:video-editor:v1:ConversationSummary"
+          }
+        },
+        "workspace": {
+          "type": "object",
+          "properties": {
+            "directory": {
+              "type": "string"
+            },
+            "automaticExecution": {
+              "type": "boolean"
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "automaticExecution"
+          ],
+          "additionalProperties": false
         },
         "latestSeq": {
           "type": "string",
@@ -7573,6 +7730,42 @@
         "projectId",
         "provider",
         "modelId"
+      ],
+      "additionalProperties": false
+    },
+    "RenameProjectInput": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:RenameProjectInput",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "expectedRevision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "expectedTitle": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "requestId",
+        "projectId",
+        "expectedRevision",
+        "expectedTitle",
+        "title"
       ],
       "additionalProperties": false
     },
@@ -8162,6 +8355,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64000
+        },
+        "conversationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
         },
         "objectEditScope": {
           "$ref": "urn:video-editor:v1:PlanningScope"
@@ -9477,6 +9674,36 @@
         "profileId",
         "engine",
         "colorSpaces"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceFile": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:WorkspaceFile",
+      "type": "object",
+      "properties": {
+        "artifactId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "relativePath": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "artifactId",
+        "name",
+        "relativePath",
+        "sha256"
       ],
       "additionalProperties": false
     },

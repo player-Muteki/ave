@@ -4,6 +4,12 @@
 
 > 2026-12-01 工作台可选扩展：实际契约源为 `packages/contracts/src/v1.ts`。项目快照新增 `planningRuns`，保存服务端从持久事件派生的请求状态、原始指令、冻结区间、模型、终态答复及补充要求；缺少旧版上下文时不推测原始指令。Job 可携带 `runId`、`planId` 与显式复用的 `requestRunIds`，不能用相同 planHash／Revision 推断请求归属。capabilities 的 `visualEditing` 只报告配置证据，`inferenceVerified` 固定为 false。全部为 v1 可选字段，无新增 RPC，详见[工作台任务书与验收](14-ai-agent-workbench-task.md)。
 
+> 工作文件夹扩展：新增可选 `video.v1.create_conversation`（operator，项目授权＋requestId 幂等）。`ProjectSnapshot` 增加 `conversations`、`workspace`；规划输入与恢复记录增加 `conversationId`；Job 增加 `savedFile`／`saveError`。原 63 个 R0 RPC 保持兼容。工作文件夹的选择仅走可信桌面 IPC，模型仍只有原有 17 个受控工具；详见[项目文件夹与多聊天](16-conversation-workspace.md)。
+
+> 2026-12-02 项目菜单扩展：新增可选 `video.v1.rename_project`（operator、项目授权、requestId 幂等及 expectedRevision/expectedTitle 校验）。项目名称属于元数据，改名不改变媒体 Revision、不移动工作文件夹；原 63 个 R0 RPC 与 17 个 Planner 工具不变。
+
+> 规划请求快照的可选 `commentary` 保存公开的 `agent.message` 段落，每段带持久事件的 `eventId`、`seq` 和 `text`。补充要求也可携带 `seq`。客户端按项目和 run 归并推送与快照，以事件序号还原对话顺序。规划终态答复继续使用 `detail`，自动剪辑交付以关联 Job 的保存回执为准。
+
 ## 1. 契约治理
 
 M1 的唯一源是 Paseo downstream fork 中 `plugins/video-editor/shared/contracts/v1.ts`。Zod 生成 TypeScript 类型和 JSON Schema；Python Worker 只消费生成的 schema 与 fixtures，不维护第二份手写 DTO。
