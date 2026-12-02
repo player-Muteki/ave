@@ -93,8 +93,8 @@ describe("AveRpcRegistry authorization boundary", () => {
     const { registry } = build();
     const methods = registry.listRegisteredMethods();
     const baseline = JSON.parse(readFileSync(new URL("../../../conformance/r0-baseline/baseline-spec.json", import.meta.url), "utf8"));
-    expect(methods).toEqual([...baseline.rpcSurface.mainSwitchMethods, "video.v1.create_conversation"].sort());
-    expect(methods).toHaveLength(64);
+    expect(methods).toEqual([...baseline.rpcSurface.mainSwitchMethods, "video.v1.create_conversation", "video.v1.rename_project"].sort());
+    expect(methods).toHaveLength(65);
     expect(methods).toEqual([...methods].sort());
     for (const method of READ_METHODS) expect(methods).toContain(method);
   });
@@ -119,6 +119,7 @@ describe("AveRpcRegistry authorization boundary", () => {
 
     await expectFailure(registry.invoke("video.v1.contact_sheet", {}, caller(viewer)), "PERMISSION_DENIED");
     await expectFailure(registry.invoke("video.v1.create_conversation", { projectId: "p1", requestId: "viewer-chat", title: "不能写入" }, caller(viewer)), "PERMISSION_DENIED");
+    await expectFailure(registry.invoke("video.v1.rename_project", { projectId: "p1", requestId: "viewer-rename", title: "不能改名", expectedRevision: "0", expectedTitle: "旧名称" }, caller(viewer)), "PERMISSION_DENIED");
     expect(spies.contactSheet).not.toHaveBeenCalled();
   });
 
@@ -184,7 +185,7 @@ describe("AveRpcRegistry authorization boundary", () => {
     };
     expect(plainFeatures.features).not.toContain("native-planner");
     expect(plainFeatures.features).not.toContain("mask-tracking");
-    expect(plainFeatures.operations).toHaveLength(64);
+    expect(plainFeatures.operations).toHaveLength(65);
 
     const attached = build({
       mediaWorker: {

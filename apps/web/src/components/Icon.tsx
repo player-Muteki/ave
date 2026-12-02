@@ -1,6 +1,7 @@
 import React from "react";
 
 const paths = {
+  home: "m3 10 9-7 9 7v10H3ZM9 20v-7h6v7",
   expand: "M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5",
   undo: "M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12",
   redo: "m15 5 5 5-5 5m5-5H10a6 6 0 0 0 0 12",
@@ -14,6 +15,11 @@ const paths = {
   folder: "M3 7V5h6l2 2h10v13H3Z",
   film: "M4 4h16v16H4ZM8 4v16M16 4v16M4 8h4M4 16h4M16 8h4M16 16h4",
   plus: "M12 5v14M5 12h14",
+  compose: "M13 5H5v14h14v-8M15 3l6 6M10 14l2-5 6-6 3 3-6 6Z",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+  pin: "m15 3 6 6-4 1-3 5-2 2-5-5 2-2 5-3ZM3 21l7-7",
+  chat: "M21 11.5a8.5 8.5 0 0 1-12.5 7.4L3 21l1.7-5.4A8.5 8.5 0 1 1 21 11.5Z",
+  account: "M20 21a8 8 0 0 0-16 0M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
   close: "m6 6 12 12M6 18 18 6",
   settings: "M4 7h16M4 17h16M9 4v6M15 14v6",
   export: "M12 15V3m-4 4 4-4 4 4M5 13v7h14v-7",

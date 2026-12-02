@@ -218,9 +218,9 @@ async function main(): Promise<void> {
 
   // content-visibility sanity in a real browser: a card scrolled into view must
   // be laid out (visible box) in both panels.
-  // 40px floor: a skipped/stale card reports only its padding (20px), which is how
-  // the first content-visibility attempt silently crushed the stream cards.
-  if (!guard.railScroll.found || guard.railScroll.lastCardHeight < 40 || !guard.railScroll.lastCardVisible) {
+  // Project file rows are 32px; a skipped/stale row reports only its padding.
+  // Stream cards retain their separate 40px floor below.
+  if (!guard.railScroll.found || guard.railScroll.lastCardHeight < 28 || !guard.railScroll.lastCardVisible) {
     throw new Error(`rail scroll sanity failed: ${JSON.stringify(guard.railScroll)}`);
   }
   // Sticky-follow: after the last append the newest stream card must be in view

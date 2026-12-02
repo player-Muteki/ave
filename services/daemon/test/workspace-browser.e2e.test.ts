@@ -42,6 +42,17 @@ it("creates an automatic workspace with separate persistent chats, GFM messages,
     try {
       const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
       const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+      await page.addInitScript(() => {
+        (window as unknown as { projectReads: number }).projectReads = 0;
+        const send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function(data) {
+          if (typeof data === "string") try {
+            const request = JSON.parse(data);
+            if (request.kind === "request" && ["video.v1.get_project", "video.v1.list_object_edits"].includes(request.method)) (window as unknown as { projectReads: number }).projectReads += 1;
+          } catch {}
+          return send.call(this, data);
+        };
+      });
       const url = pathToFileURL(path.resolve("apps/web/dist/browser/index.html"));
       url.searchParams.set("wsUrl", address.wsUrl); url.searchParams.set("token", address.ownerToken);
       await page.goto(url.href);
@@ -49,8 +60,50 @@ it("creates an automatic workspace with separate persistent chats, GFM messages,
       await page.getByRole("textbox", { name: "项目名称", exact: true }).fill("项目多聊验收");
       await page.getByRole("button", { name: "新建项目", exact: true }).click();
       await page.locator(".ave-project-title").getByText("项目多聊验收", { exact: true }).waitFor();
+      expect(await page.locator(".ave-chat-item[aria-current=page]").innerText()).toBe("新聊天");
       expect(await page.locator(".ave-topbar-right").isVisible()).toBe(false);
+      const appNav = page.getByRole("navigation", { name: "应用导航", exact: true });
+      const projectRail = page.getByLabel("项目与素材栏", { exact: true });
+      expect(await appNav.getByRole("button", { name: "登录与模型授权", exact: true }).count()).toBe(1);
+      expect(await projectRail.getByRole("button", { name: "登录与模型授权", exact: true }).count()).toBe(0);
+      const navRect = await appNav.boundingBox(); const railRect = await projectRail.boundingBox();
+      expect(navRect!.x + navRect!.width).toBeLessThanOrEqual(railRect!.x + 1);
+      const initialComposer = page.getByLabel("Agent 剪辑指令", { exact: true });
+      await initialComposer.fill("导航切换保留草稿");
+      await appNav.getByRole("button", { name: "项目与聊天", exact: true }).click();
+      expect(await projectRail.isVisible()).toBe(false);
+      expect(await appNav.isVisible()).toBe(true);
+      await appNav.getByRole("button", { name: "主页", exact: true }).click();
+      expect(await projectRail.isVisible()).toBe(true);
+      expect(await initialComposer.inputValue()).toBe("导航切换保留草稿");
+      await appNav.getByRole("button", { name: "主页", exact: true }).press("Tab");
+      expect(await page.locator(".ave-studio").getAttribute("data-workspace")).toBe("ai");
+      await appNav.getByRole("button", { name: "搜索与命令", exact: true }).click();
+      await page.getByRole("dialog", { name: "命令面板", exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+      expect(await appNav.getByRole("button", { name: "搜索与命令", exact: true }).evaluate(button => button === document.activeElement)).toBe(true);
+      await initialComposer.fill("");
+
       expect(await page.getByRole("button", { name: /^审批/ }).count()).toBe(0);
+      expect(await page.getByText("素材库", { exact: true }).count()).toBe(0);
+      expect(await page.getByLabel("素材箱视图").count()).toBe(0);
+      expect(await page.getByRole("button", { name: "分析切点", exact: true }).count()).toBe(0);
+      expect(await page.getByRole("button", { name: "分析波形", exact: true }).count()).toBe(0);
+      const projectOptions = page.getByRole("button", { name: "项目多聊验收：项目选项", exact: true });
+      await projectOptions.click();
+      const projectMenu = page.getByRole("dialog", { name: "项目多聊验收：项目选项", exact: true });
+      await projectMenu.getByRole("button", { name: "1 次聊天", exact: true }).waitFor();
+      await projectMenu.getByRole("button", { name: "置顶项目 项目多聊验收", exact: true }).click();
+      await projectMenu.getByRole("button", { name: "编辑项目", exact: true }).click();
+      const editProject = page.getByRole("dialog", { name: "编辑项目", exact: true });
+      await editProject.getByLabel("编辑项目名称").fill("项目菜单验收");
+      await editProject.getByRole("button", { name: "保存", exact: true }).click();
+      await page.locator(".ave-project-title").getByText("项目菜单验收", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "项目菜单验收：项目选项", exact: true }).click();
+      await page.getByRole("button", { name: "编辑项目", exact: true }).click();
+      await editProject.getByLabel("编辑项目名称").fill("项目多聊验收");
+      await editProject.getByRole("button", { name: "保存", exact: true }).click();
+      await page.locator(".ave-project-title").getByText("项目多聊验收", { exact: true }).waitFor();
       const project = daemon.store.projects.listProjects(daemon.ownerPrincipal())[0]!;
       expect(daemon.store.projects.workspace(project.projectId)?.automaticExecution).toBe(true);
       const source = path.join(home, "source.mp4");
@@ -59,16 +112,27 @@ it("creates an automatic workspace with separate persistent chats, GFM messages,
       await page.getByText("已导入 source.mp4", { exact: true }).waitFor();
       await page.getByRole("button", { name: "关闭文件预览", exact: true }).click();
       expect(await page.locator(".ave-center").isVisible()).toBe(false);
-      await page.getByRole("button", { name: /^source\.mp4/ }).click();
+      await page.locator(".ave-project-files").getByRole("button", { name: /^source\.mp4/ }).click();
       await page.getByLabel("素材预览", { exact: true }).waitFor();
       expect(await page.locator(".ave-center").isVisible()).toBe(true);
-      await page.getByRole("button", { name: "模型与授权", exact: true }).click();
+      await page.getByRole("button", { name: "登录与模型授权", exact: true }).click();
       const modelDialog = page.getByRole("dialog", { name: "模型与授权", exact: true });
       await modelDialog.getByLabel("模型服务类型").fill("local");
       await modelDialog.getByLabel("规划模型名称").fill("workspace-protocol-fixture");
       await modelDialog.getByRole("button", { name: "登记模型配置", exact: true }).click();
-      await page.getByLabel("当前规划模型").locator('option', { hasText: "workspace-protocol-fixture" }).waitFor({ state: "attached" });
+      await expect.poll(() => page.locator(".ave-model-picker").textContent()).toContain("workspace-protocol-fixture");
       await page.keyboard.press("Escape");
+      expect(await page.getByRole("button", { name: "登录与模型授权", exact: true }).evaluate(button => document.activeElement === button)).toBe(true);
+      expect(await page.locator(".ave-composer").getByRole("button").count()).toBe(2);
+      expect(await page.locator(".ave-composer").locator("select,.ave-badge,.ave-warning,.ave-composer-target").count()).toBe(0);
+      expect(await page.locator(".ave-project-chats").innerText()).not.toMatch(/\/Users\/|\/private\/|新建聊天/);
+      const modelTrigger = page.getByRole("button", { name: "选择模型", exact: true });
+      await modelTrigger.click();
+      await page.getByRole("menuitemradio", { name: "workspace-protocol-fixture", exact: true }).click();
+      await modelTrigger.click();
+      expect(await page.getByRole("menuitemradio", { name: "workspace-protocol-fixture", exact: true }).getAttribute("aria-checked")).toBe("true");
+      await page.keyboard.press("Escape");
+      expect(await modelTrigger.evaluate(button => document.activeElement === button)).toBe(true);
       const composer = page.getByLabel("Agent 剪辑指令", { exact: true });
       await composer.fill("格式与上下文测试甲"); await page.getByRole("button", { name: "发送", exact: true }).click();
       await page.getByRole("heading", { name: "格式测试答复", exact: true }).waitFor();
@@ -77,13 +141,17 @@ it("creates an automatic workspace with separate persistent chats, GFM messages,
       expect(await page.evaluate(() => Boolean((window as unknown as { injected?: boolean }).injected))).toBe(false);
       expect(await page.getByRole("link", { name: "危险链接", exact: true }).getAttribute("href")).not.toMatch(/^javascript:/i);
       await composer.fill("第一段聊天未发送的草稿");
-      await page.getByRole("button", { name: "新聊天", exact: true }).click();
+      await page.getByRole("button", { name: "项目多聊验收：新建聊天", exact: true }).click();
       await expect.poll(() => composer.inputValue()).toBe("");
       await composer.fill("格式与上下文测试乙"); await page.getByRole("button", { name: "发送", exact: true }).click();
       await page.getByRole("heading", { name: "格式测试答复", exact: true }).waitFor();
       expect(JSON.stringify(seen[1])).not.toContain("格式与上下文测试甲");
+      await page.waitForTimeout(100);
+      await page.evaluate(() => { (window as unknown as { projectReads: number }).projectReads = 0; });
       await page.getByRole("button", { name: "格式与上下文测试甲", exact: true }).click();
       expect(await composer.inputValue()).toBe("第一段聊天未发送的草稿");
+      await page.waitForTimeout(60);
+      expect(await page.evaluate(() => (window as unknown as { projectReads: number }).projectReads)).toBe(0);
       await composer.fill("保留前2秒"); await page.getByRole("button", { name: "发送", exact: true }).click();
       const output = page.locator(".ave-chat-file-link").filter({ hasText: /^AVE-/ }).first();
       await output.waitFor({ timeout: 30000 });
@@ -102,12 +170,38 @@ it("creates an automatic workspace with separate persistent chats, GFM messages,
       expect(await page.locator(".ave-chat-item").count()).toBe(2);
       await output.click();
       await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('video[aria-label="成片预览"]')?.readyState ?? 0) >= 2);
+      // Creating a chat from another project's row must switch to that project,
+      // while cached chats remain independently selectable in the sidebar.
+      await page.locator(".ave-project-create > summary").click();
+      await page.getByRole("textbox", { name: "项目名称", exact: true }).fill("另一个项目");
+      await page.getByRole("button", { name: "新建项目", exact: true }).click();
+      await page.locator(".ave-project-title").getByText("另一个项目", { exact: true }).waitFor();
+      await page.locator(".ave-project-item").filter({ hasText: "项目多聊验收" }).click();
+      await page.locator(".ave-project-title").getByText("项目多聊验收", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "另一个项目：新建聊天", exact: true }).click();
+      await page.locator(".ave-project-title").getByText("另一个项目", { exact: true }).waitFor();
+      const otherProject = daemon.store.projects.listProjects(daemon.ownerPrincipal()).find(item => item.title === "另一个项目")!;
+      await expect.poll(() => daemon.store.projects.listConversations(otherProject.projectId, daemon.ownerPrincipal()).length).toBe(2);
+      expect(daemon.store.projects.listConversations(project.projectId, daemon.ownerPrincipal()).length).toBe(2);
+      await page.getByRole("button", { name: "格式与上下文测试甲", exact: true }).click();
+      await page.locator(".ave-project-title").getByText("项目多聊验收", { exact: true }).waitFor();
+      await output.click();
+      await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('video[aria-label="成片预览"]')?.readyState ?? 0) >= 2);
       await mkdir(".tools/workspace-ui", { recursive: true });
       for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080], [800, 700]]) {
         await page.setViewportSize({ width, height });
         if (width === 800 && await page.getByLabel("项目与素材栏", { exact: true }).isVisible()) await page.getByRole("button", { name: "显示或收起项目与素材", exact: true }).click();
+        expect(await appNav.isVisible()).toBe(true);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight)).toBe(true);
         await page.screenshot({ path: `.tools/workspace-ui/automatic-${width}x${height}.png`, animations: "disabled" });
+        if (width === 1440) {
+          await modelTrigger.click();
+          await page.screenshot({ path: ".tools/workspace-ui/model-menu.png", animations: "disabled" });
+          await page.keyboard.press("Escape");
+          await projectOptions.click();
+          await page.screenshot({ path: ".tools/workspace-ui/project-menu.png", animations: "disabled" });
+          await page.keyboard.press("Escape");
+        }
       }
       expect(errors).toEqual([]);
       const startEdit = seen.find(body => JSON.stringify(body).includes("保留前2秒"));

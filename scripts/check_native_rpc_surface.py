@@ -35,7 +35,7 @@ def main() -> int:
 
     errors: list[str] = []
     # Optional native workspace extension; the frozen R0 methods remain unchanged.
-    expected_main |= {"video.v1.create_conversation"}
+    expected_main |= {"video.v1.create_conversation", "video.v1.rename_project"}
     if registered != expected_main:
         missing = sorted(expected_main - registered)
         extra = sorted(registered - expected_main)

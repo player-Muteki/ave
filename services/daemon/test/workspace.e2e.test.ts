@@ -27,6 +27,12 @@ it("automatically executes a local edit, saves verified media in its workspace, 
   await client.connect();
   const project = await client.createProject({ requestId: "workspace-project", title: "工作目录测试", automaticExecution: true });
   expect(project.workspace?.directory).toBe(await realpath(path.join(home, "workspaces", project.projectId)));
+  const rename = { projectId: project.projectId, requestId: "rename-project", expectedRevision: project.revision, expectedTitle: project.title, title: "项目新名称" };
+  const renamed = await client.call("video.v1.rename_project", rename);
+  expect(renamed).toMatchObject({ title: "项目新名称", revision: project.revision });
+  expect(await client.call("video.v1.rename_project", rename)).toEqual(renamed);
+  await expect(client.call("video.v1.rename_project", { ...rename, requestId: "stale-name", title: "过期写入" })).rejects.toThrow("项目已更新");
+  expect((await client.getProject(project.projectId)).workspace).toEqual(project.workspace);
   const first = project.conversations![0]!;
   const second = await client.call<ConversationSummary>("video.v1.create_conversation", { projectId: project.projectId, requestId: "second-chat", title: "另一段聊天" });
   expect(second.conversationId).not.toBe(first.conversationId);

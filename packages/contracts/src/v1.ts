@@ -675,6 +675,15 @@ export const createConversationRpc = {
   name: "video.v1.create_conversation",
   input: CreateConversationInputSchema, output: ConversationSummarySchema,
 };
+export const RenameProjectInputSchema = z.object({
+  requestId, projectId: id, expectedRevision: uint,
+  expectedTitle: z.string().min(1), title: z.string().trim().min(1).max(256),
+}).strict();
+export const renameProjectRpc = {
+  name: "video.v1.rename_project",
+  input: RenameProjectInputSchema,
+  output: z.object({ projectId: id, title: z.string().min(1), revision: uint }).strict(),
+};
 
 export const JobSnapshotSchema = z
   .object({

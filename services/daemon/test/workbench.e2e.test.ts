@@ -34,7 +34,7 @@ it("keeps one project and both drafts across Tab modes, protects inputs, and cap
       await returnToConversation(page);
       expect(await composer.inputValue()).toBe("保留这个尚未发送的输入");
     }
-    expect(await page.locator(".ave-composer").getByRole("button", { name: "配置模型", exact: true }).evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await page.getByRole("button", { name: "登录与模型授权", exact: true }).evaluate(el => el === document.activeElement)).toBe(true);
     await composer.press("Control+k");
     await page.getByRole("dialog", { name: "命令面板", exact: true }).waitFor();
     await page.keyboard.press("Escape");
@@ -42,7 +42,7 @@ it("keeps one project and both drafts across Tab modes, protects inputs, and cap
     // Locked Paseo light theme, including the actual composer surface and send disc.
     // These expected values come from the reference, not AVE's CSS variables.
     await expect.poll(() => page.locator(".ave-send-button").evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgb(32, 116, 74)");
-    expect(await page.locator(".ave-composer").evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgb(250, 250, 250)");
+    expect(await page.locator(".ave-composer").evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgb(255, 255, 255)");
     expect(await root.evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgb(255, 255, 255)");
     expect(await composer.evaluate(node => getComputedStyle(node).color)).toBe("rgb(26, 26, 30)");
     expect(await page.locator(".ave-send-button").evaluate(node => node.getBoundingClientRect().width)).toBe(28);
@@ -56,6 +56,7 @@ it("keeps one project and both drafts across Tab modes, protects inputs, and cap
     await root.focus();
     await page.keyboard.press("Tab");
     expect(await root.getAttribute("data-workspace")).toBe("manual");
+    expect(await page.getByRole("navigation", { name: "应用导航", exact: true }).count()).toBe(0);
     expect(await page.getByText("Source · 原素材", { exact: true }).isVisible()).toBe(true);
     expect(await page.getByText("Program · 成片", { exact: true }).isVisible()).toBe(true);
     await page.getByRole("tab", { name: "属性", exact: true }).click();
@@ -154,7 +155,7 @@ it("freezes the queued follow-up asset and model while browsing another source",
       await page.getByLabel("模型服务类型").fill("local");
       await page.getByRole("textbox", { name: "规划模型名称" }).fill("queue-fixture");
       await page.getByRole("button", { name: "登记模型配置" }).click();
-      await page.getByLabel("当前规划模型").locator('option', { hasText: "queue-fixture" }).waitFor({ state: "attached" });
+      await expect.poll(() => page.locator(".ave-model-picker").textContent()).toContain("queue-fixture");
       await returnToConversation(page);
       const composer = page.getByLabel("Agent 剪辑指令", { exact: true });
       await composer.fill("检查当前原素材");
@@ -162,7 +163,7 @@ it("freezes the queued follow-up asset and model while browsing another source",
       await page.getByRole("button", { name: "停止", exact: true }).waitFor();
       await page.getByRole("button", { name: /^queue-b\.mp4/ }).click();
       await composer.fill("下一轮仍然处理这段素材");
-      await page.getByRole("button", { name: "排队", exact: true }).click();
+      await composer.press("Alt+Enter");
       release();
       const project = daemon.store.projects.listProjects(daemon.ownerPrincipal())[0]!;
       await expect.poll(() => daemon.store.projects.getProjectSnapshot(project.projectId, daemon.ownerPrincipal()).planningRuns?.filter(run => run.state === "settled").length).toBe(2);
@@ -206,12 +207,12 @@ it("keeps real preview history separate from protocol-fixture answers and restor
       await page.getByLabel("模型服务类型").fill("local");
       await page.getByRole("textbox", { name: "规划模型名称" }).fill("protocol-fixture");
       await page.getByRole("button", { name: "登记模型配置" }).click();
-      await page.getByLabel("当前规划模型").locator('option', { hasText: "protocol-fixture" }).waitFor({ state: "attached" });
+      await expect.poll(() => page.locator(".ave-model-picker").textContent()).toContain("protocol-fixture");
       await returnToConversation(page);
       const prompt = "在这个两秒的视频里面 P 一个人";
       const composer = page.getByLabel("Agent 剪辑指令", { exact: true });
       await composer.fill(prompt);
-      await page.getByText(/本机未配置视觉生成运行环境/).waitFor();
+      expect(await page.locator(".ave-composer .ave-warning").count()).toBe(0);
       await page.getByRole("button", { name: "发送", exact: true }).click();
       await page.getByRole("alert").filter({ hasText: "请先确认修改原素材选区" }).waitFor();
       expect(await composer.inputValue()).toBe(prompt);
@@ -394,7 +395,7 @@ async function previewLatest(page: Page) {
 async function openAgentPanel(page: Page, panel: "approvals" | "jobs" | "models") {
   const mode = await page.locator(".ave-studio").getAttribute("data-workspace");
   if (panel === "models" && mode === "ai") {
-    await page.locator(".ave-composer").getByRole("button", { name: /^(模型设置|配置模型)$/ }).click();
+    await page.getByRole("button", { name: "登录与模型授权", exact: true }).click();
     await page.getByRole("dialog", { name: "模型与授权", exact: true }).waitFor();
     return;
   }
@@ -1378,22 +1379,23 @@ it("selects permitted planning models and explains unavailable desktop authoriza
     };
     await register("local", "local-review", "local");
     await register("chatgpt", "account-review", "cloud");
-    const models = page.getByLabel("当前规划模型", { exact: true });
-    // A cloud-only model is not offered until the project opts in: the picker
-    // reads the daemon's policy, not the local registry.
-    expect(await models.locator("option").allTextContents()).toEqual([
-      "local / local-review",
-    ]);
-    await page.getByRole("button", { name: "允许项目使用云模型", exact: true }).click();
-    await models.locator("option", { hasText: "chatgpt / account-review" }).waitFor({ state: "attached" });
     await returnToConversation(page);
-    await models.selectOption({ label: "chatgpt / account-review" });
+    const models = page.getByRole("button", { name: "选择模型", exact: true });
+    await models.click();
+    expect(await page.getByRole("menuitemradio", { name: "local-review", exact: true }).count()).toBe(1);
+    expect(await page.getByRole("menuitemradio", { name: "account-review", exact: true }).count()).toBe(0);
+    await page.keyboard.press("Escape");
+    await openAgentPanel(page, "models");
+    await page.getByRole("button", { name: "允许项目使用云模型", exact: true }).click();
+    await returnToConversation(page);
+    await models.click();
+    await page.getByRole("menuitemradio", { name: "account-review", exact: true }).click();
     await page.getByLabel("Agent 剪辑指令", { exact: true }).fill("整理剪辑方案");
     await page.getByRole("button", { name: "发送", exact: true }).click();
     // Starting the plan explains why this build cannot run it instead of silently
     // falling back to the local model.
     await page.getByRole("alert").filter({ hasText: "ChatGPT 规划需要桌面版登录" }).waitFor();
     expect(await page.getByLabel("Agent 剪辑指令", { exact: true }).inputValue()).toBe("整理剪辑方案");
-    expect(await models.inputValue()).toBe(JSON.stringify(["chatgpt", "account-review"]));
+    expect(await models.innerText()).toBe("account-review");
   });
 }, 60_000);

@@ -35,6 +35,7 @@ import {
 import { Icon } from "./Icon.js";
 import { ChatMarkdown } from "./ChatMarkdown.js";
 import { RunActivity } from "./RunActivity.js";
+import { ModelPicker } from "./ModelPicker.js";
 import { Modal } from "./Modal.js";
 import {
   requestOutcome,
@@ -2035,6 +2036,23 @@ export function AgentDock({
             </>
           )}
 
+          {conversationOnly && composerError && (
+            <div className="ave-stream-card ave-error-msg" role="alert">
+              <ChatMarkdown text={composerError} />
+              {watchingProgram && !sourceConfirmed && (
+                <button
+                  type="button"
+                  className="ghost sm"
+                  onClick={() => {
+                    onConfirmSource?.();
+                    setComposerError("");
+                  }}
+                >
+                  确认使用原素材选区
+                </button>
+              )}
+            </div>
+          )}
           {!conversationOnly && managementContent}
         </div>
 
@@ -2130,13 +2148,13 @@ export function AgentDock({
         )}
 
         <div className="ave-composer">
-          {boundRun && (
+          {!conversationOnly && boundRun && (
             <p className="ave-status-msg ave-bound-request">
               正在补充本轮请求：{boundRun.prompt ?? "历史请求"}
               。本轮模型和编辑对象已固定，排队追问沿用该上下文。
             </p>
           )}
-          {snapshot && editingAsset && (
+          {!conversationOnly && snapshot && editingAsset && (
             <details className="ave-composer-target">
               <summary>
                 编辑对象：原素材 {editingAsset.displayName} · 版本{" "}
@@ -2163,7 +2181,7 @@ export function AgentDock({
               </p>
             </details>
           )}
-          {watchingProgram && (
+          {!conversationOnly && watchingProgram && (
             <p className="ave-warning">
               正在观看成片，本次修改对象仍是原素材选区。
               {!sourceConfirmed && (
@@ -2177,7 +2195,7 @@ export function AgentDock({
               )}
             </p>
           )}
-          {advice.needsVisual && (
+          {!conversationOnly && advice.needsVisual && (
             <div className="ave-warning" role="status">
               <p>{capabilitiesError || advice.text}</p>
               <p>{advice.limits}</p>
@@ -2190,7 +2208,7 @@ export function AgentDock({
               </button>
             </div>
           )}
-          {composerError && (
+          {!conversationOnly && composerError && (
             <p className="ave-error-msg" role="alert">
               {composerError}
             </p>
@@ -2207,7 +2225,10 @@ export function AgentDock({
             onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? 0)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
-              if (acItems.length > 0) {
+              const currentText = e.currentTarget.value;
+              // Input can be cleared before a concurrent render retires the old
+              // mention menu. Keyboard intent follows the actual input value.
+              if (acItems.length > 0 && currentText !== "") {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
                   setAcIdx((i) => (i + 1) % acItems.length);
@@ -2234,10 +2255,10 @@ export function AgentDock({
               }
               if (
                 (e.key === "ArrowUp" || e.key === "ArrowDown") &&
-                (composerText === "" || historyIdx !== -1)
+                (currentText === "" || historyIdx !== -1)
               ) {
                 e.preventDefault();
-                if (historyIdx === -1) setDraftBackup(composerText);
+                if (historyIdx === -1) setDraftBackup(currentText);
                 const stepped = stepPromptHistory(
                   promptHistory,
                   historyIdx,
@@ -2249,75 +2270,121 @@ export function AgentDock({
                 setCursorPos(stepped.text.length);
                 return;
               }
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+              if (
+                e.key === "Enter" &&
+                (e.metaKey || e.ctrlKey || (conversationOnly && !e.shiftKey))
+              ) {
                 e.preventDefault();
-                submitText(activeRun ? "steer" : "send");
+                submitText(
+                  activeRun
+                    ? conversationOnly && e.altKey
+                      ? "queue"
+                      : "steer"
+                    : "send",
+                );
               }
             }}
             placeholder={
-              selectedAsset
-                ? "描述你想怎样修改，@ 引用素材，/ 查看命令…"
-                : "先导入一段视频，再描述你想怎么修改…"
+              conversationOnly
+                ? "和 AVE 一起工作"
+                : selectedAsset
+                  ? "描述你想怎样修改，@ 引用素材，/ 查看命令…"
+                  : "先导入一段视频，再描述你想怎么修改…"
             }
           />
           <div className="ave-composer-meta">
-            <div className="ave-composer-pills">
-              {editingAsset ? (
-                <span
-                  className="ave-badge accent"
-                  title="会发送本项目最近 8 轮已完成对话、指令、元数据与工具结果；原视频留在本机"
+            {conversationOnly ? (
+              <ModelPicker
+                key={snapshot?.projectId ?? "no-project"}
+                policies={policies}
+                value={planningModel}
+                onChange={onPlanningModelChange}
+                bridge={desktopBridge}
+                onSavePolicy={onSavePolicy}
+                onToggleCloudModels={onToggleCloudModels}
+                onOpenAccounts={() => changeTab("models")}
+              />
+            ) : (
+              <div className="ave-composer-pills">
+                {editingAsset ? (
+                  <span
+                    className="ave-badge accent"
+                    title="会发送本项目最近 8 轮已完成对话、指令、元数据与工具结果；原视频留在本机"
+                  >
+                    @{editingAsset.displayName} [{editingStart}s+
+                    {editingDuration}
+                    s]
+                  </span>
+                ) : (
+                  <span className="ave-badge">未挂载素材</span>
+                )}
+                {availablePolicies.length > 0 && onPlanningModelChange && (
+                  <select
+                    aria-label="当前规划模型"
+                    value={activePolicy ? planningModelKey(activePolicy) : ""}
+                    onChange={(event) =>
+                      onPlanningModelChange(event.target.value)
+                    }
+                  >
+                    {!activePolicy && (
+                      <option value="" disabled>
+                        已选模型不可用，请重新选择
+                      </option>
+                    )}
+                    {availablePolicies.map((policy) => (
+                      <option
+                        key={planningModelKey(policy)}
+                        value={planningModelKey(policy)}
+                      >
+                        {policy.provider} / {policy.modelId}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  className="ghost sm"
+                  onClick={() => changeTab("models")}
+                  title="点击配置或切换 Planning 模型策略"
                 >
-                  @{editingAsset.displayName} [{editingStart}s+{editingDuration}
-                  s]
-                </span>
-              ) : (
-                <span className="ave-badge">未挂载素材</span>
-              )}
-              {availablePolicies.length > 0 && onPlanningModelChange && (
-                <select
-                  aria-label="当前规划模型"
-                  value={activePolicy ? planningModelKey(activePolicy) : ""}
-                  onChange={(event) =>
-                    onPlanningModelChange(event.target.value)
-                  }
+                  {activePolicy ? "模型设置" : "配置模型"}
+                </button>
+                <button
+                  type="button"
+                  className="ghost sm"
+                  onClick={() => {
+                    setComposerText("/");
+                    setCursorPos(1);
+                  }}
+                  title="查看快捷指令"
                 >
-                  {!activePolicy && (
-                    <option value="" disabled>
-                      已选模型不可用，请重新选择
-                    </option>
-                  )}
-                  {availablePolicies.map((policy) => (
-                    <option
-                      key={planningModelKey(policy)}
-                      value={planningModelKey(policy)}
-                    >
-                      {policy.provider} / {policy.modelId}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <button
-                type="button"
-                className="ghost sm"
-                onClick={() => changeTab("models")}
-                title="点击配置或切换 Planning 模型策略"
-              >
-                {activePolicy ? "模型设置" : "配置模型"}
-              </button>
-              <button
-                type="button"
-                className="ghost sm"
-                onClick={() => {
-                  setComposerText("/");
-                  setCursorPos(1);
-                }}
-                title="查看快捷指令"
-              >
-                /命令
-              </button>
-            </div>
+                  /命令
+                </button>
+              </div>
+            )}
             <div style={{ display: "flex", gap: 4 }}>
-              {activeRun && !hasContent ? (
+              {conversationOnly ? (
+                <button
+                  type="button"
+                  className={`ave-send-button ${activeRun && !hasContent ? "danger" : ""}`}
+                  aria-label={
+                    activeRun && !hasContent
+                      ? "停止"
+                      : sending
+                        ? "正在提交…"
+                        : "发送"
+                  }
+                  disabled={
+                    sending || (!activeRun && (!hasContent || !snapshot))
+                  }
+                  onClick={() => {
+                    if (activeRun && !hasContent) onStopRun();
+                    else void submitText(activeRun ? "steer" : "send");
+                  }}
+                >
+                  <Icon name={activeRun && !hasContent ? "stop" : "send"} />
+                </button>
+              ) : activeRun && !hasContent ? (
                 <button
                   type="button"
                   className="danger ave-send-button"

@@ -17,6 +17,7 @@ import type {
   ApprovalRequest,
   AssetMetadata,
   CapabilitySet,
+  ConversationSummary,
   EditorEvent,
   EstimateTimelineResult,
   JobSnapshot,
@@ -49,6 +50,8 @@ import { useSequenceEditor } from "./sequence-editor-state.js";
 import { nextReqId } from "./request-id.js";
 import { MonitorDeck, type RightMonitorTab } from "./components/MonitorDeck.js";
 import { ProjectRail } from "./components/ProjectRail.js";
+import { AppNavRail } from "./components/AppNavRail.js";
+import { createRefreshQueue } from "./refresh-queue.js";
 import { SourceProperties } from "./components/SourceProperties.js";
 import { ResizeHandle } from "./components/ResizeHandle.js";
 import {
@@ -198,6 +201,8 @@ export function App() {
   const conversationRef = useRef({ projectId: "", id: "legacy" });
   const [creatingProject, setCreatingProject] = useState(false);
   const [creatingConversation, setCreatingConversation] = useState(false);
+  const [creatingConversationProject, setCreatingConversationProject] =
+    useState("");
   const [newTitle, setNewTitle] = useState("未命名项目");
   const [selectedAssetId, setSelectedAssetId] = useState<string>("");
   const [assetMetadataMap, setAssetMetadataMap] = useState<
@@ -304,6 +309,27 @@ export function App() {
   const selectedProject = useRef("");
   const projectSelection = useRef(0);
   const refreshSequence = useRef(0);
+  const projectCache = useRef(new Map<string, ProjectSnapshot>());
+  const confirmedChats = useRef(new Map<string, ConversationSummary>());
+  const policyCache = useRef(new Map<string, ModelPolicies>());
+  const refreshQueues = useRef(
+    new Map<
+      string,
+      { client: AveClient; queue: ReturnType<typeof createRefreshQueue<void>> }
+    >(),
+  );
+  const rememberProject = useCallback((value: ProjectSnapshot) => {
+    const cache = projectCache.current;
+    cache.delete(value.projectId);
+    cache.set(value.projectId, value);
+    while (cache.size > 6) {
+      const oldest = cache.keys().next().value!;
+      cache.delete(oldest);
+      policyCache.current.delete(oldest);
+      if (!refreshQueues.current.get(oldest)?.queue.busy)
+        refreshQueues.current.delete(oldest);
+    }
+  }, []);
   const playOutBoundary = useRef<number | null>(null);
 
   const pushMessage = useCallback(
@@ -337,71 +363,123 @@ export function App() {
           requestId: nextReqId("pol"),
         },
       );
-      if (selectedProject.current === projId) setPolicies(res);
+      if (client === clientRef.current) {
+        policyCache.current.set(projId, res);
+        if (selectedProject.current === projId) setPolicies(res);
+      }
     } catch {}
   }, []);
 
-  const refreshProject = useCallback(async (projId: string) => {
-    const client = clientRef.current;
-    if (!client || selectedProject.current !== projId) return;
-    const version = ++refreshSequence.current;
-    const [snap, edits] = await Promise.all([
-      client.getProject(projId),
-      client.call<{ workflows: ObjectEditWorkflow[] }>(
-        "video.v1.list_object_edits",
-        {
-          projectId: projId,
-        },
-      ),
-    ]);
-    if (
-      version !== refreshSequence.current ||
-      selectedProject.current !== projId ||
-      client !== clientRef.current
-    ) {
-      return;
-    }
-    setSnapshot(snap);
-    let chatId =
-      conversationRef.current.projectId === projId
-        ? conversationRef.current.id
-        : "";
-    if (
-      !chatId ||
-      (chatId !== "legacy" &&
-        !snap.conversations?.some((chat) => chat.conversationId === chatId))
-    ) {
-      try {
-        chatId = localStorage.getItem(`ave.conversation.${projId}`) ?? "";
-      } catch {}
-      if (
-        !snap.conversations?.some((chat) => chat.conversationId === chatId) &&
-        chatId !== "legacy"
-      )
-        chatId = snap.conversations?.[0]?.conversationId ?? "legacy";
-    }
-    conversationRef.current = { projectId: projId, id: chatId };
-    setConversationId(chatId);
-    const latestRun = snap.planningRuns?.findLast(
-      (run) =>
-        run.kind !== "manual" && (run.conversationId ?? "legacy") === chatId,
-    );
-    setActiveRunId(latestRun?.runId ?? "");
-    setActiveRunState(latestRun?.state ?? "");
-    setProjects((prev) =>
-      prev.map((p) =>
-        p.projectId === snap.projectId
-          ? { ...p, title: snap.title, revision: snap.revision }
-          : p,
-      ),
-    );
-    setObjectEdits(edits.workflows);
-    setSelectedAssetId((id) =>
-      snap.assets.some((a) => a.assetId === id)
-        ? id
-        : (snap.assets[0]?.assetId ?? ""),
-    );
-  }, []);
+  const refreshProject = useCallback(
+    async (projId: string) => {
+      const client = clientRef.current;
+      if (!client || selectedProject.current !== projId) return;
+      let entry = refreshQueues.current.get(projId);
+      if (!entry || entry.client !== client) {
+        const queue = createRefreshQueue(async () => {
+          if (
+            client !== clientRef.current ||
+            selectedProject.current !== projId
+          )
+            return;
+          const version = ++refreshSequence.current;
+          const selection = projectSelection.current;
+          let [snap, edits] = await Promise.all([
+            client.getProject(projId),
+            client.call<{ workflows: ObjectEditWorkflow[] }>(
+              "video.v1.list_object_edits",
+              {
+                projectId: projId,
+              },
+            ),
+          ]);
+          if (client !== clientRef.current) return;
+          const previous = projectCache.current.get(projId);
+          if (previous && BigInt(snap.latestSeq) < BigInt(previous.latestSeq))
+            return;
+          // A read started before create_conversation may arrive after its receipt.
+          // Preserve only confirmed server receipts until a snapshot includes them.
+          const missingChats: ConversationSummary[] = [];
+          for (const [id, chat] of confirmedChats.current) {
+            if (chat.projectId !== projId) continue;
+            if (snap.conversations?.some((item) => item.conversationId === id))
+              confirmedChats.current.delete(id);
+            else missingChats.push(chat);
+          }
+          if (missingChats.length)
+            snap = {
+              ...snap,
+              conversations: [...(snap.conversations ?? []), ...missingChats],
+            };
+          rememberProject(snap);
+          if (
+            selection !== projectSelection.current ||
+            version !== refreshSequence.current ||
+            selectedProject.current !== projId ||
+            client !== clientRef.current
+          ) {
+            return;
+          }
+          setSnapshot(snap);
+          let chatId =
+            conversationRef.current.projectId === projId
+              ? conversationRef.current.id
+              : "";
+          if (
+            !chatId ||
+            (chatId !== "legacy" &&
+              !snap.conversations?.some(
+                (chat) => chat.conversationId === chatId,
+              ))
+          ) {
+            try {
+              chatId = localStorage.getItem(`ave.conversation.${projId}`) ?? "";
+            } catch {}
+            if (
+              !snap.conversations?.some(
+                (chat) => chat.conversationId === chatId,
+              ) &&
+              chatId !== "legacy"
+            )
+              chatId = snap.conversations?.[0]?.conversationId ?? "legacy";
+          }
+          conversationRef.current = { projectId: projId, id: chatId };
+          setConversationId(chatId);
+          const latestRun = snap.planningRuns?.findLast(
+            (run) =>
+              run.kind !== "manual" &&
+              (run.conversationId ?? "legacy") === chatId,
+          );
+          setActiveRunId(latestRun?.runId ?? "");
+          setActiveRunState(latestRun?.state ?? "");
+          setProjects((previous) =>
+            previous.some(
+              (project) =>
+                project.projectId === snap.projectId &&
+                (project.title !== snap.title ||
+                  project.revision !== snap.revision),
+            )
+              ? previous.map((project) =>
+                  project.projectId === snap.projectId
+                    ? { ...project, title: snap.title, revision: snap.revision }
+                    : project,
+                )
+              : previous,
+          );
+          setObjectEdits(edits.workflows);
+          setSelectedAssetId((id) =>
+            snap.assets.some((a) => a.assetId === id)
+              ? id
+              : (snap.assets[0]?.assetId ?? ""),
+          );
+        });
+        entry = { client, queue };
+        refreshQueues.current.set(projId, entry);
+      }
+      await entry.queue.request();
+    },
+    [rememberProject],
+  );
 
   // The band's state (clips, undo history, authoring knobs) lives in its own
   // module: one subject, one hook, instead of forty `useState`s in the page.
@@ -538,11 +616,30 @@ export function App() {
   });
 
   const selectProject = useCallback(
-    async (projId: string) => {
+    async (projId: string, requestedChat?: string) => {
       if (selectedProject.current !== projId) {
         selectedProject.current = projId;
         projectSelection.current += 1;
-        setSnapshot(null);
+        const cached = projectCache.current.get(projId);
+        let chat = requestedChat ?? "";
+        if (!chat)
+          try {
+            chat = localStorage.getItem(`ave.conversation.${projId}`) ?? "";
+          } catch {}
+        if (
+          !chat ||
+          (cached &&
+            chat !== "legacy" &&
+            !cached.conversations?.some((item) => item.conversationId === chat))
+        )
+          chat =
+            cached?.conversations?.[0]?.conversationId ??
+            (cached ? "legacy" : "");
+        conversationRef.current = { projectId: projId, id: chat };
+        setConversationId(chat);
+        setSnapshot(cached ?? null);
+        setSelectedAssetId(cached?.assets[0]?.assetId ?? "");
+        setPolicies(policyCache.current.get(projId) ?? null);
         setReviewPlan(null);
         setThumbnails({});
         setObjectEdits([]);
@@ -604,13 +701,24 @@ export function App() {
         setRunEvents([]);
         setRunQuestions([]);
         setMessages([]);
-        setPlanningModel("");
+        try {
+          setPlanningModel(
+            localStorage.getItem(`ave.planningModel.${projId}`) ?? "",
+          );
+        } catch {
+          setPlanningModel("");
+        }
         setQueuedMessages([]);
         setSourceConfirmed(false);
         pendingPlanning.current = null;
+        const cachedRun = cached?.planningRuns?.findLast(
+          (run) =>
+            run.kind !== "manual" && (run.conversationId ?? "legacy") === chat,
+        );
+        setActiveRunId(cachedRun?.runId ?? "");
+        setActiveRunState(cachedRun?.state ?? "");
       }
-      await refreshProject(projId);
-      await refreshPolicies(projId);
+      await Promise.all([refreshProject(projId), refreshPolicies(projId)]);
     },
     [refreshProject, refreshPolicies],
   );
@@ -636,6 +744,10 @@ export function App() {
           auth: { kind: "localOwner", token: cfg.ownerToken },
         });
         clientRef.current = client;
+        projectCache.current.clear();
+        confirmedChats.current.clear();
+        policyCache.current.clear();
+        refreshQueues.current.clear();
         client.onConnectionChange((isConn) => {
           if (active) setConnected(isConn);
         });
@@ -743,6 +855,18 @@ export function App() {
   useEffect(() => {
     const client = clientRef.current;
     if (!client || !projectId || !activeRunId) return;
+    const knownRun = projectCache.current
+      .get(projectId)
+      ?.planningRuns?.find((run) => run.runId === activeRunId);
+    // Completed AI conversations already have their answer in the snapshot.
+    // Their tool history is fetched lazily by RunActivity when expanded.
+    if (
+      mode === "ai" &&
+      knownRun &&
+      knownRun.state !== "running" &&
+      knownRun.state !== "awaiting_input"
+    )
+      return;
     setRunEvents([]);
     setRunQuestions([]);
     let disposed = false;
@@ -807,7 +931,7 @@ export function App() {
       disposed = true;
       clearTimeout(timer);
     };
-  }, [projectId, activeRunId, refreshProject]);
+  }, [projectId, activeRunId, refreshProject, mode]);
 
   // J/K/L Dynamic Shuttle Engine (supports forward 0.25x..8x and reverse -0.25x..-8x)
   useEffect(() => {
@@ -972,14 +1096,31 @@ export function App() {
     }
   };
 
-  const selectConversation = (id: string) => {
-    if (!snapshot) return;
-    conversationRef.current = { projectId: snapshot.projectId, id };
+  const selectConversation = async (
+    id: string,
+    projectId = snapshot?.projectId,
+  ) => {
+    if (!projectId) return;
+    const changedProject = selectedProject.current !== projectId;
+    if (changedProject) {
+      await selectProject(projectId, id);
+      if (selectedProject.current !== projectId) return;
+    }
+    if (!changedProject && conversationRef.current.id === id) return;
+    const current =
+      projectCache.current.get(projectId) ??
+      (snapshot?.projectId === projectId ? snapshot : undefined);
+    if (
+      id !== "legacy" &&
+      !current?.conversations?.some((chat) => chat.conversationId === id)
+    )
+      return;
+    conversationRef.current = { projectId, id };
     setConversationId(id);
     try {
-      localStorage.setItem(`ave.conversation.${snapshot.projectId}`, id);
+      localStorage.setItem(`ave.conversation.${projectId}`, id);
     } catch {}
-    const run = snapshot.planningRuns?.findLast(
+    const run = current?.planningRuns?.findLast(
       (run) => run.kind !== "manual" && (run.conversationId ?? "legacy") === id,
     );
     setActiveRunId(run?.runId ?? "");
@@ -988,24 +1129,75 @@ export function App() {
     setRunQuestions([]);
     pendingPlanning.current = null;
   };
-  const handleCreateConversation = async () => {
-    if (!snapshot || !clientRef.current || creatingConversation) return;
-    const projectId = snapshot.projectId;
+  const handleCreateConversation = async (projectId = snapshot?.projectId) => {
+    const client = clientRef.current;
+    if (!projectId || !client || creatingConversation) return;
+    const originProject = selectedProject.current;
     setCreatingConversation(true);
+    setCreatingConversationProject(projectId);
     try {
-      const chat = await clientRef.current.call<{ conversationId: string }>(
+      const chat = await client.call<ConversationSummary>(
         "video.v1.create_conversation",
         { requestId: nextReqId("chat"), projectId, title: "新聊天" },
       );
-      if (selectedProject.current !== projectId) return;
-      conversationRef.current = { projectId, id: chat.conversationId };
-      setConversationId(chat.conversationId);
-      await refreshProject(projectId);
-      selectConversation(chat.conversationId);
+      if (client !== clientRef.current) return;
+      confirmedChats.current.set(chat.conversationId, chat);
+      while (confirmedChats.current.size > 128)
+        confirmedChats.current.delete(
+          confirmedChats.current.keys().next().value!,
+        );
+      const cached = projectCache.current.get(projectId);
+      const confirmed = cached
+        ? {
+            ...cached,
+            conversations: [
+              ...(cached.conversations ?? []).filter(
+                (item) => item.conversationId !== chat.conversationId,
+              ),
+              chat,
+            ],
+          }
+        : undefined;
+      if (confirmed) rememberProject(confirmed);
+      if (
+        selectedProject.current !== originProject &&
+        selectedProject.current !== projectId
+      )
+        return;
+      if (selectedProject.current !== projectId) {
+        await selectProject(projectId, chat.conversationId);
+      } else {
+        conversationRef.current = { projectId, id: chat.conversationId };
+        setConversationId(chat.conversationId);
+        if (confirmed) setSnapshot(confirmed);
+        setActiveRunId("");
+        setActiveRunState("");
+        setRunEvents([]);
+        setRunQuestions([]);
+        pendingPlanning.current = null;
+        // The mutation event normally already scheduled a fresh snapshot. Avoid a second read.
+        if (
+          !cached?.conversations?.some(
+            (item) => item.conversationId === chat.conversationId,
+          ) &&
+          !refreshQueues.current.get(projectId)?.queue.busy
+        )
+          void refreshProject(projectId).catch((error) =>
+            setStatus(formatError(error)),
+          );
+      }
+      if (selectedProject.current === projectId)
+        try {
+          localStorage.setItem(
+            `ave.conversation.${projectId}`,
+            chat.conversationId,
+          );
+        } catch {}
     } catch (error) {
       setStatus(formatError(error));
     } finally {
       setCreatingConversation(false);
+      setCreatingConversationProject("");
     }
   };
 
@@ -2183,8 +2375,51 @@ export function App() {
       />
 
       <main className="ave-body">
+        {mode === "ai" && (
+          <AppNavRail
+            homeActive={
+              agentTab === "stream" &&
+              !settingsOpen &&
+              !paletteOpen &&
+              !deliveryOpen
+            }
+            accountActive={agentTab === "models"}
+            projectsVisible={showRail}
+            connected={connected}
+            status={status}
+            onHome={() => {
+              setShowRail(true);
+              setAgentTab("stream");
+              setPaletteOpen(false);
+              setSettingsOpen(false);
+              setDeliveryOpen(false);
+              setMaximizedPane("none");
+            }}
+            onToggleProjects={() => setShowRail((value) => !value)}
+            onSearch={() => setPaletteOpen(true)}
+            onSettings={() => setSettingsOpen(true)}
+            onAccount={() => setAgentTab("models")}
+          />
+        )}
         <div className="ave-rail-slot" hidden={!showRail}>
           <ProjectRail
+            client={clientRef.current}
+            onRenameProject={async (project, title) => {
+              const client = clientRef.current;
+              if (!client) throw new Error("后台尚未连接");
+              await client.call("video.v1.rename_project", {
+                requestId: nextReqId("rename-project"),
+                projectId: project.projectId,
+                expectedRevision: project.revision,
+                expectedTitle: project.title,
+                title,
+              });
+              const cached = projectCache.current.get(project.projectId);
+              if (cached) rememberProject({ ...cached, title });
+              setProjects((await client.listProjects()).projects);
+              if (selectedProject.current === project.projectId)
+                await refreshProject(project.projectId);
+            }}
             inspector={
               <SourceProperties
                 asset={selectedAsset}
@@ -2206,22 +2441,24 @@ export function App() {
             width={undefined}
             mode={mode}
             conversationId={conversationId}
-            onSelectConversation={selectConversation}
-            onCreateConversation={() => void handleCreateConversation()}
+            onSelectConversation={(id, projectId) =>
+              void selectConversation(id, projectId).catch((error) =>
+                setStatus(formatError(error)),
+              )
+            }
+            onCreateConversation={(projectId) =>
+              void handleCreateConversation(projectId)
+            }
             creatingProject={creatingProject}
             creatingConversation={creatingConversation}
-            onOpenWorkspace={() =>
-              snapshot &&
+            creatingConversationProject={creatingConversationProject}
+            onOpenWorkspace={(projectId = snapshot?.projectId) =>
+              projectId &&
               void window.aveDesktop
-                ?.openWorkspace?.(snapshot.projectId)
+                ?.openWorkspace?.(projectId)
                 .catch((error) => setStatus(formatError(error)))
             }
             canOpenWorkspace={Boolean(window.aveDesktop?.openWorkspace)}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onOpenPanel={(tab) => {
-              setAgentTab(tab);
-              if (mode === "manual") setShowAgent(true);
-            }}
             focused={focusedPane === "rail"}
             onFocus={() => setFocusedPane("rail")}
             connected={connected}
@@ -2828,8 +3065,18 @@ export function App() {
             onSendComposer={handleSendComposer}
             policies={policies}
             planningModel={planningModel}
-            onPlanningModelChange={setPlanningModel}
+            onPlanningModelChange={(key) => {
+              setPlanningModel(key);
+              if (snapshot)
+                try {
+                  localStorage.setItem(
+                    `ave.planningModel.${snapshot.projectId}`,
+                    key,
+                  );
+                } catch {}
+            }}
             onPoliciesChange={(next) => {
+              policyCache.current.set(next.projectId, next);
               if (next.projectId === selectedProject.current) setPolicies(next);
             }}
             onSavePolicy={async (provider, modelId, location) => {

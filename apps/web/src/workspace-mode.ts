@@ -46,7 +46,7 @@ export function protectsWorkspaceKeys(target: EventTarget | null): boolean {
     target.closest(
       'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],dialog[open],' +
         '[role="dialog"],[role="menu"],[role="listbox"],[role="combobox"],[data-focus-scope="composer"],' +
-        '[data-focus-scope="palette"],.ave-view-menu[open],.ave-edit-options[open],.ave-playback-settings[open]',
+        '[data-focus-scope="palette"],[data-focus-scope="navigation"],.ave-view-menu[open],.ave-edit-options[open],.ave-playback-settings[open]',
     ),
   );
 }

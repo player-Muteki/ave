@@ -942,6 +942,22 @@ export class ProjectAssetRevisionRepository {
     );
   }
 
+  renameProject(input: { requestId: string; projectId: string; expectedRevision: string; expectedTitle: string; title: string }, principal: EditorPrincipal) {
+    this.grants.authorizeProject(input.projectId, principal, "operator");
+    return this.tx.mutate({
+      projectId: input.projectId, requestId: input.requestId, payload: input,
+      execute: () => {
+        const project = this.grants.requireProjectRow(input.projectId);
+        if (project.revision !== input.expectedRevision || project.title !== input.expectedTitle)
+          editorFailure("REVISION_CONFLICT", "项目已更新，请重新打开编辑项目");
+        this.tx.db.prepare("UPDATE projects SET title = ? WHERE project_id = ?").run(input.title, input.projectId);
+        this.tx.emit(input.projectId, "project.renamed", { title: input.title });
+        // A title change does not alter media or invalidate pinned edit plans.
+        return { projectId: input.projectId, title: input.title, revision: project.revision };
+      },
+    });
+  }
+
   requireConversation(
     projectId: string,
     conversationId: string,

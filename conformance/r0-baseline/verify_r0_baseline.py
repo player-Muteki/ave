@@ -51,7 +51,7 @@ def main() -> int:
     # 3. Verify native RPC surface + authorization matrix
     rpc_txt = (ROOT / "services" / "daemon" / "src" / "rpc-registry.ts").read_text(encoding="utf-8")
     live_rpc_cases = sorted(set(re.findall(r'this\.register\(\s*"(video\.v1\.[a-z_]+)"', rpc_txt)))
-    if live_rpc_cases != sorted(set(spec["rpcSurface"]["mainSwitchMethods"]) | {"video.v1.create_conversation"}):
+    if live_rpc_cases != sorted(set(spec["rpcSurface"]["mainSwitchMethods"]) | {"video.v1.create_conversation", "video.v1.rename_project"}):
         errors.append("Native rpc-registry.ts must preserve R0 methods and the declared conversation extension")
 
     auth_txt = (ROOT / "packages" / "domain" / "src" / "authorization.ts").read_text(encoding="utf-8")

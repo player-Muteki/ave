@@ -10,6 +10,7 @@ import {
   ContactSheetRequestSchema,
   CreateJobRequestSchema,
   CreateConversationInputSchema,
+  RenameProjectInputSchema,
   CreateMaskRevisionRequestSchema,
   CreateProjectInputSchema,
   CreateUploadRequestSchema,
@@ -295,6 +296,13 @@ export class AveRpcRegistry {
     this.register("video.v1.create_conversation", (input, principal) => {
       const parsed = this.parse(CreateConversationInputSchema, input);
       const result = store.projects.createConversation(parsed, principal);
+      onProjectEvent(parsed.projectId);
+      return result;
+    });
+
+    this.register("video.v1.rename_project", (input, principal) => {
+      const parsed = this.parse(RenameProjectInputSchema, input);
+      const result = store.projects.renameProject(parsed, principal);
       onProjectEvent(parsed.projectId);
       return result;
     });
