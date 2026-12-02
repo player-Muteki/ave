@@ -158,6 +158,67 @@ async function restore(n) {
     .click();
   await button("从 v" + n + " 恢复为新版本").click();
 }
+async function pictureSample(file, time) {
+  const { stdout } = await run(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-i",
+      file,
+      "-ss",
+      String(time),
+      "-frames:v",
+      "1",
+      "-vf",
+      "scale=1:1",
+      "-pix_fmt",
+      "rgb24",
+      "-f",
+      "rawvideo",
+      "-",
+    ],
+    { encoding: "buffer" },
+  );
+  assert.equal(stdout.length, 3);
+  return [...stdout];
+}
+async function toneSample(file, time) {
+  const { stdout } = await run(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-i",
+      file,
+      "-ss",
+      String(time),
+      "-t",
+      "0.16",
+      "-vn",
+      "-ac",
+      "1",
+      "-ar",
+      "12000",
+      "-f",
+      "s16le",
+      "-",
+    ],
+    { encoding: "buffer" },
+  );
+  const samples = stdout.length / 2;
+  assert.equal(samples, 1920);
+  let power = 0,
+    crossings = 0,
+    previous = 0;
+  for (let i = 0; i < stdout.length; i += 2) {
+    const sample = stdout.readInt16LE(i);
+    power += sample * sample;
+    if (previous < 0 && sample >= 0) crossings++;
+    previous = sample;
+  }
+  return { hz: crossings / 0.16, rms: Math.sqrt(power / samples) };
+}
 async function capture(layout, width, height) {
   await app.evaluate(
     ({ BrowserWindow, screen }, dims) => {
@@ -222,6 +283,9 @@ try {
       "lavfi",
       "-i",
       "sine=frequency=" + 330 * (index + 1) + ":sample_rate=48000",
+      ...(color === "blue"
+        ? ["-vf", "drawbox=color=white:t=fill:enable='lt(t,0.12)'"]
+        : []),
       "-t",
       "3",
       "-c:v",
@@ -397,6 +461,15 @@ try {
   await close();
   await launch();
   assert.deepEqual((await version(8)).document, applied.document);
+  const reopened = await state();
+  assert.ok(
+    reopened.candidates.some(
+      (item) =>
+        item.candidateId === beforeApply.candidates[0].candidateId &&
+        item.conversationId === conversationId &&
+        item.status === "applied",
+    ),
+  );
   await restore(1);
   assert.deepEqual((await version(9)).document, first.document);
   await restore(8);
@@ -444,8 +517,26 @@ try {
   assert.ok(probe.streams.some((s) => s.codec_name === "aac"));
   assert.match(
     await readFile(output.replace(/\.mp4$/, ".srt"), "utf8"),
-    /MANUAL CAPTION/,
+    /00:00:00,920 --> 00:00:01,320\s+MANUAL CAPTION/,
   );
+  const sourceFlash = await pictureSample(path.join(profile, "blue.mp4"), 0.04);
+  assert.ok(sourceFlash.every((channel) => channel > 220));
+  const picture = [],
+    tones = [];
+  for (const [index, time] of [0.32, 1.16, 1.64].entries()) {
+    const rgb = await pictureSample(output, time);
+    assert.ok(
+      rgb[index] > 100 &&
+        rgb.every((channel, i) => i === index || channel < 20),
+    );
+    picture.push(rgb);
+    const tone = await toneSample(output, time);
+    assert.ok(Math.abs(tone.hz - (index + 1) * 330) < 10);
+    tones.push(tone);
+  }
+  const green = await toneSample(path.join(profile, "green.mp4"), 1.16);
+  const greenGainDb = 20 * Math.log10(tones[1].rms / green.rms);
+  assert.ok(Math.abs(greenGainDb + 3) < 0.4);
   await page.keyboard.press("Escape");
   const focus = await page.evaluate(() => document.activeElement?.textContent);
   await button("历史").click();
@@ -481,6 +572,7 @@ try {
     versions: [1, 5, 6, 7, 8, 9, 10],
     output,
     probe,
+    mediaChecks: { sourceFlash, picture, tones, greenGainDb },
     sizes,
     focus,
     errors,
