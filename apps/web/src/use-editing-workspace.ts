@@ -15,7 +15,49 @@ type Payload<T> = T extends unknown
   : never;
 export type Change = Payload<ChangeEditingSequenceInput>;
 const whole = (): EditingScope => ({ clipIds: [] });
-const draftKey = (id: string) => "ave.pendingEdit.v1." + id;
+type DraftBucket = "pending" | "shelved";
+
+function recoveryPrefix(projectId: string, bucket: DraftBucket) {
+  return (
+    "ave.editRecovery.v2." + encodeURIComponent(projectId) + "/" + bucket + "/"
+  );
+}
+
+function saveRecovery(batch: ChangeEditingSequenceInput, bucket: DraftBucket) {
+  localStorage.setItem(
+    recoveryPrefix(batch.projectId, bucket) +
+      encodeURIComponent(batch.requestId),
+    JSON.stringify(batch),
+  );
+}
+
+// Preserve per-request ownership across windows. A receipt releases exactly its own batch.
+function dropRecovery(batch: ChangeEditingSequenceInput, bucket: DraftBucket) {
+  localStorage.removeItem(
+    recoveryPrefix(batch.projectId, bucket) +
+      encodeURIComponent(batch.requestId),
+  );
+  const legacyKey =
+    "ave.pendingEdit.v1." +
+    batch.projectId +
+    (bucket === "shelved" ? ".shelved" : "");
+  const raw = localStorage.getItem(legacyKey);
+  if (raw && JSON.parse(raw).requestId === batch.requestId)
+    localStorage.removeItem(legacyKey);
+}
+
+function firstRecovery(projectId: string, bucket: DraftBucket) {
+  const prefix = recoveryPrefix(projectId, bucket);
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key?.startsWith(prefix)) return localStorage.getItem(key);
+  }
+  return localStorage.getItem(
+    "ave.pendingEdit.v1." +
+      projectId +
+      (bucket === "shelved" ? ".shelved" : ""),
+  );
+}
 
 /** Keep only the unacknowledged operation batch locally. The timeline always comes from the daemon. */
 export function useEditingWorkspace(
@@ -39,6 +81,7 @@ export function useEditingWorkspace(
       : undefined;
   const current = value?.current;
   const [pending, setPending] = useState<ChangeEditingSequenceInput>();
+  const [recoveryGeneration, reloadRecovery] = useState(0);
   const [shelved, setShelved] = useState<ChangeEditingSequenceInput>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -85,12 +128,12 @@ export function useEditingWorkspace(
     setError("");
     if (!projectId) return;
     try {
-      const shelf = localStorage.getItem(draftKey(projectId) + ".shelved");
+      const shelf = firstRecovery(projectId, "shelved");
       if (shelf) {
         const saved = ChangeEditingSequenceInputSchema.parse(JSON.parse(shelf));
         if (saved.projectId === projectId) setShelved(saved);
       }
-      const raw = localStorage.getItem(draftKey(projectId));
+      const raw = firstRecovery(projectId, "pending");
       if (!raw) return;
       const batch = ChangeEditingSequenceInputSchema.parse(JSON.parse(raw));
       if (batch.projectId !== projectId)
@@ -107,7 +150,8 @@ export function useEditingWorkspace(
             !r.mutation
           )
             return;
-          localStorage.removeItem(draftKey(projectId));
+          dropRecovery(batch, "pending");
+          reloadRecovery((n) => n + 1);
           dirty.current = undefined;
           setPending(undefined);
           await reload();
@@ -121,7 +165,7 @@ export function useEditingWorkspace(
     return () => {
       active = false;
     };
-  }, [client, projectId, reload]);
+  }, [client, projectId, reload, recoveryGeneration]);
 
   const send = async (batch: ChangeEditingSequenceInput) => {
     if (!projectId || projectId !== batch.projectId)
@@ -131,12 +175,12 @@ export function useEditingWorkspace(
       try {
         dirty.current = batch;
         setPending(batch);
-        localStorage.setItem(draftKey(projectId), JSON.stringify(batch));
+        saveRecovery(batch, "pending");
         setBusy(true);
         setError("");
         if (!client) throw new Error("后台已断开，待保存草稿已保留。");
         const result = await client.changeEditingSequence(batch);
-        localStorage.removeItem(draftKey(projectId));
+        dropRecovery(batch, "pending");
         if (owner.current.projectId !== projectId) return;
         dirty.current = undefined;
         setPending(undefined);
@@ -146,7 +190,11 @@ export function useEditingWorkspace(
           (!batch.conversationId || batch.conversationId === chat)
         )
           setView({ projectId, chat, value: result });
-        await reload();
+        await reload().catch((e) => {
+          if (owner.current.projectId === projectId)
+            setError("保存已确认，刷新工程失败：" + formatError(e));
+        });
+        if (firstRecovery(projectId, "pending")) reloadRecovery((n) => n + 1);
       } catch (e) {
         if (owner.current.projectId === projectId) setError(formatError(e));
         throw e;
@@ -161,7 +209,7 @@ export function useEditingWorkspace(
       if (activeRequest.current === task) activeRequest.current = null;
     }
   };
-  const change = (operation: Change) => {
+  const change = (operation: Change, baseVersion = current?.version ?? 0) => {
     if (!value) throw new Error("正在读取当前编辑版本");
     if (dirty.current || activeRequest.current)
       throw new Error("请先确认待保存的修改");
@@ -169,7 +217,7 @@ export function useEditingWorkspace(
       ...(chat !== "legacy" ? { conversationId: chat } : {}),
       ...operation,
       projectId,
-      baseVersion: current?.version ?? 0,
+      baseVersion,
       requestId: nextReqId("editing"),
     });
   };
@@ -179,8 +227,9 @@ export function useEditingWorkspace(
       throw new Error("该工程有待保存修改，请在保存状态中重试或放弃草稿。");
   }, []);
   const discardDraft = () => {
-    if (activeRequest.current) return;
-    localStorage.removeItem(draftKey(projectId));
+    if (activeRequest.current || !dirty.current) return;
+    dropRecovery(dirty.current, "pending");
+    reloadRecovery((n) => n + 1);
     dirty.current = undefined;
     setPending(undefined);
     setError("");
@@ -188,10 +237,7 @@ export function useEditingWorkspace(
   const shelveDraft = () => {
     if (!dirty.current || activeRequest.current) return;
     if (shelved) throw new Error("已有保留的草稿，请先处理后再保留下一份。");
-    localStorage.setItem(
-      draftKey(projectId) + ".shelved",
-      JSON.stringify(dirty.current),
-    );
+    saveRecovery(dirty.current, "shelved");
     setShelved(dirty.current);
     discardDraft();
   };
@@ -203,11 +249,12 @@ export function useEditingWorkspace(
     );
     if (owner.current.projectId !== projectId || dirty.current) return;
     if (!receipt.mutation) {
-      localStorage.setItem(draftKey(projectId), JSON.stringify(shelved));
+      saveRecovery(shelved, "pending");
       dirty.current = shelved;
       setPending(shelved);
     }
-    localStorage.removeItem(draftKey(projectId) + ".shelved");
+    dropRecovery(shelved, "shelved");
+    reloadRecovery((n) => n + 1);
     setShelved(undefined);
     await reload();
   };

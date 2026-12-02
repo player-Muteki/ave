@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { AveClient } from "@ave/client-sdk";
 import type {
   AssetMetadata,
@@ -96,7 +96,15 @@ export function EditingActions({
       await editing.change({ action: "initialize", document });
       setDialog("");
     });
-  const ver = editing.current?.version;
+  const [exportVersion, setExportVersion] = useState<number>();
+  useEffect(() => {
+    setExportVersion(exportOpen ? editing.current?.version : undefined);
+  }, [exportOpen]);
+  const ver =
+    exportOpen && exportVersion !== undefined
+      ? exportVersion
+      : editing.current?.version;
+  const stale = ver !== editing.current?.version;
   const render = editing.value?.renders.findLast(
     (r) => r.purpose === "export" && r.version === ver && !r.candidateId,
   );
@@ -250,7 +258,15 @@ export function EditingActions({
         <h3>
           {project.title} · v{ver}
         </h3>
-        <p>{editing.current?.summary}</p>
+        {!stale && <p>{editing.current?.summary}</p>}
+        {stale && (
+          <p role="alert">
+            当前已保存 v{editing.current?.version}，请重新选择导出版本。
+            <button onClick={() => setExportVersion(editing.current?.version)}>
+              选择当前版本
+            </button>
+          </p>
+        )}
         {render && (
           <p role="status">
             {job ? (JOB_LABELS[job.state] ?? job.state) : "已提交导出"}
@@ -263,7 +279,7 @@ export function EditingActions({
           <button onClick={() => onSave(job)}>另存已校验文件</button>
         )}
         <button
-          disabled={working || !ver || (!!render && !failed)}
+          disabled={working || stale || !ver || (!!render && !failed)}
           onClick={() =>
             void run(() =>
               editing.render({ purpose: "export", version: ver! }, failed),

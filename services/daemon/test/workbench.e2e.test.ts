@@ -309,7 +309,8 @@ async function withWorkbench(run: (page: Page, home: string, daemon: AveDaemon) 
     ].find(existsSync);
     const browser = await chromium.launch({ executablePath });
     try {
-      const page = await browser.newPage();
+      const context = await browser.newContext();
+      const page = await context.newPage();
       const errors: string[] = [];
       page.on("pageerror", error => errors.push(error.message));
       const url = pathToFileURL(path.resolve("apps/web/dist/browser/index.html"));
@@ -1447,5 +1448,40 @@ it("edits a daemon-backed sequence, reopens the same version and reconciles a lo
     await page.keyboard.press("Control+Shift+z");
     await page.getByRole("button",{name:"已保存 · v8",exact:true}).waitFor();
     expect(await page.getByLabel("保护片段").inputValue()).toBe("none");
+    const second = await page.context().newPage();
+    try {
+      await second.goto(page.url());
+      await second.getByRole("button", {name:"已保存 · v8",exact:true}).waitFor();
+      // Interrupt just one genuine send before it reaches the server, as a window goes away.
+      await page.evaluate(() => {
+        const original=WebSocket.prototype.send;
+        WebSocket.prototype.send=function(payload) {
+          if(typeof payload==="string" && JSON.parse(payload).method==="video.v1.change_editing_sequence") {
+            WebSocket.prototype.send=original;
+            return;
+          }
+          return original.call(this,payload);
+        };
+      });
+      await page.getByLabel("片段时长（帧）",{exact:true}).fill("39");
+      await page.getByLabel("片段时长（帧）",{exact:true}).press("Enter");
+      await page.getByRole("button",{name:"正在保存",exact:true}).waitFor();
+      await second.getByLabel("保护片段").selectOption("position");
+      await expect.poll(()=>daemon.store.projects.editing.state(projectId,daemon.ownerPrincipal()).current!.version).toBe(9);
+      await page.reload();
+      await page.getByRole("button",{name:"版本冲突",exact:true}).click();
+      const recovery=page.getByRole("dialog",{name:"工程保存状态"});
+      await recovery.getByText(/待保存修改基于 v8/).waitFor();
+      await recovery.getByRole("button",{name:"重试保存",exact:true}).click();
+      await recovery.getByRole("alert").waitFor();
+      expect(daemon.store.projects.editing.state(projectId,daemon.ownerPrincipal()).current!.version).toBe(9);
+      await recovery.getByRole("button",{name:"保留草稿，返回当前工程"}).click();
+      await page.keyboard.press("Escape");
+      await page.getByRole("button",{name:"已保存 · v9",exact:true}).click();
+      await recovery.getByText("保留的草稿 · v8").waitFor();
+    } finally {
+      await second.close();
+    }
+
   }, {mediaWorkerTestAdapter:undefined});
 },60_000);

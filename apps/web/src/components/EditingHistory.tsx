@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { AveClient } from "@ave/client-sdk";
 import type { EditingVersion, EditingVersionSummary } from "@ave/contracts";
 import type { EditingWorkspace } from "../use-editing-workspace.js";
@@ -27,6 +27,8 @@ export function EditingHistory({
 }) {
   const [rows, setRows] = useState<EditingVersionSummary[]>([]);
   const [next, setNext] = useState<number>();
+  const selectionRead = useRef(0);
+  const reviewedHead = useRef<number | undefined>(undefined);
   const [selected, setSelected] = useState<EditingVersion>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -52,10 +54,17 @@ export function EditingHistory({
     void load();
   }, [client, projectId, editing.current?.version]);
   const choose = async (version: number) => {
+    const read = ++selectionRead.current;
+    reviewedHead.current = editing.current?.version;
+    setSelected(undefined);
     try {
-      setSelected(await client.getEditingVersion({ projectId, version }));
+      const versionToView = await client.getEditingVersion({
+        projectId,
+        version,
+      });
+      if (read === selectionRead.current) setSelected(versionToView);
     } catch (e) {
-      setError(formatError(e));
+      if (read === selectionRead.current) setError(formatError(e));
     }
   };
   return (
@@ -143,15 +152,22 @@ export function EditingHistory({
               <button onClick={onClose}>取消恢复</button>
             </div>
           )}
+          {reviewedHead.current !== editing.current?.version && (
+            <p role="alert">当前工程已更新。重新选择历史版本后可以恢复。</p>
+          )}
           <button
             disabled={
               editing.busy ||
               !!editing.pending ||
+              reviewedHead.current !== editing.current?.version ||
               selected.version === editing.current?.version
             }
             onClick={() =>
               void editing
-                .change({ action: "restore", version: selected.version })
+                .change(
+                  { action: "restore", version: selected.version },
+                  reviewedHead.current,
+                )
                 .then(onClose)
                 .catch((e) => setError(formatError(e)))
             }
