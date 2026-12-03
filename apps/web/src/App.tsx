@@ -66,6 +66,7 @@ import { useEditingWorkspace } from "./use-editing-workspace.js";
 import { SharedTimeline } from "./components/SharedTimeline.js";
 import { EditingActions, clipDraft } from "./components/EditingActions.js";
 import { TopBar } from "./components/TopBar.js";
+import { RemoteDevicesDialog } from "./components/RemoteDevicesDialog.js";
 import { useWorkspaceLayout } from "./use-workspace-layout.js";
 import {
   protectsWorkspaceKeys,
@@ -320,6 +321,7 @@ export function App() {
   }, [cancelPreviewRead, setShowAgent, mode]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [deliveryOpen, setDeliveryOpen] = useState(false);
+  const [remoteDevicesOpen, setRemoteDevicesOpen] = useState(false);
   const [reviewPlan, setReviewPlan] = useState<{
     plan: AcceptedEditPlan;
     approvalId: string;

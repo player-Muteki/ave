@@ -8,6 +8,31 @@ import { randomUUID } from "node:crypto";
 import { AveDaemon } from "./daemon.js";
 
 async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  if (argv[0] === "gc") {
+    const dryRun = argv.includes("--dry-run");
+    const homeIdx = argv.indexOf("--ave-home");
+    const aveHome = homeIdx >= 0 && argv[homeIdx + 1] ? argv[homeIdx + 1] : process.env.AVE_HOME;
+    const daemon = await AveDaemon.create({ aveHome, casGcIntervalMs: 0 });
+    try {
+      const result = await daemon.runCasGarbageCollection({ dryRun });
+      process.stdout.write(
+        `${JSON.stringify({
+          ok: true,
+          dryRun,
+          referencedBlobs: result.referencedBlobs,
+          removedBlobs: result.removedBlobs,
+          reclaimedBytes: result.reclaimedBytes.toString(),
+          removedTempFiles: result.removedTempFiles,
+        })}
+`,
+      );
+    } finally {
+      daemon.store.close();
+    }
+    return;
+  }
+
   const daemon = await AveDaemon.create({
     aveHome: process.env.AVE_HOME,
     desktopWorkspaceMode: process.env.AVE_DESKTOP_WORKSPACE === "1",

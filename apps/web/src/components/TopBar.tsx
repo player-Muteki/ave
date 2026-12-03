@@ -24,6 +24,7 @@ interface TopBarProps {
   onOpenPalette: () => void;
   onOpenDesktopEditor?: () => void;
   onOpenPanel: (tab: "approvals" | "jobs" | "models") => void;
+  onOpenRemoteDevices?: () => void;
   editorActions: React.ReactNode;
   onAssistant: () => void;
   onExport: () => void;
@@ -157,6 +158,15 @@ export function TopBar(p: TopBarProps) {
             >
               模型与授权
             </button>
+            {p.onOpenRemoteDevices && (
+              <button
+                type="button"
+                className="ghost"
+                onClick={p.onOpenRemoteDevices}
+              >
+                远程设备
+              </button>
+            )}
           </div>
         </details>
 

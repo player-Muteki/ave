@@ -32,6 +32,7 @@ export interface AveDaemonOptions {
   plannerWorkerEntryPath?: string;
   mediaWorkerDir?: string;
   mediaWorkerTestAdapter?: MediaWorkerTestAdapter;
+  casGcIntervalMs?: number;
 }
 
 export interface AveDaemonAddress {
@@ -59,6 +60,8 @@ export class AveDaemon {
   readonly workspaces: WorkspaceService;
   private addressInfo?: AveDaemonAddress;
   private readonly desktopWorkspaceMode: boolean;
+  private casGcTimer: NodeJS.Timeout | null = null;
+  private readonly casGcIntervalMs: number;
 
   static async create(options: AveDaemonOptions = {}): Promise<AveDaemon> {
     const aveHome = resolveAveHome(options.aveHome);
@@ -77,6 +80,7 @@ export class AveDaemon {
   ) {
     this.aveHome = aveHome;
     this.desktopWorkspaceMode = options.desktopWorkspaceMode === true;
+    this.casGcIntervalMs = options.casGcIntervalMs ?? 6 * 60 * 60 * 1000;
     this.ownerToken =
       options.ownerToken ?? randomBytes(24).toString("base64url");
     this.store = store;
@@ -212,6 +216,12 @@ export class AveDaemon {
     this.jobs.start();
     const addr = await this.ws.start();
     this.workspaces.start();
+    if (this.casGcIntervalMs > 0 && !this.casGcTimer) {
+      this.casGcTimer = setInterval(() => {
+        void this.runCasGarbageCollection().catch(() => {});
+      }, this.casGcIntervalMs);
+      this.casGcTimer.unref();
+    }
     this.addressInfo = {
       aveHome: this.aveHome,
       host: addr.host,
@@ -244,6 +254,10 @@ export class AveDaemon {
   }
 
   async stop(): Promise<void> {
+    if (this.casGcTimer) {
+      clearInterval(this.casGcTimer);
+      this.casGcTimer = null;
+    }
     await this.workspaces.stop();
     await this.planner.disposeAll();
     await this.ws.stop();

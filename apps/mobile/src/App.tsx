@@ -3,6 +3,7 @@ import type { ApprovalRequest, JobSnapshot, ProjectSnapshot } from "@ave/contrac
 import {
   MOBILE_SUPERVISOR_CAPABILITIES,
   MobileSupervisorSession,
+  parsePairingUri,
 } from "./supervisor-model.js";
 
 function nextReqId(prefix: string): string {
@@ -16,6 +17,7 @@ function nextReqId(prefix: string): string {
  * - Desktop-only timeline editing and mask refinement remain excluded by design
  */
 export function App() {
+  const [pairingUri, setPairingUri] = useState("");
   const [wsUrl, setWsUrl] = useState("ws://127.0.0.1:4789/ws");
   const [deviceId, setDeviceId] = useState("");
   const [credential, setCredential] = useState("");
@@ -27,14 +29,27 @@ export function App() {
 
   const handleConnect = async () => {
     try {
-      const next = await MobileSupervisorSession.pairAndConnect({
-        url: wsUrl,
-        device: { deviceId, credential },
-      });
-      setSession(next);
-      const list = await next.listProjects();
+      const trimmedUri = pairingUri.trim();
+      const connected = trimmedUri
+        ? await (() => {
+            const parsed = parsePairingUri(trimmedUri);
+            return MobileSupervisorSession.pairAndConnect({
+              url: parsed.url,
+              invitation: { invitationId: parsed.invitationId, token: parsed.token },
+            });
+          })()
+        : await MobileSupervisorSession.pairAndConnect({
+            url: wsUrl,
+            device: { deviceId, credential },
+          });
+      setSession(connected);
+      if (connected.credential) {
+        setDeviceId(connected.credential.deviceId);
+        setCredential(connected.credential.credential);
+      }
+      const list = await connected.listProjects();
       setProjects(list.projects);
-      setStatus(`已配对连接 (${next.principal.role})`);
+      setStatus(`已配对连接 (${connected.principal.role})`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
@@ -87,9 +102,14 @@ export function App() {
 
       {!session ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <input value={wsUrl} onChange={(e) => setWsUrl(e.target.value)} placeholder="Daemon WS URL" />
-          <input value={deviceId} onChange={(e) => setDeviceId(e.target.value)} placeholder="Device ID" />
-          <input value={credential} onChange={(e) => setCredential(e.target.value)} placeholder="Credential" type="password" />
+          <input
+            value={pairingUri}
+            onChange={(e) => setPairingUri(e.target.value)}
+            placeholder="一次性配对链接 (ave-pair://v1?ws=...&inv=...&tok=...)"
+          />
+          <input value={wsUrl} onChange={(e) => setWsUrl(e.target.value)} placeholder="已配对 Daemon WS URL" />
+          <input value={deviceId} onChange={(e) => setDeviceId(e.target.value)} placeholder="已配对 Device ID" />
+          <input value={credential} onChange={(e) => setCredential(e.target.value)} placeholder="已配对 Credential" type="password" />
           <button onClick={() => void handleConnect()}>配对并连接</button>
         </div>
       ) : (
@@ -110,7 +130,7 @@ export function App() {
                   <div>
                     <strong>{a.purpose}</strong> · {a.status} · {a.diffSummary.summary}
                   </div>
-                  {a.status === "pending" && (
+                  {a.status === "pending" && session.principal.role !== "viewer" && (
                     <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
                       <button onClick={() => void handleApprove(a, "approve")}>批准</button>
                       <button onClick={() => void handleApprove(a, "reject")}>驳回</button>
@@ -126,9 +146,10 @@ export function App() {
                     <strong>{j.kind}</strong> · {j.state}
                   </div>
                   <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
-                    {(j.state === "rendering_preview" || j.state === "rendering_final" || j.state === "analyzing") && (
-                      <button onClick={() => void handleCancelJob(j)}>取消任务</button>
-                    )}
+                    {session.principal.role !== "viewer" &&
+                      (j.state === "rendering_preview" || j.state === "rendering_final" || j.state === "analyzing") && (
+                        <button onClick={() => void handleCancelJob(j)}>取消任务</button>
+                      )}
                     {(j.state === "awaiting_review" || j.state === "awaiting_delivery_approval" || j.state === "completed") && (
                       <button onClick={() => void handleDownload(j)}>校验下载成片</button>
                     )}
