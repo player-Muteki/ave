@@ -11,3 +11,4 @@ export * from "./model-gateway.js";
 export * from "./authorization.js";
 export * from "./editing-document.js";
 export * from "./editing-operations.js";
+export * from "./otio-export.js";
