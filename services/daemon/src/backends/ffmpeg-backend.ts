@@ -1938,6 +1938,7 @@ ops.forEach((op, i) => {
     args: string[],
     signal: AbortSignal,
     cwd?: string,
+    timeoutMs = 10 * 60_000,
   ): Promise<void> {
     this.throwIfCancelled(signal);
     return new Promise((resolve, reject) => {
@@ -1947,21 +1948,69 @@ ops.forEach((op, i) => {
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
       });
-      child.stderr.resume();
-      const cancel = () => child.kill("SIGTERM");
-      signal.addEventListener("abort", cancel, { once: true });
+      let stderrTail = "";
+      let timedOut = false;
+      let killTimer: NodeJS.Timeout | null = null;
+      const terminateChild = () => {
+        if (child.exitCode !== null || child.killed) return;
+        child.kill("SIGTERM");
+        if (!killTimer) {
+          killTimer = setTimeout(() => {
+            if (child.exitCode === null) {
+              child.kill("SIGKILL");
+            }
+          }, 5_000);
+          killTimer.unref();
+        }
+      };
+      const timeoutTimer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              timedOut = true;
+              terminateChild();
+            }, timeoutMs)
+          : null;
+      timeoutTimer?.unref();
+      child.stderr.on("data", (chunk: Buffer | string) => {
+        stderrTail += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        if (stderrTail.length > 4096) {
+          stderrTail = stderrTail.slice(-2048);
+        }
+      });
+      child.stdout.resume();
+      const cleanup = () => {
+        signal.removeEventListener("abort", terminateChild);
+        if (killTimer) clearTimeout(killTimer);
+        if (timeoutTimer) clearTimeout(timeoutTimer);
+      };
+      signal.addEventListener("abort", terminateChild, { once: true });
       child.once("error", () => {
-        signal.removeEventListener("abort", cancel);
+        cleanup();
         reject(new EditorError("UPSTREAM_UNAVAILABLE", "The media worker could not start", true));
       });
       child.once("close", (code) => {
-        signal.removeEventListener("abort", cancel);
+        cleanup();
         if (signal.aborted) {
           reject(new EditorError("CANCELLED", "The media job was cancelled"));
           return;
         }
+        if (timedOut) {
+          reject(new EditorError("UPSTREAM_UNAVAILABLE", "FFmpeg timed out during processing", true));
+          return;
+        }
         if (code !== 0) {
-          reject(new EditorError("QA_FAILED", `FFmpeg rejected the edit (exit ${code})`));
+          const summary = stderrTail
+            .trim()
+            .split(/\r?\n/)
+            .slice(-3)
+            .join(" | ")
+            .slice(0, 300);
+          reject(
+            new EditorError(
+              "QA_FAILED",
+              summary ? `FFmpeg rejected the edit (exit ${code}): ${summary}` : `FFmpeg rejected the edit (exit ${code})`,
+            ),
+          );
           return;
         }
         resolve();

@@ -66,4 +66,33 @@ describe("@ave/cas", () => {
     expect(await cas.verifyBlob(ref)).toBe(false);
     await expect(cas.readBytes(ref)).rejects.toThrow(/integrity/i);
   });
+
+  it("garbageCollect reclaims unreferenced blobs and expired temp files while preserving referenced blobs", async () => {
+    const dir = await makeTempDir();
+    const cas = new ContentAddressedStore(path.join(dir, "cas"));
+    await cas.initialize();
+
+    const keep = await cas.putBytes(Buffer.from("keep-me"), "text/plain");
+    const drop = await cas.putBytes(Buffer.from("drop-me-12345"), "text/plain");
+    await cas.writeUploadChunk("stale-up", 0n, Buffer.from("stale-temp"));
+
+    const dry = await cas.garbageCollect(new Set([keep.sha256]), {
+      dryRun: true,
+      tempMaxAgeMs: 0,
+      nowMs: Date.now() + 10_000,
+    });
+    expect(dry.removedBlobs).toBe(1);
+    expect(dry.removedTempFiles).toBe(1);
+    expect(await cas.has(drop)).toBe(true);
+
+    const applied = await cas.garbageCollect(new Set([keep.sha256]), {
+      tempMaxAgeMs: 0,
+      nowMs: Date.now() + 10_000,
+    });
+    expect(applied.removedBlobs).toBe(1);
+    expect(applied.removedTempFiles).toBe(1);
+    expect(applied.reclaimedBytes).toBe(BigInt("drop-me-12345".length + "stale-temp".length));
+    expect(await cas.has(keep)).toBe(true);
+    expect(await cas.has(drop)).toBe(false);
+  });
 });

@@ -393,6 +393,7 @@ export class AveClient {
       };
 
       const onCloseOrError = () => {
+        if (this.ws !== null && this.ws !== ws) return;
         const wasConnected = this.principal !== null;
         this.ws = null;
         this.principal = null;
@@ -442,9 +443,16 @@ export class AveClient {
 
   private async catchUpSubscription(sub: SubscriptionEntry): Promise<void> {
     try {
-      const res = await this.getEvents(sub.projectId, sub.lastSeq);
-      for (const event of res.events) {
-        this.dispatchEvent(event);
+      const maxPages = 20;
+      for (let page = 0; page < maxPages; page += 1) {
+        const beforeSeq = sub.lastSeq;
+        const res = await this.getEvents(sub.projectId, beforeSeq);
+        for (const event of res.events) {
+          this.dispatchEvent(event);
+        }
+        if (!res.snapshotRequired || res.events.length === 0 || sub.lastSeq === beforeSeq) {
+          break;
+        }
       }
     } catch {
       // Next reconnect or live push will retry

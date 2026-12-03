@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(ROOT / "vendor/paseo/plugins/video-editor/worker"))
+sys.path.insert(0, str(ROOT / "services/media-worker"))
 from sampling_map import FrameSpan, sample_shot, sample_index_shot
 
 

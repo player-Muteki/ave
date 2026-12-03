@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { copyFile, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { editorFailure, type BlobRef } from "@ave/contracts";
 
@@ -130,21 +130,26 @@ export class ContentAddressedStore {
     const temporary = path.join(this.temporary, `${randomUUID()}.part`);
     const digest = createHash("sha256");
     let bytes = 0n;
-    const output = await open(temporary, "wx", 0o600);
     try {
-      for await (const chunk of createReadStream(source)) {
-        const data = chunk as Buffer;
-        digest.update(data);
-        bytes += BigInt(data.byteLength);
-        await output.write(data);
+      const output = await open(temporary, "wx", 0o600);
+      try {
+        for await (const chunk of createReadStream(source)) {
+          const data = chunk as Buffer;
+          digest.update(data);
+          bytes += BigInt(data.byteLength);
+          await output.write(data);
+        }
+        await output.sync();
+      } finally {
+        await output.close();
       }
-      await output.sync();
-    } finally {
-      await output.close();
+      const ref: BlobRef = { sha256: digest.digest("hex"), bytes: bytes.toString(), mediaType };
+      await this.commitTemporary(temporary, ref);
+      return ref;
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
     }
-    const ref: BlobRef = { sha256: digest.digest("hex"), bytes: bytes.toString(), mediaType };
-    await this.commitTemporary(temporary, ref);
-    return ref;
   }
 
   async writeJson(value: unknown): Promise<BlobRef> {
@@ -162,20 +167,25 @@ export class ContentAddressedStore {
 
   async writeBytes(bytes: Uint8Array, mediaType: string): Promise<BlobRef> {
     const temporary = path.join(this.temporary, `${randomUUID()}.part`);
-    const output = await open(temporary, "wx", 0o600);
     try {
-      await output.write(bytes);
-      await output.sync();
-    } finally {
-      await output.close();
+      const output = await open(temporary, "wx", 0o600);
+      try {
+        await output.write(bytes);
+        await output.sync();
+      } finally {
+        await output.close();
+      }
+      const ref: BlobRef = {
+        sha256: sha256Bytes(bytes),
+        bytes: bytes.byteLength.toString(),
+        mediaType,
+      };
+      await this.commitTemporary(temporary, ref);
+      return ref;
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
     }
-    const ref: BlobRef = {
-      sha256: sha256Bytes(bytes),
-      bytes: bytes.byteLength.toString(),
-      mediaType,
-    };
-    await this.commitTemporary(temporary, ref);
-    return ref;
   }
 
   async readBytes(ref: BlobRef): Promise<Buffer> {
@@ -227,6 +237,56 @@ export class ContentAddressedStore {
   async removeTemporary(uploadId: string): Promise<void> {
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(uploadId)) return;
     await rm(path.join(this.temporary, `${uploadId}.upload`), { force: true });
+  }
+
+  async garbageCollect(
+    referencedSha256s: ReadonlySet<string>,
+    options: { dryRun?: boolean; tempMaxAgeMs?: number; nowMs?: number } = {},
+  ): Promise<{ removedBlobs: number; reclaimedBytes: bigint; removedTempFiles: number }> {
+    const dryRun = options.dryRun ?? false;
+    const tempMaxAgeMs = options.tempMaxAgeMs ?? 24 * 60 * 60 * 1000;
+    const nowMs = options.nowMs ?? Date.now();
+    let removedBlobs = 0;
+    let reclaimedBytes = 0n;
+    let removedTempFiles = 0;
+
+    const shardEntries = await readdir(this.objects, { withFileTypes: true }).catch(() => []);
+    for (const shard of shardEntries) {
+      if (!shard.isDirectory() || !/^[0-9a-f]{2}$/.test(shard.name)) continue;
+      const shardDir = path.join(this.objects, shard.name);
+      const blobEntries = await readdir(shardDir, { withFileTypes: true }).catch(() => []);
+      for (const entry of blobEntries) {
+        if (!entry.isFile() || !entry.name.endsWith(".blob")) continue;
+        const sha256 = `${shard.name}${entry.name.slice(0, -5)}`;
+        if (!/^[0-9a-f]{64}$/.test(sha256) || referencedSha256s.has(sha256)) continue;
+        const blobPath = path.join(shardDir, entry.name);
+        const info = await stat(blobPath).catch(() => null);
+        if (!info?.isFile()) continue;
+        reclaimedBytes += BigInt(info.size);
+        removedBlobs += 1;
+        if (!dryRun) {
+          await rm(blobPath, { force: true });
+        }
+      }
+    }
+
+    const tempEntries = await readdir(this.temporary, { withFileTypes: true }).catch(() => []);
+    for (const entry of tempEntries) {
+      if (!entry.isFile() || (!entry.name.endsWith(".part") && !entry.name.endsWith(".upload"))) {
+        continue;
+      }
+      const tempPath = path.join(this.temporary, entry.name);
+      const info = await stat(tempPath).catch(() => null);
+      if (!info?.isFile()) continue;
+      if (nowMs - info.mtimeMs < tempMaxAgeMs) continue;
+      reclaimedBytes += BigInt(info.size);
+      removedTempFiles += 1;
+      if (!dryRun) {
+        await rm(tempPath, { force: true });
+      }
+    }
+
+    return { removedBlobs, reclaimedBytes, removedTempFiles };
   }
 
   private async commitTemporary(temporary: string, ref: BlobRef): Promise<void> {

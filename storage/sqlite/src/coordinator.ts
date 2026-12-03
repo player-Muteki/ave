@@ -179,14 +179,30 @@ export class TransactionCoordinator {
   }
 
   private begin(): void {
-    if (this.transactionDepth++ === 0) this.db.exec("BEGIN IMMEDIATE");
+    const depth = this.transactionDepth++;
+    if (depth === 0) {
+      this.db.exec("BEGIN IMMEDIATE");
+    } else {
+      this.db.exec(`SAVEPOINT ave_sp_${depth}`);
+    }
   }
 
   private commit(): void {
-    if (--this.transactionDepth === 0) this.db.exec("COMMIT");
+    const depth = --this.transactionDepth;
+    if (depth === 0) {
+      this.db.exec("COMMIT");
+    } else {
+      this.db.exec(`RELEASE SAVEPOINT ave_sp_${depth}`);
+    }
   }
 
   private rollback(): void {
-    if (--this.transactionDepth === 0) this.db.exec("ROLLBACK");
+    const depth = --this.transactionDepth;
+    if (depth === 0) {
+      this.db.exec("ROLLBACK");
+    } else {
+      this.db.exec(`ROLLBACK TO SAVEPOINT ave_sp_${depth}`);
+      this.db.exec(`RELEASE SAVEPOINT ave_sp_${depth}`);
+    }
   }
 }

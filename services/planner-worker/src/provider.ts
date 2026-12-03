@@ -104,16 +104,45 @@ export class OpenAiCompatibleProvider implements PlannerProvider {
   private readonly apiKey?: string;
   private readonly model: string;
   private readonly timeoutMs: number;
+  private readonly maxRetries: number;
+  private readonly retryBaseMs: number;
 
-  constructor(options: OpenAiProviderOptions) {
+  constructor(options: OpenAiProviderOptions & { maxRetries?: number; retryBaseMs?: number }) {
     const trimmed = options.baseUrl.replace(/\/+$/, "");
     this.endpoint = trimmed.endsWith("/chat/completions") ? trimmed : `${trimmed}/chat/completions`;
     this.apiKey = options.apiKey;
     this.model = options.model;
     this.timeoutMs = options.timeoutMs ?? 30_000;
+    this.maxRetries = options.maxRetries ?? 2;
+    this.retryBaseMs = options.retryBaseMs ?? 250;
   }
 
   async complete(
+    messages: PlannerMessage[],
+    tools: readonly OpenAiToolDefinition[],
+    signal: AbortSignal,
+  ): Promise<PlannerCompletionResult> {
+    let attempt = 0;
+    while (true) {
+      try {
+        return await this.completeOnce(messages, tools, signal);
+      } catch (error) {
+        const retryable =
+          error instanceof Error &&
+          error.name === "EditorError" &&
+          "retryable" in error &&
+          (error as { retryable?: boolean }).retryable === true;
+        if (!retryable || signal.aborted || attempt >= this.maxRetries) {
+          throw error;
+        }
+        const delayMs = this.retryBaseMs * 2 ** attempt;
+        attempt += 1;
+        await waitWithAbort(delayMs, signal);
+      }
+    }
+  }
+
+  private async completeOnce(
     messages: PlannerMessage[],
     tools: readonly OpenAiToolDefinition[],
     signal: AbortSignal,
@@ -191,4 +220,23 @@ export class OpenAiCompatibleProvider implements PlannerProvider {
       signal.removeEventListener("abort", onAbort);
     }
   }
+}
+
+async function waitWithAbort(delayMs: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    editorFailure("CANCELLED", "Planning run aborted");
+  }
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, delayMs);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("ABORTED"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  }).catch(() => {
+    editorFailure("CANCELLED", "Planning run aborted");
+  });
 }

@@ -10,6 +10,7 @@ import {
   alignCfrTrimRange,
   assertObjectEditTransition,
   assertRenderablePreview,
+  canonicalJson,
   authorizeVideoMethod,
   candidateManifestHash,
   checkSeamContinuity,
@@ -390,7 +391,7 @@ describe("@ave/domain", () => {
         assets,
         cfr,
       ),
-    ).toThrow(/cannot be longer than either clip/);
+    ).toThrow(/longer than (an adjacent segment|either clip)/);
 
     // A still is one picture looped at the grid; a speed factor would give it a
     // playback clock it does not have, so the plan is refused before rendering.
@@ -791,5 +792,72 @@ describe("@ave/domain", () => {
     const route = routeModel("detect");
     expect(nextFallback(route, [route.primary.id]).stage).toBe("detect");
     expect(MODEL_REGISTRY.every((m) => m.license === "Apache-2.0")).toBe(true);
+  });
+
+  it("validates transition duration against both left and right clips with differing denominators", () => {
+    const hash = "a".repeat(64);
+    const makeDraft = (leftDur: Rational, rightDur: Rational, trDur: Rational): EditPlanDraftV1 => ({
+      schemaVersion: "video.edit-plan/v1",
+      projectId: "proj-tr",
+      baseTimelineRevision: "1",
+      baseAssetManifestHash: hash,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "transition check",
+      trimOperations: [
+        {
+          opId: "t1",
+          order: "1",
+          trackId: "v1",
+          clipId: "c1",
+          source: { assetId: "a1", assetContentHash: hash, streamUid: "stream:0", probeRevision: "1" },
+          sourceRange: { start: { num: "0", den: "1" }, duration: leftDur },
+          recordRange: { start: { num: "0", den: "1" }, duration: leftDur },
+        },
+        {
+          opId: "t2",
+          order: "2",
+          trackId: "v1",
+          clipId: "c2",
+          source: { assetId: "a1", assetContentHash: hash, streamUid: "stream:0", probeRevision: "1" },
+          sourceRange: { start: { num: "0", den: "1" }, duration: rightDur },
+          recordRange: { start: leftDur, duration: rightDur },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [
+        {
+          opId: "tr1",
+          order: "1",
+          trackId: "v1",
+          clipId: "c2",
+          leftClipId: "c1",
+          rightClipId: "c2",
+          kind: "crossfade",
+          duration: trDur,
+        },
+      ],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    });
+
+    // Left=10/1 (10s), Right=50/100 (0.5s), Transition=1/1 (1s) > Right -> MUST reject
+    expect(() =>
+      assertRenderablePreview(makeDraft({ num: "10", den: "1" }, { num: "50", den: "100" }, { num: "1", den: "1" })),
+    ).toThrow(/longer than an adjacent segment/);
+
+    // Left=200/100 (2s), Right=1/1 (1s), Transition=1/1 (1s) <= both -> MUST accept
+    expect(() =>
+      assertRenderablePreview(makeDraft({ num: "200", den: "100" }, { num: "1", den: "1" }, { num: "1", den: "1" })),
+    ).not.toThrow();
+  });
+
+  it("canonicalJson omits undefined object properties and maps undefined array elements to null", () => {
+    const serialized = canonicalJson({ b: 2, ignored: undefined, a: [1, undefined, { z: 1, x: undefined, y: 2 }] });
+    expect(serialized).toBe('{"a":[1,null,{"y":2,"z":1}],"b":2}');
+    expect(JSON.parse(serialized)).toEqual({ a: [1, null, { y: 2, z: 1 }], b: 2 });
   });
 });

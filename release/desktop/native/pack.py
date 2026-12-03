@@ -37,8 +37,9 @@ def stage(payload):
                 shutil.copytree(dest, modules / name)
     worker = payload / "services/media-worker"
     worker.mkdir(exist_ok=True)
-    for source in (ROOT / "services/media-worker").glob("*.py"):
-        shutil.copy2(source, worker)
+    for pattern in ("*.py", "*.json"):
+        for source in (ROOT / "services/media-worker").glob(pattern):
+            shutil.copy2(source, worker)
     for package in ("ws", "zod"):
         shutil.copytree(ROOT / "node_modules" / package, modules / package)
 

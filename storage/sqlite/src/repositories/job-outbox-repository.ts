@@ -683,7 +683,14 @@ export class JobOutboxRepository {
         kind: a.kind,
         blob: a.blob,
       })),
-      error: latest.error ? describeEditorError(latest.error) : null,
+      error: latest.error
+        ? typeof latest.error === "object" &&
+          "code" in latest.error &&
+          "retryable" in latest.error &&
+          "sanitizedDetail" in latest.error
+          ? latest.error
+          : describeEditorError(latest.error)
+        : null,
       note: "Metadata only; artifact bytes stay in CAS. Planner uses get_scene_cuts/get_waveform; clients use read_asset_chunk.",
     };
   }
@@ -691,13 +698,15 @@ export class JobOutboxRepository {
   getEvents(projectId: string, afterSeq: string, principal: EditorPrincipal) {
     this.grants.authorizeProject(projectId, principal, "viewer");
     const documents = this.tx.rows(
-      "SELECT document FROM events WHERE project_id = ? AND CAST(seq AS INTEGER) > ? ORDER BY CAST(seq AS INTEGER) LIMIT 500",
+      "SELECT document FROM events WHERE project_id = ? AND CAST(seq AS INTEGER) > ? ORDER BY CAST(seq AS INTEGER) LIMIT 501",
       projectId,
       afterSeq,
     );
+    const snapshotRequired = documents.length > 500;
+    const page = snapshotRequired ? documents.slice(0, 500) : documents;
     return {
-      events: documents.map((document) => EditorEventSchema.parse(JSON.parse(document))),
-      snapshotRequired: false,
+      events: page.map((document) => EditorEventSchema.parse(JSON.parse(document))),
+      snapshotRequired,
     };
   }
 

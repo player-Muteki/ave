@@ -466,10 +466,11 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
     if (right.trackId !== left.trackId || track.indexOf(right) !== track.indexOf(left) + 1) {
       editorFailure("CAPABILITY_UNAVAILABLE", "Transitions must connect consecutive segments on one track");
     }
-    const dur = BigInt(tr.duration.num) * BigInt(left.recordRange.duration.den);
+    const durLeft = BigInt(tr.duration.num) * BigInt(left.recordRange.duration.den);
     const leftLen = BigInt(left.recordRange.duration.num) * BigInt(tr.duration.den);
+    const durRight = BigInt(tr.duration.num) * BigInt(right.recordRange.duration.den);
     const rightLen = BigInt(right.recordRange.duration.num) * BigInt(tr.duration.den);
-    if (dur > leftLen || dur > rightLen) {
+    if (durLeft > leftLen || durRight > rightLen) {
       editorFailure("CAPABILITY_UNAVAILABLE", "Transition longer than an adjacent segment");
     }
   }
@@ -949,7 +950,7 @@ export function validateEditPlanSemantics(
       Boolean(rightAsset) &&
       (videoStream!.still || hasConstantRate(asset!.presentationIndex.sha256, videoStream!.streamUid)) &&
       (rightVideo!.still || hasConstantRate(rightAsset!.presentationIndex.sha256, rightVideo!.streamUid));
-    if (bothConstantRate && JSON.stringify(leftRate) !== JSON.stringify(rightRate)) {
+    if (bothConstantRate && leftRate && rightRate && !rationalEquals(leftRate, rightRate)) {
       editorFailure(
         "PLAN_SEMANTIC_INVALID",
         "A crossfade needs the same constant frame rate on both sides",

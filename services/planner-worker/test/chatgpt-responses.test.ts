@@ -208,3 +208,28 @@ it("continues after a completed commentary-only response, preserving phase and o
   expect(outcome).toEqual({ status: "settled", summary: "建议保留原声。" });
   expect(publicMessages).toEqual([{ text: "我会核对这段素材。" }]);
 });
+
+it("retries transient HTTP 429/503 responses and supports custom baseUrl", async () => {
+  const final = {
+    id: "retry-ok",
+    type: "message",
+    role: "assistant",
+    phase: "final_answer",
+    content: [{ type: "output_text", text: "重试后成功。" }],
+  };
+  const mock = vi
+    .fn()
+    .mockResolvedValueOnce(new Response("rate limited", { status: 429 }))
+    .mockResolvedValueOnce(new Response("upstream unavailable", { status: 503 }))
+    .mockResolvedValueOnce(stream([{ type: "response.completed", response: { output: [final] } }]));
+  vi.stubGlobal("fetch", mock);
+  const provider = new ChatGptResponses("test", "sample", 30000, {
+    baseUrl: "https://custom-gateway.example/v1",
+    maxRetries: 2,
+    retryBaseMs: 1,
+  });
+  const res = await provider.complete([{ role: "user", content: "hello" }], [], AbortSignal.timeout(5000));
+  expect(mock).toHaveBeenCalledTimes(3);
+  expect(mock.mock.calls[0][0]).toBe("https://custom-gateway.example/v1/responses");
+  expect(res.content).toBe("重试后成功。");
+});

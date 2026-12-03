@@ -108,12 +108,58 @@ export async function completedOutput(
 export class ChatGptResponses implements PlannerProvider {
   private readonly history = new Map<string, OutputItem[]>();
   private readonly executed = new Set<string>();
+  private readonly endpoint: string;
+  private readonly maxRetries: number;
+  private readonly retryBaseMs: number;
   constructor(
     private token: string,
     private model: string,
     private timeout: number,
-  ) {}
+    options: { baseUrl?: string; maxRetries?: number; retryBaseMs?: number } = {},
+  ) {
+    const base = (options.baseUrl ?? "https://api.openai.com/v1/responses").replace(/\/+$/, "");
+    this.endpoint = base.endsWith("/responses") ? base : `${base}/responses`;
+    this.maxRetries = options.maxRetries ?? 2;
+    this.retryBaseMs = options.retryBaseMs ?? 250;
+  }
   async complete(
+    messages: PlannerMessage[],
+    tools: readonly OpenAiToolDefinition[],
+    signal: AbortSignal,
+    onCommentary?: (text: string) => void,
+  ): Promise<PlannerCompletionResult> {
+    let attempt = 0;
+    while (true) {
+      try {
+        return await this.completeOnce(messages, tools, signal, onCommentary);
+      } catch (error) {
+        const retryable =
+          error instanceof Error &&
+          error.name === "EditorError" &&
+          "retryable" in error &&
+          (error as { retryable?: boolean }).retryable === true;
+        if (!retryable || signal.aborted || attempt >= this.maxRetries) {
+          throw error;
+        }
+        const delayMs = this.retryBaseMs * 2 ** attempt;
+        attempt += 1;
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            signal.removeEventListener("abort", onAbort);
+            resolve();
+          }, delayMs);
+          const onAbort = () => {
+            clearTimeout(timer);
+            reject(new Error("ABORTED"));
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+        }).catch(() => {
+          editorFailure("CANCELLED", "Planning run aborted");
+        });
+      }
+    }
+  }
+  private async completeOnce(
     messages: PlannerMessage[],
     tools: readonly OpenAiToolDefinition[],
     signal: AbortSignal,
@@ -139,7 +185,7 @@ export class ChatGptResponses implements PlannerProvider {
         input.push(...items);
       } else if (m.content) input.push({ role: m.role, content: m.content });
     }
-    const res = await fetch("https://api.openai.com/v1/responses", {
+    const res = await fetch(this.endpoint, {
       method: "POST",
       redirect: "error",
       headers: {

@@ -24,7 +24,7 @@ def check(root):
     assert not run("git", "-C", REFERENCE, "status", "--porcelain")
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(REFERENCE))
-    sys.path.insert(0, str(ROOT / "vendor/paseo/plugins/video-editor/worker"))
+    sys.path.insert(0, str(ROOT / "services/media-worker"))
     import numpy as np
     import scenedetect
     from shot_index import Observation, Shot, detect_shots

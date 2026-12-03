@@ -608,3 +608,63 @@ it("keeps explicit plan and manual provenance even when two chats reuse a run la
     expect(candidate.differences[0]?.manual).toBe(true);
   } finally { store.close(); }
 });
+
+it("rolls back nested transaction writes via SAVEPOINT, flags snapshotRequired past 500 events, and preserves analysis error details", async () => {
+  const { store } = await createTempEnv();
+  try {
+    const p = store.projects.createProject({ requestId: "sp-proj", title: "Savepoint Test", principal: OWNER });
+
+    // 1) Nested transaction SAVEPOINT rollback isolation
+    store.coordinator.runInTransaction(() => {
+      store.coordinator.emit(p.projectId, "outer.before", { ok: true });
+      expect(() =>
+        store.coordinator.runInTransaction(() => {
+          store.coordinator.emit(p.projectId, "inner.rolled_back", { ok: false });
+          throw new Error("inner boom");
+        }),
+      ).toThrow("inner boom");
+      store.coordinator.emit(p.projectId, "outer.after", { ok: true });
+    });
+    const afterNested = store.jobs.getEvents(p.projectId, "0", OWNER);
+    const types = afterNested.events.map((e) => e.type);
+    expect(types).toContain("outer.before");
+    expect(types).toContain("outer.after");
+    expect(types).not.toContain("inner.rolled_back");
+
+    // 2) analysisSummary preserves stored ErrorDetail instead of collapsing to INTERNAL
+    const asset = makeAsset("a-err", Buffer.from("video-err"));
+    store.projects.addAsset(p.projectId, asset, "add-a-err", OWNER);
+    const { job } = store.jobs.createAnalysisJob({
+      projectId: p.projectId,
+      requestId: "an-err-1",
+      assetId: asset.assetId,
+      principal: OWNER,
+    });
+    store.jobs.updateJob(p.projectId, job.jobId, (current) => ({
+      ...current,
+      state: "failed",
+      error: { code: "QA_FAILED", retryable: false, sanitizedDetail: "Probe stream corrupt" },
+    }));
+    const summary = store.jobs.analysisSummary(p.projectId, asset.assetId, OWNER);
+    expect(summary.error).toEqual({
+      code: "QA_FAILED",
+      retryable: false,
+      sanitizedDetail: "Probe stream corrupt",
+    });
+
+    // 3) getEvents sets snapshotRequired=true when >500 events exist after afterSeq
+    store.coordinator.runInTransaction(() => {
+      for (let i = 0; i < 505; i += 1) {
+        store.coordinator.emit(p.projectId, "bulk.tick", { i });
+      }
+    });
+    const page1 = store.jobs.getEvents(p.projectId, "0", OWNER);
+    expect(page1.events).toHaveLength(500);
+    expect(page1.snapshotRequired).toBe(true);
+    const page2 = store.jobs.getEvents(p.projectId, page1.events[page1.events.length - 1]!.seq, OWNER);
+    expect(page2.events.length).toBeGreaterThan(0);
+    expect(page2.snapshotRequired).toBe(false);
+  } finally {
+    store.close();
+  }
+});
