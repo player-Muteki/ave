@@ -170,6 +170,15 @@ export class AveWsServer {
         method = decoded.method;
         payload = decoded.payload;
       } catch {
+        this.sendJson(conn.ws, {
+          kind: "error",
+          ok: false,
+          error: {
+            code: "INVALID_ARGUMENT",
+            retryable: false,
+            sanitizedDetail: "Malformed binary WebSocket frame",
+          },
+        });
         return;
       }
       if (!conn.principal) {
@@ -229,6 +238,18 @@ export class AveWsServer {
     }
 
     if (msg.kind === "hello") {
+      if (conn.principal) {
+        this.sendJson(conn.ws, {
+          kind: "error",
+          ok: false,
+          error: {
+            code: "INVALID_ARGUMENT",
+            retryable: false,
+            sanitizedDetail: "Connection is already authenticated",
+          },
+        });
+        return;
+      }
       try {
         const authed = this.authenticate(msg.auth);
         conn.principal = authed.principal;
@@ -251,7 +272,20 @@ export class AveWsServer {
     }
 
     if (msg.kind === "pair_redeem") {
+      if (conn.principal) {
+        this.sendJson(conn.ws, {
+          kind: "error",
+          ok: false,
+          error: {
+            code: "INVALID_ARGUMENT",
+            retryable: false,
+            sanitizedDetail: "Connection is already authenticated",
+          },
+        });
+        return;
+      }
       const now = Date.now();
+      this.pruneExpiredPairFailures(now);
       const recent = (this.pairFailures.get(conn.remoteAddress) ?? []).filter(
         (ts) => now - ts < PAIR_RATE_WINDOW_MS,
       );
@@ -376,6 +410,17 @@ export class AveWsServer {
       return this.options.store.devices.activePrincipal(conn.deviceId);
     }
     return conn.principal!;
+  }
+
+  private pruneExpiredPairFailures(now: number): void {
+    for (const [addr, timestamps] of this.pairFailures.entries()) {
+      const active = timestamps.filter((ts) => now - ts < PAIR_RATE_WINDOW_MS);
+      if (active.length === 0) {
+        this.pairFailures.delete(addr);
+      } else if (active.length !== timestamps.length) {
+        this.pairFailures.set(addr, active);
+      }
+    }
   }
 
   private sendJson(ws: WebSocket, msg: WsServerMessage): void {

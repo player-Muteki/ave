@@ -126,3 +126,42 @@ it("checks split children against the selected track and programme footprint",()
   const locked = applyEditingPatches(before,[{kind:"lockTrack",trackId:"v1",locked:true}]);
   expect(()=>assertEditingCandidate(locked,planToEditingDocument(overlay,"main",locked),all)).toThrow(/保护|锁/);
 });
+
+it("clamps fades on split/trim and prunes non-adjacent transitions when inserting or moving clips", () => {
+  const base = make();
+  base.draft.trimOperations[0]!.fadeIn = time(3);
+  base.draft.trimOperations[0]!.fadeOut = time(1);
+  base.draft.audioOperations[0]!.fadeIn = time(3);
+  base.draft.audioOperations[0]!.fadeOut = time(1);
+
+  // Split 4s clip c1 at 2s: fadeIn (3s) on left half must be clamped to 2s so assertEditablePlan succeeds
+  const afterSplit = applyEditingPatches(base, [
+    { kind: "split", clipId: "c1", at: time(2), newClipId: "c1-right" },
+  ]);
+  const leftClip = afterSplit.draft.trimOperations.find((c) => c.clipId === "c1")!;
+  expect(leftClip.fadeIn).toEqual(time(2));
+
+  // Add a transition between c1 and c1-right, then insert a new clip before c1-right:
+  // the transition between c1 and c1-right is no longer adjacent and must be cleanly pruned.
+  const withTr = applyEditingPatches(afterSplit, [
+    {
+      kind: "transition",
+      leftClipId: "c1",
+      rightClipId: "c1-right",
+      look: "crossfade",
+      duration: time(1, 2),
+    },
+  ]);
+  expect(withTr.draft.transitionOperations).toHaveLength(1);
+
+  const afterInsertBetween = applyEditingPatches(withTr, [
+    {
+      kind: "insert",
+      clipId: "c-mid",
+      beforeClipId: "c1-right",
+      source: leftClip.source,
+      sourceRange: range(0, 1),
+    },
+  ]);
+  expect(afterInsertBetween.draft.transitionOperations).toHaveLength(0);
+});

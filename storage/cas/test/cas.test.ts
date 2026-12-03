@@ -94,5 +94,11 @@ describe("@ave/cas", () => {
     expect(applied.reclaimedBytes).toBe(BigInt("drop-me-12345".length + "stale-temp".length));
     expect(await cas.has(keep)).toBe(true);
     expect(await cas.has(drop)).toBe(false);
+    // If the dropped blob lived in its own 2-hex shard, the empty shard directory is removed
+    if (drop.sha256.slice(0, 2) !== keep.sha256.slice(0, 2)) {
+      const shardDir = path.dirname(cas.pathFor(drop));
+      const { stat: statAsync } = await import("node:fs/promises");
+      await expect(statAsync(shardDir)).rejects.toThrow();
+    }
   });
 });

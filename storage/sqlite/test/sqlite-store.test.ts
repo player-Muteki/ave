@@ -668,3 +668,37 @@ it("rolls back nested transaction writes via SAVEPOINT, flags snapshotRequired p
     store.close();
   }
 });
+
+it("uses composite SQLite indexes on hot query paths and reuses cached prepared statements", async () => {
+  const { store } = await createTempEnv();
+  try {
+    const s1 = store.coordinator.prepareCached("SELECT value FROM metadata WHERE key = ?");
+    const s2 = store.coordinator.prepareCached("SELECT value FROM metadata WHERE key = ?");
+    expect(s1).toBe(s2);
+
+    const explain = (sql: string) =>
+      (store.coordinator.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as Array<{ detail?: string }>)
+        .map((r) => r.detail ?? JSON.stringify(r))
+        .join(" | ");
+
+    expect(
+      explain("SELECT MAX(CAST(seq AS INTEGER)) FROM events WHERE project_id = 'p1'"),
+    ).toMatch(/idx_events_project_seq_int/);
+    expect(
+      explain(
+        "SELECT document FROM events WHERE project_id = 'p1' AND CAST(seq AS INTEGER) > 0 ORDER BY CAST(seq AS INTEGER) ASC LIMIT 500",
+      ),
+    ).toMatch(/idx_events_project_seq_int/);
+    expect(explain("SELECT document FROM assets WHERE project_id = 'p1'")).toMatch(/idx_assets_project/);
+    expect(explain("SELECT document FROM plans WHERE project_id = 'p1' AND plan_hash = 'h1'")).toMatch(
+      /idx_plans_project_hash/,
+    );
+    expect(explain("SELECT request FROM approvals WHERE project_id = 'p1'")).toMatch(
+      /idx_approvals_project_hash/,
+    );
+    expect(explain("SELECT document FROM jobs WHERE project_id = 'p1'")).toMatch(/idx_jobs_project/);
+    expect(explain("SELECT document FROM artifacts WHERE job_id = 'j1'")).toMatch(/idx_artifacts_job/);
+  } finally {
+    store.close();
+  }
+});

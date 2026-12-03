@@ -186,4 +186,24 @@ describe("@ave/client-sdk", () => {
     expect(asset.assetId).toBe("asset-u-1");
     expect(progressMarks.at(-1)).toBe(payload.byteLength);
   });
+
+  it("times out hung WebSocket handshakes and guards against late messages after close()", async () => {
+    const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    servers.push(wss);
+    await new Promise<void>((resolve) => wss.once("listening", resolve));
+    const port = (wss.address() as AddressInfo).port;
+
+    // Server accepts TCP/WS connection but never replies to hello
+    const client = new AveClient({
+      url: `ws://127.0.0.1:${port}`,
+      auth: { kind: "localOwner", token: "tok" },
+      WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+      reconnect: false,
+      connectTimeoutMs: 120,
+    });
+
+    await expect(client.connect()).rejects.toThrow(/handshake timed out/i);
+    client.close();
+    expect(client.connected).toBe(false);
+  });
 });

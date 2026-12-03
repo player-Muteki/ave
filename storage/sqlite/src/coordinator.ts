@@ -38,6 +38,7 @@ export class TransactionCoordinator {
   readonly db: SqliteDatabase;
   private transactionDepth = 0;
   private cas?: ContentAddressedStore;
+  private readonly statementCache = new Map<string, SqliteStatement>();
 
   static async open(rootDir?: string): Promise<TransactionCoordinator> {
     const root = resolveAveHome(rootDir);
@@ -49,21 +50,32 @@ export class TransactionCoordinator {
     this.db = new DatabaseSync(dbPath);
     try {
       this.db.exec(AVE_SQLITE_SCHEMA);
-      const version = this.db
-        .prepare("SELECT value FROM metadata WHERE key = 'formatVersion'")
+      const version = this.prepareCached("SELECT value FROM metadata WHERE key = 'formatVersion'")
         .get() as { value: string } | undefined;
       if (version && version.value !== "1") {
         editorFailure("SCHEMA_UNSUPPORTED", "The project database requires a newer reader");
       }
-      this.db
-        .prepare(
-          "INSERT OR IGNORE INTO metadata(key, value) VALUES ('formatVersion', '1'), ('minReaderVersion', '1')",
-        )
-        .run();
+      this.prepareCached(
+        "INSERT OR IGNORE INTO metadata(key, value) VALUES ('formatVersion', '1'), ('minReaderVersion', '1')",
+      ).run();
     } catch (error) {
+      this.statementCache.clear();
       this.db.close();
       throw error;
     }
+  }
+
+  prepareCached(sql: string): SqliteStatement {
+    let stmt = this.statementCache.get(sql);
+    if (!stmt) {
+      stmt = this.db.prepare(sql);
+      if (this.statementCache.size >= 256) {
+        const oldest = this.statementCache.keys().next().value;
+        if (oldest !== undefined) this.statementCache.delete(oldest);
+      }
+      this.statementCache.set(sql, stmt);
+    }
+    return stmt;
   }
 
   bindCas(cas: ContentAddressedStore): void {
@@ -82,6 +94,7 @@ export class TransactionCoordinator {
   }
 
   close(): void {
+    this.statementCache.clear();
     this.db.close();
   }
 
@@ -90,7 +103,7 @@ export class TransactionCoordinator {
   }
 
   rows(sql: string, ...params: unknown[]): string[] {
-    const stmt = this.db.prepare(sql);
+    const stmt = this.prepareCached(sql);
     const result = stmt.all(...params) as Array<Record<string, unknown>>;
     return result.map((row) => Object.values(row)[0] as string);
   }
@@ -115,11 +128,9 @@ export class TransactionCoordinator {
   }): Output {
     const fingerprint = sha256Json(input.payload);
     return this.runInTransaction(() => {
-      const existing = this.db
-        .prepare(
-          "SELECT fingerprint, response FROM mutations WHERE project_id = ? AND request_id = ?",
-        )
-        .get(input.projectId, input.requestId) as
+      const existing = this.prepareCached(
+        "SELECT fingerprint, response FROM mutations WHERE project_id = ? AND request_id = ?",
+      ).get(input.projectId, input.requestId) as
         | { fingerprint: string; response: string }
         | undefined;
       if (existing) {
@@ -132,19 +143,17 @@ export class TransactionCoordinator {
         return JSON.parse(existing.response) as Output;
       }
       const output = input.execute(input.projectId);
-      this.db
-        .prepare(
-          "INSERT INTO mutations(project_id, request_id, fingerprint, response, created_at) VALUES (?, ?, ?, ?, ?)",
-        )
-        .run(input.projectId, input.requestId, fingerprint, JSON.stringify(output), this.now());
+      this.prepareCached(
+        "INSERT INTO mutations(project_id, request_id, fingerprint, response, created_at) VALUES (?, ?, ?, ?, ?)",
+      ).run(input.projectId, input.requestId, fingerprint, JSON.stringify(output), this.now());
       return output;
     });
   }
 
   latestSeq(projectId: string): string {
-    const row = this.db
-      .prepare("SELECT MAX(CAST(seq AS INTEGER)) AS seq FROM events WHERE project_id = ?")
-      .get(projectId) as { seq: number | null };
+    const row = this.prepareCached(
+      "SELECT MAX(CAST(seq AS INTEGER)) AS seq FROM events WHERE project_id = ?",
+    ).get(projectId) as { seq: number | null };
     return (row.seq ?? 0).toString();
   }
 
@@ -169,11 +178,9 @@ export class TransactionCoordinator {
       payload,
     });
     const document = JSON.stringify(event);
-    this.db
-      .prepare("INSERT INTO events(project_id, seq, document) VALUES (?, ?, ?)")
+    this.prepareCached("INSERT INTO events(project_id, seq, document) VALUES (?, ?, ?)")
       .run(projectId, seq, document);
-    this.db
-      .prepare("INSERT INTO outbox(event_id, project_id, seq, document) VALUES (?, ?, ?, ?)")
+    this.prepareCached("INSERT INTO outbox(event_id, project_id, seq, document) VALUES (?, ?, ?, ?)")
       .run(event.eventId, projectId, seq, document);
     return event;
   }

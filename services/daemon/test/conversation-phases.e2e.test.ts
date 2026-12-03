@@ -107,6 +107,8 @@ it("shows each real planner commentary turn before its final answer, including a
         process.env.AVE_TEST_CHROMIUM ??
         [
           chromium.executablePath(),
+          "/usr/lib/chromium/chromium",
+          "/opt/google/chrome/chrome",
           "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         ].find(existsSync),
     });

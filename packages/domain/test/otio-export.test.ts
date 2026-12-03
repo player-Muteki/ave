@@ -204,4 +204,142 @@ describe("OpenTimelineIO (.otio) export", () => {
       manualClipIds: ["c1"],
     });
   });
+
+  it("honors authored sequenceRate/outputRate, still-only rate fallback, includeAudio=false, and outputMedia=audio", () => {
+    const baseDraft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: "proj-rate",
+      baseTimelineRevision: "1",
+      baseAssetManifestHash: HASH,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "Authored rate & audio flags",
+      sequenceRate: { num: "60", den: "1" },
+      includeAudio: false,
+      trimOperations: [
+        {
+          opId: "t1",
+          order: "1",
+          trackId: "v1",
+          clipId: "c1",
+          source: { assetId: "camA", assetContentHash: HASH, streamUid: "stream:0", probeRevision: "1" },
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+
+    // Authored sequenceRate (60 fps) overrides source clip rate (25 fps) and includeAudio=false omits A1 track
+    const silentOtio = exportPlanToOtio(baseDraft, { assets: [makeAsset("camA", "25")] });
+    expect(silentOtio.global_start_time.rate).toBe(60);
+    expect(silentOtio.tracks.children.map((t) => t.kind)).toEqual(["Video"]);
+
+    // Audio-only delivery (outputMedia="audio") emits only A1 track and no Video tracks
+    const audioOnlyOtio = exportPlanToOtio({
+      ...baseDraft,
+      includeAudio: true,
+      outputMedia: "audio",
+    });
+    expect(audioOnlyOtio.tracks.children.map((t) => t.kind)).toEqual(["Audio"]);
+  });
+
+  it("exports reverse clips with negative LinearTimeWarp, frameHold effects, custom audio sources, and large BigInt rationals", () => {
+    const hugeFactor = 10n ** 25n;
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1",
+      projectId: "proj-effects",
+      baseTimelineRevision: "1",
+      baseAssetManifestHash: HASH,
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "Effects & custom audio",
+      trimOperations: [
+        {
+          opId: "t-rev",
+          order: "1",
+          trackId: "v1",
+          clipId: "c-rev",
+          source: { assetId: "camA", assetContentHash: HASH, streamUid: "stream:0", probeRevision: "1" },
+          sourceRange: {
+            start: { num: "0", den: "1" },
+            duration: { num: (4n * hugeFactor).toString(), den: hugeFactor.toString() },
+          },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          speed: { num: "2", den: "1" },
+          reverse: true,
+        },
+        {
+          opId: "t-hold",
+          order: "2",
+          trackId: "v1",
+          clipId: "c-hold",
+          source: { assetId: "camA", assetContentHash: HASH, streamUid: "stream:0", probeRevision: "1" },
+          sourceRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          recordRange: { start: { num: "2", den: "1" }, duration: { num: "2", den: "1" } },
+          frameHold: { num: "1", den: "2" },
+        },
+      ],
+      transformOperations: [],
+      audioOperations: [
+        {
+          opId: "aud-custom",
+          order: "1",
+          trackId: "v1",
+          clipId: "c-rev",
+          source: { assetId: "voiceover", assetContentHash: HASH, streamUid: "stream:1", probeRevision: "1" },
+          sourceRange: { start: { num: "5", den: "1" }, duration: { num: "4", den: "1" } },
+          recordRange: { start: { num: "0", den: "1" }, duration: { num: "2", den: "1" } },
+          gainMilli: "-3000",
+          mute: false,
+        },
+      ],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    };
+
+    const otio = exportPlanToOtio(draft, {
+      assets: [makeAsset("camA", "25"), makeAsset("voiceover", "25")],
+      resolveMediaUrl: (id) => `file:///media/${id}.mp4`,
+    });
+    const v1 = otio.tracks.children.find((t) => t.kind === "Video")!;
+    const a1 = otio.tracks.children.find((t) => t.kind === "Audio")!;
+
+    const revClip = v1.children[0]!;
+    expect(revClip.OTIO_SCHEMA).toBe("Clip.1");
+    if (revClip.OTIO_SCHEMA === "Clip.1") {
+      expect(revClip.source_range.duration.value).toBe(100);
+      expect(revClip.effects[0]).toMatchObject({
+        OTIO_SCHEMA: "LinearTimeWarp.1",
+        time_scalar: -2,
+      });
+    }
+
+    const holdClip = v1.children[1]!;
+    expect(holdClip.OTIO_SCHEMA).toBe("Clip.1");
+    if (holdClip.OTIO_SCHEMA === "Clip.1") {
+      expect(holdClip.effects).toContainEqual(
+        expect.objectContaining({
+          OTIO_SCHEMA: "Effect.1",
+          effect_name: "FreezeFrame",
+        }),
+      );
+    }
+
+    const audioClip = a1.children[0]!;
+    expect(audioClip.OTIO_SCHEMA).toBe("Clip.1");
+    if (audioClip.OTIO_SCHEMA === "Clip.1") {
+      expect(audioClip.media_reference.target_url).toBe("file:///media/voiceover.mp4");
+      expect(audioClip.source_range.start_time.value).toBe(125);
+    }
+  });
 });

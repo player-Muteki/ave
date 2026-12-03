@@ -1,10 +1,11 @@
-import type {
-  EditPlanDraftV1,
-  EditingDocument,
-  Rational,
-  SourceAsset,
+import {
+  STILL_ONLY_SEQUENCE_RATE,
+  type EditPlanDraftV1,
+  type EditingDocument,
+  type Rational,
+  type SourceAsset,
 } from "@ave/contracts";
-import { rationalAdd, rationalCompare, rationalSub } from "./rational.js";
+import { rationalAdd, rationalCompare, rationalSub, reduceRational } from "./rational.js";
 
 export interface OtioRationalTime {
   OTIO_SCHEMA: "RationalTime.1";
@@ -105,12 +106,22 @@ export interface OtioExportOptions {
 }
 
 function rationalToNumber(r: Rational): number {
-  return Number(r.num) / Number(r.den);
+  const red = reduceRational(BigInt(r.num), BigInt(r.den));
+  const num = BigInt(red.num);
+  const den = BigInt(red.den);
+  const sign = num < 0n ? -1 : 1;
+  const absNum = num < 0n ? -num : num;
+  const whole = Number(absNum / den);
+  const frac = Number(absNum % den) / Number(den);
+  return sign * (whole + frac);
 }
 
 function toOtioTime(r: Rational, rate: number): OtioRationalTime {
-  const value = (Number(r.num) * rate) / Number(r.den);
-  const rounded = Math.abs(value - Math.round(value)) < 1e-6 ? Math.round(value) : Number(value.toFixed(6));
+  const value = rationalToNumber(r) * rate;
+  const rounded =
+    Math.abs(value - Math.round(value)) < 1e-6
+      ? Math.round(value)
+      : Number(value.toFixed(6));
   return {
     OTIO_SCHEMA: "RationalTime.1",
     rate,
@@ -142,16 +153,41 @@ function inferSequenceRate(
   assets: Map<string, SourceAsset>,
   explicitRate?: number,
 ): number {
-  if (explicitRate && explicitRate > 0) return explicitRate;
+  if (explicitRate !== undefined && Number.isFinite(explicitRate) && explicitRate > 0) {
+    return Number(explicitRate.toFixed(6));
+  }
+  const authored = draft.sequenceRate ?? draft.outputRate;
+  if (authored && BigInt(authored.den) > 0n && BigInt(authored.num) > 0n) {
+    const fps = rationalToNumber(authored);
+    if (Number.isFinite(fps) && fps > 0) return Number(fps.toFixed(6));
+  }
+  let hasStill = false;
   for (const trim of draft.trimOperations) {
     const asset = assets.get(trim.source.assetId);
-    const video = asset?.streams.find((s) => s.kind === "video" && s.averageRate);
+    const video = asset?.streams.find((s) => s.kind === "video");
+    if (video?.still) {
+      hasStill = true;
+      continue;
+    }
     if (video?.averageRate) {
       const fps = rationalToNumber(video.averageRate);
       if (Number.isFinite(fps) && fps > 0) return Number(fps.toFixed(6));
     }
   }
+  if (hasStill) {
+    return Number(rationalToNumber(STILL_ONLY_SEQUENCE_RATE).toFixed(6));
+  }
   return 25;
+}
+
+function compareOrder(aOrder: string, bOrder: string): number {
+  try {
+    const a = BigInt(aOrder);
+    const b = BigInt(bOrder);
+    return a < b ? -1 : a > b ? 1 : 0;
+  } catch {
+    return Number(aOrder) - Number(bOrder);
+  }
 }
 
 /**
@@ -165,6 +201,8 @@ export function exportPlanToOtio(
 ): OtioTimeline {
   const assets = normalizeAssetMap(options.assets);
   const rate = inferSequenceRate(draft, assets, options.rate);
+  const includeVideo = draft.outputMedia !== "audio";
+  const includeAudio = draft.includeAudio !== false;
 
   const audioByClip = new Map(draft.audioOperations.map((a) => [a.clipId, a]));
   const transformByClip = new Map(draft.transformOperations.map((t) => [t.clipId, t]));
@@ -172,10 +210,10 @@ export function exportPlanToOtio(
     draft.transitionOperations.map((tr) => [tr.leftClipId, tr]),
   );
 
-  // Group trims by trackId, preserving order
+  // Group trims by trackId, preserving order using BigInt-safe comparison
   const trimsByTrack = new Map<string, EditPlanDraftV1["trimOperations"]>();
-  const sortedTrims = [...draft.trimOperations].sort(
-    (a, b) => Number(a.order) - Number(b.order),
+  const sortedTrims = [...draft.trimOperations].sort((a, b) =>
+    compareOrder(a.order, b.order),
   );
   for (const trim of sortedTrims) {
     const list = trimsByTrack.get(trim.trackId) ?? [];
@@ -193,7 +231,7 @@ export function exportPlanToOtio(
     for (const trim of trims) {
       const gapDelta = rationalSub(trim.recordRange.start, cursor);
       if (rationalCompare(gapDelta, { num: "0", den: "1" }) > 0) {
-        children.push({
+        const gap: OtioGap = {
           OTIO_SCHEMA: "Gap.1",
           name: `${trackId}-gap`,
           source_range: toOtioRange(
@@ -203,7 +241,17 @@ export function exportPlanToOtio(
           effects: [],
           markers: [],
           metadata: {},
-        });
+        };
+        children.push(gap);
+        if (trackId === "v1" && includeAudio) {
+          audioChildren.push({
+            ...gap,
+            name: "a1-gap",
+            effects: [],
+            markers: [],
+            metadata: {},
+          });
+        }
       }
 
       const asset = assets.get(trim.source.assetId);
@@ -213,17 +261,27 @@ export function exportPlanToOtio(
         `${trim.source.assetId}.mp4`;
 
       const effects: OtioEffect[] = [];
-      if (trim.speed) {
-        const scalar = rationalToNumber(trim.speed);
-        if (Math.abs(scalar - 1) > 1e-6) {
-          effects.push({
-            OTIO_SCHEMA: "LinearTimeWarp.1",
-            name: "Speed",
-            effect_name: "LinearTimeWarp",
-            time_scalar: scalar,
-            metadata: { aveSpeed: trim.speed },
-          });
-        }
+      const baseScalar = trim.speed ? rationalToNumber(trim.speed) : 1;
+      const signedScalar = trim.reverse ? -baseScalar : baseScalar;
+      if (trim.reverse || Math.abs(baseScalar - 1) > 1e-6) {
+        effects.push({
+          OTIO_SCHEMA: "LinearTimeWarp.1",
+          name: trim.reverse ? "ReverseSpeed" : "Speed",
+          effect_name: "LinearTimeWarp",
+          time_scalar: signedScalar,
+          metadata: {
+            ...(trim.speed ? { aveSpeed: trim.speed } : {}),
+            ...(trim.reverse ? { aveReverse: true } : {}),
+          },
+        });
+      }
+      if (trim.frameHold) {
+        effects.push({
+          OTIO_SCHEMA: "Effect.1",
+          name: "FrameHold",
+          effect_name: "FreezeFrame",
+          metadata: { aveFrameHold: trim.frameHold },
+        });
       }
 
       const transform = transformByClip.get(trim.clipId);
@@ -253,16 +311,44 @@ export function exportPlanToOtio(
             opId: trim.opId,
             order: trim.order,
             recordRange: trim.recordRange,
+            ...(trim.fadeIn ? { fadeIn: trim.fadeIn } : {}),
+            ...(trim.fadeOut ? { fadeOut: trim.fadeOut } : {}),
             ...(transform ? { transform } : {}),
           },
         },
       };
       children.push(clip);
 
-      if (trackId === "v1") {
+      if (trackId === "v1" && includeAudio) {
+        const audioSource = audio?.source ?? trim.source;
+        const audioAsset = assets.get(audioSource.assetId);
+        const audioTargetUrl =
+          options.resolveMediaUrl?.(audioSource.assetId, audioAsset) ??
+          audioAsset?.displayName ??
+          `${audioSource.assetId}.mp4`;
+        const audioEffects: OtioEffect[] = effects
+          .filter((e) => e.OTIO_SCHEMA === "LinearTimeWarp.1")
+          .map((e) => ({ ...e, metadata: { ...e.metadata } }));
         audioChildren.push({
-          ...clip,
+          OTIO_SCHEMA: "Clip.1",
           name: `${trim.clipId}-audio`,
+          source_range: toOtioRange(audio?.sourceRange ?? trim.sourceRange, rate),
+          media_reference: {
+            OTIO_SCHEMA: "ExternalReference.1",
+            name: audioAsset?.displayName ?? audioSource.assetId,
+            target_url: audioTargetUrl,
+            available_range: null,
+            metadata: {
+              ave: {
+                assetId: audioSource.assetId,
+                assetContentHash: audioSource.assetContentHash,
+                streamUid: audioSource.streamUid,
+                probeRevision: audioSource.probeRevision,
+              },
+            },
+          },
+          effects: audioEffects,
+          markers: [],
           metadata: {
             ave: {
               clipId: trim.clipId,
@@ -290,12 +376,17 @@ export function exportPlanToOtio(
               leftClipId: transition.leftClipId,
               rightClipId: transition.rightClipId,
               duration: transition.duration,
+              ...(transition.audioCurve ? { audioCurve: transition.audioCurve } : {}),
             },
           },
         };
         children.push(otioTransition);
-        if (trackId === "v1") {
-          audioChildren.push({ ...otioTransition, name: `${transition.opId}-audio` });
+        if (trackId === "v1" && includeAudio) {
+          audioChildren.push({
+            ...otioTransition,
+            name: `${transition.opId}-audio`,
+            metadata: { ave: { ...(otioTransition.metadata.ave as Record<string, unknown>) } },
+          });
         }
       }
 
@@ -320,19 +411,21 @@ export function exportPlanToOtio(
           }))
         : [];
 
-    videoTracks.push({
-      OTIO_SCHEMA: "Track.1",
-      name: trackId.toUpperCase(),
-      kind: "Video",
-      children,
-      effects: [],
-      markers,
-      metadata: { aveTrackId: trackId },
-    });
+    if (includeVideo) {
+      videoTracks.push({
+        OTIO_SCHEMA: "Track.1",
+        name: trackId.toUpperCase(),
+        kind: "Video",
+        children,
+        effects: [],
+        markers,
+        metadata: { aveTrackId: trackId },
+      });
+    }
   }
 
   const tracks: OtioTrack[] = [...videoTracks];
-  if (audioChildren.length > 0) {
+  if (includeAudio && audioChildren.length > 0) {
     tracks.push({
       OTIO_SCHEMA: "Track.1",
       name: "A1",
@@ -342,7 +435,9 @@ export function exportPlanToOtio(
       markers: [],
       metadata: {
         aveTrackId: "a1",
-        ...(draft.audioTrackOperations?.length ? { audioTrackOperations: draft.audioTrackOperations } : {}),
+        ...(draft.audioTrackOperations?.length
+          ? { audioTrackOperations: draft.audioTrackOperations }
+          : {}),
       },
     });
   }
@@ -365,7 +460,10 @@ export function exportPlanToOtio(
         projectId: draft.projectId,
         baseTimelineRevision: draft.baseTimelineRevision,
         baseAssetManifestHash: draft.baseAssetManifestHash,
+        ...(draft.sequenceRate ? { sequenceRate: draft.sequenceRate } : {}),
+        ...(draft.outputRate ? { outputRate: draft.outputRate } : {}),
         ...(draft.outputRange ? { outputRange: draft.outputRange } : {}),
+        ...(draft.outputMedia ? { outputMedia: draft.outputMedia } : {}),
       },
     },
   };
@@ -389,5 +487,6 @@ export function exportEditingDocumentToOtio(
 }
 
 export function serializeOtio(timeline: OtioTimeline): string {
-  return `${JSON.stringify(timeline, null, 2)}\n`;
+  return `${JSON.stringify(timeline, null, 2)}
+`;
 }

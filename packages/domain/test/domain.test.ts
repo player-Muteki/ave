@@ -11,6 +11,8 @@ import {
   assertObjectEditTransition,
   assertRenderablePreview,
   canonicalJson,
+  rationalSeconds,
+  reduceRational,
   authorizeVideoMethod,
   candidateManifestHash,
   checkSeamContinuity,
@@ -859,5 +861,53 @@ describe("@ave/domain", () => {
     const serialized = canonicalJson({ b: 2, ignored: undefined, a: [1, undefined, { z: 1, x: undefined, y: 2 }] });
     expect(serialized).toBe('{"a":[1,null,{"y":2,"z":1}],"b":2}');
     expect(JSON.parse(serialized)).toEqual({ a: [1, null, { y: 2, z: 1 }], b: 2 });
+  });
+
+  it("reduces fractions by GCD in rationalAdd/rationalSub and keeps 64-segment NTSC timelines exact without float overflow", () => {
+    expect(reduceRational(1001n, 30000n)).toEqual({ num: "1001", den: "30000" });
+    expect(rationalAdd({ num: "1001", den: "30000" }, { num: "28999", den: "30000" })).toEqual({
+      num: "1",
+      den: "1",
+    });
+    expect(rationalSub({ num: "60000", den: "30000" }, { num: "15000", den: "30000" })).toEqual({
+      num: "3",
+      den: "2",
+    });
+
+    // Summing 64 NTSC segments with varying denominators (1001, 30000, 24000, 90000)
+    // previously multiplied denominators into >250 digits, overflowing IEEE-754 Number to Infinity.
+    const denoms = ["1001", "30000", "24000", "90000"];
+    const trims = Array.from({ length: 64 }, (_, i) => {
+      const den = denoms[i % denoms.length]!;
+      return {
+        opId: `op-${i + 1}`,
+        order: String(i + 1),
+        trackId: "v1" as const,
+        clipId: `clip-${i + 1}`,
+        source: { assetId: "a1", assetContentHash: "a".repeat(64), streamUid: "stream:0", probeRevision: "1" },
+        sourceRange: { start: { num: "0", den: "1" }, duration: { num: den, den } },
+        recordRange: { start: { num: String(i), den: "1" }, duration: { num: den, den } },
+      };
+    });
+    const summary = summarizeDraftTimeline({
+      schemaVersion: "video.edit-plan/v1",
+      projectId: "p-ntsc-64",
+      baseTimelineRevision: "1",
+      baseAssetManifestHash: "a".repeat(64),
+      preferredDeterministicBackendId: "ffmpeg",
+      intent: "64 NTSC segments",
+      trimOperations: trims,
+      transformOperations: [],
+      audioOperations: [],
+      transitionOperations: [],
+      subtitleOperations: [],
+      generationRequests: [],
+      qaRequirements: [],
+      externalDestinations: [],
+      maxCostMicros: "0",
+    });
+    expect(summary.mainDurationSeconds).toBe("64.000");
+    expect(summary.effectiveMainDurationSeconds).toBe("64.000");
+    expect(rationalSeconds({ num: (64n * 10n ** 400n).toString(), den: (10n ** 400n).toString() })).toBe("64.000");
   });
 });

@@ -17,6 +17,8 @@ it("restores the chat reading anchor and tool disclosure, pages upwards, and fin
       process.env.AVE_TEST_CHROMIUM ??
       [
         chromium.executablePath(),
+        "/usr/lib/chromium/chromium",
+        "/opt/google/chrome/chrome",
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
       ].find(existsSync),
   });

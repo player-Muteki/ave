@@ -60,7 +60,7 @@ it("creates an automatic workspace with separate persistent chats, GFM messages,
   try {
     daemon = await AveDaemon.create({ aveHome: home, planner: { baseUrl: `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`, model: "workspace-protocol-fixture" } });
     const address = await daemon.start();
-    const browser = await chromium.launch({ executablePath: process.env.AVE_TEST_CHROMIUM ?? [chromium.executablePath(), "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find(existsSync) });
+    const browser = await chromium.launch({ executablePath: process.env.AVE_TEST_CHROMIUM ?? [chromium.executablePath(), "/usr/lib/chromium/chromium", "/opt/google/chrome/chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find(existsSync) });
     try {
       const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
       const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
@@ -340,7 +340,7 @@ it("finds an unvisited chat past the first result page and preserves the search 
   try {
     await client.connect();
     const base = await client.createProject({requestId: "base", title: "主项目", automaticExecution: true});
-    const browser = await chromium.launch({ executablePath: process.env.AVE_TEST_CHROMIUM ?? [chromium.executablePath(), "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find(existsSync) });
+    const browser = await chromium.launch({ executablePath: process.env.AVE_TEST_CHROMIUM ?? [chromium.executablePath(), "/usr/lib/chromium/chromium", "/opt/google/chrome/chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find(existsSync) });
     try {
       const page = await browser.newPage({viewport: {width: 800, height: 700}});
       const url = pathToFileURL(path.resolve("apps/web/dist/browser/index.html"));

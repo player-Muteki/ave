@@ -1566,7 +1566,7 @@ ops.forEach((op, i) => {
           "-v", "error", "-nostdin", "-y", "-i", input,
           // Everything is copied except the sound: picture, sidecar captions and
           // container timing stay exactly as they were rendered.
-          "-map", "0", "-c", "copy", "-c:a", "aac", "-ar", "48000",
+          "-map", "0", "-c", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
           "-af", [...filters, ...(samples ? ["apad", `atrim=end_sample=${samples}`] : [])].join(","),
           "-movie_timescale", "48000", "-movflags", "+faststart",
           output,

@@ -54,6 +54,7 @@ export interface AveClientOptions {
   reconnect?: boolean;
   reconnectBaseMs?: number;
   requestTimeoutMs?: number;
+  connectTimeoutMs?: number;
 }
 
 interface PendingRequest {
@@ -395,13 +396,47 @@ export class AveClient {
       throw new EditorError("UPSTREAM_UNAVAILABLE", "No WebSocket implementation available");
     }
 
+    const connectTimeoutMs =
+      this.options.connectTimeoutMs ?? this.options.requestTimeoutMs ?? 15_000;
+
     return new Promise<EditorPrincipal>((resolve, reject) => {
       const ws = new Ctor(this.options.url);
       ws.binaryType = "arraybuffer";
       this.ws = ws;
       let settled = false;
+      const connectTimer =
+        connectTimeoutMs > 0
+          ? setTimeout(() => {
+              if (settled) return;
+              settled = true;
+              if (this.ws === ws) {
+                this.ws = null;
+                this.principal = null;
+              }
+              try {
+                ws.close(4000, "handshake timeout");
+              } catch {
+                // ignore close errors
+              }
+              reject(
+                new EditorError(
+                  "UPSTREAM_UNAVAILABLE",
+                  "WebSocket handshake timed out",
+                  true,
+                ),
+              );
+              if (!this.closedByCaller && (this.options.reconnect ?? true)) {
+                this.scheduleReconnect();
+              }
+            }, connectTimeoutMs)
+          : null;
+
+      const clearConnectTimer = () => {
+        if (connectTimer) clearTimeout(connectTimer);
+      };
 
       const onOpen = () => {
+        if (this.closedByCaller || this.ws !== ws) return;
         this.sendJson({
           kind: "hello",
           protocolVersion: AVE_WS_PROTOCOL_VERSION,
@@ -415,6 +450,7 @@ export class AveClient {
             ? (rawEvent as { data: unknown }).data
             : rawEvent;
         const { text, bytes } = await rawMessageToTextOrBytes(raw);
+        if (this.closedByCaller || this.ws !== ws) return;
         if (bytes) {
           // Handle binary response frame
           try {
@@ -439,6 +475,7 @@ export class AveClient {
         }
         switch (parsed.kind) {
           case "hello_ack": {
+            clearConnectTimer();
             this.principal = parsed.principal;
             this.reconnectAttempt = 0;
             for (const listener of this.connectionListeners) listener(true);
@@ -484,6 +521,7 @@ export class AveClient {
                 entry.reject(err);
               }
             } else if (!settled) {
+              clearConnectTimer();
               settled = true;
               reject(err);
             }
@@ -497,6 +535,7 @@ export class AveClient {
       };
 
       const onCloseOrError = () => {
+        clearConnectTimer();
         if (this.ws !== null && this.ws !== ws) return;
         const wasConnected = this.principal !== null;
         this.ws = null;

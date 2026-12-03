@@ -268,6 +268,12 @@ export class ContentAddressedStore {
           await rm(blobPath, { force: true });
         }
       }
+      if (!dryRun) {
+        const remaining = await readdir(shardDir).catch(() => ["keep"]);
+        if (remaining.length === 0) {
+          await rm(shardDir, { recursive: true, force: true }).catch(() => {});
+        }
+      }
     }
 
     const tempEntries = await readdir(this.temporary, { withFileTypes: true }).catch(() => []);

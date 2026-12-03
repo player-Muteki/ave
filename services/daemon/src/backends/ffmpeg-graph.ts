@@ -298,7 +298,8 @@ for (const trackId of audioOnly ? [] : trackOrder) {
     vAcc = `vacc_${tag}_${k}`;
     vAccDur = offset + segDur(i);
   }
-  filters.push(`[${vAcc}]null[vcat_${tag}]`);
+  const trRate = gridRate ?? assets.get(ops[indices[0]!]!.source.assetId)?.streams.find((s) => s.streamUid === ops[indices[0]!]!.source.streamUid)?.averageRate;
+  filters.push(trRate ? `[${vAcc}]settb=${sourceTimeBase},setpts=N*${trRate.den}/(${trRate.num}*TB)[vcat_${tag}]` : `[${vAcc}]null[vcat_${tag}]`);
   trackOut.push(`[vcat_${tag}]`);
 }
 
@@ -336,17 +337,13 @@ export function programDurationOf(
   ops: AcceptedEditPlan["trimOperations"],
   transitions: AcceptedEditPlan["transitionOperations"],
 ): Rational {
-  const step = (a: Rational, b: Rational, sign: 1n | -1n): Rational => ({
-    num: String(BigInt(a.num) * BigInt(b.den) + sign * BigInt(b.num) * BigInt(a.den)),
-    den: String(BigInt(a.den) * BigInt(b.den)),
-  });
   let total: Rational = { num: "0", den: "1" };
   for (const op of ops) {
-    if (op.trackId === "v1") total = step(total, op.recordRange.duration, 1n);
+    if (op.trackId === "v1") total = rationalAdd(total, op.recordRange.duration);
   }
   for (const tr of transitions) {
     const left = ops.find((op) => op.clipId === tr.leftClipId);
-    if (left?.trackId === "v1") total = step(total, tr.duration, -1n);
+    if (left?.trackId === "v1") total = rationalSub(total, tr.duration);
   }
   return total;
 }

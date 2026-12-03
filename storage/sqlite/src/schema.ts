@@ -281,4 +281,12 @@ CREATE TABLE IF NOT EXISTS upload_chunks (
   chunk_sha256 TEXT NOT NULL,
   PRIMARY KEY(upload_id, offset)
 );
+
+CREATE INDEX IF NOT EXISTS idx_assets_project ON assets(project_id);
+CREATE INDEX IF NOT EXISTS idx_plans_project_hash ON plans(project_id, plan_hash);
+CREATE INDEX IF NOT EXISTS idx_approvals_project_hash ON approvals(project_id, plan_hash);
+CREATE INDEX IF NOT EXISTS idx_jobs_project ON jobs(project_id);
+CREATE INDEX IF NOT EXISTS idx_artifacts_job ON artifacts(job_id);
+CREATE INDEX IF NOT EXISTS idx_events_project_seq_int ON events(project_id, CAST(seq AS INTEGER));
+CREATE INDEX IF NOT EXISTS idx_outbox_project_seq_int ON outbox(project_id, CAST(seq AS INTEGER));
 `;

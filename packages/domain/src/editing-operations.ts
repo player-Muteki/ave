@@ -29,11 +29,32 @@ function insert(draft: EditPlanDraftV1, clip: Trim, before?: string) {
   trims.splice(index, 0, clip);
 }
 
+function clampFadesToDuration(op: { fadeIn?: Rational; fadeOut?: Rational }, duration: Rational) {
+  if (op.fadeIn && rationalCompare(op.fadeIn, duration) > 0) {
+    op.fadeIn = structuredClone(duration);
+  }
+  if (op.fadeOut && rationalCompare(op.fadeOut, duration) > 0) {
+    op.fadeOut = structuredClone(duration);
+  }
+  if (op.fadeIn && op.fadeOut) {
+    const fadeSum = addEditingTime(op.fadeIn, op.fadeOut);
+    if (rationalCompare(fadeSum, duration) > 0) {
+      const remaining = sub(duration, op.fadeIn);
+      if (rationalCompare(remaining, zero) > 0) {
+        op.fadeOut = remaining;
+      } else {
+        delete op.fadeOut;
+      }
+    }
+  }
+}
+
 /** Lay out record time per track, preserving relative caption timing on the dissolved program clock. */
 function reflow(document: EditingDocument, oldPositions: Map<string, TimeRange>) {
   const { draft } = document;
   const cursors = new Map<string, Rational>();
   const orders = new Map<string, number>();
+  const trimsByTrack = new Map<string, Trim[]>();
   for (const clip of draft.trimOperations) {
     const order = (orders.get(clip.trackId) ?? 0) + 1;
     const start = cursors.get(clip.trackId) ?? (clip.trackId === "v1" ? zero : clip.recordRange.start);
@@ -41,11 +62,29 @@ function reflow(document: EditingDocument, oldPositions: Map<string, TimeRange>)
     clip.order = String(order);
     orders.set(clip.trackId, order);
     cursors.set(clip.trackId, end(clip.recordRange));
+    const list = trimsByTrack.get(clip.trackId) ?? [];
+    list.push(clip);
+    trimsByTrack.set(clip.trackId, list);
   }
   for (const op of [...draft.audioOperations, ...draft.transformOperations]) {
     const trim = clipOf(draft, op.clipId);
     op.recordRange = structuredClone(trim.recordRange);
+    op.order = trim.order;
   }
+  // Keep only transitions that still connect consecutive segments on the same track,
+  // and synchronize their order with the left clip.
+  draft.transitionOperations = draft.transitionOperations.filter(tr => {
+    const left = draft.trimOperations.find(op => op.clipId === tr.leftClipId);
+    const right = draft.trimOperations.find(op => op.clipId === tr.rightClipId);
+    if (!left || !right || left.trackId !== right.trackId) return false;
+    const trackClips = trimsByTrack.get(left.trackId) ?? [];
+    const leftIdx = trackClips.indexOf(left);
+    if (leftIdx < 0 || trackClips[leftIdx + 1] !== right) return false;
+    tr.trackId = left.trackId;
+    tr.order = left.order;
+    tr.clipId = right.clipId;
+    return true;
+  });
   const positions = editingProgramRanges(document);
   for (const cue of draft.subtitleOperations) {
     const old = oldPositions.get(cue.clipId);
@@ -73,6 +112,8 @@ function split(document: EditingDocument, clip: Trim, at: Rational, rightId: str
   clip.sourceRange.duration = consumed;
   delete clip.fadeOut;
   delete right.fadeIn;
+  clampFadesToDuration(clip, leftLength);
+  clampFadesToDuration(right, rightLength);
   draft.trimOperations.splice(draft.trimOperations.indexOf(clip) + 1, 0, right);
   for (const list of [draft.audioOperations, draft.transformOperations] as const) {
     const entry = list.find(op => op.clipId === clip.clipId);
@@ -87,8 +128,13 @@ function split(document: EditingDocument, clip: Trim, at: Rational, rightId: str
     entry.recordRange = structuredClone(clip.recordRange);
     delete entry.fadeOut;
     delete clone.fadeIn;
-    if ("gainMilli" in clone) draft.audioOperations.push(clone);
-    else draft.transformOperations.push(clone);
+    if ("gainMilli" in clone) {
+      clampFadesToDuration(entry, leftLength);
+      clampFadesToDuration(clone, rightLength);
+      draft.audioOperations.push(clone);
+    } else {
+      draft.transformOperations.push(clone);
+    }
   }
   for (const tr of draft.transitionOperations) if (tr.leftClipId === clip.clipId) tr.leftClipId = rightId;
   for (const cue of cues) if (rationalCompare(cue.range.start, at) >= 0) cue.clipId = rightId;
@@ -126,7 +172,8 @@ function edit(document: EditingDocument, change: EditingOperation) {
       draft.transformOperations = draft.transformOperations.filter(op => op.clipId !== change.clipId);
       draft.subtitleOperations = draft.subtitleOperations.filter(op => op.clipId !== change.clipId);
       draft.transitionOperations = draft.transitionOperations.filter(op => op.leftClipId !== change.clipId && op.rightClipId !== change.clipId);
-      document.splitSources = document.splitSources.filter(op => op.clipId !== change.clipId);
+      document.protectedClips = document.protectedClips.filter(op => op.clipId !== change.clipId);
+      document.splitSources = document.splitSources.filter(op => op.clipId !== change.clipId && op.parentClipId !== change.clipId);
       break;
     }
     case "trim": {
@@ -134,11 +181,16 @@ function edit(document: EditingDocument, change: EditingOperation) {
       const clip = clipOf(draft, change.clipId);
       const delta = sub(change.sourceRange.start, clip.sourceRange.start);
       const length = over(change.sourceRange.duration, clip.speed ?? one);
-      for (const op of [...draft.audioOperations, ...draft.transformOperations].filter(op => op.clipId === clip.clipId)) {
+      for (const op of draft.audioOperations.filter(op => op.clipId === clip.clipId)) {
         op.sourceRange = { start: addEditingTime(op.sourceRange.start, delta), duration: change.sourceRange.duration };
+        clampFadesToDuration(op, length);
+      }
+      for (const op of draft.transformOperations.filter(op => op.clipId === clip.clipId)) {
+        op.sourceRange = { start: addEditingTime(op.sourceRange.start, delta), duration: length };
       }
       clip.sourceRange = change.sourceRange;
       clip.recordRange = { start: clip.recordRange.start, duration: length };
+      clampFadesToDuration(clip, length);
       break;
     }
     case "move": {

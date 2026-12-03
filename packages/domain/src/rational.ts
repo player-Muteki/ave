@@ -29,38 +29,57 @@ export function rationalEquals(a: Rational, b: Rational): boolean {
   return BigInt(a.num) * BigInt(b.den) === BigInt(b.num) * BigInt(a.den);
 }
 
+export function reduceRational(num: bigint, den: bigint): Rational {
+  if (den === 0n) {
+    editorFailure("INVALID_ARGUMENT", "Rational denominator cannot be zero");
+  }
+  const normNum = den < 0n ? -num : num;
+  const normDen = den < 0n ? -den : den;
+  let a = normNum < 0n ? -normNum : normNum;
+  let b = normDen;
+  while (b !== 0n) [a, b] = [b, a % b];
+  return { num: (normNum / a).toString(), den: (normDen / a).toString() };
+}
+
+function reduced(num: bigint, den: bigint): Rational {
+  return reduceRational(num, den);
+}
+
 export function rationalAdd(a: Rational, b: Rational): Rational {
-  return {
-    num: (BigInt(a.num) * BigInt(b.den) + BigInt(b.num) * BigInt(a.den)).toString(),
-    den: (BigInt(a.den) * BigInt(b.den)).toString(),
-  };
+  return reduceRational(
+    BigInt(a.num) * BigInt(b.den) + BigInt(b.num) * BigInt(a.den),
+    BigInt(a.den) * BigInt(b.den),
+  );
 }
 
 export function rationalSub(a: Rational, b: Rational): Rational {
-  return {
-    num: (BigInt(a.num) * BigInt(b.den) - BigInt(b.num) * BigInt(a.den)).toString(),
-    den: (BigInt(a.den) * BigInt(b.den)).toString(),
-  };
+  return reduceRational(
+    BigInt(a.num) * BigInt(b.den) - BigInt(b.num) * BigInt(a.den),
+    BigInt(a.den) * BigInt(b.den),
+  );
 }
 
 export function rationalCompare(a: Rational, b: Rational): -1 | 0 | 1 {
-  const lhs = BigInt(a.num) * BigInt(b.den);
-  const rhs = BigInt(b.num) * BigInt(a.den);
+  const normA = BigInt(a.den) < 0n ? { num: -BigInt(a.num), den: -BigInt(a.den) } : { num: BigInt(a.num), den: BigInt(a.den) };
+  const normB = BigInt(b.den) < 0n ? { num: -BigInt(b.num), den: -BigInt(b.den) } : { num: BigInt(b.num), den: BigInt(b.den) };
+  const lhs = normA.num * normB.den;
+  const rhs = normB.num * normA.den;
   if (lhs < rhs) return -1;
   if (lhs > rhs) return 1;
   return 0;
 }
 
 export function rationalSeconds(r: Rational): string {
-  const value = Number(r.num) / Number(r.den);
-  return Number.isFinite(value) ? value.toFixed(3) : "0";
-}
-
-function reduced(num: bigint, den: bigint): Rational {
-  let a = num < 0n ? -num : num;
-  let b = den;
-  while (b !== 0n) [a, b] = [b, a % b];
-  return { num: (num / a).toString(), den: (den / a).toString() };
+  const den = BigInt(r.den);
+  if (den === 0n) return "0";
+  const rawNum = BigInt(r.num);
+  const negative = (rawNum < 0n) !== (den < 0n) && rawNum !== 0n;
+  const absNum = rawNum < 0n ? -rawNum : rawNum;
+  const absDen = den < 0n ? -den : den;
+  const scaledMillis = (absNum * 1000n + absDen / 2n) / absDen;
+  const whole = scaledMillis / 1000n;
+  const frac = (scaledMillis % 1000n).toString().padStart(3, "0");
+  return `${negative ? "-" : ""}${whole}.${frac}`;
 }
 
 /** Resolve a user's playback-time selection on a *verified* constant-rate video stream. */
