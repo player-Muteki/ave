@@ -36,6 +36,27 @@ export const WsHelloAckSchema = z
   })
   .strict();
 
+export const WsPairRedeemSchema = z
+  .object({
+    kind: z.literal("pair_redeem"),
+    protocolVersion: z.literal(AVE_WS_PROTOCOL_VERSION),
+    invitationId: z.string().min(1).max(128),
+    token: z.string().min(1).max(512),
+    deviceLabel: z.string().min(1).max(128).optional(),
+  })
+  .strict();
+
+export const WsPairRedeemAckSchema = z
+  .object({
+    kind: z.literal("pair_redeem_ack"),
+    protocolVersion: z.literal(AVE_WS_PROTOCOL_VERSION),
+    deviceId: z.string().min(1).max(128),
+    credential: z.string().min(1).max(512),
+    principal: EditorPrincipalSchema,
+    serverTime: z.string().datetime(),
+  })
+  .strict();
+
 export const WsRequestSchema = z
   .object({
     kind: z.literal("request"),
@@ -89,6 +110,7 @@ export const WsEventPushSchema = z
 
 export const WsClientMessageSchema = z.discriminatedUnion("kind", [
   WsHelloSchema,
+  WsPairRedeemSchema,
   WsRequestSchema,
   WsSubscribeSchema,
   WsUnsubscribeSchema,
@@ -96,6 +118,7 @@ export const WsClientMessageSchema = z.discriminatedUnion("kind", [
 
 export const WsServerMessageSchema = z.discriminatedUnion("kind", [
   WsHelloAckSchema,
+  WsPairRedeemAckSchema,
   WsResponseSchema,
   WsErrorSchema,
   WsEventPushSchema,
@@ -103,6 +126,8 @@ export const WsServerMessageSchema = z.discriminatedUnion("kind", [
 
 export type WsHello = z.infer<typeof WsHelloSchema>;
 export type WsHelloAck = z.infer<typeof WsHelloAckSchema>;
+export type WsPairRedeem = z.infer<typeof WsPairRedeemSchema>;
+export type WsPairRedeemAck = z.infer<typeof WsPairRedeemAckSchema>;
 export type WsRequest = z.infer<typeof WsRequestSchema>;
 export type WsResponse = z.infer<typeof WsResponseSchema>;
 export type WsError = z.infer<typeof WsErrorSchema>;

@@ -41,6 +41,41 @@ export class AveStore {
     this.coordinator.bindCas(cas);
   }
 
+  /**
+   * Conservatively scans all persisted state tables for 64-hex SHA-256 blob
+   * references so CAS garbage collection never removes any live asset, proxy,
+   * probe, frame index, artifact, mask, render, or upload reference.
+   */
+  collectReferencedBlobs(): Set<string> {
+    const referenced = new Set<string>();
+    const hexPattern = /\b[0-9a-f]{64}\b/g;
+    const sources: ReadonlyArray<{ table: string; column: string }> = [
+      { table: "assets", column: "document" },
+      { table: "jobs", column: "document" },
+      { table: "object_edits", column: "document" },
+      { table: "mask_anchors", column: "document" },
+      { table: "editing_versions", column: "document" },
+      { table: "editing_candidates", column: "payload" },
+      { table: "editing_renders", column: "document" },
+      { table: "plans", column: "document" },
+      { table: "artifacts", column: "document" },
+      { table: "preview_sheets", column: "blob" },
+      { table: "contact_sheets", column: "blob" },
+      { table: "uploads", column: "expected_sha256" },
+      { table: "upload_receipts", column: "sha256" },
+    ];
+    for (const { table, column } of sources) {
+      const rows = this.coordinator.rows(`SELECT ${column} FROM ${table}`);
+      for (const text of rows) {
+        if (typeof text !== "string") continue;
+        for (const match of text.matchAll(hexPattern)) {
+          referenced.add(match[0]);
+        }
+      }
+    }
+    return referenced;
+  }
+
   close(): void {
     this.coordinator.close();
   }

@@ -110,6 +110,110 @@ export class AveClient {
   private readonly subscriptions = new Map<string, SubscriptionEntry>();
   private readonly connectionListeners = new Set<(connected: boolean) => void>();
 
+  static async redeemPairingInvitation(options: {
+    url: string;
+    invitationId: string;
+    token: string;
+    deviceLabel?: string;
+    WebSocketImpl?: WebSocketConstructor;
+    requestTimeoutMs?: number;
+  }): Promise<{ deviceId: string; credential: string; principal: EditorPrincipal }> {
+    const Impl =
+      options.WebSocketImpl ??
+      (globalThis.WebSocket as unknown as WebSocketConstructor | undefined);
+    if (!Impl) {
+      throw new EditorError("UPSTREAM_UNAVAILABLE", "No WebSocket implementation available");
+    }
+    const timeoutMs = options.requestTimeoutMs ?? 15_000;
+    return new Promise((resolve, reject) => {
+      const ws = new Impl(options.url);
+      ws.binaryType = "arraybuffer";
+      let settled = false;
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          ws.close();
+        } catch {
+          // ignore close errors
+        }
+        fn();
+      };
+      const timer = setTimeout(() => {
+        finish(() =>
+          reject(new EditorError("UPSTREAM_UNAVAILABLE", "Pairing invitation timed out", true)),
+        );
+      }, timeoutMs);
+
+      const onOpen = () => {
+        ws.send(
+          JSON.stringify({
+            kind: "pair_redeem",
+            protocolVersion: AVE_WS_PROTOCOL_VERSION,
+            invitationId: options.invitationId,
+            token: options.token,
+            ...(options.deviceLabel ? { deviceLabel: options.deviceLabel } : {}),
+          }),
+        );
+      };
+
+      const onMessage = async (rawEvent: unknown) => {
+        const raw =
+          rawEvent && typeof rawEvent === "object" && "data" in rawEvent
+            ? (rawEvent as { data: unknown }).data
+            : rawEvent;
+        const { text } = await rawMessageToTextOrBytes(raw);
+        if (typeof text !== "string") return;
+        let parsed;
+        try {
+          parsed = WsServerMessageSchema.parse(JSON.parse(text));
+        } catch {
+          return;
+        }
+        if (parsed.kind === "pair_redeem_ack") {
+          finish(() =>
+            resolve({
+              deviceId: parsed.deviceId,
+              credential: parsed.credential,
+              principal: parsed.principal,
+            }),
+          );
+          return;
+        }
+        if (parsed.kind === "error") {
+          finish(() =>
+            reject(
+              new EditorError(
+                parsed.error.code,
+                parsed.error.sanitizedDetail,
+                parsed.error.retryable,
+              ),
+            ),
+          );
+        }
+      };
+
+      const onCloseOrError = () => {
+        finish(() =>
+          reject(new EditorError("UPSTREAM_UNAVAILABLE", "Pairing connection closed", true)),
+        );
+      };
+
+      if (typeof ws.addEventListener === "function") {
+        ws.addEventListener("open", onOpen);
+        ws.addEventListener("message", (ev) => void onMessage(ev));
+        ws.addEventListener("close", onCloseOrError);
+        ws.addEventListener("error", onCloseOrError);
+      } else if (typeof ws.on === "function") {
+        ws.on("open", onOpen);
+        ws.on("message", (data) => void onMessage(data));
+        ws.on("close", onCloseOrError);
+        ws.on("error", onCloseOrError);
+      }
+    });
+  }
+
   constructor(private readonly options: AveClientOptions) {}
 
   get currentPrincipal(): EditorPrincipal | null {

@@ -22,10 +22,14 @@ import type { AveRpcRegistry } from "./rpc-registry.js";
 
 interface ClientConnection {
   ws: WebSocket;
+  remoteAddress: string;
   principal: EditorPrincipal | null;
   deviceId: string | null;
   subscriptions: Map<string, bigint>;
 }
+
+const PAIR_RATE_WINDOW_MS = 60_000;
+const PAIR_MAX_FAILURES_PER_WINDOW = 5;
 
 function sameToken(expected: string, candidate: string): boolean {
   const a = Buffer.from(expected, "utf8");
@@ -37,6 +41,7 @@ export class AveWsServer {
   private httpServer: Server | null = null;
   private wss: WebSocketServer | null = null;
   private readonly clients = new Set<ClientConnection>();
+  private readonly pairFailures = new Map<string, number[]>();
   private unsubscribeRevoke?: () => void;
 
   constructor(
@@ -78,7 +83,7 @@ export class AveWsServer {
     });
 
     this.wss = new WebSocketServer({ server: this.httpServer, path: "/ws", maxPayload: 1024 * 1024 });
-    this.wss.on("connection", (ws) => this.handleConnection(ws));
+    this.wss.on("connection", (ws, req) => this.handleConnection(ws, req.socket.remoteAddress ?? "unknown"));
 
     await new Promise<void>((resolve) => {
       this.httpServer!.listen(this.options.port, this.options.host, () => resolve());
@@ -134,9 +139,10 @@ export class AveWsServer {
     }
   }
 
-  private handleConnection(ws: WebSocket): void {
+  private handleConnection(ws: WebSocket, remoteAddress: string): void {
     const conn: ClientConnection = {
       ws,
+      remoteAddress,
       principal: null,
       deviceId: null,
       subscriptions: new Map(),
@@ -240,6 +246,53 @@ export class AveWsServer {
           error: describeEditorError(error),
         });
         conn.ws.close(4001, "authentication failed");
+      }
+      return;
+    }
+
+    if (msg.kind === "pair_redeem") {
+      const now = Date.now();
+      const recent = (this.pairFailures.get(conn.remoteAddress) ?? []).filter(
+        (ts) => now - ts < PAIR_RATE_WINDOW_MS,
+      );
+      if (recent.length >= PAIR_MAX_FAILURES_PER_WINDOW) {
+        this.pairFailures.set(conn.remoteAddress, recent);
+        this.sendJson(conn.ws, {
+          kind: "error",
+          ok: false,
+          error: {
+            code: "PERMISSION_DENIED",
+            retryable: true,
+            sanitizedDetail: "Too many failed pairing attempts; try again later",
+          },
+        });
+        conn.ws.close(4001, "pairing rate limited");
+        return;
+      }
+      try {
+        const redeemed = this.options.store.devices.redeemInvitation(
+          msg.invitationId,
+          msg.token,
+        );
+        conn.principal = redeemed.principal;
+        conn.deviceId = redeemed.deviceId;
+        this.sendJson(conn.ws, {
+          kind: "pair_redeem_ack",
+          protocolVersion: AVE_WS_PROTOCOL_VERSION,
+          deviceId: redeemed.deviceId,
+          credential: redeemed.credential,
+          principal: redeemed.principal,
+          serverTime: new Date().toISOString(),
+        });
+      } catch (error) {
+        recent.push(now);
+        this.pairFailures.set(conn.remoteAddress, recent);
+        this.sendJson(conn.ws, {
+          kind: "error",
+          ok: false,
+          error: describeEditorError(error),
+        });
+        conn.ws.close(4001, "pairing failed");
       }
       return;
     }

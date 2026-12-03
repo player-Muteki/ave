@@ -13,7 +13,7 @@ import {
   sha256HexBrowserSafe,
 } from "@ave/client-sdk";
 import type { EditPlanDraftV1, EditorEvent, JobSnapshot, SourceAsset } from "@ave/contracts";
-import { MobileSupervisorSession } from "@ave/mobile";
+import { MobileSupervisorSession, parsePairingUri } from "@ave/mobile";
 import { AveDaemon } from "../src/index.js";
 
 const execFileAsync = promisify(execFile);
@@ -147,18 +147,29 @@ describe("@ave/daemon + @ave/mobile Remote Supervision E2E", () => {
       { role: "viewer", projectIds: [project.projectId] },
     );
 
+    // Parse ave-pair:// URI and pair without exposing ownerToken
+    const pairUri = `ave-pair://v1?ws=${encodeURIComponent(addr.wsUrl)}&inv=${encodeURIComponent(opInv.invitationId)}&tok=${encodeURIComponent(opInv.token)}`;
+    const parsedUri = parsePairingUri(pairUri);
     const mobileOp = await MobileSupervisorSession.pairAndConnect({
-      url: addr.wsUrl,
-      ownerToken: addr.ownerToken,
-      invitation: { invitationId: opInv.invitationId, token: opInv.token },
+      url: parsedUri.url,
+      invitation: { invitationId: parsedUri.invitationId, token: parsedUri.token },
       WebSocketImpl: WebSocket as unknown as new (url: string) => never,
       reconnect: false,
     });
     expect(mobileOp.principal.role).toBe("operator");
 
+    // Replaying a consumed invitation without ownerToken must fail
+    await expect(
+      MobileSupervisorSession.pairAndConnect({
+        url: addr.wsUrl,
+        invitation: { invitationId: opInv.invitationId, token: opInv.token },
+        WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+        reconnect: false,
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+
     const mobileViewer = await MobileSupervisorSession.pairAndConnect({
       url: addr.wsUrl,
-      ownerToken: addr.ownerToken,
       invitation: { invitationId: viewInv.invitationId, token: viewInv.token },
       WebSocketImpl: WebSocket as unknown as new (url: string) => never,
       reconnect: false,
@@ -228,6 +239,35 @@ describe("@ave/daemon + @ave/mobile Remote Supervision E2E", () => {
         reconnect: false,
       }),
     ).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+
+    // Verify per-IP pairing rate limit after repeated bad tokens (1 prior replay + 4 more = 5 -> 6th blocked)
+    for (let i = 0; i < 4; i += 1) {
+      await expect(
+        MobileSupervisorSession.pairAndConnect({
+          url: addr.wsUrl,
+          invitation: { invitationId: "bad-inv", token: `wrong-tok-${i}` },
+          WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+          reconnect: false,
+        }),
+      ).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+    }
+    await expect(
+      MobileSupervisorSession.pairAndConnect({
+        url: addr.wsUrl,
+        invitation: { invitationId: "bad-inv", token: "wrong-tok-limit" },
+        WebSocketImpl: WebSocket as unknown as new (url: string) => never,
+        reconnect: false,
+      }),
+    ).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+
+    // Verify daemon CAS garbage collection preserves live blobs and reclaims orphans
+    const orphan = await daemon.cas.putBytes(Buffer.from("orphan-garbage-blob"), "application/octet-stream");
+    expect(await daemon.cas.has(orphan)).toBe(true);
+    const gc = await daemon.runCasGarbageCollection();
+    expect(gc.referencedBlobs).toBeGreaterThan(0);
+    expect(gc.removedBlobs).toBe(1);
+    expect(await daemon.cas.has(orphan)).toBe(false);
+    expect(await daemon.cas.has(candidate.blob)).toBe(true);
 
     unsubCatch();
     mobileViewer.close();

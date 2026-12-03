@@ -227,6 +227,22 @@ export class AveDaemon {
     return this.addressInfo;
   }
 
+  async runCasGarbageCollection(
+    options: { dryRun?: boolean; tempMaxAgeMs?: number; nowMs?: number } = {},
+  ): Promise<{
+    referencedBlobs: number;
+    removedBlobs: number;
+    reclaimedBytes: bigint;
+    removedTempFiles: number;
+  }> {
+    const referenced = this.store.collectReferencedBlobs();
+    const result = await this.cas.garbageCollect(referenced, options);
+    return {
+      referencedBlobs: referenced.size,
+      ...result,
+    };
+  }
+
   async stop(): Promise<void> {
     await this.workspaces.stop();
     await this.planner.disposeAll();

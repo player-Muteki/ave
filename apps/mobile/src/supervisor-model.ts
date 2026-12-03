@@ -31,6 +31,31 @@ export interface PairedDeviceCredential {
   credential: string;
 }
 
+export interface ParsedPairingUri {
+  url: string;
+  invitationId: string;
+  token: string;
+}
+
+export function parsePairingUri(uri: string): ParsedPairingUri {
+  let parsed: URL;
+  try {
+    parsed = new URL(uri.trim());
+  } catch {
+    throw new Error("Invalid pairing URI format");
+  }
+  if (parsed.protocol !== "ave-pair:" || parsed.hostname !== "v1") {
+    throw new Error("Unsupported pairing URI scheme or version");
+  }
+  const ws = parsed.searchParams.get("ws")?.trim();
+  const invitationId = parsed.searchParams.get("inv")?.trim();
+  const token = parsed.searchParams.get("tok")?.trim();
+  if (!ws || (!ws.startsWith("ws://") && !ws.startsWith("wss://")) || !invitationId || !token) {
+    throw new Error("Pairing URI is missing required ws, inv, or tok parameters");
+  }
+  return { url: ws, invitationId, token };
+}
+
 export interface MobilePairingConnectOptions {
   url: string;
   ownerToken?: string;
@@ -71,38 +96,28 @@ export class MobileSupervisorSession {
       return new MobileSupervisorSession(client, principal, options.device);
     }
 
-    if (options.invitation && options.ownerToken) {
-      const pairingClient = new AveClient({
+    if (options.invitation) {
+      const redeemed = await AveClient.redeemPairingInvitation({
         url: options.url,
-        auth: { kind: "localOwner", token: options.ownerToken },
+        invitationId: options.invitation.invitationId,
+        token: options.invitation.token,
         WebSocketImpl: options.WebSocketImpl,
-        reconnect: false,
       });
-      try {
-        await pairingClient.connect();
-        const redeemed = await pairingClient.call<{
-          deviceId: string;
-          credential: string;
-          principal: EditorPrincipal;
-        }>("video.v1.redeem_invitation", options.invitation);
-        const deviceClient = new AveClient({
-          url: options.url,
-          auth: {
-            kind: "device",
-            deviceId: redeemed.deviceId,
-            credential: redeemed.credential,
-          },
-          WebSocketImpl: options.WebSocketImpl,
-          reconnect: options.reconnect ?? true,
-        });
-        const principal = await deviceClient.connect();
-        return new MobileSupervisorSession(deviceClient, principal, {
+      const deviceClient = new AveClient({
+        url: options.url,
+        auth: {
+          kind: "device",
           deviceId: redeemed.deviceId,
           credential: redeemed.credential,
-        });
-      } finally {
-        pairingClient.close();
-      }
+        },
+        WebSocketImpl: options.WebSocketImpl,
+        reconnect: options.reconnect ?? true,
+      });
+      const principal = await deviceClient.connect();
+      return new MobileSupervisorSession(deviceClient, principal, {
+        deviceId: redeemed.deviceId,
+        credential: redeemed.credential,
+      });
     }
 
     if (options.ownerToken) {
@@ -116,7 +131,7 @@ export class MobileSupervisorSession {
       return new MobileSupervisorSession(ownerClient, principal);
     }
 
-    throw new Error("Provide either paired device credentials, ownerToken + invitation, or ownerToken");
+    throw new Error("Provide either paired device credentials, a pairing invitation, or ownerToken");
   }
 
   listProjects() {
