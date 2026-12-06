@@ -44,13 +44,13 @@ export function AppNavRail({
         </button>
         <button
           type="button"
-          className="ghost ave-app-nav-button"
+          className="ghost ave-app-nav-button ave-panel-toggle"
           aria-label="项目与聊天"
           title="显示或收起项目与聊天"
           aria-pressed={projectsVisible}
           onClick={onToggleProjects}
         >
-          <Icon name="folder" />
+          <Icon name="sidebarLeft" />
         </button>
         <button
           type="button"

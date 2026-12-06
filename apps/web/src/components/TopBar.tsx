@@ -68,7 +68,8 @@ export function TopBar(p: TopBarProps) {
   return (
     <header className="ave-topbar" aria-label="AVE Studio 顶栏">
       <ToolButton
-        icon="panels"
+        icon="sidebarLeft"
+        className="ave-panel-toggle"
         label="显示或收起项目与素材"
         pressed={p.showRail}
         onClick={p.onToggleRail}
@@ -218,6 +219,13 @@ export function TopBar(p: TopBarProps) {
           <Icon name="export" />
           导出
         </button>
+        <ToolButton
+          icon="sidebarRight"
+          className="ave-panel-toggle"
+          label={p.mode === "ai" ? "显示或收起右侧视频预览" : "显示或收起右侧助手面板"}
+          pressed={p.showPreview}
+          onClick={p.mode === "ai" ? p.onTogglePreview : p.onAssistant}
+        />
       </div>
     </header>
   );

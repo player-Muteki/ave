@@ -53,17 +53,19 @@ export function ToolButton({
   onClick,
   pressed,
   disabled,
+  className = "",
 }: {
   icon: React.ComponentProps<typeof Icon>["name"];
   label: string;
   onClick: () => void;
   pressed?: boolean;
   disabled?: boolean;
+  className?: string;
 }) {
   return (
     <button
       type="button"
-      className="ghost icon-button"
+      className={`ghost icon-button ${className}`.trim()}
       aria-label={label}
       title={label}
       aria-pressed={pressed}
