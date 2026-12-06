@@ -3821,3 +3821,122 @@ button.ave-panel-toggle .ave-icon {
   height: 18px;
   stroke-width: 1.8;
 }
+
+/* Unified squircle styling for ALL TopBar controls (matching left/right panel toggles) */
+.ave-topbar {
+  gap: 8px;
+}
+.ave-topbar-right {
+  gap: 8px;
+}
+.ave-topbar > button,
+.ave-topbar-right > button,
+.ave-topbar .ave-export-button,
+.ave-topbar .ave-topbar-btn {
+  height: 32px;
+  min-height: 32px;
+  border-radius: 10px;
+  border: 1px solid #353944;
+  background: #22242a;
+  color: #c8cdd6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 11px;
+  font-size: 12px;
+  font-weight: 500;
+  margin: 0;
+  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ave-topbar .ave-topbar-btn,
+.ave-topbar .icon-button {
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
+}
+.ave-topbar > button:hover:not(:disabled),
+.ave-topbar-right > button:hover:not(:disabled),
+.ave-topbar .ave-export-button:hover:not(:disabled) {
+  background: #2b2e36;
+  border-color: #464c5a;
+  color: #f4f4f5;
+}
+.ave-topbar .ave-export-button {
+  font-weight: 600;
+}
+.ave-topbar .ave-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 2px;
+  border-radius: 10px;
+  border: 1px solid #353944;
+  background: #22242a;
+}
+.ave-topbar .ave-mode-switch button {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #9aa2b1;
+  font-size: 12px;
+  font-weight: 500;
+}
+.ave-topbar .ave-mode-switch button[aria-pressed="true"] {
+  background: #303542;
+  border-color: #454c5d;
+  color: #f4f4f5;
+  font-weight: 600;
+}
+.ave-studio[data-workspace="ai"] .ave-topbar > button,
+.ave-studio[data-workspace="ai"] .ave-topbar-right > button,
+.ave-studio[data-workspace="ai"] .ave-topbar .ave-export-button,
+.ave-studio[data-workspace="ai"] .ave-topbar .ave-topbar-btn {
+  height: 34px;
+  min-height: 34px;
+  border-radius: 11px;
+  border: 1px solid #dcdfe6;
+  background: #f3f4f6;
+  color: #464e5b;
+}
+.ave-studio[data-workspace="ai"] .ave-topbar .ave-topbar-btn,
+.ave-studio[data-workspace="ai"] .ave-topbar .icon-button {
+  width: 34px;
+  min-width: 34px;
+  padding: 0;
+}
+.ave-studio[data-workspace="ai"] .ave-topbar > button:hover:not(:disabled),
+.ave-studio[data-workspace="ai"] .ave-topbar-right > button:hover:not(:disabled),
+.ave-studio[data-workspace="ai"] .ave-topbar .ave-export-button:hover:not(:disabled) {
+  background: #e9ecf0;
+  border-color: #cfd4dd;
+  color: #272d37;
+}
+.ave-studio[data-workspace="ai"] .ave-topbar .ave-mode-switch {
+  height: 34px;
+  border-radius: 11px;
+  border: 1px solid #dcdfe6;
+  background: #f3f4f6;
+}
+.ave-studio[data-workspace="ai"] .ave-topbar .ave-mode-switch button {
+  height: 28px;
+  min-height: 28px;
+  border-radius: 9px;
+  color: #5e6675;
+}
+.ave-studio[data-workspace="ai"] .ave-topbar .ave-mode-switch button[aria-pressed="true"] {
+  background: #ffffff;
+  border-color: #dcdfe6;
+  color: #1f242d;
+}
+.ave-topbar .ave-icon {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.8;
+}

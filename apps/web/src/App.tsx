@@ -2259,7 +2259,7 @@ export function App() {
         }
         return;
       }
-      const sourcePreviewHidden = mode === "ai" && !showAgent && !editing.current;
+      const sourcePreviewHidden = mode === "ai" && !showAgent;
       if (sourcePreviewHidden) return;
       const lower = e.key.toLowerCase();
       if (
@@ -2606,7 +2606,10 @@ export function App() {
           maximizedPane={maximizedPane}
           onToggleRail={() => setShowRail((v) => !v)}
           onToggleTimeline={() => setShowTimeline((v) => !v)}
-          onTogglePreview={() => setShowAgent((v) => !v)}
+          onTogglePreview={() => {
+            setShowAgent((v) => !v);
+            setCompactPreview(false);
+          }}
           onOpenPanel={(tab) => {
             setAgentTab(tab);
             if (mode === "manual") setShowAgent(true);
@@ -2756,7 +2759,7 @@ export function App() {
           />
         </div>
 
-        <div className="ave-center" hidden={mode === "ai" && !showAgent && !editing.current}>
+        <div className="ave-center" hidden={mode === "ai" && !showAgent}>
           {editing.current && snapshot && clientRef.current && <>
             <div className="ave-edit-view-select">
               <button className="ghost" aria-pressed={!viewSource} onClick={()=>{sourceVideoRef.current?.pause();programVideoRef.current?.pause();setViewSource(false);}}>工程预览</button>
