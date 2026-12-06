@@ -92,7 +92,7 @@ it("creates an automatic workspace with separate persistent chats, GFM messages,
       expect(navRect!.x + navRect!.width).toBeLessThanOrEqual(railRect!.x + 1);
       const initialComposer = page.getByLabel("Agent 剪辑指令", { exact: true });
       await initialComposer.fill("导航切换保留草稿");
-      await appNav.getByRole("button", { name: "项目与聊天", exact: true }).click();
+      await page.getByRole("button", { name: "显示或收起项目与素材", exact: true }).click();
       expect(await projectRail.isVisible()).toBe(false);
       expect(await appNav.isVisible()).toBe(true);
       expect(await page.getByLabel("当前聊天", {exact: true}).innerText()).toBe("新聊天");

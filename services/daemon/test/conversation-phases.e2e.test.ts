@@ -229,7 +229,7 @@ it("shows each real planner commentary turn before its final answer, including a
         [retina, 2],
       ] as const) {
         const projects = surface.getByRole("button", {
-          name: "项目与聊天",
+          name: "显示或收起项目与素材",
           exact: true,
         });
         expect(await projects.getAttribute("aria-pressed")).toBe("true");
@@ -270,7 +270,7 @@ it("shows each real planner commentary turn before its final answer, including a
       await retina.close();
     }
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole("button", { name: "项目与聊天", exact: true }).click();
+    await page.getByRole("button", { name: "显示或收起项目与素材", exact: true }).click();
     turns[2].release();
     await expect.poll(() => answer.allInnerTexts()).toEqual([final]);
     // Check the actual DOM order and multiplicity of user-visible phase rows.
