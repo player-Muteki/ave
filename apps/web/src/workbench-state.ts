@@ -1877,21 +1877,26 @@ export function splitSequenceAt(
       entry.clip.captions ?? [],
       rationalToSeconds(leftDuration),
     );
+    const consumedLeft = multiplyRationally(leftDuration, entry.speed);
+    const consumedRight = multiplyRationally(rightDuration, entry.speed);
+    const leftStart = entry.clip.reverse
+      ? addRationally(sourceStart, consumedRight)
+      : sourceStart;
+    const rightStart = entry.clip.reverse
+      ? sourceStart
+      : addRationally(sourceStart, consumedLeft);
     const leftClip: SequenceClip = {
       ...entry.clip,
       id: `${entry.clip.id}-a`,
-      range: { start: sourceStart, duration: leftDuration },
+      range: { start: leftStart, duration: leftDuration },
       // The fade-out belonged to the shot's tail, which is now the right half.
       ...(entry.clip.fadeOut ? { fadeOut: "0" } : {}),
       ...(entry.clip.captions ? { captions: divided.left } : {}),
     };
-    // At speed the left half consumed `leftDuration × speed` of media, so that is
-    // where the right half has to continue from.
-    const consumed = multiplyRationally(leftDuration, entry.speed);
     const rightClip: SequenceClip = {
       ...entry.clip,
       id: `${entry.clip.id}-b`,
-      range: { start: addRationally(sourceStart, consumed), duration: rightDuration },
+      range: { start: rightStart, duration: rightDuration },
       // The fade-in opened the shot; the middle join is a hard cut.
       ...(entry.clip.fadeIn ? { fadeIn: "0" } : {}),
       transitionIn: false as const,

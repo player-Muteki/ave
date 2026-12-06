@@ -96,19 +96,21 @@ export function EditingPlayer({
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const cache = useRef(new Map<string, string>());
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    setLoaded(undefined);
+    return () => {
       for (const url of cache.current.values()) URL.revokeObjectURL(url);
       cache.current.clear();
-    },
-    [client, projectId],
-  );
+    };
+  }, [client, projectId]);
   useEffect(() => {
     setError("");
     if (!artifact) return;
     const id = artifact.artifactId;
     const cached = cache.current.get(id);
     if (cached) {
+      cache.current.delete(id);
+      cache.current.set(id, cached);
       setLoaded({ id, url: cached });
       return;
     }
@@ -124,11 +126,13 @@ export function EditingPlayer({
         const url = URL.createObjectURL(
           new Blob([bytes.slice().buffer], { type: artifact.blob.mediaType }),
         );
+        cache.current.delete(id);
         cache.current.set(id, url);
         while (cache.current.size > 3) {
-          const oldest = cache.current.keys().next().value!;
-          URL.revokeObjectURL(cache.current.get(oldest)!);
-          cache.current.delete(oldest);
+          const victim = [...cache.current.keys()].find((k) => k !== id && k !== (fallback ? fallback.artifactId : undefined));
+          if (!victim) break;
+          URL.revokeObjectURL(cache.current.get(victim)!);
+          cache.current.delete(victim);
         }
         setLoaded({ id, url });
       })
@@ -146,8 +150,12 @@ export function EditingPlayer({
       (cue) => cue.mode === "metadata",
     );
     if (!captions.length) return;
-    // Render verified metadata cues with the browser's caption renderer. Burn-in cues already form part of the picture.
-    const track = el.addTextTrack("captions", "工程字幕", "zh");
+    // Reuse a single caption track to avoid stacking duplicate tracks in the native menu.
+    const existing = Array.from(el.textTracks).find((t) => t.label === "工程字幕");
+    const track = existing ?? el.addTextTrack("captions", "工程字幕", "zh");
+    while (track.cues && track.cues.length > 0) {
+      track.removeCue(track.cues[0]!);
+    }
     const duration =
       !fallback && binding?.range
         ? rationalToSeconds(binding.range.duration)
@@ -201,11 +209,13 @@ export function EditingPlayer({
           controls
           playsInline
           onLoadedMetadata={(e) => {
-            if (!fallback)
+            if (!fallback) {
+              const dur = Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : Infinity;
               e.currentTarget.currentTime = Math.max(
                 0,
-                Math.min(e.currentTarget.duration, seek.current - offset),
+                Math.min(dur, seek.current - offset),
               );
+            }
           }}
           onTimeUpdate={(e) => {
             if (!fallback) onPosition(e.currentTarget.currentTime + offset);

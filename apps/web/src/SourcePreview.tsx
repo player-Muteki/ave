@@ -68,7 +68,6 @@ export function SourcePreview({
       });
       const url = URL.createObjectURL(video);
       setMedia({ hash: result.sha256, url });
-      onMediaUrlChange?.(url);
     })().catch((reason) => {
       if (!controller.signal.aborted) setError(formatError(reason));
     });
@@ -85,14 +84,24 @@ export function SourcePreview({
     onMediaUrlChange,
   ]);
 
+  useEffect(() => {
+    onMediaUrlChange?.(media?.url ?? "");
+  }, [media?.url, onMediaUrlChange]);
+
   useEffect(
     () => () => {
       if (media) {
         URL.revokeObjectURL(media.url);
-        onMediaUrlChange?.("");
       }
     },
-    [media, onMediaUrlChange],
+    [media],
+  );
+
+  useEffect(
+    () => () => {
+      onMediaUrlChange?.("");
+    },
+    [onMediaUrlChange],
   );
 
   useEffect(() => {

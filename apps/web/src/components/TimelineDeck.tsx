@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useEffect, useCallback, useMemo, useRef, useState } from "react";
 import type {
   AcceptedEditPlan,
   AssetMetadata,
@@ -800,11 +800,21 @@ export function TimelineDeck({
     return snapped;
   };
 
+  const trimCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      trimCleanupRef.current?.();
+      trimCleanupRef.current = null;
+    },
+    [],
+  );
+
   const startTrimDrag = (
     mode: "in" | "out" | "slide",
     event: React.PointerEvent,
   ) => {
-    if (v1Locked) return;
+    if (v1Locked || event.button !== 0 || !event.isPrimary) return;
+    trimCleanupRef.current?.();
     event.preventDefault();
     event.stopPropagation();
     const origStartStr = startSec;
@@ -865,10 +875,16 @@ export function TimelineDeck({
       setSnapGuideSec(null);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      window.removeEventListener("blur", cleanup);
       window.removeEventListener("keydown", onKey);
+      if (trimCleanupRef.current === cleanup) trimCleanupRef.current = null;
     };
+    trimCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+    window.addEventListener("blur", cleanup);
     window.addEventListener("keydown", onKey);
   };
 

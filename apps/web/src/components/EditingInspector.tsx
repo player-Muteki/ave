@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type {
   EditingDocument,
   EditingOperation,
@@ -111,6 +111,10 @@ export function EditingInspector({
     });
   const [dragLength, setDragLength] = useState(length);
   const lastLength = useRef(length);
+  useEffect(() => {
+    setDragLength(length);
+    lastLength.current = length;
+  }, [length, clipId]);
   const sourceFrames = assetSeconds
     ? Math.floor(Number(assetSeconds) * rationalToSeconds(rate))
     : start + length;
@@ -328,7 +332,12 @@ export function EditingInspector({
                   leftClipId: clipId,
                   rightClipId: next.clipId,
                   look: transition.kind,
-                  duration: frameTime(Number(v), rate),
+                  duration: (() => {
+                    const n = Number(v);
+                    if (!v.trim() || !Number.isSafeInteger(n) || n <= 0)
+                      throw new Error("转场帧数必须为正整数");
+                    return frameTime(n, rate);
+                  })(),
                   audioCurve: transition.audioCurve,
                 },
               ])

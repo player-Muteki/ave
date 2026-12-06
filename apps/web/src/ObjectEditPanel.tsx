@@ -13,16 +13,19 @@ interface MediaProps {
 }
 
 function ReviewMedia({ client, projectId, id, kind, sourceHash, streamUid, indexHash, frame, revision, hash, box, onViewed }: MediaProps) {
-  const [media, setMedia] = useState<{ id: string; url: string }>();
+  const mediaKey = [projectId, kind, id, sourceHash, streamUid ?? "", indexHash ?? "", frame ?? "", revision ?? "", hash ?? ""].join("|");
+  const [media, setMedia] = useState<{ key: string; url: string }>();
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true, url = "";
+    const controller = new AbortController();
     setMedia(undefined);
     setError("");
+    onViewed?.("");
     async function load() {
       let bytes: Uint8Array;
       if (kind === "sequence") {
-        const result = await downloadArtifactBytes(client, { projectId, assetId: id, revision: revision! });
+        const result = await downloadArtifactBytes(client, { projectId, assetId: id, revision: revision!, signal: controller.signal });
         if (result.sha256 !== hash) throw new Error("审片视频哈希不匹配");
         bytes = result.bytes;
       } else {
@@ -43,16 +46,16 @@ function ReviewMedia({ client, projectId, id, kind, sourceHash, streamUid, index
         }
         bytes = part.payload;
       }
-      if (!active) return;
+      if (!active || controller.signal.aborted) return;
       url = URL.createObjectURL(new Blob([bytes.slice().buffer], { type: kind === "sequence" ? "video/mp4" : "image/jpeg" }));
-      setMedia({ id, url });
+      setMedia({ key: mediaKey, url });
     }
-    void load().catch(e => { if (active) setError(formatError(e)); });
-    return () => { active = false; if (url) URL.revokeObjectURL(url); };
-  }, [client, projectId, id, kind, sourceHash, streamUid, indexHash, frame, revision, hash]);
+    void load().catch(e => { if (active && !controller.signal.aborted) setError(formatError(e)); });
+    return () => { active = false; controller.abort(); if (url) URL.revokeObjectURL(url); };
+  }, [client, mediaKey]);
   if (error) return <p role="alert">{error}</p>;
-  if (!media || media.id !== id) return <p>正在校验审片素材…</p>;
-  const ready = () => onViewed?.(id);
+  if (!media || media.key !== mediaKey) return <p>正在校验审片素材…</p>;
+  const ready = () => onViewed?.(mediaKey);
   return kind === "sequence"
     ? <video aria-label="追踪掩码审片" controls src={media.url} onLoadedData={ready} style={{ width: "100%" }} />
     : <div style={{ position: "relative", maxWidth: kind === "frame" ? 560 : "100%" }}>
@@ -72,7 +75,9 @@ export function ObjectEditPanel({ client, snapshot, workflow: wf, refresh, statu
   const [viewed, setViewed] = useState("");
   const [busy, setBusy] = useState(false);
   const [prompt, setPrompt] = useState("移除选中的人物，保留背景和其他人物");
-  const [seed, setSeed] = useState(42);
+  const [seedText, setSeedText] = useState("42");
+  const parsedSeed = /^\d+$/.test(seedText.trim()) ? Number(seedText.trim()) : Number.NaN;
+  const seedValid = Number.isInteger(parsedSeed) && parsedSeed >= 0 && parsedSeed <= 4294967295;
   const { projectId, workflowId, sourceFrames: span } = wf;
   const asset = snapshot.assets.find(a => a.assetId === wf.assetId);
   const anchor = snapshot.approvals.find(a => a.approvalId === wf.maskApprovalId);
@@ -140,40 +145,46 @@ export function ObjectEditPanel({ client, snapshot, workflow: wf, refresh, statu
       <button onClick={() => void act(() => client.call("video.v1.decide_object_target", { ...mutation(),
         decisions: wf.candidates.map(c => ({ objectId: c.objectId, decision: choices[c.objectId] ?? "skip" })) }))}>提交人物选择</button>
     </>}
-    {wf.state === "awaiting_mask_review" && (wf.maskRevisionId ? <>
-      <ReviewMedia client={client} projectId={projectId} id={wf.maskRevisionId} kind="anchor" sourceHash={wf.assetContentHash} onViewed={setViewed} />
-      <button disabled={viewed !== wf.maskRevisionId} onClick={() => void review(true)}>批准掩码</button>
-      <button disabled={viewed !== wf.maskRevisionId} onClick={() => void review(false)}>驳回并重新生成掩码</button>
-    </> : wf.workerJobId && <p>正在生成候选掩码…</p>)}
+    {wf.state === "awaiting_mask_review" && (wf.maskRevisionId ? (() => {
+      const maskViewKey = [projectId, "anchor", wf.maskRevisionId, wf.assetContentHash, "", "", "", "", ""].join("|");
+      return <>
+        <ReviewMedia client={client} projectId={projectId} id={wf.maskRevisionId} kind="anchor" sourceHash={wf.assetContentHash} onViewed={setViewed} />
+        <button disabled={viewed !== maskViewKey} onClick={() => void review(true)}>批准掩码</button>
+        <button disabled={viewed !== maskViewKey} onClick={() => void review(false)}>驳回并重新生成掩码</button>
+      </>;
+    })() : wf.workerJobId && <p>正在生成候选掩码…</p>)}
     {wf.state === "awaiting_generation_review" && <>
       {wf.automatic && track?.state === "failed" && track.error?.retryable &&
         <button onClick={() => void retry(track)}>重试跟踪</button>}
       {!wf.automatic && (!track || track.state === "failed" || track.state === "cancelled") && (span && span.frameCount >= 9
         ? <button onClick={() => void trackMask()}>追踪九帧掩码</button> : <p>所选范围不足九帧，请重新选择片段。</p>)}
       {track && !proxy && <p>{track.error?.sanitizedDetail ?? track.phaseDetail}</p>}
-      {proxy && manifest && <>
-        <ReviewMedia client={client} kind="sequence" projectId={projectId} id={proxy.artifactId} revision={proxy.revision}
-          hash={proxy.blob.sha256} sourceHash={wf.assetContentHash} onViewed={setViewed} />
-        {(!sequence || sequence.status === "expired" || sequence.status === "rejected") &&
-          <button disabled={viewed !== proxy.artifactId} onClick={() => void act(() => client.call("video.v1.request_tracked_mask_review", {
-            projectId, expectedRevision, requestId: crypto.randomUUID(), jobId: track!.jobId,
-            manifestHash: manifest.blob.sha256, reviewHash: proxy.blob.sha256 }))}>申请整段掩码审批</button>}
-        {sequence?.status === "pending" && (["approve", "reject"] as const).map(decision =>
-          <button key={decision} disabled={viewed !== proxy.artifactId} onClick={() => void act(() => client.decideApproval({
-            requestId: crypto.randomUUID(), expectedRevision, approvalId: sequence.approvalId, decision }))}>
-            {decision === "approve" ? "批准整段掩码" : "拒绝整段掩码"}</button>)}
-        {wf.automatic && sequence?.status === "approved" &&
-          <p>{wf.planId ? "整片修复方案已提交，请在右侧查看审批和任务。" : "正在准备整片修复方案…"}</p>}
-        {!wf.automatic && sequence?.status === "approved" && <>
-          <label>生成提示 <input value={prompt} onChange={e => setPrompt(e.target.value)} /></label>
-          <label>随机种子 <input type="number" min={0} max={4294967295} value={seed} onChange={e => setSeed(e.target.valueAsNumber)} /></label>
-          <button disabled={!prompt.trim() || !Number.isInteger(seed) || seed < 0 || seed > 4294967295}
-            onClick={() => void act(() => client.call("video.v1.propose_vace_preview", {
-              projectId, expectedRevision, requestId: crypto.randomUUID(), maskApprovalId: sequence.approvalId,
-              manifestHash: manifest.blob.sha256, prompt, negativePrompt: "", seed,
-            }))}>提交生成方案</button>
-        </>}
-      </>}
+      {proxy && manifest && (() => {
+        const seqViewKey = [projectId, "sequence", proxy.artifactId, wf.assetContentHash, "", "", "", proxy.revision, proxy.blob.sha256].join("|");
+        return <>
+          <ReviewMedia client={client} kind="sequence" projectId={projectId} id={proxy.artifactId} revision={proxy.revision}
+            hash={proxy.blob.sha256} sourceHash={wf.assetContentHash} onViewed={setViewed} />
+          {(!sequence || sequence.status === "expired" || sequence.status === "rejected") &&
+            <button disabled={viewed !== seqViewKey} onClick={() => void act(() => client.call("video.v1.request_tracked_mask_review", {
+              projectId, expectedRevision, requestId: crypto.randomUUID(), jobId: track!.jobId,
+              manifestHash: manifest.blob.sha256, reviewHash: proxy.blob.sha256 }))}>申请整段掩码审批</button>}
+          {sequence?.status === "pending" && (["approve", "reject"] as const).map(decision =>
+            <button key={decision} disabled={viewed !== seqViewKey} onClick={() => void act(() => client.decideApproval({
+              requestId: crypto.randomUUID(), expectedRevision, approvalId: sequence.approvalId, decision }))}>
+              {decision === "approve" ? "批准整段掩码" : "拒绝整段掩码"}</button>)}
+          {wf.automatic && sequence?.status === "approved" &&
+            <p>{wf.planId ? "整片修复方案已提交，请在右侧查看审批和任务。" : "正在准备整片修复方案…"}</p>}
+          {!wf.automatic && sequence?.status === "approved" && <>
+            <label>生成提示 <input value={prompt} onChange={e => setPrompt(e.target.value)} /></label>
+            <label>随机种子 <input type="number" min={0} max={4294967295} value={seedText} onChange={e => setSeedText(e.target.value)} /></label>
+            <button disabled={!prompt.trim() || !seedValid}
+              onClick={() => void act(() => client.call("video.v1.propose_vace_preview", {
+                projectId, expectedRevision, requestId: crypto.randomUUID(), maskApprovalId: sequence.approvalId,
+                manifestHash: manifest.blob.sha256, prompt, negativePrompt: "", seed: parsedSeed,
+              }))}>提交生成方案</button>
+          </>}
+        </>;
+      })()}
     </>}
     {wf.exportJobId && <p>整片已交付，可在任务列表打开成片。</p>}
     {wf.qa && <p>残留率 {wf.qa.residualRatio} · 完整率 {wf.qa.completeRatio} · 闪烁率 {wf.qa.flickerRatio}</p>}

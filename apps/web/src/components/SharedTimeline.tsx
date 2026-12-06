@@ -441,20 +441,32 @@ export function SharedTimeline(p: Props) {
                 key={c.clipId}
                 aria-pressed={c.clipId === clip?.clipId}
                 draggable={p.mode === "manual" && ready}
-                onDragStart={() => {
+                onDragStart={(e) => {
                   drag.current = c.clipId;
+                  try {
+                    e.dataTransfer.setData("text/plain", c.clipId);
+                    e.dataTransfer.effectAllowed = "move";
+                  } catch {
+                    // ignore in synthetic test environments
+                  }
                 }}
                 onDragOver={(e) => {
                   if (ready && drag.current) e.preventDefault();
                 }}
                 onDrop={(e) => {
                   e.preventDefault();
-                  const id = drag.current;
+                  const id = drag.current || e.dataTransfer?.getData("text/plain") || "";
                   drag.current = "";
-                  if (ready && id && id !== c.clipId)
-                    patch(() => [
-                      { kind: "move", clipId: id, beforeClipId: c.clipId },
-                    ]);
+                  if (!ready || !id || id === c.clipId) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const insertAfter = rect.width > 0 && e.clientX > rect.left + rect.width / 2;
+                  const targetIdx = i + (insertAfter ? 1 : 0);
+                  const fromIdx = clips.findIndex((item) => item.clipId === id);
+                  if (fromIdx === targetIdx || fromIdx + 1 === targetIdx) return;
+                  const beforeClipId = clips[targetIdx]?.clipId;
+                  patch(() => [
+                    { kind: "move", clipId: id, ...(beforeClipId ? { beforeClipId } : {}) },
+                  ]);
                 }}
                 onDragEnd={() => {
                   drag.current = "";

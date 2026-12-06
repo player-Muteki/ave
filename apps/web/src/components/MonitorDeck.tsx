@@ -153,12 +153,20 @@ export function MonitorDeck(p: MonitorDeckProps) {
     const source = comparison.current,
       program = p.programVideoRef.current;
     if (!source || !program || !source.readyState) return;
-    const position = sourceOffset + program.currentTime;
+    const rawPos = sourceOffset + program.currentTime;
+    const maxPos =
+      Number.isFinite(source.duration) && source.duration > 0
+        ? Math.max(0, source.duration - 1e-3)
+        : rawPos;
+    const position = Math.max(0, Math.min(rawPos, maxPos));
     if (Math.abs(source.currentTime - position) > 0.06)
       source.currentTime = position;
     source.playbackRate = program.playbackRate;
-    if (program.paused) source.pause();
-    else void source.play().catch(() => {});
+    if (program.paused || (Number.isFinite(source.duration) && rawPos >= source.duration)) {
+      source.pause();
+    } else if (source.paused) {
+      void source.play().catch(() => {});
+    }
   };
   useEffect(() => {
     if (p.rightTab !== "program") setView(p.rightTab);
@@ -177,8 +185,17 @@ export function MonitorDeck(p: MonitorDeckProps) {
     if (p.focusRight) setView("object");
   }, [p.focusRight]);
   useEffect(() => {
-    if (!canCompare) setCompareMode(false);
-  }, [canCompare]);
+    if (!canCompare || !p.sourceMediaUrl) setCompareMode(false);
+  }, [canCompare, p.sourceMediaUrl]);
+  useEffect(() => {
+    if (!dual) {
+      if (view !== "source") p.sourceVideoRef.current?.pause();
+      if (view !== "program") {
+        p.programVideoRef.current?.pause();
+        comparison.current?.pause();
+      }
+    }
+  }, [dual, view, p.mode]);
   const changeView = (next: typeof view) => {
     if (next !== "program") p.onLeaveProgram?.();
     p.sourceVideoRef.current?.pause();
@@ -773,7 +790,7 @@ export function MonitorDeck(p: MonitorDeckProps) {
               p.snapshot &&
               p.objectEdits.map((workflow) => (
                 <ObjectEditPanel
-                  key={workflow.workflowId}
+                  key={`${p.snapshot!.projectId}:${workflow.workflowId}`}
                   client={p.client!}
                   snapshot={p.snapshot!}
                   workflow={workflow}

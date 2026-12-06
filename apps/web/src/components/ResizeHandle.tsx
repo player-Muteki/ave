@@ -14,24 +14,28 @@ export function ResizeHandle({
   onReset,
 }: ResizeHandleProps) {
   const [dragging, setDragging] = useState(false);
+  const draggingRef = useRef(false);
   const lastPos = useRef(0);
   useEffect(
     () => () => {
+      draggingRef.current = false;
       document.body.style.cursor = "";
     },
     [],
   );
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !e.isPrimary) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     lastPos.current = axis === "x" ? e.clientX : e.clientY;
+    draggingRef.current = true;
     setDragging(true);
     document.body.style.cursor = axis === "x" ? "col-resize" : "row-resize";
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
+    if (!draggingRef.current) return;
     const current = axis === "x" ? e.clientX : e.clientY;
     const delta = current - lastPos.current;
     if (delta !== 0) {
@@ -41,10 +45,11 @@ export function ResizeHandle({
   };
 
   const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
+    if (!draggingRef.current) return;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
+    draggingRef.current = false;
     setDragging(false);
     document.body.style.cursor = "";
   };
@@ -78,6 +83,7 @@ export function ResizeHandle({
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
       onDoubleClick={() => onReset?.()}
     />
   );
