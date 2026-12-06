@@ -24,16 +24,24 @@ export function Popover({
   const anchor = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const close = () => {
-    panel.current?.hidePopover();
+  const openRef = useRef(false);
+  openRef.current = open;
+  const close = (restoreFocus = true) => {
+    if (!openRef.current) return;
+    try {
+      panel.current?.hidePopover();
+    } catch {
+      // ignore if already hidden
+    }
     setOpen(false);
-    anchor.current?.focus();
+    if (restoreFocus) anchor.current?.focus();
   };
   useLayoutEffect(() => {
     if (!open || !panel.current || !anchor.current) return;
     const popup = panel.current;
     const place = () => {
-      const rect = anchor.current!.getBoundingClientRect();
+      if (!anchor.current) return;
+      const rect = anchor.current.getBoundingClientRect();
       const width = Math.min(side === "right" ? 340 : 280, innerWidth - 24);
       popup.style.width = `${width}px`;
       popup.style.maxHeight = `${Math.min(400, innerHeight - 32)}px`;
@@ -43,7 +51,11 @@ export function Popover({
       const top = side === "right" ? rect.top : rect.top - height - 8;
       popup.style.top = `${Math.max(12, Math.min(top, innerHeight - height - 12))}px`;
     };
-    popup.showPopover();
+    try {
+      popup.showPopover();
+    } catch {
+      // ignore if already open
+    }
     place();
     const observer = new ResizeObserver(place);
     observer.observe(popup);
@@ -52,11 +64,25 @@ export function Popover({
         '[aria-checked="true"]:not(:disabled)',
       ) ?? popup.querySelector<HTMLElement>("button:not(:disabled),input");
     selected?.focus({ preventScroll: true });
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (popup.contains(target) || anchor.current?.contains(target)) return;
+      close(false);
+    };
     window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", place);
-      popup.hidePopover();
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      try {
+        popup.hidePopover();
+      } catch {
+        // ignore if already hidden
+      }
     };
   }, [open, side]);
   return (
@@ -90,15 +116,12 @@ export function Popover({
       <div
         id={id}
         ref={panel}
-        popover="auto"
+        popover="manual"
         role={role}
         aria-label={label}
         className={`ave-popover ${className}`}
-        onToggle={(event) => {
-          const shown = (event.nativeEvent as ToggleEvent).newState === "open";
-          setOpen(shown);
-        }}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.key === "Process" || event.keyCode === 229) return;
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
@@ -124,10 +147,14 @@ export function Popover({
               ? 0
               : event.key === "End"
                 ? items.length - 1
-                : (current +
-                    (event.key === "ArrowDown" ? 1 : -1) +
-                    items.length) %
-                  items.length;
+                : current < 0
+                  ? event.key === "ArrowDown"
+                    ? 0
+                    : items.length - 1
+                  : (current +
+                      (event.key === "ArrowDown" ? 1 : -1) +
+                      items.length) %
+                    items.length;
           items[index]?.focus();
         }}
       >

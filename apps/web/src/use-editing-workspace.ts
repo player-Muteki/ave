@@ -24,39 +24,55 @@ function recoveryPrefix(projectId: string, bucket: DraftBucket) {
 }
 
 function saveRecovery(batch: ChangeEditingSequenceInput, bucket: DraftBucket) {
-  localStorage.setItem(
-    recoveryPrefix(batch.projectId, bucket) +
-      encodeURIComponent(batch.requestId),
-    JSON.stringify(batch),
-  );
+  try {
+    localStorage.setItem(
+      recoveryPrefix(batch.projectId, bucket) +
+        encodeURIComponent(batch.requestId),
+      JSON.stringify(batch),
+    );
+  } catch {
+    // Storage unavailable or quota exceeded; keep in-memory draft intact
+  }
 }
 
 // Preserve per-request ownership across windows. A receipt releases exactly its own batch.
 function dropRecovery(batch: ChangeEditingSequenceInput, bucket: DraftBucket) {
-  localStorage.removeItem(
-    recoveryPrefix(batch.projectId, bucket) +
-      encodeURIComponent(batch.requestId),
-  );
-  const legacyKey =
-    "ave.pendingEdit.v1." +
-    batch.projectId +
-    (bucket === "shelved" ? ".shelved" : "");
-  const raw = localStorage.getItem(legacyKey);
-  if (raw && JSON.parse(raw).requestId === batch.requestId)
-    localStorage.removeItem(legacyKey);
+  try {
+    localStorage.removeItem(
+      recoveryPrefix(batch.projectId, bucket) +
+        encodeURIComponent(batch.requestId),
+    );
+    const legacyKey =
+      "ave.pendingEdit.v1." +
+      batch.projectId +
+      (bucket === "shelved" ? ".shelved" : "");
+    const raw = localStorage.getItem(legacyKey);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { requestId?: unknown } | null;
+      if (parsed && parsed.requestId === batch.requestId) {
+        localStorage.removeItem(legacyKey);
+      }
+    }
+  } catch {
+    // Ignore corrupted legacy key or restricted storage
+  }
 }
 
-function firstRecovery(projectId: string, bucket: DraftBucket) {
-  const prefix = recoveryPrefix(projectId, bucket);
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (key?.startsWith(prefix)) return localStorage.getItem(key);
+function firstRecovery(projectId: string, bucket: DraftBucket): string | null {
+  try {
+    const prefix = recoveryPrefix(projectId, bucket);
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(prefix)) return localStorage.getItem(key);
+    }
+    return localStorage.getItem(
+      "ave.pendingEdit.v1." +
+        projectId +
+        (bucket === "shelved" ? ".shelved" : ""),
+    );
+  } catch {
+    return null;
   }
-  return localStorage.getItem(
-    "ave.pendingEdit.v1." +
-      projectId +
-      (bucket === "shelved" ? ".shelved" : ""),
-  );
 }
 
 /** Keep only the unacknowledged operation batch locally. The timeline always comes from the daemon. */
@@ -123,6 +139,7 @@ export function useEditingWorkspace(
   useEffect(() => {
     let active = true;
     dirty.current = undefined;
+    setBusy(false);
     setPending(undefined);
     setShelved(undefined);
     setError("");
@@ -133,6 +150,10 @@ export function useEditingWorkspace(
         const saved = ChangeEditingSequenceInputSchema.parse(JSON.parse(shelf));
         if (saved.projectId === projectId) setShelved(saved);
       }
+    } catch {
+      // Corrupted shelved draft must not block pending draft recovery
+    }
+    try {
       const raw = firstRecovery(projectId, "pending");
       if (!raw) return;
       const batch = ChangeEditingSequenceInputSchema.parse(JSON.parse(raw));
@@ -214,7 +235,7 @@ export function useEditingWorkspace(
     if (dirty.current || activeRequest.current)
       throw new Error("请先确认待保存的修改");
     return send({
-      ...(chat !== "legacy" ? { conversationId: chat } : {}),
+      ...(chat && chat !== "legacy" ? { conversationId: chat } : {}),
       ...operation,
       projectId,
       baseVersion,
@@ -273,9 +294,18 @@ export function useEditingWorkspace(
         input.purpose,
         input.range,
       ]);
-    const requestId =
-      (!fresh && localStorage.getItem(key)) || nextReqId("render");
-    localStorage.setItem(key, requestId);
+    let storedId: string | null = null;
+    try {
+      storedId = !fresh ? localStorage.getItem(key) : null;
+    } catch {
+      storedId = null;
+    }
+    const requestId = storedId || nextReqId("render");
+    try {
+      localStorage.setItem(key, requestId);
+    } catch {
+      // Ignore storage quota/restriction errors
+    }
     const result = await client.renderEditingVersion({
       ...input,
       projectId,

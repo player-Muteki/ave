@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import type { ProjectSnapshot } from "@ave/contracts";
 import type { WorkspaceMode } from "../workspace-mode.js";
 import { ModeSwitch, ToolButton } from "./WorkspaceControls.js";
@@ -31,6 +31,38 @@ interface TopBarProps {
 }
 
 export function TopBar(p: TopBarProps) {
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  const closeMenu = () => {
+    const el = menuRef.current;
+    if (el?.open) {
+      el.open = false;
+      if (document.activeElement instanceof HTMLElement && el.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+    }
+  };
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const el = menuRef.current;
+      if (el?.open && event.target instanceof Node && !el.contains(event.target)) {
+        el.open = false;
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      const el = menuRef.current;
+      if (el?.open && event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeMenu();
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, []);
   const pending =
     p.snapshot?.approvals.filter((a) => a.status === "pending").length ?? 0;
   return (
@@ -102,11 +134,18 @@ export function TopBar(p: TopBarProps) {
           </button>
         )}
         <ToolButton icon="search" label="命令 ⌘K" onClick={p.onOpenPalette} />
-        <details className="ave-view-menu">
+        <details ref={menuRef} className="ave-view-menu">
           <summary aria-label="显示与布局" title="显示与布局">
             <Icon name="panels" />
           </summary>
-          <div className="ave-menu-content">
+          <div
+            className="ave-menu-content"
+            onClick={(event) => {
+              if (event.target instanceof Element && event.target.closest("button")) {
+                closeMenu();
+              }
+            }}
+          >
             {p.onOpenDesktopEditor && (
               <button
                 type="button"

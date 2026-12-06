@@ -562,7 +562,7 @@ code {
   position: absolute;
   right: 0;
   top: calc(100% + 6px);
-  z-index: 40;
+  z-index: 80;
   min-width: 210px;
   max-width: calc(100vw - 40px);
   padding: 6px;
@@ -2693,7 +2693,7 @@ button.ave-chat-item.active:hover:not(:disabled) {
 .ave-composer-wrap {
   flex: none;
   max-height: 48%;
-  overflow: auto;
+  overflow: visible;
   position: relative;
   border-top: 1px solid var(--border-subtle);
   padding: 10px 12px 12px;
@@ -3300,14 +3300,7 @@ button.ave-chat-item.active:hover:not(:disabled) {
     max-width: 120px;
   }
   .ave-rail {
-    position: absolute;
-    left: 0;
-    top: 52px;
-    bottom: 25px;
-    z-index: 35;
-    width: 220px !important;
     max-width: 85vw;
-    box-shadow: 12px 0 32px #0005;
   }
   .ave-topbar .ave-project-title .ave-status-msg {
     display: none;
@@ -3372,12 +3365,12 @@ button.ave-chat-item.active:hover:not(:disabled) {
 }
 
 @media (max-width: 720px) {
-  .ave-agent-dock {
+  .ave-studio[data-workspace] .ave-agent-dock {
     position: absolute;
     right: 0;
-    top: 52px;
+    top: var(--header-height, 40px);
     bottom: 25px;
-    z-index: 30;
+    z-index: 60;
     max-width: 90vw;
     box-shadow: -12px 0 32px #0005;
   }

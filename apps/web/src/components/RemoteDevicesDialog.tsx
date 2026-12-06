@@ -49,16 +49,29 @@ export function RemoteDevicesDialog({
 
   useEffect(() => {
     if (!open) return;
-    setSelectedProjects((prev) =>
-      prev.length > 0 ? prev : activeProjectId ? [activeProjectId] : [],
-    );
+    const validIds = new Set(projects.map((p) => p.projectId));
+    setSelectedProjects((prev) => {
+      const kept = prev.filter((id) => validIds.has(id));
+      if (kept.length > 0) return kept;
+      return activeProjectId && validIds.has(activeProjectId) ? [activeProjectId] : [];
+    });
+    setNowMs(Date.now());
     setError(null);
     setMessage(null);
-  }, [open, activeProjectId]);
+  }, [open, activeProjectId, projects]);
 
   useEffect(() => {
     if (!open || !invitation) return;
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    const expiresMs = Date.parse(invitation.expiresAt);
+    if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+      setNowMs(Date.now());
+      return;
+    }
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      if (now >= expiresMs) clearInterval(timer);
+    }, 1000);
     return () => clearInterval(timer);
   }, [open, invitation]);
 
@@ -136,9 +149,11 @@ export function RemoteDevicesDialog({
     }
   };
 
-  const remainingSec = invitation
-    ? Math.max(0, Math.ceil((Date.parse(invitation.expiresAt) - nowMs) / 1000))
-    : 0;
+  const expiresMs = invitation ? Date.parse(invitation.expiresAt) : Number.NaN;
+  const remainingSec =
+    invitation && Number.isFinite(expiresMs)
+      ? Math.max(0, Math.ceil((expiresMs - nowMs) / 1000))
+      : 0;
 
   return (
     <Modal open={open} title="远程监督设备" onClose={onClose}>
@@ -219,7 +234,12 @@ export function RemoteDevicesDialog({
                 style={{ fontFamily: "var(--font-mono, monospace)", fontSize: 11, width: "100%" }}
               />
               <div style={{ display: "flex", gap: 8 }}>
-                <button type="button" className="ghost" onClick={() => void handleCopyUri()}>
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={remainingSec <= 0}
+                  onClick={() => void handleCopyUri()}
+                >
                   复制配对链接
                 </button>
                 <button type="button" className="ghost" onClick={() => setInvitation(null)}>

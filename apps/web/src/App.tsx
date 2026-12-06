@@ -322,6 +322,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [deliveryOpen, setDeliveryOpen] = useState(false);
   const [remoteDevicesOpen, setRemoteDevicesOpen] = useState(false);
+  const [daemonWsUrl, setDaemonWsUrl] = useState("ws://127.0.0.1:4789/ws");
   const [reviewPlan, setReviewPlan] = useState<{
     plan: AcceptedEditPlan;
     approvalId: string;
@@ -819,6 +820,7 @@ export function App() {
             };
         if (!active) return;
         setDesktopEditorUrl(cfg.manualEditorUrl);
+        setDaemonWsUrl(cfg.wsUrl);
         const client = new AveClient({
           url: cfg.wsUrl,
           auth: { kind: "localOwner", token: cfg.ownerToken },
@@ -2180,11 +2182,13 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.key === "Process") return;
+      const hasOpenDialog = Boolean(document.querySelector("dialog[open]"));
       const protectedFocus =
         paletteOpen ||
         settingsOpen ||
         deliveryOpen ||
-        Boolean(document.querySelector("dialog[open]")) ||
+        remoteDevicesOpen ||
+        hasOpenDialog ||
         protectsWorkspaceKeys(e.target) ||
         protectsWorkspaceKeys(document.activeElement);
       if (
@@ -2200,7 +2204,9 @@ export function App() {
         (e.metaKey || e.ctrlKey) &&
         e.key.toLowerCase() === "k" &&
         !settingsOpen &&
-        !deliveryOpen
+        !deliveryOpen &&
+        !remoteDevicesOpen &&
+        (!hasOpenDialog || paletteOpen)
       ) {
         e.preventDefault();
         setPaletteOpen((open) => !open);
@@ -2253,8 +2259,14 @@ export function App() {
         }
         return;
       }
+      const sourcePreviewHidden = mode === "ai" && !showAgent && !editing.current;
+      if (sourcePreviewHidden) return;
       const lower = e.key.toLowerCase();
-      if (e.code === "Space" && selectedAsset) {
+      if (
+        e.code === "Space" &&
+        selectedAsset &&
+        !(e.target instanceof Element && e.target.closest('button,a,summary,[role="button"],[role="tab"]'))
+      ) {
         e.preventDefault();
         togglePlay();
       } else if (
@@ -2601,11 +2613,15 @@ export function App() {
           }}
           onToggleMaximize={toggleMaximizePane}
           onOpenPalette={() => setPaletteOpen(true)}
+          onOpenRemoteDevices={() => setRemoteDevicesOpen(true)}
           onOpenDesktopEditor={desktopEditorUrl ? () => {
-            sourceVideoRef.current?.pause();
-            programVideoRef.current?.pause();
-            setShuttleSpeed(0);
-            setMode("manual");setProjectEditor(false);
+            void flushEditing().then(() => {
+              cancelPreviewRead();
+              rootRef.current?.querySelectorAll("video").forEach((v) => v.pause());
+              setShuttleSpeed(0);
+              setMode("manual");
+              setProjectEditor(false);
+            }).catch((err) => setStatus(formatError(err)));
           } : undefined}
         />
       )}
@@ -3418,6 +3434,14 @@ export function App() {
         onDecide={(a, decision) => void handleDecideApproval(a, decision)}
         onPreview={(j) => void handleDownloadJobArtifact(j)}
         onSave={(j) => void handleDownloadJobArtifact(j, true)}
+      />
+      <RemoteDevicesDialog
+        open={remoteDevicesOpen}
+        onClose={() => setRemoteDevicesOpen(false)}
+        client={connected ? clientRef.current : null}
+        wsUrl={daemonWsUrl}
+        projects={projects}
+        activeProjectId={snapshot?.projectId ?? null}
       />
 
       <CommandPalette
