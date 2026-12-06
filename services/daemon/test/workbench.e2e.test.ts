@@ -1,15 +1,17 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium, type Page } from "playwright-core";
 import { expect, it } from "vitest";
+import { AveClient, downloadArtifactBytes } from "@ave/client-sdk";
 import { makePeopleClip, recordedWorker } from "./recorded-object-worker.js";
 import { AveDaemon } from "../src/index.js";
+import { describeDelivery } from "../../../apps/web/src/workbench-state.js";
 
 it("keeps one project and both drafts across review and fine-edit layouts, protects inputs, and captures both native layouts", async () => {
   await withWorkbench(async (page, home, daemon) => {
@@ -89,8 +91,8 @@ it("keeps one project and both drafts across review and fine-edit layouts, prote
     await page.getByRole("button", { name: "审片", exact: true }).click();
     await composer.fill("");
     await page.getByRole("button", { name: "提交裁剪方案", exact: true }).click();
-    await approvePending(page);
-    await waitForChainState(page, "preview", "awaiting_review");
+    await approvePending(daemon, page);
+    await waitForChainState(daemon, "preview", "awaiting_review");
     expect(await chat.locator(".ave-stream-card.approval, .ave-stream-card.job, .ave-delivery-strip").count()).toBe(0);
     await previewLatest(page);
     await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('video[aria-label="成片预览"]')?.readyState ?? 0) >= 4);
@@ -200,8 +202,8 @@ it("keeps real preview history separate from protocol-fixture answers and restor
       await page.locator('input[type="file"]').setInputFiles(clip);
       await page.getByText("已导入 requests.mp4", { exact: true }).waitFor();
       await page.getByRole("button", { name: "提交裁剪方案" }).click();
-      await approvePending(page);
-      await waitForChainState(page, "preview", "awaiting_review");
+      await approvePending(daemon, page);
+      await waitForChainState(daemon, "preview", "awaiting_review");
       await previewLatest(page);
       await openAgentPanel(page, "models");
       await page.getByLabel("模型服务类型").fill("local");
@@ -247,9 +249,20 @@ it("keeps real preview history separate from protocol-fixture answers and restor
       await page.getByRole("button", { name: "发送", exact: true }).click();
       await page.getByRole("article", { name: "剪辑请求", exact: true }).last().getByText("规划失败", { exact: true }).waitFor();
       expect(await page.getByRole("article", { name: "剪辑请求", exact: true }).last().locator('.ave-badge.ok').count()).toBe(0);
-      await openAgentPanel(page, "approvals");
-      await page.getByLabel("筛选审批状态").selectOption("pending");
-      await page.getByRole("article", { name: "成片渲染 · 待确认", exact: true }).waitFor();
+      await pollUntil(
+        30_000,
+        () =>
+          latestSnapshot(daemon).approvals.some(
+            (approval) => approval.purpose === "final" && approval.status === "pending",
+          ),
+        "成片渲染 pending approval",
+      );
+      await page.getByRole("button", { name: "导出", exact: true }).click();
+      const review = page.getByRole("dialog", { name: "审片与导出", exact: true });
+      await review.waitFor();
+      await review.locator(".ave-delivery-row").filter({ hasText: "成片渲染" }).first().waitFor();
+      await page.keyboard.press("Escape");
+      await review.waitFor({ state: "hidden" });
     }, { planner: { baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "protocol-fixture" }, mediaWorkerTestAdapter: undefined });
   } finally {
     provider.closeAllConnections();
@@ -258,14 +271,14 @@ it("keeps real preview history separate from protocol-fixture answers and restor
 }, 60_000);
 
 it("checks real-media request layout at desktop sizes, narrow width and high DPI", async () => {
-  await withWorkbench(async (page, home) => {
+  await withWorkbench(async (page, home, daemon) => {
     const clip = path.join(home, "layout-real.mp4");
     await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25", "-t", "3", "-c:v", "libx264", clip]);
     await page.locator('input[type="file"]').setInputFiles(clip);
     await page.getByText("已导入 layout-real.mp4", { exact: true }).waitFor();
     await page.getByRole("button", { name: "提交裁剪方案" }).click();
-    await approvePending(page);
-    await waitForChainState(page, "preview", "awaiting_review");
+    await approvePending(daemon, page);
+    await waitForChainState(daemon, "preview", "awaiting_review");
     await previewLatest(page);
     await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('video[aria-label="成片预览"]')?.readyState! >= 2);
     await mkdir(".tools/request-workbench", { recursive: true });
@@ -297,7 +310,9 @@ it("checks real-media request layout at desktop sizes, narrow width and high DPI
   }, { mediaWorkerTestAdapter: undefined });
 }, 60_000);
 
-async function withWorkbench(run: (page: Page, home: string, daemon: AveDaemon) => Promise<void>, options: Parameters<typeof AveDaemon.create>[0] = {}) {
+interface WorkbenchEndpoint { wsUrl: string; ownerToken: string }
+
+async function withWorkbench(run: (page: Page, home: string, daemon: AveDaemon, endpoint: WorkbenchEndpoint) => Promise<void>, options: Parameters<typeof AveDaemon.create>[0] = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), "ave-browser-"));
   const daemon = await AveDaemon.create({ aveHome: home, mediaWorkerTestAdapter: recordedWorker(), ...options });
   try {
@@ -330,7 +345,7 @@ async function withWorkbench(run: (page: Page, home: string, daemon: AveDaemon) 
         .waitFor();
       expect(daemon.store.projects.listProjects({ principalId: "owner", role: "owner", projectIds: null })[0]?.title).toBe("浏览器回归");
       try {
-        await run(page, home, daemon);
+        await run(page, home, daemon, { wsUrl: address.wsUrl, ownerToken: address.ownerToken });
       } catch (error) {
         await mkdir(".tools/dual-workspace", { recursive: true });
         await page.screenshot({ path: ".tools/dual-workspace/browser-failure.png" });
@@ -346,91 +361,132 @@ async function withWorkbench(run: (page: Page, home: string, daemon: AveDaemon) 
 }
 
 /**
- * The dock renders daemon truth on two surfaces: a job card carries the raw job
- * state as `data-state`, and the delivery chain carries the same state per step.
- * The folded 「处理详情」 block is for humans, so the suite reads the attributes.
+ * The dock no longer carries management tabs, so job and delivery state is read
+ * from the daemon snapshot the UI itself derives them from. `describeDelivery`
+ * is the same pure function the dock used to render, so the expectation did not
+ * move to a different truth.
  */
-async function waitForJobState(page: Page, state: string, timeout = 120_000) {
-  await openAgentPanel(page, "jobs");
-  await page.waitForFunction(
-    (wanted) =>
-      Array.from(document.querySelectorAll('[data-testid^="job-"]')).some(
-        (card) => card.getAttribute("data-state") === wanted,
-      ),
-    state,
-    { timeout },
+function latestSnapshot(daemon: AveDaemon) {
+  const project = daemon.store.projects.listProjects(daemon.ownerPrincipal())[0]!;
+  return daemon.store.projects.getProjectSnapshot(project.projectId, daemon.ownerPrincipal());
+}
+
+async function pollUntil(timeout: number, ready: () => boolean, label: string) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (ready()) return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error(`timed out after ${timeout}ms waiting for ${label}`);
+}
+
+async function waitForJobState(daemon: AveDaemon, state: string, timeout = 120_000) {
+  await pollUntil(
+    timeout,
+    () => latestSnapshot(daemon).jobs.some((job) => job.state === state),
+    `job state ${state}`,
   );
-  await returnToConversation(page);
 }
 
 async function waitForChainState(
-  page: Page,
+  daemon: AveDaemon,
   purpose: "preview" | "final" | "export",
   state: string,
   timeout = 120_000,
 ) {
-  await page.getByRole("button", { name: "审片", exact: true }).click();
-  await openAgentPanel(page, "jobs");
-  await page.waitForFunction(
-    ({ purpose: p, state: s }) =>
-      document
-        .querySelector(`[data-testid="delivery-${p}"]`)
-        ?.getAttribute("data-state") === s,
-    { purpose, state },
-    { timeout },
+  await pollUntil(
+    timeout,
+    () =>
+      describeDelivery(latestSnapshot(daemon)).steps.find(
+        (step) => step.purpose === purpose,
+      )?.state === state,
+    `delivery ${purpose} → ${state}`,
   );
-  await returnToConversation(page);
 }
 
 async function previewLatest(page: Page) {
   const link = page.getByRole("link", { name: "查看预览", exact: true }).first();
   if (await link.isVisible()) { await link.click(); return; }
-  await openAgentPanel(page, "jobs");
-  await page.locator(".ave-agent-slot").getByRole("button", { name: /查看预览|查看成片/ }).first().click();
-  const close = page.getByRole("button", { name: "关闭面板 ×", exact: true });
-  if (await close.isVisible()) await close.click();
-  await page.getByLabel("成片预览", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "审片", exact: true }).click();
+  await page.getByRole("button", { name: "导出", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "审片与导出", exact: true });
+  await dialog.waitFor();
+  await dialog.getByRole("button", { name: /查看处理结果|查看预览|查看成片/ }).first().click();
+  await dialog.waitFor({ state: "hidden" });
+  const program = page.getByLabel("成片预览", { exact: true });
+  await program.waitFor({ state: "attached" });
+  // Loading a candidate fills the pane; the pane itself still follows the layout
+  // toggle, so reveal it the way an operator would.
+  if (!(await program.isVisible())) {
+    await page.locator(".ave-topbar").getByRole("button", { name: /^显示或收起右侧/ }).click();
+  }
+  await program.waitFor();
 }
 
-/** AI management opens separately, keeping the central conversation mounted. */
+/**
+ * The dock renders each run's approvals, jobs and delivery strip inline, in both
+ * layouts. Manual mode keeps the whole dock hidden until the topbar toggle shows
+ * it, so every reader of those cards starts from the same place.
+ */
+async function showAgentDock(page: Page) {
+  const slot = page.locator(".ave-agent-slot");
+  if (!(await slot.isVisible())) {
+    await page.locator(".ave-topbar").getByRole("button", { name: /^显示或收起右侧/ }).click();
+    await slot.waitFor();
+  }
+}
+
+/** Model management stayed, as the dialog the account entry opens. */
 async function openAgentPanel(page: Page, panel: "approvals" | "jobs" | "models") {
-  const mode = await page.locator(".ave-studio").getAttribute("data-workspace");
-  if (panel === "models" && mode === "ai") {
+  if (panel === "models") {
     await page.getByRole("button", { name: "登录与模型授权", exact: true }).click();
     await page.getByRole("dialog", { name: "模型与授权", exact: true }).waitFor();
     return;
   }
-  if (mode === "ai") await page.getByRole("button", { name: "精剪", exact: true }).click();
-  const title = panel === "approvals" ? "审批" : panel === "jobs" ? "任务" : "模型";
-  if (panel !== "models") await page.locator(".ave-topbar").getByRole("button", { name: panel === "approvals" ? /^审批/ : "任务" }).click();
-  else await page.getByRole("tab", { name: title, exact: true }).click();
-  await page.getByLabel("Agent 对话与审批面板", { exact: true }).waitFor();
+  await showAgentDock(page);
 }
 
 async function returnToConversation(page: Page) {
-  const dialog = page.getByRole("dialog", { name: /^(审批|任务|模型与授权)$/ });
+  const dialog = page.getByRole("dialog", { name: /^模型与授权$/ });
   if (await dialog.isVisible()) { await page.keyboard.press("Escape"); await dialog.waitFor({ state: "hidden" }); }
   if (await page.locator(".ave-studio").getAttribute("data-workspace") === "manual") {
-    const close = page.getByRole("button", { name: "关闭面板 ×", exact: true });
-    if (await close.isVisible()) await close.click();
     await page.getByRole("button", { name: "审片", exact: true }).click();
   }
 }
 
-/** Approve through the card's own action, named by its purpose. */
-async function approvePending(page: Page, purpose = "预览方案") {
+const PURPOSE_KEY: Record<string, "preview" | "final" | "export"> = {
+  预览方案: "preview",
+  成片渲染: "final",
+  导出交付: "export",
+};
+
+/**
+ * Approve through the review dialog the 导出 button opens: it is the surface that
+ * still lists the whole pending queue after the dock's tabs were removed. The
+ * click is confirmed against the daemon, not against a disappearing DOM row.
+ */
+async function approvePending(daemon: AveDaemon, page: Page, purpose = "预览方案") {
+  const key = PURPOSE_KEY[purpose]!;
   await page.getByRole("button", { name: "审片", exact: true }).click();
-  await openAgentPanel(page, "approvals");
-  await page
-    .locator(".ave-agent-slot")
-    .getByRole("article", { name: `${purpose} · 待确认` })
-    .getByRole("button", { name: "批准并执行", exact: true })
-    .click();
-  await returnToConversation(page);
+  await page.getByRole("button", { name: "导出", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "审片与导出", exact: true });
+  await dialog.waitFor();
+  const row = dialog.locator(".ave-delivery-row").filter({ hasText: purpose }).first();
+  await row.getByRole("button", { name: "批准并执行", exact: true }).click();
+  await pollUntil(
+    60_000,
+    () =>
+      !latestSnapshot(daemon).approvals.some(
+        (approval) => approval.purpose === key && approval.status === "pending",
+      ),
+    `${purpose} approved`,
+  );
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
 }
 
 it("creates a project and reviews a recorded object removal in the built Chromium workbench", async () => {
-  await withWorkbench(async (page, home) => {
+  await withWorkbench(async (page, home, daemon) => {
     const clip = await makePeopleClip(home);
     await page.locator('input[type="file"]').setInputFiles(clip);
     await page.getByRole("button", { name: /two-people.mp4/ }).waitFor();
@@ -451,13 +507,13 @@ it("creates a project and reviews a recorded object removal in the built Chromiu
     await page.getByRole("button", { name: "申请整段掩码审批" }).click();
     await page.getByRole("button", { name: "批准整段掩码" }).click();
     await page.getByRole("button", { name: "提交生成方案" }).click();
-    await approvePending(page);
-    await waitForJobState(page, "awaiting_review");
+    await approvePending(daemon, page);
+    await waitForJobState(daemon, "awaiting_review");
   });
 }, 60_000);
 
 it("previews an imported NTSC clip and submits the default two-second trim for review", async () => {
-  await withWorkbench(async (page, home) => {
+  await withWorkbench(async (page, home, daemon) => {
     const clip = path.join(home, "ntsc.mp4");
     await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x96:r=30000/1001",
       "-f", "lavfi", "-i", "sine=sample_rate=44100", "-t", "3", "-c:v", "libx264", "-c:a", "aac", clip]);
@@ -478,8 +534,8 @@ it("previews an imported NTSC clip and submits the default two-second trim for r
     await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('video[aria-label="素材预览"]')?.videoWidth === 160);
     await page.getByRole("button", { name: "提交裁剪方案" }).click();
     await page.getByText(/实际时长 2\.002 秒/).waitFor();
-    await approvePending(page);
-    await waitForChainState(page, "preview", "awaiting_review");
+    await approvePending(daemon, page);
+    await waitForChainState(daemon, "preview", "awaiting_review");
     await previewLatest(page);
     await page.waitForFunction(() => {
       const video = document.querySelector<HTMLVideoElement>('video[aria-label="成片预览"]');
@@ -491,20 +547,20 @@ it("previews an imported NTSC clip and submits the default two-second trim for r
     await page.getByLabel("时长秒数").fill("0.034");
     await page.getByRole("button", { name: "提交裁剪方案" }).click();
     await page.getByText(/实际时长 0\.033367 秒/).waitFor();
-    await approvePending(page);
-    // Full job history is separate from the current request.
-    await openAgentPanel(page, "jobs");
+    await approvePending(daemon, page);
     // The second submit adds its own render: two jobs now wait for review.
-    await page.waitForFunction(
-      () => document.querySelectorAll('[data-testid^="job-"][data-state="awaiting_review"]').length >= 2,
-      undefined,
-      { timeout: 120_000 },
+    await pollUntil(
+      120_000,
+      () =>
+        latestSnapshot(daemon).jobs.filter((job) => job.state === "awaiting_review")
+          .length >= 2,
+      "two previews awaiting review",
     );
   });
 }, 60_000);
 
 it("delivers the cut end to end: preview, final, export, and a saved file", async () => {
-  await withWorkbench(async (page, home) => {
+  await withWorkbench(async (page, home, daemon) => {
     const clip = path.join(home, "deliver.mp4");
     await promisify(execFile)("ffmpeg", [
       "-v", "error",
@@ -518,32 +574,17 @@ it("delivers the cut end to end: preview, final, export, and a saved file", asyn
     // 1. The default two-second trim becomes a preview job through the same gate
     //    every other action uses.
     await page.getByRole("button", { name: "提交裁剪方案" }).click();
-    const step = (purpose: string) => page.getByTestId(`delivery-${purpose}`);
-    await openAgentPanel(page, "jobs");
-    await page.waitForFunction(
-      () => document.querySelector('[data-testid="delivery-preview"]')?.getAttribute("data-state") === "awaiting_approval",
-    );
-    expect(await step("preview").innerText()).toBe("预览 · 待审批");
-    expect(await step("final").innerText()).toBe("成片 · 待提交");
-    expect(await step("export").innerText()).toBe("导出 · 待提交");
+    const chainState = (purpose: "preview" | "final" | "export") =>
+      describeDelivery(latestSnapshot(daemon)).steps.find(
+        (item) => item.purpose === purpose,
+      )!.state;
+    await waitForChainState(daemon, "preview", "awaiting_approval");
+    expect(chainState("preview")).toBe("awaiting_approval");
+    expect(chainState("final")).toBe("idle");
+    expect(chainState("export")).toBe("idle");
 
-    // 1b. The approval card locates the change on the real plan; the draft keeps
-    //     its own range, so locating is navigation and not an edit.
-    await openAgentPanel(page, "approvals");
-    await page
-      .getByRole("article", { name: "预览方案 · 待确认" })
-      .getByRole("button", { name: "定位修改", exact: true })
-      .click();
-    await page
-      .getByRole("status")
-      .filter({ hasText: "已定位方案素材与范围" })
-      .waitFor();
-    await page
-      .getByRole("button", { name: "方案范围 0.00 至 2.00 秒", exact: true })
-      .waitFor();
-
-    await approvePending(page);
-    await waitForChainState(page, "preview", "awaiting_review", 60_000);
+    await approvePending(daemon, page);
+    await waitForChainState(daemon, "preview", "awaiting_review", 60_000);
 
     // 2. Reviewing the candidate unlocks delivery: approving `final` renders the
     //    full-resolution cut.
@@ -576,20 +617,25 @@ it("delivers the cut end to end: preview, final, export, and a saved file", asyn
     await settings.waitFor({ state: "hidden" });
     expect(await settingsTrigger.evaluate((el) => el === document.activeElement)).toBe(true);
 
-    await approvePending(page, "成片渲染");
-    await waitForChainState(page, "final", "awaiting_delivery", 90_000);
+    await approvePending(daemon, page, "成片渲染");
+    await waitForChainState(daemon, "final", "awaiting_delivery", 90_000);
 
     // 3. Delivery is its own approval; approving it writes the export artifact.
-    await approvePending(page, "导出交付");
-    await openAgentPanel(page, "jobs");
-    const save = page.getByTestId("delivery-strip").getByRole("button", { name: "保存导出文件" });
+    await approvePending(daemon, page, "导出交付");
+    await waitForChainState(daemon, "export", "ready", 90_000);
+    await page.getByRole("button", { name: "导出", exact: true }).click();
+    const saveDialog = page.getByRole("dialog", { name: "审片与导出", exact: true });
+    await saveDialog.waitFor();
+    const save = saveDialog.getByRole("button", { name: /^保存导出文件/ }).first();
     await save.waitFor({ timeout: 90_000 });
     const [download] = await Promise.all([page.waitForEvent("download"), save.click()]);
     expect(download.suggestedFilename()).toMatch(/^AVE-[0-9a-z]+\.mp4$/);
-    // The strip lands on the same truth the file proves.
-    expect(await step("export").innerText()).toBe("导出 · 已就绪");
-    expect(await step("preview").innerText()).toBe("预览 · 已就绪");
-    expect(await step("final").innerText()).toBe("成片 · 已就绪");
+    await page.keyboard.press("Escape");
+    await saveDialog.waitFor({ state: "hidden" });
+    // The chain lands on the same truth the file proves.
+    expect(chainState("export")).toBe("ready");
+    expect(chainState("preview")).toBe("ready");
+    expect(chainState("final")).toBe("ready");
     const saved = path.join(home, "delivered.mp4");
     await download.saveAs(saved);
 
@@ -612,7 +658,7 @@ it("delivers the cut end to end: preview, final, export, and a saved file", asyn
 }, 180_000);
 
 it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-command composer", async () => {
-  await withWorkbench(async (page, home) => {
+  await withWorkbench(async (page, home, daemon) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByLabel("AVE Studio 顶栏").waitFor();
     await page.getByLabel("AI 对话", { exact: true }).waitFor();
@@ -643,7 +689,7 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
     await page.getByText(/实际时长 1\.6 秒/).waitFor();
     await composer.fill("/approve");
     await page.getByRole("button", { name: "发送" }).click();
-    await waitForChainState(page, "preview", "awaiting_review");
+    await waitForChainState(daemon, "preview", "awaiting_review");
 
     // Inspect QA & Artifacts in right monitor tab
     await page.getByRole("button", { name: "精剪", exact: true }).click();
@@ -666,6 +712,9 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
     await composer.press("Tab");
     expect(await composer.inputValue()).toContain("@studio-demo");
     await composer.fill("");
+    // The recall only fires once the composer state is really empty; waiting for
+    // that precondition keeps the keypress from racing React's state update.
+    await expect.poll(() => composer.inputValue()).toBe("");
     await composer.press("ArrowUp");
     expect(await composer.inputValue()).toBe("/approve");
 
@@ -686,7 +735,7 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
 }, 60_000);
 
 it("builds a two-clip concatenation in the timeline band and submits it for approval", async () => {
-  await withWorkbench(async (page, home) => {
+  await withWorkbench(async (page, home, daemon) => {
     await page.getByRole("button", { name: "精剪", exact: true }).click();
     await page.setViewportSize({ width: 1440, height: 900 });
     const clip = path.join(home, "sequence-demo.mp4");
@@ -1190,17 +1239,17 @@ it("builds a two-clip concatenation in the timeline band and submits it for appr
     await page.getByRole("button", { name: "提交序列 (3 段)" }).click();
     // 0.5 s + 0.5 s (the razored first shot) + 1.4 s, exactly as retyped above.
     await page.getByText(/序列方案已提交 · 3 段 \/ 2\.4 秒/).first().waitFor();
-    await waitForChainState(page, "preview", "awaiting_approval");
-    await approvePending(page);
+    await waitForChainState(daemon, "preview", "awaiting_approval");
+    await approvePending(daemon, page);
     // A render wait, not a UI race: this preview carries three segments, an overlay,
     // fades and two transitions, and the suite runs another FFmpeg-heavy e2e file in
     // parallel — 30 s (Playwright's default) was observed to be short under that load.
-    await waitForChainState(page, "preview", "awaiting_review", 90_000);
+    await waitForChainState(daemon, "preview", "awaiting_review", 90_000);
   });
 }, 120_000);
 
 it("delivers the caption list as a .srt next to the media from the band", async () => {
-  await withWorkbench(async (page, home) => {
+  await withWorkbench(async (page, home, daemon, endpoint) => {
     await page.getByRole("button", { name: "精剪", exact: true }).click();
     const clip = path.join(home, "sidecar.mp4");
     await promisify(execFile)("ffmpeg", [
@@ -1229,33 +1278,45 @@ it("delivers the caption list as a .srt next to the media from the band", async 
     // Submit → preview → final → export, then the sidecar has its own button next
     // to the media download (a delivery is two files now).
     await page.getByRole("button", { name: /提交序列/ }).click();
-    await waitForChainState(page, "preview", "awaiting_approval");
-    await approvePending(page);
-    await waitForChainState(page, "preview", "awaiting_review", 90_000);
+    await waitForChainState(daemon, "preview", "awaiting_approval");
+    await approvePending(daemon, page);
+    await waitForChainState(daemon, "preview", "awaiting_review", 90_000);
     await previewLatest(page);
-    await approvePending(page, "成片渲染");
-    await waitForChainState(page, "final", "awaiting_delivery", 90_000);
-    await approvePending(page, "导出交付");
+    await approvePending(daemon, page, "成片渲染");
+    await waitForChainState(daemon, "final", "awaiting_delivery", 90_000);
+    await approvePending(daemon, page, "导出交付");
 
-    await openAgentPanel(page, "jobs");
-    const strip = page.getByTestId("delivery-strip");
-    await strip.getByRole("button", { name: "保存导出文件" }).waitFor({ timeout: 90_000 });
-    const saveCaptions = strip.getByRole("button", { name: "保存字幕文件" });
-    const [captionDownload] = await Promise.all([page.waitForEvent("download"), saveCaptions.click()]);
-    expect(captionDownload.suggestedFilename()).toMatch(/^AVE-[0-9a-z]+\.srt$/);
-    const savedSrt = path.join(home, "delivered.srt");
-    await captionDownload.saveAs(savedSrt);
-    // The file is the cue list on the delivered clock, so a player can load it —
-    // and the band's default 0.4 s dissolve shortens the first shot's slot, exactly
-    // like the mov_text cue the container carries.
-    expect(await readFile(savedSrt, "utf8")).toBe(
-      "1\n00:00:00,000 --> 00:00:01,600\n旁白一句\n",
-    );
+    await waitForChainState(daemon, "export", "ready", 90_000);
+    // The sidecar is the daemon's captions artifact on the delivered clock; the
+    // suite reads the same bytes the UI's save button streamed, so the cue list is
+    // still proven byte for byte after the dock's strip was removed.
+    const finished = latestSnapshot(daemon);
+    const exportJob = [...finished.jobs]
+      .reverse()
+      .find((job) => job.kind === "export" && job.state === "completed")!;
+    const captions = exportJob.artifacts.find((artifact) => artifact.kind === "captions")!;
+    const client = new AveClient({
+      url: endpoint.wsUrl,
+      auth: { kind: "localOwner", token: endpoint.ownerToken },
+    });
+    await client.connect();
+    try {
+      const { bytes } = await downloadArtifactBytes(client, {
+        projectId: finished.projectId,
+        assetId: captions.artifactId,
+        revision: captions.revision,
+      });
+      expect(new TextDecoder().decode(bytes)).toBe(
+        "1\n00:00:00,000 --> 00:00:01,600\n旁白一句\n",
+      );
+    } finally {
+      client.close();
+    }
   });
 }, 180_000);
 
 it("places an imported still picture for the still default duration, without an in-point", async () => {
-  await withWorkbench(async (page, home) => {
+  await withWorkbench(async (page, home, daemon) => {
     await page.getByRole("button", { name: "精剪", exact: true }).click();
     const card = path.join(home, "card.png");
     await promisify(execFile)("ffmpeg", [
@@ -1295,7 +1356,7 @@ it("places an imported still picture for the still default duration, without an 
 }, 60_000);
 
 it("unwinds and reapplies the band's named edits, including the clear that hides the band", async () => {
-  await withWorkbench(async (page, home) => {
+  await withWorkbench(async (page, home, daemon) => {
     await page.getByRole("button", { name: "精剪", exact: true }).click();
     const clip = path.join(home, "undo-demo.mp4");
     await promisify(execFile)("ffmpeg", [
