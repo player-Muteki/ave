@@ -2651,7 +2651,6 @@ export function App() {
               !deliveryOpen
             }
             accountActive={agentTab === "models"}
-            projectsVisible={showRail}
             connected={connected}
             status={status}
             onHome={() => {
@@ -2663,7 +2662,6 @@ export function App() {
               if(mode==="manual") {setShowAgent(true);setAgentTab("stream");}
               setMaximizedPane("none");
             }}
-            onToggleProjects={() => setShowRail((value) => !value)}
             onSearch={() => setPaletteOpen(true)}
             onSettings={() => setSettingsOpen(true)}
             onAccount={() => {setAgentTab("models");setShowAgent(true);}}

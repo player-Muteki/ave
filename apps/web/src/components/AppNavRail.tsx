@@ -4,23 +4,19 @@ import { Icon } from "./Icon.js";
 /** Application navigation stays separate from the collapsible project list. */
 export function AppNavRail({
   homeActive,
-  projectsVisible,
   accountActive,
   connected,
   status,
   onHome,
-  onToggleProjects,
   onSearch,
   onSettings,
   onAccount,
 }: {
   homeActive: boolean;
-  projectsVisible: boolean;
   accountActive: boolean;
   connected: boolean;
   status: string;
   onHome: () => void;
-  onToggleProjects: () => void;
   onSearch: () => void;
   onSettings: () => void;
   onAccount: () => void;
@@ -41,16 +37,6 @@ export function AppNavRail({
           onClick={onHome}
         >
           <Icon name="home" />
-        </button>
-        <button
-          type="button"
-          className="ghost ave-app-nav-button ave-panel-toggle"
-          aria-label="项目与聊天"
-          title="显示或收起项目与聊天"
-          aria-pressed={projectsVisible}
-          onClick={onToggleProjects}
-        >
-          <Icon name="sidebarLeft" />
         </button>
         <button
           type="button"

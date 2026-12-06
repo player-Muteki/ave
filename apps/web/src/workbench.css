@@ -1004,10 +1004,6 @@ button.ave-app-nav-button[aria-label="主页"] .ave-icon {
 button.ave-app-nav-button[aria-label="主页"]:not(.active) {
   background: transparent;
 }
-button.ave-app-nav-button[aria-label="项目与聊天"] {
-  border: 0;
-  background: transparent;
-}
 .ave-app-nav-button > .ave-icon {
   width: 21px;
   height: 21px;
