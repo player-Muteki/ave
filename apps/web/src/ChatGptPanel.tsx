@@ -125,13 +125,18 @@ export function ChatGptPanel({
           disabled={working}
           onClick={() =>
             void act(async () => {
-              setAccount((old) => old && { ...old, pending: true });
+              setAccount((old) =>
+                old
+                  ? { ...old, pending: true }
+                  : { account: null, enabled: false, persistent: false, pending: true },
+              );
               try {
                 await bridge.accountLogin();
               } finally {
-                await sync();
+                await sync().catch(() => {});
               }
-              if ((await bridge.accountStatus()).enabled)
+              const latest = await bridge.accountStatus().catch(() => null);
+              if (alive.current && latest?.enabled)
                 setNotice("符合条件的 AI 请求将使用你的 ChatGPT 套餐。");
             })
           }
@@ -165,7 +170,7 @@ export function ChatGptPanel({
           <label>
             {" "}
             使用 ChatGPT 套餐 · 模型{" "}
-            <select value={model} onChange={(e) => setModel(e.target.value)}>
+            <select disabled={working} value={model} onChange={(e) => setModel(e.target.value)}>
               {models.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
@@ -185,7 +190,7 @@ export function ChatGptPanel({
             </button>
           )}
           {!models.length && <p>当前账号没有可用模型，或模型列表尚未加载。</p>}
-          {projectId && model && !enabled && (
+          {client && projectId && model && !enabled && (
             <button
               disabled={working}
               onClick={() =>

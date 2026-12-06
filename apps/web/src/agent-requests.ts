@@ -164,8 +164,7 @@ export function conversationReply(
       phase = "commentary";
     }
   } else if (automatic && work.plans.length && run.state !== "failed") {
-    if (snapshot.workspace?.error) answer = snapshot.workspace.error;
-    else if (run.executionError) answer = run.executionError;
+    if (run.executionError) answer = run.executionError;
     else if (failed)
       answer =
         failed.saveError ??
@@ -174,6 +173,7 @@ export function conversationReply(
     else if (outputs.length)
       answer = "视频已生成并保存到工作文件夹。点击下面的文件即可预览。";
     else if (cancelled) answer = "本轮视频处理已停止。";
+    else if (snapshot.workspace?.error) answer = snapshot.workspace.error;
     else if (work.plans.every((plan) => plan.revision !== snapshot.revision))
       answer = "项目已发生新的修改，本轮尚未执行的编辑已失效。";
     else {

@@ -64,7 +64,7 @@ export function chronologicalConversation(
     ...runs.map((run) => ({
       kind: "request" as const,
       run,
-      at: Date.parse(run.createdAt),
+      at: Date.parse(run.createdAt) || 0,
     })),
   ];
   return entries.sort((left, right) => left.at - right.at);

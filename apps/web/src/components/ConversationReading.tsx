@@ -112,16 +112,25 @@ function locateText(element: HTMLElement, query: string): Range | undefined {
   const text = nodes.map((node) => node.data).join("");
   const start = text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase());
   if (start < 0) return;
+  const targetEnd = Math.min(text.length, start + query.length);
   const range = document.createRange();
   let before = 0;
-  for (const node of nodes) {
-    const end = before + node.length;
-    if (before <= start && start < end) range.setStart(node, start - before);
-    if (before < start + query.length && end >= start + query.length) {
-      range.setEnd(node, start + query.length - before);
-      return range;
+  let started = false;
+  try {
+    for (const node of nodes) {
+      const end = before + node.length;
+      if (!started && before <= start && start < end) {
+        range.setStart(node, Math.max(0, Math.min(node.length, start - before)));
+        started = true;
+      }
+      if (started && before < targetEnd && end >= targetEnd) {
+        range.setEnd(node, Math.max(0, Math.min(node.length, targetEnd - before)));
+        return range;
+      }
+      before = end;
     }
-    before = end;
+  } catch {
+    return undefined;
   }
 }
 export function useConversationReader(
@@ -248,12 +257,22 @@ export function useConversationReader(
   useLayoutEffect(() => {
     const el = streamRef.current;
     if (!enabled || !el) return;
+    const onWheel = (ev: WheelEvent) => {
+      if (ev.deltaY < 0 && state.follow) {
+        state.follow = false;
+        setNearBottom(false);
+      }
+    };
     const observer = new ResizeObserver(() => {
       if (state.follow && el.clientHeight) el.scrollTop = el.scrollHeight;
     });
+    el.addEventListener("wheel", onWheel, { passive: true });
     observer.observe(el);
     if (el.lastElementChild) observer.observe(el.lastElementChild);
-    return () => observer.disconnect();
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      observer.disconnect();
+    };
   }, [enabled, state, counts.request, counts.message, pages]);
 
   const bounds = (kind: Kind) => {

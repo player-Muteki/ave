@@ -1138,7 +1138,7 @@ export function AgentDock({
     onTabChange(next);
   };
   useLayoutEffect(() => {
-    if (!conversationOnly && streamRef.current)
+    if (!conversationOnly && tab !== "stream" && streamRef.current)
       streamRef.current.scrollTop = scrollPositions.current[tab] ?? 0;
   }, [tab, conversationOnly]);
 
@@ -1454,14 +1454,32 @@ export function AgentDock({
     setAcIdx(0);
   }, [activeMention?.kind, activeMention?.query]);
 
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const composingRef = useRef(false);
+  const [dismissedMentionKey, setDismissedMentionKey] = useState<string | null>(null);
+  const currentMentionKey = activeMention
+    ? `${activeMention.kind}:${activeMention.start}:${activeMention.end}:${activeMention.query}`
+    : null;
+  const visibleAcItems =
+    currentMentionKey && currentMentionKey === dismissedMentionKey ? [] : acItems;
+
   const applyAutocomplete = (item: { insert: string }) => {
     if (!activeMention) return;
+    const nextPos = activeMention.start + item.insert.length;
     const next =
       composerText.slice(0, activeMention.start) +
       item.insert +
       composerText.slice(activeMention.end);
+    setDismissedMentionKey(null);
     setComposerText(next);
-    setCursorPos(activeMention.start + item.insert.length);
+    setCursorPos(nextPos);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextPos, nextPos);
+      }
+    });
   };
 
   const submitText = async (mode: "send" | "steer" | "queue") => {
@@ -2152,7 +2170,7 @@ export function AgentDock({
           </div>
         )}
 
-        {acItems.length > 0 && (
+        {visibleAcItems.length > 0 && (
           <div
             className="ave-slash-menu"
             role="listbox"
@@ -2163,7 +2181,7 @@ export function AgentDock({
                 还有 {acHidden} 项匹配，继续输入以缩小范围
               </div>
             )}
-            {acItems.map((item, idx) => (
+            {visibleAcItems.map((item, idx) => (
               <button
                 key={item.id}
                 type="button"
@@ -2171,6 +2189,7 @@ export function AgentDock({
                 aria-selected={idx === acIdx}
                 className={`ave-slash-item ${idx === acIdx ? "selected" : ""}`}
                 onMouseEnter={() => setAcIdx(idx)}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => applyAutocomplete(item)}
               >
                 <code>{item.label}</code>
@@ -2248,30 +2267,47 @@ export function AgentDock({
             </p>
           )}
           <textarea
+            ref={textareaRef}
             rows={1}
             aria-label="Agent 剪辑指令"
             value={composerText}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false;
+            }}
             onChange={(e) => {
+              setDismissedMentionKey(null);
               setComposerText(e.target.value);
               setCursorPos(e.target.selectionStart ?? e.target.value.length);
               setHistoryIdx(-1);
             }}
             onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? 0)}
-            onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? 0)}
+            onKeyUp={(e) => {
+              if (e.key === "Escape") return;
+              setCursorPos(e.currentTarget.selectionStart ?? 0);
+            }}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
+              if (
+                e.nativeEvent.isComposing ||
+                composingRef.current ||
+                e.key === "Process" ||
+                e.nativeEvent.keyCode === 229
+              )
+                return;
               const currentText = e.currentTarget.value;
               // Input can be cleared before a concurrent render retires the old
               // mention menu. Keyboard intent follows the actual input value.
-              if (acItems.length > 0 && currentText !== "") {
+              if (visibleAcItems.length > 0 && currentText !== "") {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
-                  setAcIdx((i) => (i + 1) % acItems.length);
+                  setAcIdx((i) => (i + 1) % visibleAcItems.length);
                   return;
                 }
                 if (e.key === "ArrowUp") {
                   e.preventDefault();
-                  setAcIdx((i) => (i - 1 + acItems.length) % acItems.length);
+                  setAcIdx((i) => (i - 1 + visibleAcItems.length) % visibleAcItems.length);
                   return;
                 }
                 if (
@@ -2279,12 +2315,13 @@ export function AgentDock({
                   (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey)
                 ) {
                   e.preventDefault();
-                  applyAutocomplete(acItems[acIdx]!);
+                  const target = visibleAcItems[acIdx] ?? visibleAcItems[0];
+                  if (target) applyAutocomplete(target);
                   return;
                 }
                 if (e.key === "Escape") {
                   e.preventDefault();
-                  setCursorPos(0);
+                  setDismissedMentionKey(currentMentionKey);
                   return;
                 }
               }

@@ -132,7 +132,6 @@ export function ModelPicker({
     } catch {
       if (alive.current) {
         setError("账号模型暂时无法读取");
-        setCatalog([]);
       }
     } finally {
       if (alive.current) setLoading(false);
