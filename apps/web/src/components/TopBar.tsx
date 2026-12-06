@@ -23,7 +23,6 @@ interface TopBarProps {
   onToggleMaximize: () => void;
   onOpenPalette: () => void;
   onOpenDesktopEditor?: () => void;
-  onOpenPanel: (tab: "approvals" | "jobs" | "models") => void;
   onOpenRemoteDevices?: () => void;
   editorActions: React.ReactNode;
   onAssistant: () => void;
@@ -31,8 +30,6 @@ interface TopBarProps {
 }
 
 export function TopBar(p: TopBarProps) {
-  const pending =
-    p.snapshot?.approvals.filter((a) => a.status === "pending").length ?? 0;
   return (
     <header className="ave-topbar" aria-label="AVE Studio 顶栏">
       <ToolButton
@@ -69,24 +66,6 @@ export function TopBar(p: TopBarProps) {
       </div>
       <div className="ave-topbar-right">
         {p.editorActions}
-        {p.mode === "manual" && (
-          <>
-            <button
-              type="button"
-              className="ghost ave-pending-button"
-              onClick={() => p.onOpenPanel("approvals")}
-            >
-              审批{pending > 0 && <span className="ave-count">{pending}</span>}
-            </button>
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => p.onOpenPanel("jobs")}
-            >
-              任务
-            </button>
-          </>
-        )}
         <ToolButton icon="search" className="ave-topbar-btn" label="命令 ⌘K" onClick={p.onOpenPalette} />
         <button
           type="button"

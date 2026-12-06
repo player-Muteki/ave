@@ -66,7 +66,7 @@ import {
   type GroupedRunEvents,
 } from "../workbench-state.js";
 
-export type AgentDockTab = "stream" | "approvals" | "jobs" | "models";
+export type AgentDockTab = "stream" | "models";
 type ModelPolicies = z.infer<typeof ModelPolicyListResultSchema>;
 
 export type { LocalAgentMessage } from "../conversation-feed.js";
@@ -1568,121 +1568,6 @@ export function AgentDock({
 
   const managementContent = (
     <>
-      {tab === "approvals" && (
-        <>
-          <label className="ave-status-msg">
-            审批状态{" "}
-            <select
-              aria-label="筛选审批状态"
-              value={approvalFilter}
-              onChange={(e) => {
-                setApprovalFilter(e.target.value);
-                setApprovalPage(APPROVAL_PAGE);
-              }}
-            >
-              <option value="all">全部历史（{queue.length}）</option>
-              <option value="pending">待审</option>
-              <option value="approved">已批准</option>
-              <option value="rejected">已拒绝</option>
-              <option value="revoked">已撤销</option>
-              <option value="expired">已过期</option>
-              <option value="superseded">已替代</option>
-            </select>
-          </label>
-          <p className="ave-status-msg">
-            当前待审 {pendingCount} 条 · 历史 {queue.length} 条
-          </p>
-          {queue.length === 0 ? (
-            <div className="ave-stream-card">
-              <p className="ave-status-msg">
-                当前没有待审或历史方案审批。提交裁剪方案或通过 Agent
-                生成计划后会出现在此处。
-              </p>
-            </div>
-          ) : (
-            <>
-              {approvalRows}
-              {hiddenApprovals > 0 && (
-                <div className="ave-stream-head" style={{ paddingTop: 2 }}>
-                  <span className="ave-status-msg">
-                    已显示 {visibleApprovals.length} / {queue.length} 条审批
-                  </span>
-                  <button
-                    type="button"
-                    className="ghost sm"
-                    onClick={() =>
-                      setApprovalPage((count) => count + APPROVAL_PAGE)
-                    }
-                  >
-                    载入更多
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-        </>
-      )}
-
-      {tab === "jobs" && (
-        <>
-          {snapshot && (
-            <DeliveryChainStrip
-              delivery={describeDelivery(snapshot)}
-              onSave={onSaveJobArtifact}
-              onSaveCaptions={onSaveCaptionSidecar}
-            />
-          )}
-          <label className="ave-status-msg">
-            任务状态{" "}
-            <select
-              aria-label="筛选任务状态"
-              value={jobFilter}
-              onChange={(e) => {
-                setJobFilter(e.target.value);
-                setJobPage(JOB_PAGE);
-              }}
-            >
-              <option value="all">全部历史（{jobList.length}）</option>
-              <option value="running">运行中</option>
-              <option value="waiting">等待用户</option>
-              <option value="failed">失败</option>
-              <option value="completed">已完成</option>
-              <option value="cancelled">已取消</option>
-            </select>
-          </label>
-          <p className="ave-status-msg">
-            运行 {runningJobsCount} · 等待用户{" "}
-            {
-              jobList.filter((j) => jobAwaitsUser(j, snapshot?.approvals ?? []))
-                .length
-            }{" "}
-            · 失败 {jobList.filter((j) => j.state === "failed").length} · 已完成{" "}
-            {jobList.filter((j) => j.state === "completed").length}
-          </p>
-          {(snapshot?.jobs.length ?? 0) === 0 ? (
-            <div className="ave-stream-card">
-              <p className="ave-status-msg">尚无渲染或分析任务。</p>
-            </div>
-          ) : (
-            jobRows
-          )}
-          {tab === "jobs" && hiddenJobs > 0 && (
-            <div className="ave-stream-head" style={{ paddingTop: 2 }}>
-              <span className="ave-status-msg">
-                已显示 {visibleJobs.length} / {jobList.length} 个任务
-              </span>
-              <button
-                type="button"
-                className="ghost sm"
-                onClick={() => setJobPage((count) => count + JOB_PAGE)}
-              >
-                载入更多
-              </button>
-            </div>
-          )}
-        </>
-      )}
-
       {tab === "models" && (
         <>
           {desktopBridge?.accountStatus && (
@@ -1849,56 +1734,6 @@ export function AgentDock({
       aria-label={conversationOnly ? "AI 对话" : "Agent 对话与审批面板"}
       onPointerDown={onFocus}
     >
-      {!conversationOnly && (
-        <div className="ave-pane-header">
-          <div
-            className="ave-pane-tabs"
-            role="tablist"
-            aria-label="Agent 面板标签"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "stream"}
-              className={`ave-pane-tab ${tab === "stream" ? "active" : ""}`}
-              onClick={() => {
-                changeTab("stream");
-                onOpenConversation?.();
-              }}
-            >
-              AI 助手
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "approvals"}
-              className={`ave-pane-tab ${tab === "approvals" ? "active" : ""}`}
-              onClick={() => changeTab("approvals")}
-            >
-              审批{pendingCount > 0 ? ` (${pendingCount} 待审)` : ""}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "jobs"}
-              className={`ave-pane-tab ${tab === "jobs" ? "active" : ""}`}
-              onClick={() => changeTab("jobs")}
-            >
-              任务{runningJobsCount > 0 ? ` (${runningJobsCount} 运行)` : ""}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "models"}
-              className={`ave-pane-tab ${tab === "models" ? "active" : ""}`}
-              onClick={() => changeTab("models")}
-            >
-              模型
-            </button>
-          </div>
-        </div>
-      )}
-
       <ConversationDisclosureProvider value={reader.disclosures}>
       {(conversationOnly || tab === "stream") && (conversationMessages.length > 0 || requests.length > 0) && (
         <div className="ave-reading-actions">
@@ -2070,29 +1905,6 @@ export function AgentDock({
                 </div>
               ))}
 
-              {!conversationOnly &&
-                (queue.length > 0 || jobList.length > 0) && (
-                  <div className="ave-history-links">
-                    <p className="ave-status-msg">
-                      项目历史单独保留，未关联的记录不会作为本次请求的结果。
-                    </p>
-                    <button
-                      type="button"
-                      className="ghost sm"
-                      onClick={() => changeTab("approvals")}
-                    >
-                      审批历史（{queue.length}）
-                      {pendingCount > 0 ? ` · ${pendingCount} 待审` : ""}
-                    </button>
-                    <button
-                      type="button"
-                      className="ghost sm"
-                      onClick={() => changeTab("jobs")}
-                    >
-                      任务历史（{jobList.length}）
-                    </button>
-                  </div>
-                )}
             </>
           )}
 
@@ -2506,13 +2318,7 @@ export function AgentDock({
       {conversationOnly && (
         <Modal
           open={tab !== "stream"}
-          title={
-            tab === "approvals"
-              ? "审批"
-              : tab === "jobs"
-                ? "任务"
-                : "模型与授权"
-          }
+          title="模型与授权"
           onClose={() => changeTab("stream")}
         >
           {managementContent}

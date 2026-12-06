@@ -3977,3 +3977,81 @@ button.ave-panel-toggle .ave-icon {
     scroll-behavior: auto !important;
   }
 }
+
+/* Manual mode right AgentDock: mirror AI conversation workbench in dark theme */
+.ave-studio[data-workspace="manual"] .ave-agent-stream {
+  padding: 16px 16px;
+}
+.ave-studio[data-workspace="manual"] .ave-agent-stream > * {
+  width: 100%;
+  margin-inline: auto;
+}
+.ave-studio[data-workspace="manual"] .ave-request {
+  gap: 10px;
+  border-bottom: 0;
+  padding-block: 14px;
+}
+.ave-studio[data-workspace="manual"] .ave-user-prompt {
+  align-self: flex-end;
+  max-width: 92%;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-active);
+  color: var(--text-primary);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.ave-studio[data-workspace="manual"] .ave-assistant-stage,
+.ave-studio[data-workspace="manual"] .ave-request-answer {
+  padding-block: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.ave-studio[data-workspace="manual"] .ave-assistant-stage {
+  padding-block: 4px;
+}
+.ave-studio[data-workspace="manual"] .ave-request-answer[data-phase="commentary"] {
+  padding-block: 2px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.ave-studio[data-workspace="manual"] .ave-composer-wrap {
+  border-top: 0;
+  padding: 8px 14px 14px;
+  width: 100%;
+}
+.ave-studio[data-workspace="manual"] .ave-composer {
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+.ave-studio[data-workspace="manual"] .ave-composer textarea {
+  padding: 12px 14px;
+  font-size: 13px;
+  field-sizing: content;
+  display: block;
+  min-height: 48px;
+  max-height: min(26vh, 220px);
+  resize: none;
+  background: transparent;
+  border: 0;
+}
+.ave-studio[data-workspace="manual"] .ave-composer-meta {
+  padding: 0 10px 10px 12px;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ave-studio[data-workspace="manual"] .ave-send-button {
+  background: var(--send-bg);
+  color: var(--send-text);
+  min-height: 28px;
+  width: 28px;
+  height: 28px;
+}
+.ave-studio[data-workspace="manual"] .ave-send-button.danger {
+  background: var(--send-danger-bg);
+  border-color: transparent;
+}
+.ave-studio[data-workspace="manual"] .ave-send-button:disabled {
+  opacity: 0.5;
+}

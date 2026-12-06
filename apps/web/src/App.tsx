@@ -1105,7 +1105,7 @@ export function App() {
       setRightTab("object");
     } else if (mode === "delivery") {
       setRightTab("qa");
-      setAgentTab("jobs");
+      setAgentTab("stream");
     } else {
       setRightTab("program");
       setAgentTab("stream");
@@ -2610,10 +2610,6 @@ export function App() {
             setShowAgent((v) => !v);
             setCompactPreview(false);
           }}
-          onOpenPanel={(tab) => {
-            setAgentTab(tab);
-            if (mode === "manual") setShowAgent(true);
-          }}
           onToggleMaximize={toggleMaximizePane}
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenRemoteDevices={() => setRemoteDevicesOpen(true)}
@@ -3164,18 +3160,6 @@ export function App() {
           className="ave-agent-slot"
           hidden={mode === "manual" && !showAgent}
         >
-          {mode === "manual" && (
-            <button
-              type="button"
-              className="ghost ave-drawer-close"
-              onClick={() => {
-                setShowAgent(false);
-                setAgentTab("stream");
-              }}
-            >
-              关闭面板 ×
-            </button>
-          )}
           <ResizeHandle
             axis="x"
             ariaLabel="调整视频与对话面板宽度"
@@ -3227,12 +3211,12 @@ export function App() {
               void inspectApproval(approval, adjust)
             }
             width={undefined}
-            hideComposer={mode === "manual" && agentTab !== "stream"}
+            hideComposer={false}
             scopeControl={editing.current && <div className="ave-scope-control">
               工程 v{editing.current.version} · {editing.scope.range ? `${secondsToCleanString(rationalToSeconds(editing.scope.range.start))}–${secondsToCleanString(rationalToSeconds(editing.scope.range.start)+rationalToSeconds(editing.scope.range.duration))} 秒` : "整个当前序列"}
               {!!editing.scope.clipIds.length && <> · {editing.scope.clipIds.length} 个片段 <button aria-label="清除 Agent 选区" onClick={()=>editing.setScope({clipIds:[]})}>清除</button></>}
             </div>}
-            conversationOnly={mode === "ai" || (!!editing.current && agentTab === "stream")}
+            conversationOnly={true}
             onOpenConversation={() => switchMode("ai")}
             focused={focusedPane === "agent"}
             onFocus={() => setFocusedPane("agent")}
