@@ -51,7 +51,7 @@ import { Modal } from "./Modal.js";
 import {
   conversationReply,
   requestWork,
-  visualCapabilityAdvice,
+  visualCapabilityAdvice, canOfferPersonAsset,
 } from "../agent-requests.js";
 import { describeDelivery, rationalToSeconds } from "../workbench-state.js";
 import {
@@ -500,6 +500,7 @@ const RequestCard = React.memo(function RequestCard({
   client,
   onOpenArtifact,
   onOpenLink,
+  onAddPersonAsset,
   children,
   onRefresh,
   ...actions
@@ -513,6 +514,7 @@ const RequestCard = React.memo(function RequestCard({
   client?: AveClient | null;
   onOpenArtifact?: (job: JobSnapshot) => void;
   onOpenLink?: (href: string) => boolean;
+  onAddPersonAsset?: (run: PlanningRunSummary) => void;
   children?: React.ReactNode;
   onRefresh?: () => void;
   onInspect?: (approval: ApprovalRequest, adjust?: boolean) => void;
@@ -535,7 +537,10 @@ const RequestCard = React.memo(function RequestCard({
   );
   const advice = visualCapabilityAdvice(
     capabilities,
-    `${run.prompt ?? ""}\n${run.detail ?? ""}`,
+    run.prompt,
+  );
+  const addPersonButton = onAddPersonAsset && canOfferPersonAsset(run, work.plans.length > 0) && (
+    <button type="button" className="secondary sm" onClick={() => onAddPersonAsset(run)}>添加人物素材…</button>
   );
   // Older daemons can expose commentary only in the paged execution history.
   // Keep just the recovered public messages when that history is opened.
@@ -620,6 +625,7 @@ const RequestCard = React.memo(function RequestCard({
             <ChatMarkdown text={answer} onOpenLink={onOpenLink} />
           </div>
         )}
+        {addPersonButton}
         {!automatic &&
           work.jobs
             .filter((job) => canPreviewJob(job))
@@ -702,10 +708,10 @@ const RequestCard = React.memo(function RequestCard({
           <div className="ave-request-answer" role="status">
             {outcome.text}
           </div>
+          {addPersonButton}
           {advice.needsVisual && !work.plans.length && (
             <p className="ave-warning">
-              {advice.text}{" "}
-              模型的文字答复不代表媒体已经执行；后续操作以本机能力、方案与审批为准。
+              {advice.text}
             </p>
           )}
           {work.plans.length > 0 && (
@@ -890,6 +896,7 @@ const SettledRow = React.memo(function SettledRow({
 
 interface AgentDockProps {
   draftKey?: string;
+  onAddPersonAsset?: (run: PlanningRunSummary) => void;
   onOpenArtifact?: (job: JobSnapshot) => void;
   onOpenSource?: (assetId: string) => void;
   width: number | undefined;
@@ -985,6 +992,7 @@ const RUNNING_JOB_STATES = new Set(
 );
 export function AgentDock({
   draftKey,
+  onAddPersonAsset,
   onOpenArtifact,
   onOpenSource,
   width,
@@ -1546,6 +1554,7 @@ export function AgentDock({
       capabilities={capabilities}
       latest={request.runId === requests.at(-1)?.runId}
       conversationOnly={conversationOnly}
+      onAddPersonAsset={onAddPersonAsset}
       client={client}
       onOpenArtifact={onOpenArtifact}
       onOpenLink={openMessageLink}
@@ -2041,15 +2050,15 @@ export function AgentDock({
           )}
           {!conversationOnly && advice.needsVisual && (
             <div className="ave-warning" role="status">
-              <p>{capabilitiesError || advice.text}</p>
-              <p>{advice.limits}</p>
-              <button
+              <p>{advice.addition ? advice.text : capabilitiesError || advice.text}</p>
+              {advice.limits && <p>{advice.limits}</p>}
+              {!advice.addition && <button
                 type="button"
                 className="ghost sm"
                 onClick={() => changeTab("models")}
               >
                 查看模型与运行条件
-              </button>
+              </button>}
             </div>
           )}
           {!conversationOnly && composerError && (

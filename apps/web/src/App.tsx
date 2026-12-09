@@ -25,6 +25,7 @@ import type {
   ModelPolicyListResultSchema,
   ObjectEditWorkflow,
   PlanningRunStatus,
+  PlanningRunSummary,
   StartPlanningRunInput,
   ProjectSnapshot,
   QaSummary,
@@ -53,6 +54,8 @@ import { useSequenceEditor } from "./sequence-editor-state.js";
 import { nextReqId } from "./request-id.js";
 import { MonitorDeck, type RightMonitorTab } from "./components/MonitorDeck.js";
 import { ProjectRail } from "./components/ProjectRail.js";
+import { PersonAssetDialog } from "./components/PersonAssetDialog.js";
+import { personOverlayContinuation } from "./person-overlay-scope.js";
 import { AppNavRail } from "./components/AppNavRail.js";
 import { createRefreshQueue } from "./refresh-queue.js";
 import { SourceProperties } from "./components/SourceProperties.js";
@@ -261,6 +264,7 @@ export function App() {
   const [v1Locked, setV1Locked] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<string>("");
   const [uploading, setUploading] = useState(false);
+  const uploadInProgress = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [trimFeedback, setTrimFeedback] = useState<{
     assetId: string;
@@ -341,6 +345,12 @@ export function App() {
   const [queuedMessages, setQueuedMessages] = useState<QueuedFollowUp[]>([]);
   const [policies, setPolicies] = useState<ModelPolicies | null>(null);
   const [planningModel, setPlanningModel] = useState("");
+  const [personDraft, setPersonDraft] = useState<{
+    projectId: string; projectTitle: string; conversationId: string; run?: PlanningRunSummary;
+  } | null>(null);
+  const [showPersonDialog, setShowPersonDialog] = useState(false);
+  const importingPerson = useRef(false);
+  useEffect(() => { setShowPersonDialog(false); }, [snapshot?.projectId, conversationId]);
   const [activeRunId, setActiveRunId] = useState("");
   const [activeRunState, setActiveRunState] = useState("");
   const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
@@ -1295,10 +1305,11 @@ export function App() {
     }
   };
 
-  const handleUploadFile = async (file: File | undefined) => {
+  const importProjectFile = async (proj: string, file: File) => {
     const client = clientRef.current;
-    if (!client || !snapshot || !file || uploading) return;
-    const proj = snapshot.projectId;
+    if (!client || selectedProject.current !== proj) throw new Error("请先回到要导入的项目。");
+    if (uploadInProgress.current) throw new Error("请等待当前素材导入完成。");
+    uploadInProgress.current = true;
     setUploading(true);
     setUploadProgress(`正在读取 ${file.name}…`);
     try {
@@ -1315,11 +1326,27 @@ export function App() {
           );
         },
       );
-      if (selectedProject.current !== proj) return;
-      await refreshProject(proj);
+      if (selectedProject.current === proj) {
+        setUploadProgress(`已导入 ${asset.displayName}`);
+        await refreshProject(proj).catch(err => setStatus(`素材已导入，刷新失败 · ${formatError(err)}`));
+      }
+      return asset;
+    } catch (err) {
+      if (selectedProject.current === proj) setUploadProgress(`导入失败 · ${formatError(err)}`);
+      throw err;
+    } finally {
+      uploadInProgress.current = false;
+      setUploading(false);
+    }
+  };
+
+  const handleUploadFile = async (file: File | undefined) => {
+    if (!file || !snapshot || uploading) return;
+    const proj = snapshot.projectId;
+    try {
+      const asset = await importProjectFile(proj, file);
       if (selectedProject.current !== proj) return;
       openSourcePreview(asset.assetId);
-      setUploadProgress(`已导入 ${asset.displayName}`);
       pushMessage(
         "system",
         `已导入不可变源素材 ${asset.displayName} (${asset.original.bytes} B)。`,
@@ -1327,8 +1354,6 @@ export function App() {
     } catch (err) {
       if (selectedProject.current === proj)
         setUploadProgress(`导入失败 · ${formatError(err)}`);
-    } finally {
-      setUploading(false);
     }
   };
 
@@ -1788,7 +1813,8 @@ export function App() {
   );
 
   const handleSendComposer = useCallback(
-    async (rawText: string, preparedInput?: StartPlanningRunInput, scopeOverride?: typeof editing.scope) => {
+    async (rawText: string, preparedInput?: StartPlanningRunInput, scopeOverride?: typeof editing.scope,
+      resume?: PlanningRunSummary) => {
       const client = clientRef.current;
       if (!client || !snapshot) throw new Error("后台尚未连接，请连接后重试。");
       const parsed = parseComposerCommand(rawText);
@@ -1839,17 +1865,12 @@ export function App() {
         return;
       }
 
-      const enabledPolicy = selectedPlanningModel(
-        policies,
-        preparedInput?.model
-          ? JSON.stringify([
-              preparedInput.model.provider,
-              preparedInput.model.id,
-            ])
-          : planningModel,
-      );
+      const requestedModel = preparedInput?.model ?? resume?.model;
+      const enabledPolicy = selectedPlanningModel(policies, requestedModel
+        ? JSON.stringify([requestedModel.provider, requestedModel.id]) : planningModel);
       if (!enabledPolicy) {
         setAgentTab("models");
+        if (resume?.model) throw new Error("原请求的规划模型未启用。请在「模型与授权」中重新启用后继续。");
         throw new Error(
           "尚未配置可用的规划模型。请在模型页登录或配置，并明确允许此项目使用所选模型。",
         );
@@ -1894,6 +1915,8 @@ export function App() {
       }
       const editingAtSend =
         chatAtSend !== "legacy" ? await editing.reload() : undefined;
+      if (resume && (resume.editing?.baseVersion ?? 0) !== (editingAtSend?.current?.version ?? 0))
+        throw new Error("时间线版本已变化。请在当前时间线上重新选择叠加时段并发起编辑。");
       if (
         selectedProject.current !== snapshot.projectId ||
         chatAtSend !== conversationRef.current.id
@@ -1907,6 +1930,15 @@ export function App() {
             },
           }
         : {};
+      // Importing the foreground advances the project revision. Bind the original video
+      // selection again to the latest project, independently of the currently highlighted bin item.
+      const sourceScope = resume?.scope ? {
+        ...resume.scope, expectedRevision: (await client.getProject(snapshot.projectId)).revision,
+      } : !resume && selectedAsset ? {
+        assetId: selectedAsset.assetId, expectedRevision: snapshot.revision, sourceRange: readTrimRange(startSec, durSec),
+      } : undefined;
+      if (selectedProject.current !== snapshot.projectId || conversationRef.current.id !== chatAtSend)
+        throw new Error("项目或聊天已切换，请在目标聊天发送。");
       const currentInput = {
         ...editBinding,
         projectId: snapshot.projectId,
@@ -1914,15 +1946,7 @@ export function App() {
           ? { conversationId: conversationRef.current.id }
           : {}),
         model: { provider: enabledPolicy.provider, id: enabledPolicy.modelId },
-        ...(selectedAsset
-          ? {
-              objectEditScope: {
-                assetId: selectedAsset.assetId,
-                expectedRevision: snapshot.revision,
-                sourceRange: readTrimRange(startSec, durSec),
-              },
-            }
-          : {}),
+        ...(sourceScope ? { objectEditScope: sourceScope } : {}),
         prompt: parsed.text,
       };
       const { requestId: _queuedId, ...queuedContext } = preparedInput ?? {
@@ -2508,6 +2532,18 @@ export function App() {
     toggleMaximizePane,
   ]);
 
+  const personContinuation = personOverlayContinuation(personDraft?.run, editing.current ?? null);
+  const openPersonDialog = snapshot ? (run?: PlanningRunSummary) => {
+    if (importingPerson.current &&
+        (personDraft?.projectId !== snapshot.projectId || personDraft.conversationId !== conversationId ||
+          personDraft.run?.runId !== run?.runId)) {
+      setStatus("请等待当前人物素材导入完成。"); return;
+    }
+    if (!importingPerson.current)
+      setPersonDraft({ projectId: snapshot.projectId, projectTitle: snapshot.title, conversationId, run });
+    setShowPersonDialog(true);
+  } : undefined;
+
   return (
     <div
       ref={rootRef}
@@ -2739,6 +2775,7 @@ export function App() {
             uploading={uploading}
             uploadProgress={uploadProgress}
             onUploadFile={(file) => void handleUploadFile(file)}
+            onAddPersonAsset={openPersonDialog ? () => openPersonDialog() : undefined}
             onAnalyzeCuts={() => void handleAnalyzeCuts()}
             onAnalyzeWaveform={() => void handleAnalyzeWaveform()}
             analyzingMedia={analyzingMedia}
@@ -3224,6 +3261,7 @@ export function App() {
             onTabChange={setAgentTab}
             client={clientRef.current}
             desktopBridge={window.aveDesktop}
+            onAddPersonAsset={openPersonDialog}
             snapshot={
               snapshot
                 ? {
@@ -3403,6 +3441,33 @@ export function App() {
           />
         </div>
       </main>
+
+      {personDraft && (
+        <PersonAssetDialog key={JSON.stringify([personDraft.projectId, personDraft.conversationId, personDraft.run?.runId])}
+          open={showPersonDialog && personDraft.projectId === snapshot?.projectId && personDraft.conversationId === conversationId}
+          projectTitle={personDraft.projectTitle} scopeNotice={personContinuation.notice} continueLabel={personContinuation.label}
+          initialText={personDraft.run?.prompt
+            ? `请根据下面的剪辑要求画出单独的人物，保留全身和需要的姿势。背景透明，输出 PNG，画面只包含人物。\n\n${personDraft.run.prompt}`.slice(0, 2000)
+            : "请生成一张透明背景的全身人物 PNG。人物外观、姿势和光线："}
+          onOpenChatGpt={async () => {
+            if (window.aveDesktop?.openExternal) await window.aveDesktop.openExternal("https://chatgpt.com/");
+            else window.open("https://chatgpt.com/", "_blank", "noopener,noreferrer");
+          }}
+          onBusy={busy => { importingPerson.current = busy; }}
+          onImport={async file => {
+            if (personDraft.conversationId !== conversationRef.current.id)
+              throw new Error("请回到发起请求的聊天导入人物图片。");
+            return (await importProjectFile(personDraft.projectId, file)).assetId;
+          }}
+          onContinue={personDraft.run?.prompt && !personContinuation.blocked ? async assetId => {
+            if (personDraft.projectId !== selectedProject.current ||
+                personDraft.conversationId !== conversationRef.current.id)
+              throw new Error("请回到添加人物素材的原聊天继续编辑。");
+            await handleSendComposer(`${personDraft.run!.prompt}\n使用刚导入的人物透明图片，素材 ID 为 ${assetId}。`,
+              undefined, personContinuation.scope, personDraft.run);
+          } : undefined}
+          onClose={() => setShowPersonDialog(false)} />
+      )}
 
       <footer className="ave-statusbar" hidden={desktopEditorVisible}>
         <span className="ave-shortcuts">

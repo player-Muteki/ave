@@ -61,6 +61,7 @@ interface ProjectRailProps {
   uploading: boolean;
   uploadProgress: string;
   onUploadFile: (file: File | undefined) => void;
+  onAddPersonAsset?: () => void;
   onAnalyzeCuts: () => void;
   onAnalyzeWaveform: () => void;
   analyzingMedia: boolean;
@@ -180,6 +181,7 @@ export function ProjectRail({
   uploading,
   uploadProgress,
   onUploadFile,
+  onAddPersonAsset,
   onAnalyzeCuts,
   onAnalyzeWaveform,
   analyzingMedia,
@@ -337,13 +339,18 @@ export function ProjectRail({
             <Icon name="plus" />
             {uploading ? "正在导入…" : "导入素材"}
           </button>
+          {snapshot && onAddPersonAsset && (
+            <button type="button" className="ghost" onClick={onAddPersonAsset}>
+              <Icon name="account" /> 添加人物素材
+            </button>
+          )}
         </nav>
       )}
       <input
         ref={fileInput}
         hidden
         type="file"
-        accept="video/*"
+        accept="video/*,image/png,image/jpeg,.png,.jpg,.jpeg"
         onChange={(e) => {
           const file = e.currentTarget.files?.[0];
           e.currentTarget.value = "";
@@ -787,13 +794,16 @@ export function ProjectRail({
                 disabled={!snapshot || uploading}
                 onClick={() => fileInput.current?.click()}
               >
-                {uploading ? "正在导入…" : "导入视频"}
+                {uploading ? "正在导入…" : "导入素材"}
               </button>
               <span className="ave-dropzone-hint">
                 {snapshot
-                  ? "或拖拽 MP4 / MOV / MKV / WebM 到此处"
+                  ? "可拖入视频或 PNG、JPEG 图片"
                   : "先新建或选择一个项目"}
               </span>
+              {mode === "manual" && snapshot && onAddPersonAsset && (
+                <button type="button" className="ghost sm" onClick={onAddPersonAsset}>添加人物素材</button>
+              )}
             </div>
 
             {uploadProgress && (

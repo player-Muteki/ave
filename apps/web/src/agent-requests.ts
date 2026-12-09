@@ -65,15 +65,16 @@ export function requestWork(
 }
 
 export function requestOutcome(run: PlanningRunSummary, hasPlan: boolean) {
-  if (run.state === "failed")
+  if (run.state === "failed") {
+    const detail = run.error?.sanitizedDetail?.trim() || run.detail?.trim();
     return {
       label: "规划失败",
       tone: "danger",
-      text:
-        run.error?.sanitizedDetail ??
-        run.detail ??
-        "规划未能完成，请查看详情或重新提出请求。",
+      text: detail && detail !== "The video service could not complete the request" ? detail
+        : hasPlan ? "本轮规划中断，请查看已提交的方案。"
+          : "本轮规划中断，未提交剪辑方案。可以重新发送这条请求。",
     };
+  }
   if (run.state === "interrupted")
     return {
       label: "规划已停止",
@@ -187,27 +188,51 @@ export function conversationReply(
   return { outcome, answer, outputs, automatic, phase, isPlanningStatus };
 }
 
+function requestsPersonInsertion(prompt: string): boolean {
+  const person = /老[人者]|老爷爷|老奶奶|老太太|大爷|大妈|小孩|孩子|[男女]孩|小朋友|[男女]士|人像|人物|人/u;
+  return prompt.normalize("NFKC").split(/[。！？；，,;\n]/u).some(clause => {
+    if (/(?:不(?:想|用|要|必|需要)|禁止|无需|别)\s*(?:再|给.{0,6})?\s*(?:把|将|添|增|加|放|插|贴|叠|生成|[pP]|接)/u.test(clause)) return false;
+    const objectFirst = /(?:把|将)(.{1,20}?)(?:加到|放到|添加到|放进|叠在|叠加到|贴到)/u.exec(clause);
+    if (objectFirst && person.test(objectFirst[1]!)) return true;
+    const verb = /(?:添加|增加|加(?:入|上)?|放(?:入|置|上|进)?|插入|贴上|叠加|生成|[pP](?=\s*(?:上|个|一|人))|接(?=一[个位名]))\s*/u.exec(clause);
+    if (!verb) return false;
+    const object = clause.slice(verb.index + verb[0].length, verb.index + verb[0].length + 20);
+    const subject = person.exec(object);
+    if (!subject) return false;
+    return !/(?:文字|字幕|旁白|马赛克|滤镜|删|移除|去掉|擦除|抹掉)/u.test(object.slice(0, subject.index)) &&
+      !/^的?(?:亮度|饱和度|对比度|字幕|旁白|马赛克|滤镜)/u.test(object.slice(subject.index + subject[0].length));
+  });
+}
+
+export function canOfferPersonAsset(run: PlanningRunSummary, hasPlan: boolean): boolean {
+  return !hasPlan && run.kind === "planning" && !run.objectWorkflowId &&
+    (run.state === "settled" || run.state === "failed") && requestsPersonInsertion(run.prompt ?? "");
+}
+
 export function visualCapabilityAdvice(
   capabilities: CapabilitySet | null | undefined,
   prompt = "",
 ) {
   const visual = capabilities?.visualEditing;
-  const needsVisual =
-    /人物|去人|移除.*人|删除.*人|添加.*人|加.*人|p.*人|掩码|换背景/i.test(
-      prompt,
-    );
-  const addition = /添加.*人|加.*人|p.*人|放.*人/i.test(prompt);
+  const addition = requestsPersonInsertion(prompt);
+  const needsVisual = addition || /去人|(?:移除|去掉|删除|擦掉|抹掉|抹去).{0,16}人|掩码|换背景/u.test(prompt);
   const state = !visual ? "unknown" : visual.generation;
+  if (addition) return {
+    needsVisual, state, addition,
+    text: "可用项目中的透明人物图片作为叠加层。规划时请注明人物的位置和出现时段。",
+    limits: "",
+  };
   const text =
     state === "unavailable"
-      ? "本机未配置视觉生成运行环境。ChatGPT 授权仅用于规划，不能代替生成权重和兼容硬件。"
+      ? "本机未配置对象移除与背景修补的生成环境。"
       : state === "configured"
-        ? "视觉生成环境已配置，尚未验证实际推理；执行仍需掩码、许可与审批。"
-        : "视觉生成能力尚未检测，不能确认本机能够执行人物或背景生成。";
+        ? "本机已配置对象修补环境，尚未验证实际推理。请在对象编辑面板核对掩码与审批。"
+        : "本机的对象修补能力尚待检测。";
   return {
     needsVisual,
+    addition,
     state,
-    text: `${text}${addition ? " 添加人物与去人是不同操作，当前对象流程面向去人与掩码编辑，不能据此承诺添加人物。" : ""}`,
+    text,
     limits: `对象流程限单目标、连续 ${visual?.maxFrames ?? "9"} 帧；当前选区可能长于该范围。`,
   };
 }

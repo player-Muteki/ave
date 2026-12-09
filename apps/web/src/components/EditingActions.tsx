@@ -185,7 +185,7 @@ export function EditingActions({
           </>
         )}
         {!asset && !project.plans.length && (
-          <p>导入视频素材，或在聊天中描述初稿要求。</p>
+          <p>导入视频或图片，或在聊天中描述初稿要求。</p>
         )}
         {(error || editing.error) && (
           <p role="alert">{error || editing.error}</p>

@@ -145,7 +145,7 @@ export function DeliveryDialog({
         预览确认后生成成片，再批准交付。导出前会校验文件完整性。
       </p>
       {!snapshot?.assets.length && (
-        <p className="ave-empty-hint">先建立项目并导入视频，再提交剪辑方案。</p>
+        <p className="ave-empty-hint">先建立项目并导入素材，再提交剪辑方案。</p>
       )}
       {snapshot?.assets.length !== 0 &&
         jobs.length === 0 &&

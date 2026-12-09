@@ -3084,6 +3084,10 @@ button.ave-chat-item.active:hover:not(:disabled) {
   color: var(--text-secondary);
   font-size: 13px;
 }
+.ave-dialog-field {
+  display: grid;
+  gap: 4px;
+}
 .ave-settings-section {
   display: flex;
   flex-direction: column;

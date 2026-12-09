@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { chromium, type Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { AveClient, downloadArtifactBytes } from "@ave/client-sdk";
+import type { StartPlanningRunInput } from "@ave/contracts";
 import { makePeopleClip, recordedWorker } from "./recorded-object-worker.js";
 import { AveDaemon } from "../src/index.js";
 import { describeDelivery } from "../../../apps/web/src/workbench-state.js";
@@ -1315,6 +1316,146 @@ it("delivers the caption list as a .srt next to the media from the band", async 
   });
 }, 180_000);
 
+it.each(["unrestricted", "authorize overlay", "timeline changed", "model revoked"] as const)("imports a ChatGPT person PNG and resumes the original editing context (%s)", async scenario => {
+  await withWorkbench(async (page, home, daemon, endpoint) => {
+    const baseFile = path.join(home, "source.mp4");
+    const pngFile = path.join(home, "fixture.png");
+    await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=blue:s=128x72:r=20:d=2", "-c:v", "libx264", baseFile]);
+    await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "nullsrc=s=32x32,format=gbrap,geq=r=255:g=255:b=255:a='if(lt(X,W/2),255,0)',format=rgba", "-frames:v", "1", pngFile]);
+    await page.locator('input[type="file"]').setInputFiles(baseFile);
+    await page.getByText("已导入 source.mp4", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "尚无共享序列", exact: true }).click();
+    await page.getByRole("button", { name: "从所选素材建立 · source.mp4", exact: true }).click();
+    await page.getByRole("button", { name: "已保存 · v1", exact: true }).waitFor();
+    const { projectId, assets } = latestSnapshot(daemon);
+    const owner = daemon.ownerPrincipal();
+    const model = { provider: "chatgpt", id: "fixture-gpt" };
+    daemon.store.projects.setProjectCloudPolicy({ projectId, requestId: "allow-test-model", allowCloudModels: true }, owner);
+    const setModel = (modelId: string, enabled: boolean) => daemon.store.plans.setModelPolicy({
+      projectId, requestId: modelId + (enabled ? "-enable" : "-revoke"),
+      policy: { modelId, provider: "chatgpt", enabled, location: "cloud", stages: ["planning"] } }, owner);
+    setModel(model.id, true);
+    setModel("alternative-gpt", true);
+    const { conversationId } = daemon.store.projects.createConversation({ projectId, requestId: "person-chat", title: "原编辑请求" }, owner);
+    await page.evaluate(({ projectId, conversationId }) => localStorage.setItem("ave.conversation." + projectId, conversationId), { projectId, conversationId });
+    const prompt = "你在前面的躺椅上接一个作者的老人，最好分辨率要和视频匹配";
+    const original = { assetId: assets[0]!.assetId, expectedRevision: latestSnapshot(daemon).revision,
+      sourceRange: { start: { num: "1", den: "4" }, duration: { num: "1", den: "1" } } };
+    const clipId = daemon.store.projects.editing.state(projectId, owner).current!.document.draft.trimOperations[0]!.clipId;
+    const editing = { baseVersion: 1, scope: { clipIds: scenario === "unrestricted" ? [] : [clipId], range: original.sourceRange } };
+    const { receipt } = daemon.store.jobs.reservePlanningRun(projectId, "earlier-edit", prompt, owner, model, original, conversationId, editing);
+    daemon.store.jobs.recordExternalEvent(projectId, "run.failed", { ...receipt,
+      detail: "The video service could not complete the request",
+      error: { code: "INTERNAL", sanitizedDetail: "The video service could not complete the request", retryable: false } }, owner);
+    if (scenario === "model revoked") setModel(model.id, false);
+
+    const continuations: StartPlanningRunInput[] = [];
+    const opened: string[] = [];
+    const copied: string[] = [];
+    const unintendedRequests: string[] = [];
+    await page.route("https://api.openai.com/**", route => {
+      unintendedRequests.push("api.openai.com");
+      return route.abort();
+    });
+    await page.exposeFunction("fixtureOpenExternal", (url: string) => { opened.push(url); });
+    await page.exposeFunction("fixtureCopy", (text: string) => { copied.push(text); });
+    // An older preloaded desktop may still expose its retired account operation.
+    await page.exposeFunction("fixtureOldGeneration", () => {
+      unintendedRequests.push("legacy generation");
+      throw new Error("Unexpected image generation");
+    });
+    await page.exposeFunction("fixturePlan", (input: StartPlanningRunInput) => {
+      continuations.push(input);
+      return daemon.store.jobs.reservePlanningRun(projectId, input.requestId, input.prompt, owner, input.model,
+        input.objectEditScope, input.conversationId, input.editing).receipt;
+    });
+    await page.addInitScript(config => {
+      const bindings = window as Window & {
+        fixtureOpenExternal: (url: string) => Promise<void>;
+        fixtureCopy: (text: string) => Promise<void>;
+        fixtureOldGeneration: () => Promise<never>;
+        fixturePlan: NonNullable<Window["aveDesktop"]>["accountPlan"];
+      };
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: bindings.fixtureCopy } });
+      Object.assign(window, { aveDesktop: {
+        getDaemonConfig: async () => config,
+        accountStatus: async () => ({ account: "fixture", enabled: true, pending: false, persistent: false }),
+        accountModels: async () => ["fixture-gpt", "alternative-gpt"].map(id => ({ id, name: id })),
+        accountPlan: bindings.fixturePlan,
+        openExternal: bindings.fixtureOpenExternal,
+        generatePersonAsset: bindings.fixtureOldGeneration,
+      } });
+    }, { ...endpoint, aveHome: home });
+    await page.reload();
+    const failedRequest = page.locator(`[data-request-id="${receipt.runId}"]`);
+    const trigger = failedRequest.getByRole("button", { name: "添加人物素材…", exact: true });
+    const dialog = page.getByRole("dialog", { name: "人物素材", exact: true });
+    await failedRequest.getByText("本轮规划中断，未提交剪辑方案。可以重新发送这条请求。", { exact: true }).waitFor();
+    const picker = page.getByRole("button", { name: "选择模型", exact: true });
+    await picker.click();
+    await page.getByRole("menuitemradio", { name: "alternative-gpt", exact: true }).click();
+    expect(await picker.innerText()).toBe("alternative-gpt");
+    await trigger.click();
+    expect(await dialog.getByLabel("人物描述").inputValue()).toContain(prompt);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    expect(await trigger.evaluate(button => button === document.activeElement)).toBe(true);
+    expect(opened).toHaveLength(0);
+    expect(copied).toHaveLength(0);
+    expect(unintendedRequests).toHaveLength(0);
+    await trigger.click();
+    const description = "一位侧坐的老人，全身";
+    await dialog.getByLabel("人物描述").fill(description);
+    await dialog.getByRole("button", { name: "打开 ChatGPT", exact: true }).click();
+    await expect.poll(() => opened.map(url => new URL(url).href)).toEqual(["https://chatgpt.com/"]);
+    expect(copied).toHaveLength(0);
+    await dialog.getByRole("button", { name: "复制人物描述", exact: true }).click();
+    await expect.poll(() => copied).toEqual([description]);
+    expect(continuations).toHaveLength(0);
+    expect(latestSnapshot(daemon).assets).toHaveLength(1);
+    const beforeImport = latestSnapshot(daemon).revision;
+    const chooser = page.waitForEvent("filechooser");
+    await dialog.getByRole("button", { name: "导入人物 PNG", exact: true }).click();
+    await (await chooser).setFiles(pngFile);
+    await expect.poll(() => latestSnapshot(daemon).assets.some(asset => asset.displayName === "fixture.png")).toBe(true);
+    const afterImport = latestSnapshot(daemon);
+    const foreground = afterImport.assets.find(a => a.displayName === "fixture.png")!;
+    expect(foreground.streams[0]).toMatchObject({ kind: "video", still: true, width: 32, height: 32 });
+    expect(continuations).toHaveLength(0);
+    const continueLabel = scenario === "unrestricted" ? "使用这张图继续原编辑请求" : "允许在原时段添加叠加轨并继续";
+    const continueButton = dialog.getByRole("button", { name: continueLabel, exact: true });
+    await continueButton.waitFor();
+    if (scenario !== "unrestricted") await dialog.getByText(/0\.25–1\.25 秒内规划人物叠加/).waitFor();
+    if (scenario === "model revoked") {
+      await continueButton.click();
+      await dialog.getByText(/原请求的规划模型未启用/).waitFor();
+      expect(continuations).toHaveLength(0);
+      expect(unintendedRequests).toHaveLength(0);
+      return;
+    }
+    if (scenario === "timeline changed") {
+      daemon.store.projects.editing.change({ projectId, conversationId, requestId: "other-window",
+        baseVersion: 1, action: "edit", changes: [{ kind: "protect", clipId, mode: "content" }] }, owner);
+      expect(daemon.store.projects.editing.state(projectId, owner).current!.version).toBe(2);
+      // Another window can advance the version before or after the renderer receives its notification.
+      await dialog.evaluate((element, label) => [...element.querySelectorAll("button")].find(b => b.textContent === label)?.click(), continueLabel);
+      await dialog.getByText(/^时间线版本已变化/).first().waitFor({ timeout: 5000 });
+      expect(continuations).toHaveLength(0);
+      expect(unintendedRequests).toHaveLength(0);
+      return;
+    }
+    await continueButton.click();
+    await dialog.waitFor({ state: "hidden" });
+    expect(continuations).toHaveLength(1);
+    expect(continuations[0]).toMatchObject({ projectId, conversationId, model, editing: { baseVersion: 1, scope: { clipIds: [], range: original.sourceRange } },
+      objectEditScope: { ...original, expectedRevision: afterImport.revision } });
+    expect(afterImport.revision).not.toBe(beforeImport);
+    expect(continuations[0]!.prompt).toContain(prompt);
+    expect(continuations[0]!.prompt).toContain(foreground.assetId);
+    expect(unintendedRequests).toHaveLength(0);
+  });
+}, 90_000);
+
 it("places an imported still picture for the still default duration, without an in-point", async () => {
   await withWorkbench(async (page, home, daemon) => {
     await page.getByRole("button", { name: "精剪", exact: true }).click();
@@ -1323,7 +1464,10 @@ it("places an imported still picture for the still default duration, without an 
       "-v", "error", "-f", "lavfi", "-i", "color=c=orange:s=320x180:d=1",
       "-frames:v", "1", "-y", card,
     ]);
-    await page.locator('input[type="file"]').setInputFiles(card);
+    const input = page.locator('input[type="file"]');
+    const accepted = (await input.getAttribute("accept"))!.split(",");
+    expect(accepted).toEqual(expect.arrayContaining(["image/png", "image/jpeg"]));
+    await input.setInputFiles(card);
     await page.getByText("已导入 card.png", { exact: true }).waitFor();
 
     // A still has no window to trim: the band places FilmCraft's still default

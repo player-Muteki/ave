@@ -124,7 +124,9 @@ export class NativePlannerLoop {
           userMessage.content += `User-requested source frame manifest:\n${sheet.content}\n\n`;
           userMessage.image = sheet.image;
           pendingSheets.set(userMessage, { toolCallId: call.toolCallId, receipt: sheet.receipt });
-          this.emit("agent.tool_execution_end", { ...event, ok: true }, call.toolCallId);
+          this.emit("agent.tool_execution_end", {
+            ...event, ok: true, summary: `已提取 ${sheet.receipt.frames.length} 帧，尚无模型接收回执`,
+          }, call.toolCallId);
         } catch (error) {
           this.emit("agent.tool_execution_end", { ...event, ok: false, code: describeEditorError(error).code }, call.toolCallId);
           throw error;
@@ -278,7 +280,13 @@ export class NativePlannerLoop {
               observationBudget -= sheet.byteLength;
               pendingSheets.set(message, { toolCallId: validated.toolCallId, receipt: sheet.receipt });
             }
-            this.emit("agent.tool_execution_end", { tool: validated.tool, ok: true }, causationId);
+            const preview = validated.tool === "get_contact_sheet"
+              ? sheet ? `已提取 ${sheet.receipt.frames.length} 帧，尚无模型接收回执`
+                : validated.args.observation ? "本次未返回可发送的画面" : "已读取视频流和索引信息"
+              : undefined;
+            this.emit("agent.tool_execution_end", {
+              tool: validated.tool, ok: true, ...(preview && { summary: preview }),
+            }, causationId);
             messages.push(message);
 
             if (validated.tool === "submit_edit_plan") {

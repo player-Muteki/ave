@@ -163,6 +163,75 @@ it("rejects an interrupted or failed response before dispatch", async () => {
   ).rejects.toThrow();
 });
 
+it.each([
+  [{ type: "response.failed", response: { error: { code: "context_length_exceeded", message: "private" } } },
+    "RESOURCE_EXHAUSTED", "上下文"],
+  [{ type: "response.incomplete", response: { incomplete_details: { reason: "max_output_tokens" } } },
+    "RESOURCE_EXHAUSTED", "输出额度"],
+  [{ type: "error", code: "insufficient_quota", message: "private" }, "RESOURCE_EXHAUSTED", "可用额度"],
+  [{ type: "response.failed", response: { error: { code: "private", message: "private" } } },
+    "UPSTREAM_UNAVAILABLE", "ChatGPT 报告"],
+  [{ type: "response.completed", response: { output: [null] } }, "SCHEMA_UNSUPPORTED", "响应格式"],
+  [{ type: "response.in_progress" }, "UPSTREAM_UNAVAILABLE", "连接"],
+] as const)("preserves a safe provider diagnosis in the failed planning run (%#)", async (event, code, detail) => {
+  const fetch = vi.fn().mockResolvedValue(stream([event]));
+  vi.stubGlobal("fetch", fetch);
+  const result = await new NativePlannerLoop({
+    projectId: "p", runId: "r", sessionId: "s", promptSignature: videoPlannerPromptSignature(),
+    provider: new ChatGptResponses("private", "fixture", 30000), callTool: async () => ({}), onEvent: () => {},
+  }).execute("检查画面");
+  expect(result).toMatchObject({ status: "failed", error: { code, sanitizedDetail: expect.stringContaining(detail) } });
+  expect(JSON.stringify(result)).not.toContain("private");
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("distinguishes malformed SSE, a network failure, request timeout and cancellation", async () => {
+  await expect(completedOutput(new Response("data: {private\n\n")))
+    .rejects.toMatchObject({ code: "SCHEMA_UNSUPPORTED", message: expect.stringContaining("格式") });
+  const fetch = vi.fn()
+    .mockRejectedValueOnce(new TypeError("private network detail"))
+    .mockImplementation((_url, init: RequestInit) => new Promise((_resolve, reject) => {
+      const signal = init.signal!;
+      if (signal.aborted) reject(signal.reason);
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }));
+  vi.stubGlobal("fetch", fetch);
+  const provider = new ChatGptResponses("private", "fixture", 25);
+  const request = (signal = new AbortController().signal) => provider.complete([], [], signal);
+  await expect(request()).rejects.toMatchObject({ code: "UPSTREAM_UNAVAILABLE", message: expect.stringContaining("无法连接") });
+  await expect(request()).rejects.toMatchObject({ code: "UPSTREAM_UNAVAILABLE", message: expect.stringContaining("超时") });
+  await expect(request(AbortSignal.abort())).rejects.toMatchObject({ code: "CANCELLED" });
+});
+
+it("keeps a refused parallel tool batch atomic and rejects completed call ids on replay", async () => {
+  const call = { type: "function_call", namespace: "ave", name: "get_plan", call_id: "first", arguments: "{}" };
+  const batch = (...calls: unknown[]) => stream([{ type: "response.completed", response: { output: calls } }]);
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(batch(call, call))
+    .mockResolvedValueOnce(batch(call))
+    .mockResolvedValueOnce(batch(call)));
+  const provider = new ChatGptResponses("private", "fixture", 30000);
+  const request = () => provider.complete([], [], new AbortController().signal);
+  await expect(request()).rejects.toMatchObject({ code: "SCHEMA_UNSUPPORTED" });
+  await expect(request()).resolves.toMatchObject({ toolCalls: [{ id: "first" }] });
+  await expect(request()).rejects.toMatchObject({ code: "SCHEMA_UNSUPPORTED" });
+});
+
+it("keeps quota details private and does not retransmit an image on a transient HTTP failure", async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: { code: "insufficient_quota", message: "private" } }, { status: 429 }))
+    .mockResolvedValueOnce(new Response("private", { status: 503 }));
+  vi.stubGlobal("fetch", fetch);
+  const provider = new ChatGptResponses("private", "fixture", 30000);
+  const signal = new AbortController().signal;
+  await expect(provider.complete([], [], signal)).rejects.toMatchObject({
+    code: "RESOURCE_EXHAUSTED", retryable: false, message: expect.stringContaining("HTTP 429"),
+  });
+  await expect(provider.complete([{ role: "user", content: "看图", image: { mediaType: "image/jpeg", data: "/9j/2Q==" } }], [], signal))
+    .rejects.toMatchObject({ code: "UPSTREAM_UNAVAILABLE", message: expect.stringContaining("HTTP 503") });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 it("publishes complete public commentary immediately, once, while the response is still open", async () => {
   let feed!: ReadableStreamDefaultController<Uint8Array>;
   const http = new Response(

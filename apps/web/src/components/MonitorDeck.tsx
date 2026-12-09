@@ -344,7 +344,7 @@ export function MonitorDeck(p: MonitorDeckProps) {
               </p>
               <button type="button" disabled={!p.snapshot} onClick={p.onImport}>
                 <Icon name="plus" />
-                导入视频
+                导入素材
               </button>
               <span>原片保留 · 结果保存到工作文件夹</span>
             </div>

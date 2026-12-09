@@ -6,6 +6,7 @@ import type {
 } from "@ave/contracts";
 import {
   conversationReply,
+  canOfferPersonAsset,
   requestOutcome,
   requestWork,
   visualCapabilityAdvice,
@@ -118,6 +119,27 @@ describe("per-request results", () => {
     expect(requestOutcome({ ...run, state: "running" }, false).label).toBe("正在规划");
   });
 
+  it("localizes a legacy generic failure and preserves specific failure details", () => {
+    const error = { code: "INTERNAL" as const, sanitizedDetail: "The video service could not complete the request", retryable: false };
+    expect(requestOutcome({ ...run, state: "failed", error }, false).text).toContain("未提交剪辑方案");
+    expect(requestOutcome({ ...run, state: "failed", error }, true).text).toContain("已提交");
+    expect(requestOutcome({ ...run, state: "failed", error: { ...error, sanitizedDetail: "模型服务暂时无法连接" } }, false).text)
+      .toBe("模型服务暂时无法连接");
+  });
+
+  it("offers the user a person asset after an unsubmitted insertion request", () => {
+    const prompt = "你在前面的躺椅上接一个作者的老人，最好分辨率要和视频匹配";
+    expect(canOfferPersonAsset({ ...run, prompt, state: "failed" }, false)).toBe(true);
+    expect(canOfferPersonAsset({ ...run, prompt: "请加一位坐着的老人" }, false)).toBe(true);
+    expect(canOfferPersonAsset({ ...run, prompt: "把一个坐着的老人放到前排椅子上" }, false)).toBe(true);
+    expect(canOfferPersonAsset({ ...run, prompt }, true)).toBe(false);
+    expect(canOfferPersonAsset({ ...run, prompt, state: "running" }, false)).toBe(false);
+    expect(canOfferPersonAsset({ ...run, prompt, state: "awaiting_input" }, false)).toBe(false);
+    for (const negative of ["把老人移除", "不要加人", "不要把人放到椅子上", "添加字幕给老人", "增加人物的亮度", "片中有几个人？"]) {
+      expect(canOfferPersonAsset({ ...run, prompt: negative }, false)).toBe(false);
+    }
+  });
+
   it("keeps automatic video work in progress until the daemon confirms its saved export", () => {
     const snapshot = { workspace: { automaticExecution: true }, revision: "1", objectEdits: [], approvals: [],
       jobs: [], plans: [{ planId: "plan", runId: run.runId, revision: "1" }] } as unknown as ProjectSnapshot;
@@ -150,9 +172,11 @@ describe("per-request results", () => {
       },
     } as CapabilitySet;
     const advice = visualCapabilityAdvice(caps, "在视频里 P 一个人");
-    expect(advice.text).toContain("尚未验证实际推理");
-    expect(advice.text).toContain("添加人物与去人是不同操作");
-    expect(advice.limits).toContain("9 帧");
+    expect(advice.text).toContain("透明人物图片");
+    expect(advice.limits).toBe("");
+    const removal = visualCapabilityAdvice(caps, "移除躺椅旁的人");
+    expect(removal.text).toContain("尚未验证实际推理");
+    expect(removal.limits).toContain("9 帧");
     expect(
       visualCapabilityAdvice(
         {

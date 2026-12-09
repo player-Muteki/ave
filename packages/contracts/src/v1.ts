@@ -180,7 +180,7 @@ export const PlannerAssetMetadataSchema = z.object({
   inputStartTime: RationalSchema.optional(),
   streams: z.array(StreamDescriptorSchema.pick({
     streamUid: true, kind: true, codec: true, timeBase: true,
-    averageRate: true, width: true, height: true, sampleRate: true,
+    averageRate: true, width: true, height: true, sampleRate: true, still: true,
   }).extend({
     startPts: RationalSchema.shape.num.optional(),
     durationTicks: uint.optional(),

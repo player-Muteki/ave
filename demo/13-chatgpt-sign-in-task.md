@@ -4,6 +4,8 @@
 
 已接入桌面设置、账号会话、Responses 规划器和项目云模型策略。自动化已用模拟 OAuth 授权及模型响应验证，真实 FFmpeg 成片为 50 帧、2 秒，音轨解码后静音。三端安装包使用原生构建流程，实际构建结果见对应运行记录。[原生安装包构建](../.github/workflows/native-installers.yml)
 
+添加人物时，可在素材栏或原编辑请求下点「添加人物素材…」，导入本机的透明背景 PNG。缺少图片时，可复制人物描述，在 ChatGPT 网页生成并下载 PNG，再回到原对话导入。点击「打开 ChatGPT」只打开首页。导入后点击继续，AVE 沿用原请求的规划模型及视频时段。OpenAI 将托管生图列为第三方开源应用使用 ChatGPT 套餐时不支持的工具。[ChatGPT 套餐授权限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+
 ## 一、交付目标
 
 用户打开 AVE，在「设置 → AI 模型」里选择「使用 ChatGPT 继续」，由系统浏览器完成登录并授权 AVE 使用其 ChatGPT 套餐。在允许云模型的项目中，用户选择模型和素材，输入「只保留开头两秒，并把这段静音」。AVE 应在现有审批队列中给出一份可以检查的方案。用户点击「批准并执行」后，才能生成并播放预览。整条路径无需填写 API Key、运行命令或安装外部 Agent。

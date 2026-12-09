@@ -109,7 +109,7 @@ export async function startElectronDesktopApp(): Promise<void> {
   registerSafe("ave:pick-source-file", async () => {
     const res = await electron.dialog.showOpenDialog({
       properties: ["openFile"],
-      filters: [{ name: "Video", extensions: ["mp4", "mov", "mkv", "webm"] }],
+      filters: [{ name: "视频和图片", extensions: ["mp4", "mov", "mkv", "webm", "png", "jpg", "jpeg"] }],
     });
     return res.canceled ? null : (res.filePaths[0] ?? null);
   });
@@ -162,7 +162,9 @@ export async function startElectronDesktopApp(): Promise<void> {
     const version = account.sessionVersion;
     return daemon.startChatGpt(input, async () => {
       if (version !== account.sessionVersion) throw new Error("账号已变更");
-      return account.access();
+      const token = await account.access();
+      if (version !== account.sessionVersion) throw new Error("账号已变更");
+      return token;
     });
   });
   await win.loadFile(webHtml);

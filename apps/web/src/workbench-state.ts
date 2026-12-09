@@ -1587,7 +1587,7 @@ function subRationally(a: Rational, b: Rational): Rational {
   );
 }
 
-function compareRationally(a: Rational, b: Rational): number {
+export function compareRationally(a: Rational, b: Rational): number {
   const left = BigInt(a.num) * BigInt(b.den);
   const right = BigInt(b.num) * BigInt(a.den);
   return left === right ? 0 : left < right ? -1 : 1;
