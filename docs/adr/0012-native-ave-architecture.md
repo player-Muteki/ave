@@ -39,12 +39,12 @@ Agentic Video Editor（AVE）的核心视频领域能力（契约、EditGraph、
 
 1. UI（`apps/*`）只允许调用 `packages/client-sdk` 与 `packages/contracts`，禁止访问 SQLite、CAS 私有路径或直接操作 Worker。
 2. `services/daemon` 独占 Project、Revision、Approval、Job、ObjectEdit 与 Device/Grant 状态。
-3. `services/planner-worker` 首版接入单个明确支持 strict JSON Schema 工具调用的 OpenAI 兼容 Provider，仅获得 17 个 inspect/query/propose 工具与终止型工具 `submit_edit_plan`；严禁通用 shell、文件系统、MCP、扩展加载、审批或直接渲染。
+3. `services/planner-worker` 使用锁定的 Pi 1.5.2 Agent Core 调度模型轮次、串行工具、追加指令和取消。AVE 继续提供 strict JSON Schema、模型输运、上下文及轮次上限。工作进程只注册 AVE 的 inspect/query/propose 工具与终止型工具 `submit_edit_plan`，daemon 再次按权限校验请求。
 4. `services/daemon` 以 FFmpeg/ffprobe 为唯一确定性后端起步；FilmCraft 退出关键路径，仅保留可选未来 `DeterministicBackend` 适配接口。
 
 ### 3. 第三方依赖边界
 
-- **剥离移除**：Paseo（`@getpaseo/*`、`downstream/paseo`、`vendor/paseo`）、Pi（`@earendil-works/pi-coding-agent` 等包与源码）、FilmCraft（从关键路径与核心构建依赖中移除）。
+- **规划运行时**：仅在规划适配器内引入 `@earendil-works/pi-agent-core` 与 `@earendil-works/pi-ai`。适配器调用 Pi 的核心循环，并注入 AVE 模型输运。沿用同一个 JSONL IPC 和 daemon 的审批、渲染与状态恢复。依赖门禁继续禁止 Paseo、Pi Coding Agent 及 FilmCraft 核心导入。
 - **允许保留的通用第三方依赖**：FFmpeg/ffprobe、SQLite（`node:sqlite`）、Zod、Electron、React、Expo、`ws`、ONNX Runtime、`scenedetect`（BSD-3-Clause，仅限镜头切分内核）、NumPy、Pillow、OpenCV、PyTorch、SAM2、diffusers/transformers；所有模型权重与媒体组件仍受 [风险与许可门](../../demo/09-risks-research.md) 约束。
 
 ### 4. Wire 命名策略

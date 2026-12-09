@@ -11,13 +11,13 @@
 
 ## 工程边界
 
-- AVE 已完成原生架构收敛（R0–R5）：不再携带 Paseo、Pi 或 FilmCraft 源码、运行时依赖或宿主进程；历史版本归档于 `legacy/paseo-based`。
+- AVE 使用原生桌面、daemon 和工作进程。历史 Paseo 架构归档于 `legacy/paseo-based`。Pi 1.5.2 Agent Core 只在规划工作进程内运行。
 - 依赖方向严格固定为：
   - `apps/*`（`desktop`、`web`、`mobile`）只能调用 `@ave/client-sdk` 与 `@ave/contracts`，严禁直接访问 SQLite、CAS 或 `services/*`。
   - `services/daemon` 独占项目事实源（`storage/sqlite` 五个 Repository 共享单库单事务协调器与 `storage/cas`）、权限校验、审批与任务调度。
-  - `services/planner-worker` 仅依赖 `@ave/contracts` 与单一 strict JSON Schema Provider，仅获得 17 个受控只读/提议工具与 `submit_edit_plan` 终止工具，严禁 shell、任意文件 I/O、MCP 或审批/渲染权限。
+  - `services/planner-worker` 使用 Pi Agent Core 调度现有 strict JSON Schema Provider 和 AVE 工具，仅获得受控只读/提议工具与 `submit_edit_plan` 终止工具，严禁 shell、任意文件 I/O、MCP、扩展或审批/渲染权限。
   - `services/media-worker` 通过参数数组 + `shell:false` + staging 目录运行 FFmpeg/Python 内核，不进入 daemon SQLite 事务。
-- 禁止使用 `check_native_boundaries.py` 禁用的 `@getpaseo/*`、`@earendil-works/pi-*`、`downstream/paseo`、`vendor/paseo` 或 FilmCraft 导入。
+- `check_native_boundaries.py` 只在规划适配器中允许直接使用 `@earendil-works/pi-agent-core` 和 `@earendil-works/pi-ai`。Paseo、Pi Coding Agent 和其他被门禁禁用的导入仍受限制。
 - 运行时数据目录 `AVE_HOME`（默认 `~/.ave`）必须与历史 `.paseo/video-editor` 严格隔离；旧项目迁移仅通过 `scripts/migrate_legacy_project.mjs`（只读导出 + SHA-256 校验导入）完成。
 - 会话、EditJob、审批、渲染进度分别以真实服务状态为准；`agent_settled` 不等于任务完成。
 - 密钥、素材、生成媒体、模型权重、缓存、构建产物（`dist/`）和安装包不得提交。

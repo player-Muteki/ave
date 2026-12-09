@@ -12,6 +12,26 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
 
+def stage_planner_dependencies(payload):
+    npm = shutil.which("npm")
+    if not npm:
+        raise RuntimeError("npm is required to resolve packaged planner dependencies")
+    installed = subprocess.check_output(
+        [npm, "ls", "--workspace", "@ave/planner-worker", "--all", "--omit=dev", "--parseable"],
+        cwd=ROOT,
+        text=True,
+    )
+    for entry in installed.splitlines():
+        source = Path(entry)
+        relative = source.relative_to(ROOT)
+        if not relative.parts or relative.parts[0] != "node_modules":
+            continue
+        if relative.parts[1] == "@ave":
+            continue  # Workspace packages are staged from their compiled output.
+        shutil.copytree(source, payload / relative, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("node_modules"))
+
+
 def stage(payload):
     editor = ROOT / "apps/desktop/dist/manual-editor"
     for resource in ("index.html", "ave-host.js", "filmcraft_web_bg.wasm", "NOTICE", "LICENSE-MIT", "LICENSE-APACHE"):
@@ -42,6 +62,7 @@ def stage(payload):
             shutil.copy2(source, worker)
     for package in ("ws", "zod"):
         shutil.copytree(ROOT / "node_modules" / package, modules / package)
+    stage_planner_dependencies(payload)
 
 
 def main():

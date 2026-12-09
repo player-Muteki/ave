@@ -1,8 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  NativePlannerLoop,
-  videoPlannerPromptSignature,
-} from "../src/index.js";
+import { PiPlannerLoop } from "../src/planner-loop.js";
+import { videoPlannerPromptSignature } from "../src/index.js";
 import { ChatGptResponses, completedOutput } from "../src/chatgpt-responses.js";
 
 function stream(events: unknown[]) {
@@ -189,7 +187,7 @@ it("continues after a completed commentary-only response, preserving phase and o
     );
   vi.stubGlobal("fetch", mock);
   const publicMessages: unknown[] = [];
-  const outcome = await new NativePlannerLoop({
+  const outcome = await new PiPlannerLoop({
     projectId: "project",
     runId: "run",
     sessionId: "session",

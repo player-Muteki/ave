@@ -20,6 +20,12 @@ FORBIDDEN_GLOBAL = [
     ("filmcraft", "FilmCraft package/source reference"),
 ]
 
+PLANNER_PI_FILES = {
+    "services/planner-worker/package.json",
+    "services/planner-worker/src/planner-loop.ts",
+}
+PLANNER_PI_PACKAGES = {"@earendil-works/pi-agent-core", "@earendil-works/pi-ai"}
+
 IMPORT_LINE_RE = re.compile(r"""(?:from\s+['"]|import\(['"]|require\(['"]|^\s*(?:import|from)\s+)([^'"]+)""")
 
 
@@ -55,6 +61,10 @@ def main() -> int:
 
         for needle, label in FORBIDDEN_GLOBAL:
             if needle in text:
+                if needle == "@earendil-works/pi-" and rel in PLANNER_PI_FILES:
+                    referenced = set(re.findall(r"@earendil-works/pi-[\w-]+", text))
+                    if referenced <= PLANNER_PI_PACKAGES:
+                        continue
                 if needle == "filmcraft":
                     if re.search(
                         r"""(?:from\s+['"][^'"]*filmcraft|import\s+['"][^'"]*filmcraft|require\(['"][^'"]*filmcraft|"filmcraft"\s*:)""",
@@ -83,7 +93,7 @@ def main() -> int:
             print(f"  - {err}", file=sys.stderr)
         return 1
 
-    print(f"Native boundary check PASS: {scanned} files scanned, zero Paseo/Pi/FilmCraft coupling")
+    print(f"Native boundary check PASS: {scanned} files scanned; Pi Core is scoped to the planner worker")
     return 0
 
 

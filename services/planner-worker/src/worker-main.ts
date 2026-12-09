@@ -10,7 +10,7 @@ import {
   type VideoToolCall,
   type WorkerToDaemon,
 } from "./ipc.js";
-import { NativePlannerLoop } from "./planner-loop.js";
+import { PiPlannerLoop } from "./planner-loop.js";
 import { videoPlannerPromptSignature } from "./prompt.js";
 import { ChatGptResponses } from "./chatgpt-responses.js";
 import { OpenAiCompatibleProvider } from "./provider.js";
@@ -27,7 +27,7 @@ function main(): void {
     DaemonToWorkerSchema,
   );
 
-  let loop: NativePlannerLoop | undefined;
+  let loop: PiPlannerLoop | undefined;
   let started = false;
   let disposing = false;
 
@@ -73,7 +73,7 @@ function main(): void {
         const provider = config.transport === "chatgpt-responses"
           ? new ChatGptResponses(config.apiKey!, config.model, config.timeoutMs)
           : new OpenAiCompatibleProvider(config);
-        loop = new NativePlannerLoop({
+        loop = new PiPlannerLoop({
           projectId: message.projectId,
           runId: message.runId,
           sessionId: message.sessionId,
