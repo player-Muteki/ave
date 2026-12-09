@@ -25,6 +25,7 @@ import type {
   ModelPolicyListResultSchema,
   ObjectEditWorkflow,
   PlanningRunStatus,
+  PlanningRunSummary,
   StartPlanningRunInput,
   ProjectSnapshot,
   QaSummary,
@@ -2038,6 +2039,40 @@ export function App() {
     handleSendComposer,
   ]);
 
+  const retryPlanning = useCallback(async (run: PlanningRunSummary) => {
+    if (!snapshot || !run.prompt || !run.model || run.projectId !== snapshot.projectId ||
+        (run.conversationId ?? "legacy") !== conversationRef.current.id) return;
+    try {
+      await flushEditing();
+      const prior = run.editing;
+      const selection = editing.scope;
+      const latest = prior ? await editing.reload() : undefined;
+      if (prior && !latest) throw new Error("当前剪辑版本尚未加载。");
+      const baseVersion = latest?.current?.version ?? 0;
+      const hasSelection = selection.clipIds.length || selection.range;
+      const hadSelection = prior && (prior.scope.clipIds.length || prior.scope.range);
+      if (prior && hadSelection && !hasSelection && baseVersion !== prior.baseVersion)
+        throw new Error("工程版本已更新，请在时间线上重新选择要修改的片段或范围后再重试。");
+      const scope = hasSelection ? selection : prior?.scope ?? selection;
+      const prompt = [run.prompt, ...(run.instructions ?? []).map(({ kind, text }) =>
+        `用户${kind === "steer" ? "补充" : "追问"}：${text}`,
+      )].join("\n\n");
+      if (selectedProject.current !== run.projectId || (run.conversationId ?? "legacy") !== conversationRef.current.id)
+        return;
+      await handleSendComposer(prompt, {
+        requestId: nextReqId("retry-planning"),
+        projectId: run.projectId,
+        conversationId: run.conversationId,
+        model: run.model,
+        prompt,
+        ...(prior ? { editing: { baseVersion, scope } } : {}),
+        ...(run.scope ? { objectEditScope: { ...run.scope, expectedRevision: snapshot.revision } } : {}),
+      });
+    } catch (error) {
+      pushMessage("system", `重试失败：${formatError(error)}`);
+    }
+  }, [editing, flushEditing, handleSendComposer, pushMessage, snapshot]);
+
   const handleSteerRun = async (text: string) => {
     const client = clientRef.current;
     if (!client || !snapshot || !activeRunId) return;
@@ -2047,8 +2082,11 @@ export function App() {
         projectId: snapshot.projectId,
         runId: activeRunId,
         text,
+        ...(snapshot.planningRuns?.find((run) => run.runId === activeRunId)?.editing && editing.value
+          ? { editing: { baseVersion: editing.current?.version ?? 0, scope: editing.scope } }
+          : {}),
       });
-      setStatus("已发送实时引导指令");
+      setStatus("已收到补充指令，等待 Agent 采用");
     } catch (err) {
       pushMessage("system", `引导失败：${formatError(err)}`);
       throw err;
@@ -3287,6 +3325,7 @@ export function App() {
                 .catch((e) => setStatus(formatError(e)));
             }}
             onSteerRun={handleSteerRun}
+            onRetryPlanning={retryPlanning}
             queuedMessages={queuedMessages.filter(
               (message) =>
                 (message.input?.conversationId ?? "legacy") === conversationId,
@@ -3321,8 +3360,9 @@ export function App() {
             onSendQueuedNow={(id) => {
               const target = queuedMessages.find((m) => m.id === id);
               if (!target) return;
-              setQueuedMessages((prev) => prev.filter((m) => m.id !== id));
-              void handleSteerRun(target.text);
+              void handleSteerRun(target.text)
+                .then(() => setQueuedMessages((prev) => prev.filter((m) => m.id !== id)))
+                .catch(() => {});
             }}
             onRemoveQueued={(id) =>
               setQueuedMessages((prev) => prev.filter((m) => m.id !== id))

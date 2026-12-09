@@ -31,11 +31,12 @@ function main(): void {
   let started = false;
   let disposing = false;
 
-  const invokeTool = async (call: VideoToolCall): Promise<unknown> => {
+  const invokeTool = async (call: VideoToolCall, steerId?: string): Promise<unknown> => {
     const reply = (await channel.request({
       kind: "tool_call",
       requestId: newRequestId(),
       call,
+      ...(steerId ? { steerId } : {}),
     } as WorkerToDaemon & { requestId: string })) as ToolResultMessage;
     if (!reply.ok) {
       editorFailure(
@@ -138,10 +139,10 @@ function main(): void {
         break;
       }
       case "steer":
-        loop?.steer(message.text);
+        loop?.steer(message.text, message.instructionId);
         break;
       case "follow_up":
-        loop?.followUp(message.text);
+        loop?.followUp(message.text, message.instructionId);
         break;
       case "abort":
         loop?.abort();

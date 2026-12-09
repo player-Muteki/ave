@@ -500,6 +500,7 @@ const RequestCard = React.memo(function RequestCard({
   onOpenLink,
   children,
   onRefresh,
+  onRetryPlanning,
   ...actions
 }: {
   run: PlanningRunSummary;
@@ -513,6 +514,7 @@ const RequestCard = React.memo(function RequestCard({
   onOpenLink?: (href: string) => boolean;
   children?: React.ReactNode;
   onRefresh?: () => void;
+  onRetryPlanning?: (run: PlanningRunSummary) => void;
   onInspect?: (approval: ApprovalRequest, adjust?: boolean) => void;
   onDecide: (approval: ApprovalRequest, decision: "approve" | "reject") => void;
   onRevoke: (approval: ApprovalRequest) => void;
@@ -564,6 +566,13 @@ const RequestCard = React.memo(function RequestCard({
     }
   }, [conversationOnly, run.commentary, liveEvents, recoverMessages]);
   const asset = snapshot.assets.find((a) => a.assetId === run.scope?.assetId);
+  const retryPlanning = onRetryPlanning && latest && run.kind === "planning" &&
+    run.prompt && run.model && !work.plans.length &&
+    (run.state === "failed" || run.state === "interrupted") && (
+      <button type="button" className="ghost sm" onClick={() => onRetryPlanning(run)}>
+        按当前工程重试
+      </button>
+    );
   if (transcript) {
     const { items, finalMessageId, showReply } = transcript;
     return (
@@ -618,6 +627,7 @@ const RequestCard = React.memo(function RequestCard({
             <ChatMarkdown text={answer} onOpenLink={onOpenLink} />
           </div>
         )}
+        {retryPlanning}
         {!automatic &&
           work.jobs
             .filter((job) => canPreviewJob(job))
@@ -700,6 +710,7 @@ const RequestCard = React.memo(function RequestCard({
           <div className="ave-request-answer" role="status">
             {outcome.text}
           </div>
+          {retryPlanning}
           {advice.needsVisual && !work.plans.length && (
             <p className="ave-warning">
               {advice.text}{" "}
@@ -937,6 +948,7 @@ interface AgentDockProps {
   onAnswerQuestion: (questionId: string, answer: string) => void;
   onStopRun: () => void;
   onSteerRun: (text: string) => void | Promise<void>;
+  onRetryPlanning?: (run: PlanningRunSummary) => void;
   queuedMessages: QueuedFollowUp[];
   onQueueFollowUp: (text: string) => void;
   onSendQueuedNow: (id: string) => void;
@@ -1025,6 +1037,7 @@ export function AgentDock({
   onAnswerQuestion,
   onStopRun,
   onSteerRun,
+  onRetryPlanning,
   queuedMessages,
   onQueueFollowUp,
   onSendQueuedNow,
@@ -1544,6 +1557,7 @@ export function AgentDock({
       onOpenArtifact={onOpenArtifact}
       onOpenLink={openMessageLink}
       onRefresh={onRefreshRun}
+      onRetryPlanning={onRetryPlanning}
       onInspect={onInspectApproval}
       onDecide={rows.onDecide}
       onRevoke={rows.onRevoke}

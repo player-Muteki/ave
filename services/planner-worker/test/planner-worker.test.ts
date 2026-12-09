@@ -415,3 +415,58 @@ it("distinguishes explicit progress, legacy tool preambles, and quiet final repl
     expect(JSON.parse(String(mock.mock.calls[1][1]?.body)).messages.at(-1)).toEqual({ role: "assistant", content: "先核对素材。", phase: "commentary" });
   } finally { mock.mockRestore(); }
 });
+
+it("keeps the active constraints, current snapshot and complete calls across 20 model rounds", async () => {
+  let round = 0;
+  let version = 1;
+  const original = "只处理选区，不改变手动字幕。";
+  const extra = "把原声保持完整，禁止静音。";
+  const earliest = "这是二十轮之前留存的项目说明。";
+  const usage = { inputTokens: 100, outputTokens: 30, cachedInputTokens: 10 };
+  const turns: unknown[] = [];
+  const snapshots: number[] = [];
+  const loop = new PiPlannerLoop({
+    projectId: "project", runId: "run", sessionId: "session",
+    promptSignature: videoPlannerPromptSignature(), maxTurns: 20, maxMessages: 8, maxToolResultChars: 300,
+    history: Array.from({ length: 20 }, (_, index) => ({ prompt: index === 0 ? earliest : `请求 ${index}`, reply: "成果记录" })),
+    provider: {
+      async complete(messages) {
+        round++;
+        const pin = messages[1]!.content!;
+        expect(pin).toContain(original);
+        expect(pin).toContain(earliest);
+        if (round > 2) {
+          expect(pin).toContain(extra);
+          expect(pin).toContain('"baseVersion":2');
+          expect(pin).not.toContain('"baseVersion":1');
+          expect(pin).toContain('"protectedClips":["subtitle"]');
+        }
+        expect(messages.length).toBeLessThanOrEqual(8);
+        const callIds = new Set(messages.flatMap((m) => m.role === "assistant" ? (m.tool_calls ?? []).map((call) => call.id) : []));
+        for (const result of messages.filter((m) => m.role === "tool")) {
+          expect(callIds.has(result.tool_call_id)).toBe(true);
+          expect(JSON.parse(result.content)).toMatchObject({ truncated: true });
+        }
+        if (round === 2) {
+          version = 2;
+          loop.steer(extra, "steer-2");
+        }
+        return round === 20
+          ? { content: "已检查约束。", toolCalls: [], usage }
+          : { content: null, toolCalls: [{ id: "read-" + round, name: "get_plan", argumentsJson: '{"planId":"plan"}' }], usage };
+      },
+    },
+    callTool: async ({ tool }) => {
+      if (tool === "get_project_snapshot") {
+        snapshots.push(version);
+        return { editing: { baseVersion: version, protectedClips: ["subtitle"] } };
+      }
+      return { details: "长结果".repeat(2_000) };
+    },
+    onEvent(event) { if (event.type === "agent.turn") turns.push(event.payload); },
+  });
+  expect(await loop.execute(original)).toMatchObject({ status: "settled", summary: "已检查约束。" });
+  expect(snapshots).toEqual([1, 2]);
+  expect(turns).toHaveLength(20);
+  expect(turns.at(-1)).toMatchObject({ usage, turn: 20 });
+});

@@ -1,8 +1,11 @@
 import { editorFailure } from "@ave/contracts";
-import type {
-  PlannerCompletionResult,
-  PlannerMessage,
-  PlannerProvider,
+import {
+  plannerRequestBody,
+  readPlannerUsage,
+  type PlannerCompletionResult,
+  type PlannerMessage,
+  type PlannerProvider,
+  type PlannerUsage,
 } from "./provider.js";
 import type { OpenAiToolDefinition } from "./tool-schemas.js";
 
@@ -18,6 +21,8 @@ interface OutputItem {
   call_id?: string;
   content?: Array<{ type?: string; text?: string; refusal?: string }>;
 }
+
+class IncompleteResponsesStreamError extends Error {}
 
 function messageText(item: OutputItem): string {
   if (
@@ -44,6 +49,7 @@ function messageText(item: OutputItem): string {
 export async function completedOutput(
   response: Response,
   onCommentary?: (text: string) => void,
+  onUsage?: (usage: PlannerUsage | undefined) => void,
 ): Promise<OutputItem[]> {
   if (!response.body) throw new Error("模型响应缺少事件流");
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -88,6 +94,8 @@ export async function completedOutput(
         ) {
           const items: OutputItem[] = event.response.output;
           items.forEach(reportItem);
+          const usage = event.response.usage;
+          onUsage?.(readPlannerUsage(usage?.input_tokens, usage?.output_tokens, usage?.input_tokens_details?.cached_tokens));
           return items;
         }
         if (
@@ -97,7 +105,7 @@ export async function completedOutput(
         )
           throw new Error("模型未完成本轮响应");
       }
-      if (done) throw new Error("模型连接在响应完成前中断");
+      if (done) throw new IncompleteResponsesStreamError("模型连接在响应完成前中断");
     }
   } finally {
     await reader.cancel().catch(() => {});
@@ -108,6 +116,7 @@ export async function completedOutput(
 export class ChatGptResponses implements PlannerProvider {
   private readonly history = new Map<string, OutputItem[]>();
   private readonly executed = new Set<string>();
+  private turn = 0;
   private readonly endpoint: string;
   private readonly maxRetries: number;
   private readonly retryBaseMs: number;
@@ -129,16 +138,25 @@ export class ChatGptResponses implements PlannerProvider {
     onCommentary?: (text: string) => void,
   ): Promise<PlannerCompletionResult> {
     let attempt = 0;
+    let publishedProgress = false;
+    const report = onCommentary && ((text: string) => {
+      publishedProgress = true;
+      onCommentary(text);
+    });
     while (true) {
       try {
-        return await this.completeOnce(messages, tools, signal, onCommentary);
+        return await this.completeOnce(messages, tools, signal, report);
       } catch (error) {
-        const retryable =
-          error instanceof Error &&
-          error.name === "EditorError" &&
-          "retryable" in error &&
-          (error as { retryable?: boolean }).retryable === true;
-        if (!retryable || signal.aborted || attempt >= this.maxRetries) {
+        if (signal.aborted) editorFailure("CANCELLED", "Planning run aborted");
+        const interrupted = error instanceof IncompleteResponsesStreamError ||
+          error instanceof TypeError ||
+          (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError"));
+        const retryable = interrupted || (
+          error instanceof Error && error.name === "EditorError" &&
+          "retryable" in error && error.retryable === true
+        );
+        if (!retryable || publishedProgress || attempt >= this.maxRetries) {
+          if (interrupted) editorFailure("UPSTREAM_UNAVAILABLE", "模型连接中断，请重试。", true);
           throw error;
         }
         const delayMs = this.retryBaseMs * 2 ** attempt;
@@ -153,6 +171,7 @@ export class ChatGptResponses implements PlannerProvider {
             reject(new Error("ABORTED"));
           };
           signal.addEventListener("abort", onAbort, { once: true });
+          if (signal.aborted) onAbort();
         }).catch(() => {
           editorFailure("CANCELLED", "Planning run aborted");
         });
@@ -167,6 +186,7 @@ export class ChatGptResponses implements PlannerProvider {
   ): Promise<PlannerCompletionResult> {
     const input: unknown[] = [];
     let instructions = "";
+    const retained = new Set<string>();
     for (const m of messages) {
       if (m.role === "system") instructions += m.content + "\n";
       else if (m.role === "tool")
@@ -181,6 +201,7 @@ export class ChatGptResponses implements PlannerProvider {
       ) {
         const key = m.responseHistoryKey ?? "tool:" + m.tool_calls![0].id;
         const items = this.history.get(key);
+        retained.add(key);
         if (!items) throw new Error("缺少上一轮模型响应记录");
         input.push(...items);
       } else if (m.content) input.push({ role: m.role, content: m.content });
@@ -193,7 +214,7 @@ export class ChatGptResponses implements PlannerProvider {
         "content-type": "application/json",
       },
       signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeout)]),
-      body: JSON.stringify({
+      body: plannerRequestBody({
         model: this.model,
         instructions,
         input,
@@ -223,7 +244,8 @@ export class ChatGptResponses implements PlannerProvider {
         res.status >= 500 || res.status === 429,
       );
     }
-    const output = await completedOutput(res, onCommentary);
+    let usage: PlannerUsage | undefined;
+    const output = await completedOutput(res, onCommentary, (value) => { usage = value; });
     const toolCalls = [];
     const commentary: string[] = [];
     const final: string[] = [];
@@ -262,15 +284,19 @@ export class ChatGptResponses implements PlannerProvider {
     }
     // With store:false, replay the original phase and opaque reasoning items.
     // Tool-call IDs already identify prior tool turns. A phase-only turn needs its own key.
+    for (const key of this.history.keys()) {
+      if (!retained.has(key)) this.history.delete(key);
+    }
     let responseHistoryKey: string | undefined;
     if (toolCalls.length) this.history.set("tool:" + toolCalls[0].id, output);
     else if (phase) {
-      responseHistoryKey = "turn:" + this.history.size;
+      responseHistoryKey = "turn:" + ++this.turn;
       this.history.set(responseHistoryKey, output);
     }
     return {
       content,
       toolCalls,
+      ...(usage ? { usage } : {}),
       ...(phase && { phase }),
       ...(responseHistoryKey && { responseHistoryKey }),
     };

@@ -26,7 +26,25 @@ export interface PlannerToolCall {
   argumentsJson: string;
 }
 
+export interface PlannerUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens?: number;
+}
+
+export function readPlannerUsage(input: unknown, output: unknown, cached?: unknown): PlannerUsage | undefined {
+  const count = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  if (!count(input) || !count(output)) return undefined;
+  return {
+    inputTokens: input,
+    outputTokens: output,
+    ...(count(cached) && cached <= input ? { cachedInputTokens: cached } : {}),
+  };
+}
+
 export interface PlannerCompletionResult {
+  usage?: PlannerUsage;
   content: string | null;
   toolCalls: PlannerToolCall[];
   phase?: AssistantPhase;
@@ -43,33 +61,60 @@ export interface PlannerProvider {
   ): Promise<PlannerCompletionResult>;
 }
 
-/**
- * Bound conversation context sent to the model provider so long multi-turn
- * runs never exceed memory/context limits or leak raw pixel buffers.
- */
+// Bound the serialized request as well as individual tool results. Bytes are
+// a conservative size guard, independent of the provider's token accounting.
+export const MAX_PLANNER_REQUEST_BYTES = 160_000;
+
 export function enforceContextBudget(
   messages: PlannerMessage[],
   maxMessages = 32,
   maxToolResultChars = 16_000,
+  maxBytes = MAX_PLANNER_REQUEST_BYTES,
 ): PlannerMessage[] {
-  const truncated = messages.map((msg) => {
-    if (msg.role === "tool" && msg.content.length > maxToolResultChars) {
-      return {
-        ...msg,
-        content: msg.content.slice(0, maxToolResultChars) + "\n...[truncated by planner budget]",
-      };
+  const head = messages.slice(0, 2);
+  let remainingBytes = maxBytes - Buffer.byteLength(JSON.stringify(head));
+  if (remainingBytes < 0) {
+    editorFailure("RESOURCE_EXHAUSTED", "当前时间线和用户要求超出单次规划容量，请缩小编辑范围。");
+  }
+
+  const groups: PlannerMessage[][] = [];
+  for (const message of messages.slice(2)) {
+    if (message.role !== "tool") {
+      groups.push([message]);
+    } else if (groups.at(-1)?.[0]?.role === "assistant") {
+      const result = message.content.length <= maxToolResultChars
+        ? message.content
+        : JSON.stringify({ truncated: true, preview: message.content.slice(0, maxToolResultChars) });
+      groups.at(-1)!.push({ ...message, content: result });
     }
-    return msg;
-  });
+  }
 
-  if (truncated.length <= maxMessages) return truncated;
+  const retained: PlannerMessage[][] = [];
+  let messageCount = head.length;
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const group = groups[i]!;
+    const bytes = Buffer.byteLength(JSON.stringify(group));
+    if (messageCount + group.length > maxMessages || bytes > remainingBytes) {
+      // Repeating the same request after dropping the newest tool result can
+      // trap the model in a loop. Surface a size error instead.
+      if (i === groups.length - 1 && group.length > 1) {
+        editorFailure("RESOURCE_EXHAUSTED", "本轮工具结果超出规划容量，请减少单次读取量。");
+      }
+      break;
+    }
+    retained.unshift(group);
+    remainingBytes -= bytes;
+    messageCount += group.length;
+  }
+  return head.concat(retained.flat());
+}
 
-  // The loop starts with one system message and one user snapshot. Every tool
-  // response in the retained suffix must still follow its assistant request.
-  const head = truncated.slice(0, Math.max(0, Math.min(2, maxMessages)));
-  let start = truncated.length - (maxMessages - head.length);
-  while (truncated[start]?.role === "tool") start++;
-  return head.concat(truncated.slice(start));
+export function plannerRequestBody(payload: unknown): string {
+  const body = JSON.stringify(payload);
+  if (Buffer.byteLength(body) > MAX_PLANNER_REQUEST_BYTES) {
+    editorFailure("RESOURCE_EXHAUSTED", "模型请求超出规划容量，请缩小编辑范围或开始新的聊天。");
+  }
+  return body;
 }
 
 export interface OpenAiProviderOptions {
@@ -92,6 +137,11 @@ interface ChatCompletionResponse {
       }>;
     };
   }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number };
+  };
   error?: { message?: string };
 }
 
@@ -162,7 +212,7 @@ export class OpenAiCompatibleProvider implements PlannerProvider {
       const res = await fetch(this.endpoint, {
         method: "POST",
         headers,
-        body: JSON.stringify({
+        body: plannerRequestBody({
           model: this.model,
           messages,
           tools,
@@ -172,7 +222,10 @@ export class OpenAiCompatibleProvider implements PlannerProvider {
         signal: timeoutController.signal,
       });
 
-      const body = (await res.json().catch(() => null)) as ChatCompletionResponse | null;
+      const body = (await res.json().catch((error: unknown) => {
+        if (timeoutController.signal.aborted) throw error;
+        return null;
+      })) as ChatCompletionResponse | null;
       if (!res.ok) {
         const msg = body?.error?.message ?? `Provider HTTP ${res.status}`;
         editorFailure("UPSTREAM_UNAVAILABLE", msg, res.status >= 500 || res.status === 429);
@@ -195,7 +248,13 @@ export class OpenAiCompatibleProvider implements PlannerProvider {
       if ((msg.role && msg.role !== "assistant") || (msg.phase != null && msg.phase !== "commentary" && msg.phase !== "final_answer")) {
         editorFailure("WORKER_FAILED", "Model response did not include a public assistant message");
       }
+      const usage = readPlannerUsage(
+        body?.usage?.prompt_tokens,
+        body?.usage?.completion_tokens,
+        body?.usage?.prompt_tokens_details?.cached_tokens,
+      );
       return {
+        ...(usage ? { usage } : {}),
         content: typeof msg.content === "string" ? msg.content : null,
         toolCalls,
         ...(msg.phase ? { phase: msg.phase } : {}),

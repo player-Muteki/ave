@@ -137,6 +137,10 @@ export function RunActivity({
         ? mergeRunEvents(events, live)
         : live
       : events) {
+      if (event.type === "agent.instruction_applied") {
+        items.push({ id: event.eventId, label: "已采用补充指令", state: "done" });
+        continue;
+      }
       const payload = event.payload as {
         tool?: string;
         ok?: boolean;

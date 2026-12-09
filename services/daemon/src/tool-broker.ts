@@ -1,4 +1,4 @@
-import { VideoToolCallSchema, editorFailure, type EditorPrincipal } from "@ave/contracts";
+import { VideoToolCallSchema, editorFailure, type EditorPrincipal, type EditPlanDraftV1 } from "@ave/contracts";
 import { sha256Json } from "@ave/domain";
 import type { AveStore } from "@ave/sqlite";
 import type { DaemonQueries } from "./store-queries.js";
@@ -18,6 +18,37 @@ export class AveToolBroker {
     private readonly queries: DaemonQueries,
     private readonly scope: PlannerScope,
   ) {}
+
+  get editing(): FrozenEditingContext | undefined {
+    return this.scope.editing;
+  }
+
+  updateEditing(context: FrozenEditingContext): void {
+    this.scope.editing = context;
+  }
+
+  private assertCurrentEditingVersion(): void {
+    if (!this.editing) return;
+    const { current } = this.store.projects.editing.state(this.scope.projectId, this.scope.principal);
+    if ((current?.version ?? 0) !== this.editing.baseVersion) {
+      editorFailure("REVISION_CONFLICT", "时间线在规划期间已更新，请在当前版本确认选区后继续。");
+    }
+  }
+
+  submitPlan(message: unknown) {
+    const parsed = VideoToolCallSchema.safeParse(message);
+    if (!parsed.success || parsed.data.tool !== "submit_edit_plan")
+      editorFailure("INVALID_ARGUMENT", "Invalid planner submission");
+    const call = parsed.data;
+    if (call.args.projectId !== this.scope.projectId)
+      editorFailure("PERMISSION_DENIED", "The planner is bound to another project");
+    return this.submitDraft(call.args, call.toolCallId);
+  }
+
+  private submitDraft(draft: EditPlanDraftV1, toolCallId: string) {
+    this.assertCurrentEditingVersion();
+    return submitEditingProposal(this.store, draft, this.scope.runId, toolCallId, this.scope.principal, this.editing);
+  }
 
   async invoke(message: unknown): Promise<unknown> {
     const parsed = VideoToolCallSchema.safeParse(message);
@@ -238,6 +269,7 @@ export class AveToolBroker {
       case "get_plan":
         return this.store.plans.getPlan(projectId, call.args.planId, principal);
       case "validate_edit_plan":
+        this.assertCurrentEditingVersion();
         if (this.scope.editing) validateEditingProposal(call.args, this.scope.editing);
         this.store.plans.validateProposal(call.args, principal);
         return { valid: true };
@@ -251,9 +283,8 @@ export class AveToolBroker {
           },
           principal,
         );
-      case "submit_edit_plan": {
-        return submitEditingProposal(this.store, call.args, runId, call.toolCallId, principal, this.scope.editing);
-      }
+      case "submit_edit_plan":
+        return this.submitDraft(call.args, call.toolCallId);
     }
   }
 }

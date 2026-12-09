@@ -10,6 +10,7 @@ import {
   type PlanningRunStatus,
   type StartPlanningRunInput,
   type SteerPlanningRunInput,
+  type SteerPlanningRunWithEditingInput,
 } from "@ave/contracts";
 import {
   DaemonToWorkerSchema,
@@ -56,8 +57,11 @@ interface RunHandle {
   channel: IpcChannel<WorkerToDaemon, DaemonToWorker>;
   broker: AveToolBroker;
   prompt: string;
+  steerId?: string;
+  pendingInstructions: Map<string, { kind: "steer" | "follow_up"; text: string }>;
   providerScope: string;
   state: PlanningRunStatus["state"];
+  planCommitted?: boolean;
   workerPid?: number;
 }
 
@@ -241,6 +245,7 @@ export class AvePlannerController implements PlannerControllerHook {
         ? `当前选中素材 ID：${input.objectEditScope.assetId}\n当前选中时间区间（有理数秒）：${JSON.stringify(input.objectEditScope.sourceRange)}\n\n${input.prompt}`
         : input.prompt,
       providerScope,
+      pendingInstructions: new Map(),
       state: "running",
     };
 
@@ -259,6 +264,7 @@ export class AvePlannerController implements PlannerControllerHook {
       /* stdin EPIPE when worker exits */
     });
     child.once("close", (code) => {
+      if (handle.planCommitted) handle.state = "settled";
       if (handle.state === "running" || handle.state === "awaiting_input") {
         handle.state = "failed";
         this.store.jobs.recordExternalEvent(
@@ -320,7 +326,7 @@ export class AvePlannerController implements PlannerControllerHook {
 
       case "tool_call": {
         try {
-          const result = await handle.broker.invoke(message.call);
+          const result = await this.invokeTool(handle, message);
           handle.channel.sendValidated(
             { kind: "tool_result", requestId: message.requestId, ok: true, result },
             DaemonToWorkerSchema,
@@ -341,7 +347,15 @@ export class AvePlannerController implements PlannerControllerHook {
         break;
       }
 
-      case "event":
+      case "event": {
+        if (message.event.type === "agent.instruction_applied") {
+          const { instructionId } = message.event.payload as { instructionId?: string };
+          const instruction = instructionId ? handle.pendingInstructions.get(instructionId) : undefined;
+          if (instruction && instructionId) {
+            handle.prompt += `\n\n用户${instruction.kind === "steer" ? "补充" : "追问"}：${instruction.text}`;
+            handle.pendingInstructions.delete(instructionId);
+          }
+        }
         this.store.jobs.recordPlannerEvent(
           { projectId: handle.projectId, runId: handle.runId, sessionId: handle.sessionId },
           message.event,
@@ -349,9 +363,10 @@ export class AvePlannerController implements PlannerControllerHook {
         );
         this.onProjectEvent(handle.projectId);
         break;
+      }
 
       case "run_state":
-        handle.state = message.state;
+        handle.state = handle.planCommitted ? "settled" : message.state;
         const result = {
           runId: handle.runId,
           sessionId: handle.sessionId,
@@ -360,12 +375,14 @@ export class AvePlannerController implements PlannerControllerHook {
           ...(message.planHash ? { planHash: message.planHash } : {}),
           ...(message.error ? { error: message.error } : {}),
         };
-        if (message.state === "settled") {
-          this.store.jobs.recordSettledPlanningTurn(
-            handle.projectId, handle.principal, handle.providerScope, handle.prompt, result,
-          );
-        } else {
-          this.store.jobs.recordExternalEvent(handle.projectId, `run.${message.state}`, result, handle.principal);
+        if (!handle.planCommitted) {
+          if (message.state === "settled") {
+            this.store.jobs.recordSettledPlanningTurn(
+              handle.projectId, handle.principal, handle.providerScope, handle.prompt, result,
+            );
+          } else {
+            this.store.jobs.recordExternalEvent(handle.projectId, `run.${message.state}`, result, handle.principal);
+          }
         }
         this.onProjectEvent(handle.projectId);
         if (
@@ -379,6 +396,27 @@ export class AvePlannerController implements PlannerControllerHook {
     }
   }
 
+  private async invokeTool(handle: RunHandle, message: Extract<WorkerToDaemon, { kind: "tool_call" }>) {
+    if (message.call.tool !== "submit_edit_plan") return handle.broker.invoke(message.call);
+    if (handle.planCommitted) editorFailure("REVISION_CONFLICT", "本轮已提交方案");
+    if (message.steerId !== handle.steerId)
+      editorFailure("CANCELLED", "新指令尚未交给模型，请按最新指令重新规划。");
+    const result = this.store.coordinator.runInTransaction(() => {
+      const plan = handle.broker.submitPlan(message.call);
+      // Save the outcome in the same transaction as the plan. A worker exit
+      // between the IPC reply and its final event must not turn it into a retry.
+      this.store.jobs.recordSettledPlanningTurn(
+        handle.projectId, handle.principal, handle.providerScope, handle.prompt,
+        { runId: handle.runId, sessionId: handle.sessionId,
+          detail: "已提交视频编辑，后台将按项目执行方式处理。",
+          planId: plan.planId, planHash: plan.planHash },
+      );
+      return plan;
+    });
+    handle.planCommitted = true;
+    return result;
+  }
+
   private getActiveRun(runId: string, projectId: string): RunHandle {
     const handle = this.runs.get(runId);
     if (!handle || handle.projectId !== projectId) {
@@ -387,25 +425,63 @@ export class AvePlannerController implements PlannerControllerHook {
     return handle;
   }
 
-  private sendInstruction(input: SteerPlanningRunInput, principal: EditorPrincipal, kind: "steer" | "follow_up"): PlanningRunStatus {
+  private sendInstruction(
+    input: SteerPlanningRunWithEditingInput,
+    principal: EditorPrincipal,
+    kind: "steer" | "follow_up",
+  ): PlanningRunStatus {
     this.store.devices.authorizeProject(input.projectId, principal, "operator");
+    let deliver: (() => void) | undefined;
     const status = this.store.coordinator.mutate({
       projectId: input.projectId,
       requestId: input.requestId,
       payload: { method: kind, input, principalId: principal.principalId },
       execute: (): PlanningRunStatus => {
         const handle = this.getActiveRun(input.runId, input.projectId);
-        handle.channel.sendValidated({ kind, text: input.text }, DaemonToWorkerSchema);
-        handle.prompt += `\n\n用户${kind === "steer" ? "补充" : "追问"}：${input.text}`;
-        this.store.jobs.recordExternalEvent(input.projectId, "run.instruction", { runId: input.runId, kind, text: input.text }, principal);
+        if (handle.planCommitted || (handle.state !== "running" && handle.state !== "awaiting_input"))
+          editorFailure("REVISION_CONFLICT", "本轮已结束，请作为新的消息发送。");
+        const frozen = handle.broker.editing;
+        let updated: FrozenEditingContext | undefined;
+        if (input.editing) {
+          if (handle.principal.principalId !== principal.principalId)
+            editorFailure("PERMISSION_DENIED", "只有本轮发起人可以更改其时间线选区");
+          if (!frozen) editorFailure("INVALID_ARGUMENT", "本轮规划未绑定共享时间线");
+          const { clipIds, range } = frozen.scope;
+          // An empty selection caused by deleting a clip must never broaden a scoped run.
+          if ((clipIds.length || range) && !input.editing.scope.clipIds.length && !input.editing.scope.range) {
+            editorFailure("INVALID_ARGUMENT", "请先选择本轮要调整的片段或时间范围。");
+          }
+          updated = freezeEditingContext(this.store, {
+            projectId: input.projectId,
+            conversationId: frozen.conversationId,
+            requestId: input.requestId,
+            prompt: input.text,
+            editing: input.editing,
+          }, principal);
+        }
+        if (handle.pendingInstructions.size >= 32)
+          editorFailure("RESOURCE_EXHAUSTED", "待处理指令已满，请等待规划更新后再发送。");
+        this.store.jobs.recordExternalEvent(input.projectId, "run.instruction", {
+          runId: input.runId, kind, text: input.text, instructionId: input.requestId,
+          ...(input.editing ? { editing: input.editing } : {}),
+        }, principal);
+        deliver = () => {
+          // Only deliver after the durable event commits. The worker sees the
+          // new binding and instruction ID before its next tool request.
+          handle.pendingInstructions.set(input.requestId, { kind, text: input.text });
+          if (kind === "steer") handle.steerId = input.requestId;
+          if (updated) handle.broker.updateEditing(updated);
+          handle.channel.sendValidated({ kind, text: input.text, instructionId: input.requestId }, DaemonToWorkerSchema);
+        };
         return { runId: input.runId, projectId: input.projectId, sessionId: handle.sessionId, state: handle.state };
       },
     });
+    deliver?.();
     this.onProjectEvent(input.projectId);
     return status;
   }
 
-  async steerRun(input: SteerPlanningRunInput, principal: EditorPrincipal): Promise<PlanningRunStatus> {
+  async steerRun(input: SteerPlanningRunWithEditingInput, principal: EditorPrincipal): Promise<PlanningRunStatus> {
     return this.sendInstruction(input, principal, "steer");
   }
 
@@ -427,6 +503,7 @@ export class AvePlannerController implements PlannerControllerHook {
     if (!handle || handle.projectId !== projectId) {
       return this.store.jobs.planningRunStatus(projectId, runId, principal);
     }
+    if (handle.planCommitted) handle.state = "settled";
     if (handle.state === "running" || handle.state === "awaiting_input") {
       handle.state = "interrupted";
       handle.channel.sendValidated({ kind: "abort" }, DaemonToWorkerSchema);

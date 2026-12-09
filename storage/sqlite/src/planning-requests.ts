@@ -1,6 +1,7 @@
 import type { TransactionCoordinator } from "./coordinator.js";
 import { editorFailure } from "@ave/contracts";
 import {
+  PlanningEditingContextSchema,
   PlanningRunSummarySchema,
   planningCommentary,
   type AcceptedEditPlan,
@@ -41,8 +42,10 @@ export function restorePlanningRequests(
       typeof payload.text === "string" &&
       (payload.kind === "steer" || payload.kind === "follow_up")
     ) {
+      const editing = PlanningEditingContextSchema.safeParse(payload.editing);
       runs.set(runId, {
         ...previous,
+        ...(editing.success ? { editing: editing.data } : {}),
         instructions: [
           ...(previous.instructions ?? []),
           { kind: payload.kind, text: payload.text, seq: event.seq },

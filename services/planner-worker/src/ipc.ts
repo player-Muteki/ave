@@ -40,6 +40,7 @@ export const ToolCallMessageSchema = z
     kind: z.literal("tool_call"),
     requestId: id,
     call: VideoToolCallSchema,
+    steerId: id.optional(),
   })
   .strict();
 
@@ -77,13 +78,14 @@ export const DaemonInitSchema = z
     sessionId: id,
     promptSignature: z.string().regex(/^[0-9a-f]{64}$/),
     provider: ProviderConfigSchema,
-    history: z.array(z.object({ prompt: z.string().max(2000), reply: z.string().max(2000) })).max(8).optional(),
+    history: z.array(z.object({ prompt: z.string().max(2000), reply: z.string().max(2000) })).max(24).optional(),
   })
   .strict();
 
 export const PromptMessageSchema = z
   .object({
     kind: z.enum(["prompt", "steer", "follow_up"]),
+    instructionId: id.optional(),
     text: z.string().min(1).max(64_000),
   })
   .strict();

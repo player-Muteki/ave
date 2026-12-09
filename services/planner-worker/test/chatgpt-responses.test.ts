@@ -231,3 +231,18 @@ it("retries transient HTTP 429/503 responses and supports custom baseUrl", async
   expect(mock.mock.calls[0][0]).toBe("https://custom-gateway.example/v1/responses");
   expect(res.content).toBe("重试后成功。");
 });
+
+it("retries an interrupted upstream before tool dispatch and reports real Responses usage", async () => {
+  const mock = vi.fn()
+    .mockResolvedValueOnce(stream([{ type: "response.function_call_arguments.delta", delta: "{}" }]))
+    .mockResolvedValueOnce(stream([{ type: "response.completed", response: {
+      output: [{ type: "message", content: [{ type: "output_text", text: "完成" }] }],
+      usage: { input_tokens: 100, output_tokens: 25, input_tokens_details: { cached_tokens: 45 } },
+    } }]));
+  vi.stubGlobal("fetch", mock);
+  const provider = new ChatGptResponses("test", "fixture", 30000, { retryBaseMs: 1 });
+  expect(await provider.complete([], [], new AbortController().signal)).toMatchObject({
+    content: "完成", toolCalls: [], usage: { inputTokens: 100, outputTokens: 25, cachedInputTokens: 45 },
+  });
+  expect(mock).toHaveBeenCalledTimes(2);
+});

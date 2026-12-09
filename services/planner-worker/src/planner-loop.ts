@@ -14,7 +14,7 @@ import {
 } from "@ave/contracts";
 import { sha256Hex, type VideoToolCall } from "./ipc.js";
 import { VIDEO_PLANNER_PROMPT, videoPlannerPromptSignature } from "./prompt.js";
-import { enforceContextBudget, type PlannerCompletionResult, type PlannerMessage, type PlannerProvider, type PlannerToolCall } from "./provider.js";
+import { enforceContextBudget, MAX_PLANNER_REQUEST_BYTES, type PlannerCompletionResult, type PlannerMessage, type PlannerProvider, type PlannerToolCall } from "./provider.js";
 import { PLANNER_OPENAI_TOOLS, validateModelToolCall } from "./tool-schemas.js";
 
 export type PlannerLoopOutcome =
@@ -32,9 +32,17 @@ export interface PlannerLoopOptions {
   maxTurns?: number;
   maxToolResultChars?: number;
   maxMessages?: number;
-  callTool: (call: VideoToolCall) => Promise<unknown>;
+  callTool: (call: VideoToolCall, steerId?: string) => Promise<unknown>;
   onEvent: (event: EditorEvent) => void;
 }
+
+interface PlanningInstruction {
+  id?: string;
+  kind: "steer" | "followUp";
+  text: string;
+}
+
+const CONTEXT_BYTES = MAX_PLANNER_REQUEST_BYTES - Buffer.byteLength(JSON.stringify(PLANNER_OPENAI_TOOLS)) - 8_192;
 
 // Pi's model descriptor identifies the adapter. The AVE provider remains responsible
 // for model selection, credentials, transport, strict tool schemas and retries.
@@ -60,19 +68,19 @@ function toPiToolCall(call: PlannerToolCall, id: string): ToolCall {
 
 /** Pi runs the model/tool cycle inside the isolated AVE worker process. */
 export class PiPlannerLoop {
-  private readonly steerQueue: string[] = [];
-  private readonly followUpQueue: string[] = [];
+  private readonly steerQueue: PlanningInstruction[] = [];
+  private readonly followUpQueue: PlanningInstruction[] = [];
   private readonly abortController = new AbortController();
   private seq = 0;
 
   constructor(private readonly options: PlannerLoopOptions) {}
 
-  steer(text: string): void {
-    this.steerQueue.push(text);
+  steer(text: string, id?: string): void {
+    this.steerQueue.push({ kind: "steer", text, id });
   }
 
-  followUp(text: string): void {
-    this.followUpQueue.push(text);
+  followUp(text: string, id?: string): void {
+    this.followUpQueue.push({ kind: "followUp", text, id });
   }
 
   abort(): void {
@@ -95,19 +103,46 @@ export class PiPlannerLoop {
     });
   }
 
-  private async fetchCanonicalSnapshot(tag: string): Promise<unknown> {
+  private async fetchCanonicalSnapshot(tag: string, steerId?: string): Promise<unknown> {
     return this.options.callTool({
       protocolVersion: "1",
       toolCallId: sha256Hex(`${this.options.runId}:snapshot:${tag}:${this.seq}`),
       tool: "get_project_snapshot",
       args: { projectId: this.options.projectId },
-    });
+    }, steerId);
+  }
+
+  private buildUserContext(prompt: string, snapshot: unknown, instructions: PlanningInstruction[]): string {
+    const current = `The daemon bound this planning run to projectId "${this.options.projectId}".\n\n` +
+      `Canonical project snapshot:\n${JSON.stringify(snapshot)}\n\n`;
+    const request = `User edit request:\n${prompt}` + instructions.map(({ kind, text }) =>
+      `\n\n[Operator ${kind === "steer" ? "steer" : "follow-up"}]: ${text}`).join("");
+    const history = [...(this.options.history ?? [])];
+    while (history.length) {
+      // Keep older operator requests verbatim. Only the newest replies are
+      // needed to resolve references such as "use the previous suggestion".
+      const exchanges = history.map(({ prompt, reply }, index) =>
+        index >= history.length - 4 ? { prompt, reply } : { prompt },
+      );
+      const context = current +
+        `Earlier completed exchanges in this project (oldest first). Use them to resolve follow-ups. Consult the current snapshot and get_plan for the actual state of proposed edits:\n${JSON.stringify(exchanges)}\n\n` +
+        request;
+      const head = [{ role: "system", content: VIDEO_PLANNER_PROMPT }, { role: "user", content: context }];
+      if (Buffer.byteLength(JSON.stringify(head)) <= CONTEXT_BYTES * 0.8) return context;
+      history.shift();
+    }
+    return current + request;
   }
 
   async execute(userPrompt: string): Promise<PlannerLoopOutcome> {
     const maxTurns = this.options.maxTurns ?? 12;
     const signal = this.abortController.signal;
-    const transcript: PlannerMessage[] = [{ role: "system", content: VIDEO_PLANNER_PROMPT }];
+    const transcript: PlannerMessage[] = [];
+    const instructions: PlanningInstruction[] = [];
+    let confirmedInstructions = 0;
+    let steerId: string | undefined;
+    let snapshot: unknown;
+    let staleRevision: string | undefined;
     const pending = new Map<string, PlannerToolCall>();
     const rejected = new Map<string, string>();
     let turn = 0;
@@ -115,6 +150,17 @@ export class PiPlannerLoop {
     let failure: Extract<PlannerLoopOutcome, { status: "failed" }>["error"] | undefined;
     type Submission = { planId?: string; planHash?: string };
     let submitted: Submission | undefined;
+
+    const adopt = async (batch: PlanningInstruction[]) => {
+      if (!batch.length) return [];
+      const latestSteer = batch.findLast((instruction) => instruction.kind === "steer");
+      if (latestSteer?.id) steerId = latestSteer.id;
+      snapshot = await this.fetchCanonicalSnapshot(`instruction-${turn}`, steerId);
+      staleRevision = undefined;
+      instructions.push(...batch);
+      return batch.map(({ kind, text }) =>
+        userMessage(kind === "steer" ? `[Operator steer]: ${text}` : `[Operator follow-up]: ${text}`));
+    };
 
     const tools: AgentTool[] = PLANNER_OPENAI_TOOLS.map(({ function: tool }) => ({
       name: tool.name,
@@ -147,7 +193,16 @@ export class PiPlannerLoop {
         }
 
         try {
-          const output = await this.options.callTool(validated);
+          // A response from an earlier request may finish after the user steers.
+          // The daemon also checks the instruction ID to close the IPC race.
+          if (this.steerQueue.length && validated.tool === "submit_edit_plan") {
+            return {
+              content: toolContent({ ok: false, error: { code: "CANCELLED", message: "A new user instruction is pending" } }),
+              details: { code: "CANCELLED" },
+              isError: true,
+            };
+          }
+          const output = await this.options.callTool(validated, steerId);
           if (validated.tool === "submit_edit_plan") {
             const { planId, planHash } = (output ?? {}) as Submission;
             submitted = { planId, planHash };
@@ -155,6 +210,10 @@ export class PiPlannerLoop {
           return { content: toolContent(output), details: undefined };
         } catch (error) {
           const detail = describeEditorError(error);
+          if (detail.code === "REVISION_CONFLICT" &&
+              (validated.tool === "validate_edit_plan" || validated.tool === "submit_edit_plan")) {
+            staleRevision = detail.sanitizedDetail;
+          }
           return {
             content: toolContent({ ok: false, error: { code: detail.code, message: detail.sanitizedDetail } }),
             details: { code: detail.code },
@@ -184,15 +243,39 @@ export class PiPlannerLoop {
           reportedCommentary = true;
           this.emit("agent.message", { text });
         };
+        const userContext = this.buildUserContext(userPrompt, snapshot, instructions);
+        const messages = enforceContextBudget(
+          [{ role: "system", content: VIDEO_PLANNER_PROMPT }, { role: "user", content: userContext }, ...transcript],
+          this.options.maxMessages ?? 32,
+          this.options.maxToolResultChars ?? 16_000,
+          CONTEXT_BYTES,
+        );
+        const startedAt = performance.now();
         latest = await this.options.provider.complete(
-          enforceContextBudget(transcript, this.options.maxMessages ?? 32, this.options.maxToolResultChars ?? 16_000),
+          messages,
           PLANNER_OPENAI_TOOLS,
           signal,
           report,
         );
         signal.throwIfAborted();
         const { content, phase, responseHistoryKey, toolCalls } = latest;
-        this.emit("agent.turn", { turn, hasContent: Boolean(content), toolCallCount: toolCalls.length });
+        for (const instruction of instructions.slice(confirmedInstructions)) {
+          if (instruction.id) this.emit("agent.instruction_applied", { instructionId: instruction.id, turn });
+        }
+        confirmedInstructions = instructions.length;
+        if (latest.usage) {
+          const { inputTokens, outputTokens, cachedInputTokens = 0 } = latest.usage;
+          message.usage.input = inputTokens - cachedInputTokens;
+          message.usage.cacheRead = cachedInputTokens;
+          message.usage.output = outputTokens;
+          message.usage.totalTokens = inputTokens + outputTokens;
+        }
+        this.emit("agent.turn", {
+          turn, hasContent: Boolean(content), toolCallCount: toolCalls.length,
+          providerMs: Math.round(performance.now() - startedAt),
+          contextBytes: Buffer.byteLength(JSON.stringify(messages)),
+          ...(latest.usage ? { usage: latest.usage } : {}),
+        });
         if (content && ((phase === "commentary" && !reportedCommentary) || (!phase && toolCalls.length > 0))) {
           report(content);
         }
@@ -226,37 +309,24 @@ export class PiPlannerLoop {
       if (this.options.promptSignature !== videoPlannerPromptSignature()) {
         editorFailure("PERMISSION_DENIED", "VIDEO_PLANNER_PROMPT signature mismatch");
       }
-      const snapshot = await this.fetchCanonicalSnapshot("init");
+      snapshot = await this.fetchCanonicalSnapshot("init");
       signal.throwIfAborted();
-      const history = this.options.history;
-      const prompt = `The daemon bound this planning run to projectId "${this.options.projectId}".\n\n` +
-        `Canonical project snapshot:\n${JSON.stringify(snapshot)}\n\n` +
-        (history?.length
-          ? `Earlier completed exchanges in this project (oldest first). Use them to resolve follow-ups. Consult the current snapshot and get_plan for the actual state of proposed edits:\n${JSON.stringify(history)}\n\n`
-          : "") +
-        `User edit request:\n${userPrompt}`;
       let submittingId: string | undefined;
-      await runAgentLoop([userMessage(prompt)], { messages: [], tools }, {
+      await runAgentLoop([userMessage(userPrompt)], { messages: [], tools }, {
         model: AVE_MODEL,
         convertToLlm: (messages) => messages,
         toolExecution: "sequential",
-        getSteeringMessages: async () => this.steerQueue.splice(0).map((text) => userMessage(`[Operator steer]: ${text}`)),
+        getSteeringMessages: async () => signal.aborted ? [] : adopt(this.steerQueue.splice(0)),
         getFollowUpMessages: async () => {
           if (signal.aborted || latest?.phase === "commentary") return [];
           const followUp = this.followUpQueue.shift();
-          if (!followUp) return [];
-          const refreshed = await this.fetchCanonicalSnapshot(`followup-${turn}`);
-          return [userMessage(`[Operator follow-up]: ${followUp}\n\nCanonical project snapshot:\n${JSON.stringify(refreshed)}`)];
+          return followUp ? adopt([followUp]) : [];
         },
         finishTurn: () => {
           if (submitted || signal.aborted) return { action: "end" };
           if (latest?.phase === "commentary") return { action: "continue" };
         },
       }, async (event) => {
-        if (event.type === "message_end" && event.message.role === "user") {
-          const { content } = event.message;
-          if (typeof content === "string") transcript.push({ role: "user", content });
-        }
         if (event.type === "message_end" && event.message.role === "toolResult") {
           const call = pending.get(event.message.toolCallId);
           if (!call) return;
@@ -303,6 +373,7 @@ export class PiPlannerLoop {
       }
       signal.throwIfAborted();
       if (failure) return { status: "failed", error: failure };
+      if (staleRevision) editorFailure("REVISION_CONFLICT", staleRevision);
       this.emit("agent.end", { turn, submitted: false });
       return { status: "settled", summary: latest?.content ?? "Planning completed without plan submission" };
     } catch (error) {
