@@ -44,7 +44,7 @@ export const PLANNER_TOOL_DESCRIPTIONS: Record<AllowedPlannerTool, string> = {
   submit_edit_plan:
     "Submit an edit proposal for human approval and terminate. Does NOT approve, render, or export. Accepts the full video.edit-plan/v1 draft, including per-clip speed (sourceRange = recordRange × speed), an authored sequenceRate, and an optional outputFrame/outputQuality.",
   get_contact_sheet:
-    "Bounded contact-sheet metadata for one asset (streams, index hash). Never returns raw pixels.",
+    "Inspect an asset by assetId and contentHash. Omit observation to list its streams. For visual questions, use overview on a video stream to sample the authorized source range, then inspect a shorter sourceRange for consecutive frames. Use nextCursor for the next page. Refer to the returned source times and judge picture content only from images actually attached.",
   get_qa_report:
     "Read the daemon QA artifact reference for a job: state, revision, and qa hash.",
   get_analysis:

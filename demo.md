@@ -35,6 +35,7 @@
 | [14 AI Agent 工作台交互改进任务书](demo/14-ai-agent-workbench-task.md) | 已实施：请求反馈与归属、对话组织、统一输入、编辑对象与能力提示；含本机验收及限制 | 全员 |
 | [16 项目工作文件夹与多聊天工作台](demo/16-conversation-workspace.md) | 项目绑定文件夹、多聊天、自动执行、格式化消息、工具过程与文件预览 | 全员 |
 | [15 双模式前端改造任务书](demo/15-dual-workspace-frontend-task.md) | 已实施：Paseo 风格 AI 工作台、FilmCraft 风格手动剪辑与非输入状态 Tab 切换；含本机验收及限制 | 全员 |
+| [18 Agent 视频观察工具设计](demo/18-agent-video-observation-tools.md) | 已接入概览、逐帧追看、云模型画面授权与图像交付，含证据查询草案 | 全员 |
 
 ## 快速导航
 

@@ -36,7 +36,7 @@ import type { z } from "zod";
 import { pauseLegacyEditor } from "./legacy-editor.js";
 import type { ChatGptBridge } from "./ChatGptPanel.js";
 import { ACTIVE_RUN_WINDOW, appendLocalMessage, confirmedSubmission, mergeRunEvents, PlanningSubmissionError } from "./conversation-feed.js";
-import { selectedPlanningModel, startPlanning } from "./planning-model.js";
+import { enablePlanningPolicy, selectedPlanningModel, startPlanning } from "./planning-model.js";
 import { canPreviewJob } from "./review-model.js";
 import {
   AgentDock,
@@ -1799,7 +1799,7 @@ export function App() {
       if (parsed.kind === "help") {
         pushMessage(
           "assistant",
-          "可用指令：\n• /trim <起秒> <长秒> [意图] — 提交 FFmpeg 裁剪方案\n• /cuts — 分析场景切点\n• /waveform — 提取音频波形\n• /object — 开启去人/对象编辑\n• /approve — 批准首条待审方案\n• @素材名 — 在指令中引用项目素材\n或直接输入自然语言交由已配置的 Planner 模型规划。",
+          "可用指令：\n• /看画面 当前选区发生了什么？ — 抽取预览帧，请模型根据画面回答\n• /trim <起秒> <长秒> [意图] — 提交 FFmpeg 裁剪方案\n• /cuts — 分析场景切点\n• /waveform — 提取音频波形\n• /object — 开启去人/对象编辑\n• /approve — 批准首条待审方案\n• @素材名 — 在指令中引用项目素材\n或直接输入自然语言交由已配置的 Planner 模型规划。",
         );
         return;
       }
@@ -3347,19 +3347,33 @@ export function App() {
             onSavePolicy={async (provider, modelId, location) => {
               const client = clientRef.current;
               if (!client || !snapshot) return;
-              await client.call("video.v1.set_model_policy", {
-                requestId: nextReqId("mp"),
-                projectId: snapshot.projectId,
-                policy: {
-                  provider,
-                  modelId,
-                  stages: ["planning"],
-                  enabled: true,
-                  location,
-                },
-              });
-              await refreshPolicies(snapshot.projectId);
+              const existing = policies?.projectId === snapshot.projectId
+                ? policies.policies.find(p => p.provider === provider && p.modelId === modelId) : undefined;
+              try {
+                await client.call("video.v1.set_model_policy", {
+                  requestId: nextReqId("mp"), projectId: snapshot.projectId,
+                  policy: enablePlanningPolicy(provider, modelId, location, existing),
+                  expectedPolicy: existing,
+                });
+              } finally {
+                await refreshPolicies(snapshot.projectId);
+              }
               setStatus(`已登记模型策略 ${provider}/${modelId}`);
+            }}
+            onSetPreview={async (previous, destination) => {
+              const client = clientRef.current;
+              if (!client || !snapshot) throw new Error("项目连接已关闭，请重新连接。");
+              const policy = { ...previous };
+              if (destination) policy.framePreviewDestination = destination;
+              else delete policy.framePreviewDestination;
+              try {
+                await client.call("video.v1.set_model_policy", {
+                  requestId: nextReqId("frames"), projectId: snapshot.projectId,
+                  policy, expectedPolicy: previous,
+                });
+              } finally {
+                await refreshPolicies(snapshot.projectId);
+              }
             }}
             onRemovePolicy={async (provider, modelId) => {
               const client = clientRef.current;

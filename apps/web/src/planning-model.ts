@@ -1,5 +1,6 @@
 import type {
   ModelPolicyListResultSchema,
+  ModelPolicy,
   PlanningRunStatus,
   StartPlanningRunInput,
 } from "@ave/contracts";
@@ -7,6 +8,17 @@ import type { z } from "zod";
 
 type Policies = z.infer<typeof ModelPolicyListResultSchema>;
 type Policy = Policies["policies"][number];
+
+export function enablePlanningPolicy(
+  provider: string, modelId: string, location: ModelPolicy["location"], existing?: ModelPolicy,
+): ModelPolicy {
+  const policy: ModelPolicy = {
+    ...existing, provider, modelId, location, enabled: true,
+    stages: [...new Set([...(existing?.stages ?? []), "planning" as const])],
+  };
+  if (existing?.location !== location) delete policy.framePreviewDestination;
+  return policy;
+}
 
 export function planningModelKey(policy: Policy): string {
   return JSON.stringify([policy.provider, policy.modelId]);

@@ -14,7 +14,7 @@ const TOOL_LABELS: Record<string, string> = {
   validate_edit_plan: "检查编辑方案",
   estimate_timeline: "计算时间线",
   submit_edit_plan: "提交视频编辑",
-  get_contact_sheet: "查看素材画面",
+  get_contact_sheet: "查询素材预览",
   get_preview_frames: "查看预览帧",
   get_scene_cuts: "分析视频切点",
   get_waveform: "分析音频波形",
@@ -144,6 +144,8 @@ export function RunActivity({
         code?: string;
         reason?: string;
         error?: { sanitizedDetail?: string };
+        delivery?: string;
+        frames?: unknown[];
       } | null;
       if (!payload) continue;
       const label =
@@ -179,7 +181,21 @@ export function RunActivity({
           items[index] = { ...step, state, detail: detail ?? step.detail };
         } else {
           // The matching start can be outside the bounded live window.
+          if (event.causationId) byCall.set(event.causationId, items.length);
           items.push({ id: event.eventId, label, state, detail });
+        }
+      } else if (
+        event.type === "agent.observation_delivered" &&
+        payload.delivery === "images_attached" &&
+        Array.isArray(payload.frames) && payload.frames.length > 0
+      ) {
+        const detail = `已向模型发送 ${payload.frames.length} 帧`;
+        const index = byCall.get(event.causationId ?? "");
+        if (index !== undefined) {
+          items[index] = { ...items[index]!, state: "done", detail };
+        } else {
+          // The receipt can outlive both tool events in the live window.
+          items.push({ id: event.eventId, label: TOOL_LABELS.get_contact_sheet!, state: "done", detail });
         }
       } else if (event.type === "workspace.execution.failed") {
         items.push({

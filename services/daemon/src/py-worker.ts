@@ -137,6 +137,10 @@ export class AvePyWorker {
     return JSON.parse(await this.run(["detect-people", "--directory", directory], "", signal));
   }
 
+  async labelObservation(directory: string, signal: AbortSignal): Promise<void> {
+    await this.run(["label-observation", "--directory", directory], "", signal);
+  }
+
   async samplingMap(
     input: {
       indexPath: string;

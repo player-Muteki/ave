@@ -37,6 +37,7 @@ it("creates an automatic workspace with separate persistent chats, GFM messages,
   const home = await mkdtemp(path.join(os.tmpdir(), "ave-workspace-browser-"));
   const seen: Array<{ messages: Array<{ role: string; name?: string; content: string }> }> = [];
   let daemon: AveDaemon | undefined;
+  let requestedFrames = 0;
   const rich = "## 格式测试答复\n\n**粗体**和 `代码`。\n\n- 第一项\n- 第二项\n\n| 项目 | 值 |\n| --- | --- |\n| 时长 | 2 秒 |\n\n> 引用说明\n\n```json\n{\"duration\":2}\n```\n\n<script>window.injected=true</script>\n\n[危险链接](javascript:alert(1))";
   const provider = http.createServer(async (req, res) => {
     try {
@@ -44,14 +45,38 @@ it("creates an automatic workspace with separate persistent chats, GFM messages,
       const body = JSON.parse(raw); seen.push(body);
       const current = body.messages.map((message: { content?: string }) => message.content ?? "").join("\n");
       let message: unknown;
-      if (current.includes("保留前2秒")) {
+      const first = body.messages.find((m: { role: string }) => m.role === "user")?.content;
+      const requestText = Array.isArray(first) ? first.find(part => part.type === "text")?.text : undefined;
+      if (requestText?.endsWith("User edit request:\n帧回执验收")) {
+        if (!first.some((part: { image_url?: { url: string } }) => part.image_url?.url.startsWith("data:image/jpeg;base64,")))
+          throw new Error("First provider turn did not carry the requested image");
+        const manifest = requestText.split("User-requested source frame manifest:\n")[1].split("\n\n")[0];
+        requestedFrames = JSON.parse(manifest).frames.length;
+        message = { role: "assistant", content: "已收到选区预览。", tool_calls: [] };
+      } else if (current.includes("保留前2秒")) {
         const project = daemon!.store.projects.listProjects(daemon!.ownerPrincipal())[0]!;
         const snapshot = daemon!.store.projects.getProjectSnapshot(project.projectId, daemon!.ownerPrincipal());
         const asset = snapshot.assets[0]!;
-        const last = body.messages.at(-1);
-        message = last?.role === "tool" && last.name === "get_asset_metadata"
-          ? { role: "assistant", content: "素材已检查，正在提交前两秒的剪辑。", tool_calls: [{ id: "submit", type: "function", function: { name: "submit_edit_plan", arguments: JSON.stringify(clipDraft(snapshot, asset, { tag: "workspace-browser", intent: "保留前2秒" })) } }] }
-          : { role: "assistant", content: "我会先检查素材信息，再裁剪视频。", tool_calls: [{ id: "inspect", type: "function", function: { name: "get_asset_metadata", arguments: JSON.stringify({ assetId: asset.assetId, contentHash: asset.original.sha256 }) } }] };
+        const args = { assetId: asset.assetId, contentHash: asset.original.sha256 };
+        const call = (id: string, name: string, input: unknown) => ({
+          id, type: "function", function: { name, arguments: JSON.stringify(input) },
+        });
+        if (body.messages.some((m: { tool_call_id?: string }) => m.tool_call_id === "frames")) {
+          const parts = body.messages.at(-1)?.content;
+          if (!Array.isArray(parts) || !parts.some(part => part.image_url?.url?.startsWith("data:image/jpeg;base64,")))
+            throw new Error("Provider did not receive the observation image");
+          message = { role: "assistant", content: "素材已检查，正在提交前两秒的剪辑。", tool_calls: [
+            call("submit", "submit_edit_plan", clipDraft(snapshot, asset, { tag: "workspace-browser", intent: "保留前2秒" })),
+          ] };
+        } else {
+          message = { role: "assistant", content: "我会先检查素材信息，再裁剪视频。", tool_calls: [
+            call("inspect", "get_asset_metadata", args),
+            call("streams", "get_contact_sheet", args),
+            call("frames", "get_contact_sheet", { ...args, observation: {
+              mode: "overview", streamUid: asset.streams.find(s => s.kind === "video")!.streamUid, maxFrames: 2,
+            } }),
+          ] };
+        }
       } else message = { role: "assistant", content: rich, tool_calls: [] };
       res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ choices: [{ message }] }));
     } catch (error) {res.writeHead(500).end(String(error));}
@@ -174,10 +199,14 @@ it("creates an automatic workspace with separate persistent chats, GFM messages,
       expect(await composer.inputValue()).toBe("回执到达前写的下一句");
       expect(await page.locator(".ave-agent-stream").getByText("格式与上下文测试甲", { exact: true }).count()).toBe(1);
       expect(await pending.count()).toBe(0);
+      await composer.fill("/看");
+      await page.getByRole("option", { name: /\/看画面 当前选区发生了什么？/ }).click();
+      expect(await composer.inputValue()).toBe("/看画面 当前选区发生了什么？");
       await composer.fill("/help");
       await composer.press("Control+Enter");
       const help = page.locator(".ave-agent-stream").getByText("/help", { exact: true });
       await help.waitFor();
+      await page.locator(".ave-agent-stream").getByText(/\/看画面 当前选区发生了什么？/).waitFor();
       expect(await help.evaluate(el => Boolean(document.querySelector(".ave-request")!.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
       expect(await page.locator(".ave-chat-markdown table").count()).toBe(1);
       expect(await page.locator(".ave-chat-markdown pre code").innerText()).toContain('"duration":2');
@@ -218,6 +247,14 @@ it("creates an automatic workspace with separate persistent chats, GFM messages,
       expect(await composer.inputValue()).toBe("第一段聊天未发送的草稿");
       await page.waitForTimeout(60);
       expect(await page.evaluate(() => (window as unknown as { projectReads: number }).projectReads)).toBe(0);
+      await composer.fill("/看画面 帧回执验收");
+      await composer.press("Control+Enter");
+      await page.getByText("已收到选区预览。", { exact: true }).waitFor();
+      expect(requestedFrames).toBeGreaterThan(0);
+      const requestedActivity = page.locator(".ave-request").last().locator(".ave-run-activity");
+      await requestedActivity.locator("summary").click();
+      await requestedActivity.getByText(`已向模型发送 ${requestedFrames} 帧`, { exact: true }).waitFor();
+
       await composer.fill("保留前2秒"); await page.getByRole("button", { name: "发送", exact: true }).click();
       await page.getByRole("button",{name:"已保存 · v1",exact:true}).waitFor();
       await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('video[aria-label="当前工程 v1视频"]')?.readyState ?? 0) >= 2);
@@ -226,6 +263,12 @@ it("creates an automatic workspace with separate persistent chats, GFM messages,
       await activity.locator("summary").click();
       await activity.getByText("检查素材信息", { exact: true }).waitFor();
       await activity.getByText("提交视频编辑", { exact: true }).waitFor();
+      const previews = activity.locator("li").filter({ hasText: "查询素材预览" });
+      expect(await previews.count()).toBe(2);
+      expect(await previews.first().innerText()).not.toContain("已向模型发送");
+      await previews.last().getByText("已向模型发送 2 帧", { exact: true }).waitFor();
+      await mkdir(".tools/acceptance/frame-preview", { recursive: true });
+      await activity.screenshot({ path: ".tools/acceptance/frame-preview/activity.png", animations: "disabled" });
       // Keep the legacy explicit trim-and-deliver command and its file/reader regression alongside editable initial drafts.
       await composer.fill("/trim 0 2 交付前两秒");
       await page.getByRole("button", {name:"发送",exact:true}).click();
@@ -380,5 +423,80 @@ it("finds an unvisited chat past the first result page and preserves the search 
     client.close();
     await daemon.stop();
     await rm(home, {recursive: true, force: true});
+  }
+}, 30_000);
+
+it("grants and revokes preview frames per project, model and destination in the model dialog", async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "ave-frame-permission-"));
+  const daemon = await AveDaemon.create({ aveHome: home });
+  const address = await daemon.start();
+  try {
+    const owner = daemon.ownerPrincipal();
+    const { projectId } = daemon.store.projects.createProject({ requestId: "project", title: "预览帧授权", principal: owner });
+    const policy = daemon.store.plans.setModelPolicy({ projectId, requestId: "model", policy: {
+      provider: "custom", modelId: "vision", enabled: true, location: "cloud", stages: ["planning", "qa"],
+      note: "studio", maxFrames: "8",
+    } }, owner);
+    daemon.store.plans.setModelPolicy({ projectId, requestId: "chatgpt", policy: {
+      provider: "chatgpt", modelId: "vision", enabled: true, location: "cloud", stages: ["planning"],
+    } }, owner);
+    const browser = await chromium.launch({ executablePath: process.env.AVE_TEST_CHROMIUM ?? [
+      chromium.executablePath(), "/usr/lib/chromium/chromium", "/opt/google/chrome/chrome",
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    ].find(existsSync) });
+    try {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      const url = pathToFileURL(path.resolve("apps/web/dist/browser/index.html"));
+      url.searchParams.set("wsUrl", address.wsUrl);
+      url.searchParams.set("token", address.ownerToken);
+      await page.goto(url.href);
+      await page.locator(".ave-project-title strong").getByText("预览帧授权", { exact: true }).waitFor();
+      const open = page.getByRole("button", { name: "登录与模型授权", exact: true });
+      const rail = page.getByLabel("项目与素材栏", { exact: true });
+      await page.getByRole("button", { name: "显示或收起项目与素材", exact: true }).click();
+      expect(await rail.isVisible()).toBe(false);
+      await open.click();
+      const dialog = page.getByRole("dialog", { name: "模型与授权", exact: true });
+      const custom = dialog.locator(".ave-model-policy").filter({ hasText: "custom/vision" });
+      const fixed = dialog.locator(".ave-model-policy").filter({ hasText: "chatgpt/vision" });
+      await custom.locator("summary").press("Enter");
+      const grant = custom.getByRole("button", { name: "允许发送预览帧" });
+      expect(await grant.isDisabled()).toBe(true);
+      await dialog.getByRole("button", { name: "允许项目使用云模型" }).click();
+      await custom.getByLabel("接收地址").fill("https://model.example/v1");
+      await grant.click();
+      await custom.getByRole("alert").waitFor();
+      await custom.getByLabel("接收地址").fill("https://model.example/");
+      await grant.press("Enter");
+      await custom.getByText("https://model.example", { exact: true }).waitFor();
+      const current = () => daemon.store.plans.listModelPolicies(projectId, owner).find(p => p.provider === "custom");
+      expect(current()).toEqual({ ...policy, framePreviewDestination: "https://model.example" });
+      await fixed.locator("summary").press("Enter");
+      expect(await fixed.getByText("https://api.openai.com", { exact: true }).isVisible()).toBe(true);
+      expect(await fixed.getByRole("textbox").count()).toBe(0);
+
+      await mkdir(".tools/acceptance/frame-preview", { recursive: true });
+      for (const [width, height] of [[1280,800], [1440,900], [1920,1080], [800,700]]) {
+        await page.setViewportSize({ width, height });
+        await custom.getByRole("button", { name: "撤销预览帧授权" }).scrollIntoViewIfNeeded();
+        expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({ path: `.tools/acceptance/frame-preview/models-${width}.png`, animations: "disabled" });
+      }
+      await page.keyboard.press("Escape");
+      expect(await open.evaluate(button => document.activeElement === button)).toBe(true);
+      await page.reload();
+      await open.click();
+      await custom.getByText("视频预览帧 · 已授权").click();
+      await custom.getByRole("button", { name: "撤销预览帧授权" }).press("Enter");
+      await custom.getByText("视频预览帧 · 未授权").waitFor();
+      expect(current()).toEqual(policy);
+      expect(errors).toEqual([]);
+    } finally { await browser.close(); }
+  } finally {
+    await daemon.stop();
+    await rm(home, { recursive: true, force: true });
   }
 }, 30_000);

@@ -3,9 +3,11 @@ import type { OpenAiToolDefinition } from "./tool-schemas.js";
 
 export type AssistantPhase = "commentary" | "final_answer";
 
+export type PlannerObservationImage = { mediaType: "image/jpeg"; data: string };
+
 export type PlannerMessage =
   | { role: "system"; content: string }
-  | { role: "user"; content: string }
+  | { role: "user"; content: string; image?: PlannerObservationImage }
   | {
       role: "assistant";
       content: string | null;
@@ -18,7 +20,11 @@ export type PlannerMessage =
         function: { name: string; arguments: string };
       }>;
     }
-  | { role: "tool"; tool_call_id: string; name: string; content: string };
+  | { role: "tool"; tool_call_id: string; name: string; content: string; image?: PlannerObservationImage };
+
+export function hasObservationImage(messages: PlannerMessage[]): boolean {
+  return messages.some(m => "image" in m && !!m.image);
+}
 
 export interface PlannerToolCall {
   id: string;
@@ -45,7 +51,8 @@ export interface PlannerProvider {
 
 /**
  * Bound conversation context sent to the model provider so long multi-turn
- * runs never exceed memory/context limits or leak raw pixel buffers.
+ * runs keep complete tool groups and bounded text. Authorized JPEGs have a
+ * separate per-call and per-turn budget and are dropped after one model turn.
  */
 export function enforceContextBudget(
   messages: PlannerMessage[],
@@ -95,6 +102,35 @@ interface ChatCompletionResponse {
   error?: { message?: string };
 }
 
+// Chat Completions accepts images on user messages, not tool messages. Append
+// the labeled sheets only after all parallel tool replies (before any steer).
+function chatMessages(messages: PlannerMessage[]): unknown[] {
+  const wire: unknown[] = [];
+  const sheets: unknown[] = [];
+  const imagePart = (image: PlannerObservationImage) => ({
+    type: "image_url", image_url: { url: `data:${image.mediaType};base64,${image.data}` },
+  });
+  for (const message of messages) {
+    if (message.role !== "tool" && sheets.length) {
+      wire.push({ role: "user", content: sheets.splice(0) });
+    }
+    if (message.role === "tool" && message.image) {
+      const { image, ...result } = message;
+      wire.push(result);
+      sheets.push(
+        { type: "text", text: `AVE video observation for tool call ${message.tool_call_id} (tile numbers refer to its manifest).` },
+        imagePart(image),
+      );
+    } else if (message.role === "user" && message.image) {
+      wire.push({ role: "user", content: [{ type: "text", text: message.content }, imagePart(message.image)] });
+    } else {
+      wire.push(message);
+    }
+  }
+  if (sheets.length) wire.push({ role: "user", content: sheets });
+  return wire;
+}
+
 /**
  * Single strict JSON-Schema tool-calling provider client (OpenAI-compatible
  * `/v1/chat/completions` endpoint).
@@ -132,7 +168,8 @@ export class OpenAiCompatibleProvider implements PlannerProvider {
           error.name === "EditorError" &&
           "retryable" in error &&
           (error as { retryable?: boolean }).retryable === true;
-        if (!retryable || signal.aborted || attempt >= this.maxRetries) {
+        if (!retryable || signal.aborted || attempt >= this.maxRetries ||
+            hasObservationImage(messages)) {
           throw error;
         }
         const delayMs = this.retryBaseMs * 2 ** attempt;
@@ -159,12 +196,14 @@ export class OpenAiCompatibleProvider implements PlannerProvider {
       if (this.apiKey) {
         headers.authorization = `Bearer ${this.apiKey}`;
       }
+      const hasImages = hasObservationImage(messages);
       const res = await fetch(this.endpoint, {
         method: "POST",
+        ...(hasImages && { redirect: "error" }),
         headers,
         body: JSON.stringify({
           model: this.model,
-          messages,
+          messages: chatMessages(messages),
           tools,
           tool_choice: "auto",
           temperature: 0,
@@ -174,7 +213,10 @@ export class OpenAiCompatibleProvider implements PlannerProvider {
 
       const body = (await res.json().catch(() => null)) as ChatCompletionResponse | null;
       if (!res.ok) {
-        const msg = body?.error?.message ?? `Provider HTTP ${res.status}`;
+        // Some compatible gateways echo invalid input in their errors. Those
+        // errors reach persisted job events; never propagate a visual request.
+        const msg = hasImages ? `Provider rejected video observation (HTTP ${res.status})`
+          : body?.error?.message ?? `Provider HTTP ${res.status}`;
         editorFailure("UPSTREAM_UNAVAILABLE", msg, res.status >= 500 || res.status === 429);
       }
       const msg = body?.choices?.[0]?.message;

@@ -2995,6 +2995,34 @@ button.ave-chat-item.active:hover:not(:disabled) {
 .ave-account-panel h3 {
   font-size: 13px;
 }
+.ave-model-policy {
+  padding: 8px 0;
+  border-top: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+.ave-model-policy .ave-stream-head {
+  flex-wrap: wrap;
+}
+.ave-model-policy .ave-stream-head strong {
+  flex: 1;
+}
+.ave-model-policy details {
+  margin-top: 4px;
+}
+.ave-model-policy summary {
+  cursor: pointer;
+}
+.ave-model-policy details > :not(summary) {
+  margin-top: 6px;
+}
+.ave-model-policy label {
+  display: grid;
+  gap: 4px;
+}
+.ave-model-policy input {
+  width: 100%;
+  min-width: 0;
+}
 .ave-statusbar {
   min-height: 25px;
   flex: none;

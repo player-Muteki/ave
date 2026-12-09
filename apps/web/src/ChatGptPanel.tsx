@@ -6,6 +6,7 @@ import type {
   StartPlanningRunInput,
 } from "@ave/contracts";
 import type { z } from "zod";
+import { enablePlanningPolicy } from "./planning-model.js";
 
 interface AccountStatus {
   account: string | null;
@@ -200,16 +201,12 @@ export function ChatGptPanel({
                     projectId,
                     allowCloudModels: true,
                   });
+                  const existing = policies?.policies.find(p => p.provider === "chatgpt" && p.modelId === model);
                   await client!.call("video.v1.set_model_policy", {
                     requestId: requestId(),
                     projectId,
-                    policy: {
-                      provider: "chatgpt",
-                      modelId: model,
-                      stages: ["planning"],
-                      enabled: true,
-                      location: "cloud",
-                    },
+                    policy: enablePlanningPolicy("chatgpt", model, "cloud", existing),
+                    expectedPolicy: existing,
                   });
                   const updated = await syncPolicy();
                   if (updated) onPoliciesChange?.(updated);
@@ -225,7 +222,7 @@ export function ChatGptPanel({
       {projectId && (
         <p className="ave-status-msg">
           在下方统一输入框描述剪辑要求。AVE 会发送本项目最近 8
-          轮已完成对话、当前指令、项目元数据与工具结果；源视频留在本机。
+          轮已完成对话、当前指令、项目元数据与工具结果。要让云模型看到画面，请在下方的项目模型列表中授权发送预览帧。
         </p>
       )}
       {notice && <p role="status">{notice}</p>}

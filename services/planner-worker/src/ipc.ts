@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   EditorErrorSchema,
   EditorEventSchema,
+  SourceAssetSchema,
+  VideoObservationRequestSchema,
   VideoToolCallSchema,
   type EditorEvent,
 } from "@ave/contracts";
@@ -10,6 +12,7 @@ import { z } from "zod";
 export type VideoToolCall = z.infer<typeof VideoToolCallSchema>;
 
 export const IPC_PROTOCOL_VERSION = "1" as const;
+export const MAX_PLANNER_SHEETS_PER_TURN = 8;
 
 const id = z.string().min(1).max(128);
 
@@ -43,6 +46,14 @@ export const ToolCallMessageSchema = z
   })
   .strict();
 
+// One-shot recheck against the current grants immediately before sending
+// the pixels. Only IDs from daemon-issued sheets in this run are meaningful.
+export const AuthorizeObservationsSchema = z.object({
+  kind: z.literal("authorize_observations"),
+  requestId: id,
+  toolCallIds: z.array(z.string().regex(/^[0-9a-f]{64}$/)).min(1).max(MAX_PLANNER_SHEETS_PER_TURN),
+}).strict();
+
 export const WorkerEventMessageSchema = z
   .object({
     kind: z.literal("event"),
@@ -64,9 +75,17 @@ export const RunStateMessageSchema = z
 export const WorkerToDaemonSchema = z.discriminatedUnion("kind", [
   WorkerHelloSchema,
   ToolCallMessageSchema,
+  AuthorizeObservationsSchema,
   WorkerEventMessageSchema,
   RunStateMessageSchema,
 ]);
+
+const requestedObservation = z.object({
+  assetId: SourceAssetSchema.shape.assetId,
+  contentHash: SourceAssetSchema.shape.original.shape.sha256,
+  observation: VideoObservationRequestSchema.options[0], // overview
+}).strict();
+export type RequestedObservation = z.infer<typeof requestedObservation>;
 
 export const DaemonInitSchema = z
   .object({
@@ -77,6 +96,7 @@ export const DaemonInitSchema = z
     sessionId: id,
     promptSignature: z.string().regex(/^[0-9a-f]{64}$/),
     provider: ProviderConfigSchema,
+    requestedObservation: requestedObservation.optional(),
     history: z.array(z.object({ prompt: z.string().max(2000), reply: z.string().max(2000) })).max(8).optional(),
   })
   .strict();

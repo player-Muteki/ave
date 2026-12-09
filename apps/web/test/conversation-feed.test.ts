@@ -1,5 +1,8 @@
 import type { EditorEvent, PlanningRunSummary } from "@ave/contracts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { RunActivity } from "../src/components/RunActivity.js";
 import {
   ACTIVE_RUN_WINDOW,
   chronologicalConversation,
@@ -23,6 +26,24 @@ function event(seq: number): EditorEvent {
 }
 
 describe("chat feed", () => {
+  it("keeps the delivery receipt visible when a live window starts after the tool start or end", () => {
+    const tool = { tool: "get_contact_sheet" };
+    const events = [
+      { ...event(1), type: "agent.tool_execution_start", causationId: "frames", payload: tool },
+      { ...event(2), type: "agent.tool_execution_end", causationId: "frames", payload: { ...tool, ok: true } },
+      { ...event(3), type: "agent.observation_delivered", causationId: "frames", payload: {
+        delivery: "images_attached", frames: [{ tile: 1 }, { tile: 2 }],
+      } },
+    ];
+    for (const start of [0, 1, 2]) {
+      const html = renderToStaticMarkup(createElement(RunActivity, {
+        client: null, projectId: "project", runId: "run", active: true, liveEvents: events.slice(start),
+      }));
+      expect(html.match(/<li /g)).toHaveLength(1);
+      expect(html).toContain("已向模型发送 2 帧");
+    }
+  });
+
   it("interleaves instructions and public updates by durable sequence and reconciles push, snapshot and final", () => {
     const run: PlanningRunSummary = {
       runId: "run", projectId: "project", kind: "planning", state: "running", createdAt: new Date(0).toISOString(),

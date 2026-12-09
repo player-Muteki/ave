@@ -62,6 +62,29 @@ describe("Native AVE planner-worker core", () => {
     expect(call.args).toEqual({ projectId: "proj-1" });
   });
 
+  it("preserves metadata calls and validates bounded source-frame observations", () => {
+    const asset = { assetId: "source-1", contentHash: "a".repeat(64) };
+    const sourceRange = { start: { num: "12", den: "1" }, duration: { num: "1", den: "2" } };
+    const parse = (observation?: unknown) =>
+      validateModelToolCall("get_contact_sheet", "tc-frames", { ...asset, observation }).args;
+    expect(parse()).toEqual(asset);
+    expect(parse(null)).toEqual(asset);
+    const overview = { mode: "overview", streamUid: "video-0" };
+    expect(parse({ ...overview, sourceRange: null, maxFrames: null })).toEqual({ ...asset, observation: overview });
+    const inspect = { mode: "inspect", streamUid: "video-0", sourceRange, maxFrames: 8, cursor: "page-2" };
+    expect(parse(inspect)).toEqual({ ...asset, observation: inspect });
+    for (const invalid of [
+      { ...overview, mode: "inspect", sourceRange: null },
+      { ...overview, cursor: "page-2" },
+      { ...inspect, maxFrames: 9 },
+      { ...inspect, sourceRange: { ...sourceRange, duration: { num: "0", den: "1" } } },
+      { ...inspect, sourceRange: { ...sourceRange, start: { num: "-1", den: "1" } } },
+      { ...inspect, path: "/other-source" },
+    ]) {
+      expect(() => parse(invalid)).toThrow();
+    }
+  });
+
   it("fails immediately on VIDEO_PLANNER_PROMPT signature mismatch", async () => {
     const provider: PlannerProvider = {
       complete: async () => ({ content: "unused", toolCalls: [] }),

@@ -1,8 +1,10 @@
 import { editorFailure } from "@ave/contracts";
-import type {
-  PlannerCompletionResult,
-  PlannerMessage,
-  PlannerProvider,
+import {
+  hasObservationImage,
+  type PlannerObservationImage,
+  type PlannerCompletionResult,
+  type PlannerMessage,
+  type PlannerProvider,
 } from "./provider.js";
 import type { OpenAiToolDefinition } from "./tool-schemas.js";
 
@@ -138,7 +140,8 @@ export class ChatGptResponses implements PlannerProvider {
           error.name === "EditorError" &&
           "retryable" in error &&
           (error as { retryable?: boolean }).retryable === true;
-        if (!retryable || signal.aborted || attempt >= this.maxRetries) {
+        if (!retryable || signal.aborted || attempt >= this.maxRetries ||
+            hasObservationImage(messages)) {
           throw error;
         }
         const delayMs = this.retryBaseMs * 2 ** attempt;
@@ -167,14 +170,20 @@ export class ChatGptResponses implements PlannerProvider {
   ): Promise<PlannerCompletionResult> {
     const input: unknown[] = [];
     let instructions = "";
+    const imageContent = (text: string, image: PlannerObservationImage) => [
+      { type: "input_text", text },
+      { type: "input_image", image_url: `data:${image.mediaType};base64,${image.data}`, detail: "auto" },
+    ];
     for (const m of messages) {
       if (m.role === "system") instructions += m.content + "\n";
       else if (m.role === "tool")
         input.push({
           type: "function_call_output",
           call_id: m.tool_call_id,
-          output: m.content,
+          output: m.image ? imageContent(m.content, m.image) : m.content,
         });
+      else if (m.role === "user" && m.image)
+        input.push({ role: "user", content: imageContent(m.content, m.image) });
       else if (
         m.role === "assistant" &&
         (m.responseHistoryKey || m.tool_calls?.length)

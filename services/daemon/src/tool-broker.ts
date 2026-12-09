@@ -1,4 +1,4 @@
-import { VideoToolCallSchema, editorFailure, type EditorPrincipal } from "@ave/contracts";
+import { VideoToolCallSchema, editorFailure, type EditorPrincipal, type SourceAsset, type VideoObservationRequest } from "@ave/contracts";
 import { sha256Json } from "@ave/domain";
 import type { AveStore } from "@ave/sqlite";
 import type { DaemonQueries } from "./store-queries.js";
@@ -10,14 +10,29 @@ export interface PlannerScope {
   projectId: string;
   runId: string;
   principal: EditorPrincipal;
+  observe?: (asset: SourceAsset, observation: VideoObservationRequest) => Promise<{
+    manifest: { frames: unknown[] }; image?: Buffer;
+  }>;
+  checkObservationGrant?: () => number;
 }
 
 export class AveToolBroker {
+  private readonly issuedSheets = new Map<string, number>();
   constructor(
     private readonly store: AveStore,
     private readonly queries: DaemonQueries,
     private readonly scope: PlannerScope,
   ) {}
+
+  consumeObservations(ids: string[]): void {
+    const limit = this.scope.checkObservationGrant?.();
+    for (const id of ids) {
+      const count = this.issuedSheets.get(id);
+      this.issuedSheets.delete(id);
+      if (count === undefined || limit === undefined || count > limit)
+        editorFailure("PERMISSION_DENIED", "预览帧许可已失效，请重新观察");
+    }
+  }
 
   async invoke(message: unknown): Promise<unknown> {
     const parsed = VideoToolCallSchema.safeParse(message);
@@ -133,6 +148,19 @@ export class AveToolBroker {
         if (!asset || asset.original.sha256 !== call.args.contentHash) {
           editorFailure("ASSET_NOT_FOUND", "Asset identity is not in the bound project");
         }
+        if (call.args.observation) {
+          if (!this.scope.observe) editorFailure("CAPABILITY_UNAVAILABLE", "未配置视频观察服务");
+          const checkGrant = this.scope.checkObservationGrant;
+          if (!checkGrant) editorFailure("PERMISSION_DENIED", "此模型没有读取画面的许可");
+          const limit = checkGrant();
+          const observation = { ...call.args.observation, maxFrames: Math.min(limit, call.args.observation.maxFrames ?? limit) };
+          const { manifest, image } = await this.scope.observe(asset, observation);
+          if (!image) return { ...manifest, delivery: "manifest_only" };
+          if (manifest.frames.length > checkGrant())
+            editorFailure("PERMISSION_DENIED", "取帧期间模型许可发生变化");
+          this.issuedSheets.set(call.toolCallId, manifest.frames.length);
+          return { manifest, image: { mediaType: "image/jpeg", data: image.toString("base64") } };
+        }
         return {
           assetId: asset.assetId,
           contentHash: asset.original.sha256,
@@ -145,7 +173,7 @@ export class AveToolBroker {
             height: s.height,
             averageRate: s.averageRate,
           })),
-          note: "Bounded metadata only; pixels are never sent to the model. Generate the sheet via video.v1.contact_sheet.",
+          note: "Metadata only. To view frames, call get_contact_sheet with observation and a video streamUid.",
         };
       }
       case "get_analysis":

@@ -913,6 +913,30 @@ const savedPlanArgs = z.object({ planId: id }).strict();
 // union below enforces the two mutually exclusive shapes before invoking the daemon.
 export const EstimateTimelineModelParameters = EditPlanDraftV1Schema.partial().extend(savedPlanArgs.partial().shape);
 
+const observationRange = TimeRangeSchema.extend({
+  start: RationalSchema.extend({ num: uint }),
+  duration: RationalSchema.extend({ num: z.string().regex(/^[1-9][0-9]*$/) }),
+});
+export const VIDEO_OBSERVATION_MAX_FRAMES = 8;
+const observationFields = {
+  streamUid: id,
+  maxFrames: z.number().int().min(1).max(VIDEO_OBSERVATION_MAX_FRAMES).optional(),
+};
+export const VideoObservationRequestSchema = z.union([
+  z.object({
+    ...observationFields,
+    mode: z.literal("overview"),
+    sourceRange: observationRange.optional(),
+  }).strict(),
+  z.object({
+    ...observationFields,
+    mode: z.literal("inspect"),
+    sourceRange: observationRange,
+    cursor: z.string().min(1).max(1024).optional(),
+  }).strict(),
+]);
+export type VideoObservationRequest = z.infer<typeof VideoObservationRequestSchema>;
+
 const toolEnvelope = z.object({ protocolVersion: z.literal("1"), toolCallId: id }).strict();
 export const VideoToolCallSchema = z.discriminatedUnion("tool", [
   toolEnvelope.extend({ tool: z.literal("get_project_snapshot"), args: ProjectRequestSchema }),
@@ -937,7 +961,7 @@ export const VideoToolCallSchema = z.discriminatedUnion("tool", [
   toolEnvelope.extend({ tool: z.literal("submit_edit_plan"), args: EditPlanDraftV1Schema }),
   toolEnvelope.extend({
     tool: z.literal("get_contact_sheet"),
-    args: z.object({ assetId: id, contentHash: sha256 }).strict(),
+    args: z.object({ assetId: id, contentHash: sha256, observation: VideoObservationRequestSchema.optional() }).strict(),
   }),
   toolEnvelope.extend({ tool: z.literal("get_qa_report"), args: z.object({ jobId: id }).strict() }),
   toolEnvelope.extend({
@@ -1345,6 +1369,11 @@ export const ModelStageSchema = z.enum([
   "qa",
 ]);
 export type ModelStage = z.infer<typeof ModelStageSchema>;
+export const CHATGPT_PLANNER_ORIGIN = "https://api.openai.com";
+export const FramePreviewDestinationSchema = z.string().max(2048).regex(/^https:\/\//).refine(
+  (value) => URL.canParse(value) && new URL(value).origin === value,
+  { message: "Expected a canonical HTTPS origin without a path, user info, query, or fragment" },
+);
 export const ModelPolicySchema = z
   .object({
     provider: z.string().min(1).max(128),
@@ -1353,15 +1382,23 @@ export const ModelPolicySchema = z
     location: z.enum(["local", "cloud"]),
     maxFrames: uint.optional(),
     note: z.string().max(512).optional(),
+    framePreviewDestination: FramePreviewDestinationSchema.optional(),
     enabled: z.boolean(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (p) => p.framePreviewDestination === undefined || (
+      p.location === "cloud" && p.stages.includes("planning") &&
+      (p.provider !== "chatgpt" || p.framePreviewDestination === CHATGPT_PLANNER_ORIGIN)
+    ),
+    { message: "Frame previews must be scoped to a cloud planning model and its destination" },
+  );
 export type ModelPolicy = z.infer<typeof ModelPolicySchema>;
 export const SetModelPolicyInputSchema = z
-  .object({ requestId, projectId: id, policy: ModelPolicySchema })
+  .object({ requestId, projectId: id, policy: ModelPolicySchema, expectedPolicy: ModelPolicySchema.optional() })
   .strict();
 export type SetModelPolicyInput = z.infer<typeof SetModelPolicyInputSchema>;
-export const ModelPolicyResultSchema = ModelPolicySchema.extend({ requestId, projectId: id }).strict();
+export const ModelPolicyResultSchema = ModelPolicySchema.safeExtend({ requestId, projectId: id }).strict();
 export const setModelPolicyRpc = {
   name: "video.v1.set_model_policy",
   input: SetModelPolicyInputSchema,

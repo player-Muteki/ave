@@ -14,6 +14,7 @@ import type {
   ApprovalRequest,
   EditorEvent,
   JobSnapshot,
+  ModelPolicy,
   ModelPolicyListResultSchema,
   ProjectSnapshot,
   RunQuestion,
@@ -33,6 +34,7 @@ import {
   jobAwaitsUser,
 } from "../review-model.js";
 import { Icon } from "./Icon.js";
+import { ModelPolicyRow } from "./ModelPolicyRow.js";
 import {
   chronologicalConversation,
   confirmedSubmission,
@@ -952,6 +954,7 @@ interface AgentDockProps {
     location: "local" | "cloud",
   ) => Promise<void>;
   onRemovePolicy: (provider: string, modelId: string) => Promise<void>;
+  onSetPreview: (policy: ModelPolicy, destination?: string) => Promise<void>;
   onToggleCloudModels: (allow: boolean) => Promise<void>;
 }
 
@@ -965,6 +968,7 @@ const SLASH_HINTS = [
   { cmd: "/waveform", key: "waveform", desc: "提取当前素材的音频波形" },
   { cmd: "/object", key: "object", desc: "开启当前片段的去人/对象编辑闭环" },
   { cmd: "/approve", key: "approve", desc: "批准队列中第一条待审方案并执行" },
+  { cmd: "/看画面 当前选区发生了什么？", key: "看画面", desc: "抽取预览帧，请模型根据画面回答" },
   { cmd: "/help", key: "help", desc: "显示全部可用快捷命令" },
 ];
 
@@ -1036,6 +1040,7 @@ export function AgentDock({
   onPoliciesChange,
   onSavePolicy,
   onRemovePolicy,
+  onSetPreview,
   onToggleCloudModels,
 }: AgentDockProps) {
   const [composerText, setComposerText] = useState(() => {
@@ -1148,6 +1153,7 @@ export function AgentDock({
     "local",
   );
   const [savingPolicy, setSavingPolicy] = useState(false);
+  const [policyError, setPolicyError] = useState("");
 
   // Stable handler bundle: memoised rows keep their identity across studio
   // re-renders even though the parent passes fresh inline callbacks each time.
@@ -1663,55 +1669,28 @@ export function AgentDock({
                     }
                     onClick={() => {
                       setSavingPolicy(true);
+                      setPolicyError("");
                       void onSavePolicy(
                         providerInput.trim(),
                         modelInput.trim(),
                         locationInput,
-                      ).finally(() => setSavingPolicy(false));
+                      ).catch(err => setPolicyError(err instanceof Error ? err.message : String(err))).finally(() => setSavingPolicy(false));
                     }}
                   >
                     登记模型配置
                   </button>
+                  {policyError && <p role="alert">{policyError}</p>}
                 </div>
 
                 <p className="ave-status-msg">
                   这里只登记项目许可；模型地址、凭据与服务还需正确配置。登记后不代表连通或具备视觉生成能力。
                 </p>
-                {(policies?.policies ?? []).length > 0 && (
-                  <div
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 5,
-                      marginTop: 4,
-                    }}
-                  >
-                    {policies!.policies.map((p) => (
-                      <div
-                        key={`${p.provider}:${p.modelId}`}
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          fontSize: 11,
-                          padding: "4px 6px",
-                          background: "var(--bg-canvas)",
-                          borderRadius: 4,
-                        }}
-                      >
-                        <span>
-                          {p.provider}/{p.modelId} ({p.location})
-                        </span>
-                        <button
-                          type="button"
-                          className="ghost sm"
-                          onClick={() =>
-                            void onRemovePolicy(p.provider, p.modelId)
-                          }
-                        >
-                          移除
-                        </button>
-                      </div>
+                {policies?.projectId === snapshot.projectId && policies.policies.length > 0 && (
+                  <div>
+                    {policies.policies.map((p) => (
+                      <ModelPolicyRow key={JSON.stringify([policies.projectId, p.provider, p.modelId])}
+                        policy={p} allowCloudModels={policies.allowCloudModels}
+                        onSetPreview={onSetPreview} onRemove={onRemovePolicy} />
                     ))}
                   </div>
                 )}
@@ -2193,7 +2172,7 @@ export function AgentDock({
                 {editingAsset ? (
                   <span
                     className="ave-badge accent"
-                    title="会发送本项目最近 8 轮已完成对话、指令、元数据与工具结果；原视频留在本机"
+                    title="模型可收到最近 8 轮已完成对话、指令、元数据和工具结果。云端接收预览帧需要本项目单独授权。"
                   >
                     @{editingAsset.displayName} [{editingStart}s+
                     {editingDuration}
