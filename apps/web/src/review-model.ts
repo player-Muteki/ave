@@ -24,6 +24,16 @@ export function describeEditPlan(
       label: "裁剪视频",
       detail: `${asset?.displayName ?? "源素材"} · ${formatTimecode(start, fps)} — ${formatTimecode(end, fps)}`,
     });
+    if (op.pixelProgram) {
+      const range = op.pixelProgram.activeRange ?? op.recordRange;
+      const from = Math.max(rationalToSeconds(range.start), rationalToSeconds(op.recordRange.start));
+      const until = Math.min(rationalToSeconds(range.start) + rationalToSeconds(range.duration),
+        rationalToSeconds(op.recordRange.start) + rationalToSeconds(op.recordRange.duration));
+      if (until > from) rows.push({
+        label: "画面效果",
+        detail: `${asset?.displayName ?? op.clipId} · ${op.trackId} 轨 ${formatTimecode(from, fps)} — ${formatTimecode(until, fps)}`,
+      });
+    }
   }
   for (const op of plan.audioOperations)
     rows.push({

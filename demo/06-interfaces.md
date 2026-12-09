@@ -197,13 +197,14 @@ type TrimOperation = OperationBase & {
   speed?: Rational; // 播放速度（缺省 1），source = record × speed
   reverse?: boolean; // 画面与声音倒放（单段 ≤ 30 秒）
   frameHold?: Rational; // 定格：整段只显示这个媒体时刻的那一帧，声音照常走；与 reverse / ≠1× speed 互斥
+  pixelProgram?: { red: string; green: string; blue: string; activeRange?: TimeRange };
 };
-type TransformOperation = TrimOperation & {
+type TransformOperation = Omit<TrimOperation, "pixelProgram"> & {
   crop: { x: string; y: string; width: string; height: string };
   scale: { width: string; height: string };
   rotationDegrees: RotationDegrees; // 只能是 ROTATIONS 之一
 };
-type AudioOperation = TrimOperation & { gainMilli: string; mute: boolean }; // fadeIn/fadeOut 同样可用（afade）
+type AudioOperation = Omit<TrimOperation, "pixelProgram"> & { gainMilli: string; mute: boolean }; // fadeIn/fadeOut 同样可用（afade）
 type TransitionOperation = OperationBase & {
   leftClipId: string;
   rightClipId: string;
@@ -233,6 +234,10 @@ type AcceptedEditPlan = EditPlanDraftV1 & {
 模型只提交 `EditPlanDraftV1`，不拥有 `planId/revision/runId/idempotencyKey/planHash`。这些字段由 agent-worker 上下文和 daemon 生成；daemon 以 `runId + toolCallId` 形成持久幂等键并分配 Plan 标识。
 
 模型 wire 按操作类型使用五个封闭数组，避免复杂 union；每个数组元素字段全部 required，以零值/空数组表达无操作。daemon 按全局 `order + opId` 排序并规范化为内部 discriminated `EditOperation` DAG；重复 order/opId、跨类型重复 clip 或非法依赖均拒绝。
+
+规划模型可以在视频片段上填写 `pixelProgram`，通过已有的 `validate_edit_plan` 和 `submit_edit_plan` 提出画面修改。三个表达式分别计算输出的红、绿、蓝通道。输入 `r/g/b` 为当前位置的颜色，`x/y` 为从左上角开始的归一化坐标，`t` 为该轨道转场重叠前的记录时间（秒）。例如 `{red:"sampleR(1-x,y)",green:"sampleG(1-x,y)",blue:"sampleB(1-x,y)"}` 将画面左右镜像。表达式可以组合取样、算术、条件、三角函数和颜色混合，随位置与时间连续变化。
+
+可选的 `activeRange` 在相同轨道时钟上限定生效区间，含起点、不含终点。选区审批按节目时钟校验原效果和新效果实际影响的范围。工作站使用 FFmpeg 在本机逐帧计算，预览和导出读取同一份方案。[表达式契约](../packages/contracts/src/pixel-program.ts)
 
 `GenerationRequest` 至少包含：
 

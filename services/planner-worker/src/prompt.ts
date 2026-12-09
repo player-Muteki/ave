@@ -10,6 +10,7 @@ import {
   OUTPUT_MEDIA_KINDS,
   OUTPUT_QUALITIES,
   OUTPUT_SCALINGS,
+  PIXEL_FUNCTION_ARITIES,
   ROTATIONS,
   SEED_POLICIES,
   SUBTITLE_MODES,
@@ -83,6 +84,9 @@ export const VIDEO_PLANNER_PROMPT = `你是 AVE 原生视频编辑规划 Agent�
 已验证能力（FFmpeg 确定性后端，video.edit-plan/v1）：
 - 序列帧栅格：可选 sequenceRate（正有理数，如 {num:"30",den:"1"}）把整条序列钉在某个帧率；省略时由第一个带恒定帧率的片段决定，纯静帧序列按 30/1。每个主轨片段时长必须是该栅格的整帧——钉住帧率后单段序列同样受此约束。每段被 fps 重采样到该栅格，成片也按它编码。
 - trimOperations：连续片段列表，主轨 trackId="v1"，order 从 "1" 递增，recordRange.start 从 0 密铺不重叠；v2 叠加轨可选带 overlayX/overlayY。
+- 创作画面时，把逐像素运算写在对应的 trimOperations[].pixelProgram={red,green,blue}。三项都是表达式字符串，各自给出 0–1 的输出通道值。x、y 是当前源画面的归一化坐标，左上为 (0,0)，右下为 (1,1)；r、g、b 是此处的输入颜色，三个表达式读取同一张输入帧。t 是该轨 recordRange 时钟上的秒数。可以使用十进制数、括号、+ - * /；允许的函数有 ${Object.keys(PIXEL_FUNCTION_ARITIES).join("、")}。mix(a,b,w) 按权重 w 从 a 混到 b；sampleR、sampleG、sampleB 在指定的归一化坐标采样对应通道。
+- 按用户描述组合这些运算。例如，黑白画面让三项都写 "0.299*r+0.587*g+0.114*b"；让蓝色随时间渐亮时保留 red="r"、green="g"，写 blue="mix(b,1,0.15+0.15*sin(t*2))"。做波纹位移时三项各用对应的采样函数，如 red="sampleR(x+0.02*sin(y*20+t*3),y)"，另外两项同位置取 sampleG 和 sampleB。需要保留局部原色可用 if 对坐标或颜色作判断。画面效果可与已有的裁切、叠加轨、转场、字幕组合；三个通道仅能处理当前帧，生成新的人物或实景需要另有可用的生成工具。
+- 只改片段中一段时，在 pixelProgram 上写 activeRange={start,duration}，以轨道 recordRange 时间指定半开区间，start 和 duration 均为有理数。局部修改必须保留选区以外的已有画面效果；如原有效果与新效果无法在同一方案中正确表达，应说明限制。整段应用可省略 activeRange。
 - 片段变速：trimOperations[].speed（正有理数，允许 0.25–4，缺省 1）是播放倍率。recordRange.duration 是时间线长度，sourceRange.duration 必须是 recordRange.duration × speed（1× 时两者相等）；audioOperations 的 sourceRange 必须复制所属片段同一窗口，否则被拒。
 - 定格：trimOperations[].frameHold={num,den}（素材媒体时间，必须落在该段的 sourceRange 之内）让这一段整段只显示那一帧，声音照常读完自己的窗口（FilmCraft 的 Frame Hold 是画面属性）；定格与 reverse、与 ≠1× 的 speed 互斥，静帧本身已是定格的一帧，不能写。
 - 倒放：trimOperations[].reverse=true 让这一段从素材窗口末尾往回播，sourceRange 仍按正向读同一个窗口，可与 speed 组合；单段倒放不超过 30 秒（渲染器要先缓冲整段），静帧不能倒放，reverse 只写在 trimOperations 上（写在 audioOperations 会被拒）。

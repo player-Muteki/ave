@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pixelExpressionSchema } from "./pixel-program.js";
 
 export const VIDEO_PROTOCOL_VERSION = "1" as const;
 export const VIDEO_PLUGIN_ID = "video-editor" as const;
@@ -246,6 +247,18 @@ const TrimOperationSchema = z
     frameHold: RationalSchema.optional(),
   })
   .strict();
+export const PixelProgramSchema = z.object({
+  red: pixelExpressionSchema,
+  green: pixelExpressionSchema,
+  blue: pixelExpressionSchema,
+  /** Half-open range in track time. Absent applies to the entire segment. */
+  activeRange: TimeRangeSchema.optional(),
+}).strict();
+export type PixelProgram = z.infer<typeof PixelProgramSchema>;
+
+const VideoTrimOperationSchema = TrimOperationSchema.extend({
+  pixelProgram: PixelProgramSchema.optional(),
+});
 const TransformOperationSchema = TrimOperationSchema.extend({
   crop: z.object({ x: uint, y: uint, width: uint, height: uint }).strict(),
   scale: z.object({ width: uint, height: uint }).strict(),
@@ -505,7 +518,7 @@ export const EditPlanDraftV1Schema = z
      * before this field delivers exactly what it used to.
      */
     outputRange: TimeRangeSchema.optional(),
-    trimOperations: z.array(TrimOperationSchema).max(1024),
+    trimOperations: z.array(VideoTrimOperationSchema).max(1024),
     transformOperations: z.array(TransformOperationSchema).max(1024),
     audioOperations: z.array(AudioOperationSchema).max(1024),
     // Optional so every plan written before track audio existed stays valid.

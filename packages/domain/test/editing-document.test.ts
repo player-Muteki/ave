@@ -113,6 +113,27 @@ describe("共享剪辑文档", () => {
   });
 });
 
+it("maps a partial picture effect through a transition and protects an old effect outside the selection", () => {
+  const base = applyEditingPatches(make(), [
+    { kind: "transition", leftClipId: "c1", rightClipId: "c2", look: "crossfade", duration: time(1) },
+  ]);
+  const draft = structuredClone(base.draft);
+  const second = draft.trimOperations[1]!;
+  second.pixelProgram = { red: "g", green: "b", blue: "r", activeRange: range(5, 1) };
+  const candidate = planToEditingDocument(draft, "main", base);
+  const scope = { clipIds: ["c2"], range: range(4, 1) };
+  expect(assertEditingCandidate(base, candidate, scope)).toMatchObject([
+    { fields: ["画面效果"], range: scope.range },
+  ]);
+  expect(() => assertEditingCandidate(base, candidate, { ...scope, range: range(5, 1) })).toThrow(/选区外/);
+  const priorDraft = structuredClone(draft);
+  priorDraft.trimOperations[1]!.pixelProgram!.activeRange = range(4, 1);
+  const prior = planToEditingDocument(priorDraft, "main", base);
+  expect(() => assertEditingCandidate(prior, candidate, scope)).toThrow(/选区外/);
+  const locked = applyEditingPatches(base, [{ kind: "protect", clipId: "c2", mode: "content" }]);
+  expect(() => assertEditingCandidate(locked, planToEditingDocument(draft, "main", locked), scope)).toThrow(/保护/);
+});
+
 it("checks split children against the selected track and programme footprint",()=>{
   const before = make();
   const split = applyEditingPatches(before,[{kind:"split",clipId:"c1",at:time(2),newClipId:"right"}]);

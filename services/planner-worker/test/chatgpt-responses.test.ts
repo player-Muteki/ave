@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   NativePlannerLoop,
   videoPlannerPromptSignature,
+  type VideoToolCall,
 } from "../src/index.js";
 import { ChatGptResponses, completedOutput } from "../src/chatgpt-responses.js";
 
@@ -19,6 +20,77 @@ function stream(events: unknown[]) {
   );
 }
 afterEach(() => vi.unstubAllGlobals());
+
+it("exposes scoped pixel edits on the ChatGPT wire and dispatches the validated proposal", async () => {
+  const range = { start: { num: "0", den: "1" }, duration: { num: "3", den: "1" } };
+  const pixelProgram = {
+    red: "sampleR(x+0.02*sin(y*20+t*3),y)",
+    green: "g",
+    blue: "mix(b,1,0.15+0.15*sin(t*2))",
+    activeRange: { start: { num: "1", den: "1" }, duration: { num: "1", den: "1" } },
+  };
+  const draft = {
+    schemaVersion: "video.edit-plan/v1", projectId: "project", baseTimelineRevision: "0",
+    baseAssetManifestHash: "b".repeat(64), intent: "让画面的红色波动，蓝色呼吸一秒",
+    trimOperations: [{
+      opId: "trim-1", order: "1", trackId: "v1", clipId: "clip-1", recordRange: range, sourceRange: range,
+      source: { assetId: "source", assetContentHash: "a".repeat(64), streamUid: "video-0", probeRevision: "1" },
+      frameHold: null, pixelProgram,
+    }],
+    audioOperations: [], transformOperations: [], transitionOperations: [], subtitleOperations: [],
+    generationRequests: [], qaRequirements: [], externalDestinations: [], maxCostMicros: "0",
+  };
+  const completion = (name: string) => stream([{ type: "response.completed", response: { output: [{
+    type: "function_call", namespace: "ave", call_id: name, name, arguments: JSON.stringify(draft),
+  }] } }]);
+  const mock = vi.fn()
+    .mockResolvedValueOnce(completion("validate_edit_plan"))
+    .mockResolvedValueOnce(completion("submit_edit_plan"));
+  vi.stubGlobal("fetch", mock);
+  const calls: VideoToolCall[] = [];
+  const result = await new NativePlannerLoop({
+    projectId: draft.projectId, runId: "run", sessionId: "session", promptSignature: videoPlannerPromptSignature(),
+    provider: new ChatGptResponses("fixture-token", "fixture-model", 30000),
+    callTool: async call => {
+      calls.push(call);
+      return call.tool === "submit_edit_plan" ? { planId: "visual-plan" } : { ok: true };
+    },
+    onEvent: () => {},
+  }).execute(draft.intent);
+
+  expect(result).toMatchObject({ status: "settled", planId: "visual-plan" });
+  expect(calls.map(c => c.tool)).toEqual(["get_project_snapshot", "validate_edit_plan", "submit_edit_plan"]);
+  const wire = JSON.parse(mock.mock.calls[0][1].body);
+  expect(wire.tools[0]).toMatchObject({ type: "namespace", name: "ave" });
+  for (const call of calls) {
+    if (call.tool !== "validate_edit_plan" && call.tool !== "submit_edit_plan") continue;
+    expect(call.args.trimOperations[0].pixelProgram).toEqual(pixelProgram);
+    expect(call.args.trimOperations[0]).not.toHaveProperty("frameHold");
+    const tool = wire.tools[0].tools.find((entry: { name: string }) => entry.name === call.tool);
+    expect(tool.strict).toBe(true);
+    const fields = tool.parameters.properties;
+    const trim = fields.trimOperations.items;
+    expect(trim.required).toContain("pixelProgram");
+    expect(trim.properties.pixelProgram.anyOf).toEqual([
+      expect.objectContaining({
+        type: "object", additionalProperties: false,
+        required: expect.arrayContaining(["red", "green", "blue", "activeRange"]),
+        properties: expect.objectContaining({
+          red: expect.objectContaining({ type: "string" }),
+          green: expect.objectContaining({ type: "string" }),
+          blue: expect.objectContaining({ type: "string" }),
+          activeRange: { anyOf: [expect.objectContaining({ type: "object" }), { type: "null" }] },
+        }),
+      }),
+      { type: "null" },
+    ]);
+    expect(fields.transformOperations.items.properties).not.toHaveProperty("pixelProgram");
+    expect(fields.audioOperations.items.properties).not.toHaveProperty("pixelProgram");
+  }
+  const next = JSON.parse(mock.mock.calls[1][1].body);
+  expect(next.input.at(-1)).toEqual({ type: "function_call_output", call_id: "validate_edit_plan", output: '{"ok":true}' });
+});
+
 it("only dispatches completed tool calls and retains reasoning and call IDs across turns", async () => {
   const call = {
     type: "function_call",

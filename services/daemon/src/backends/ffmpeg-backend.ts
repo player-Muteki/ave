@@ -44,6 +44,7 @@ import type {
 const execFileAsync = promisify(execFile);
 
 import {
+  applyPixelProgram,
   deliveredCues,
   deliveryScalingFilter,
   freezeChain,
@@ -507,6 +508,7 @@ export class FfmpegBackend implements DeterministicBackend {
         fadeOut: op.fadeOut,
         overlayX: op.overlayX,
         overlayY: op.overlayY,
+        ...(op.pixelProgram && { pixelProgram: op.pixelProgram }),
       })),
       transitions: plan.transitionOperations.map((tr) => ({
         opId: tr.opId,
@@ -1078,6 +1080,7 @@ ops.forEach((op, i) => {
   ) {
     vchain += `,fps=${gridRate.num}/${gridRate.den}`;
   }
+  if (!audioOnly) vchain = applyPixelProgram(filters, vchain, op, i);
   vchain += transformFilterChain(video, transformOps.get(op.clipId));
   const vDurSec = Number(rationalSecondsPrecise(op.recordRange.duration));
   // A fade on the main track dims its picture to black; a fade on an upper

@@ -1,11 +1,11 @@
-import { editorFailure, type AcceptedEditPlan, type Rational, type SourceAsset, type StreamDescriptor } from "@ave/contracts";
+import { compilePixelProgram, editorFailure, type AcceptedEditPlan, type Rational, type SourceAsset, type StreamDescriptor } from "@ave/contracts";
 
 const QUALITY_CRF: Record<"high" | "standard" | "light", number> = {
   high: 18,
   standard: 23,
   light: 28,
 };
-import { minimumH264Level, rationalAdd, rationalSub } from "@ave/domain";
+import { minimumH264Level, rationalAdd, rationalCompare, rationalSub } from "@ave/domain";
 import { deliveredCue as sharedDeliveredCue, rationalSeconds } from "../caption-text.js";
 import { ffmpegOutputTimingArgs } from "../media-flags.js";
 import { rationalSecondsPrecise } from "./ffmpeg-parse.js";
@@ -460,5 +460,46 @@ export function transformFilterChain(
   else if (tr.rotationDegrees === "180") chain += ",hflip,vflip";
   else if (tr.rotationDegrees === "270") chain += ",transpose=2";
   return chain;
+}
+
+/** The clip clock has already been retimed. Geometry operations still see the original source grid. */
+export function applyPixelProgram(
+  filters: string[],
+  inputChain: string,
+  op: AcceptedEditPlan["trimOperations"][number],
+  index: number,
+): string {
+  const program = op.pixelProgram;
+  if (!program) return inputChain;
+  const start = op.recordRange.start;
+  const end = rationalAdd(start, op.recordRange.duration);
+  let enable = "";
+  if (program.activeRange) {
+    const window = program.activeRange;
+    const windowEnd = rationalAdd(window.start, window.duration);
+    if (rationalCompare(window.start, end) >= 0 || rationalCompare(windowEnd, start) <= 0) return inputChain;
+    const gates: string[] = [];
+    if (rationalCompare(window.start, start) > 0) {
+      const offset = rationalSub(window.start, start);
+      gates.push(`gte(t,${offset.num}/${offset.den})`);
+    }
+    if (rationalCompare(windowEnd, end) < 0) {
+      const offset = rationalSub(windowEnd, start);
+      gates.push(`lt(t,${offset.num}/${offset.den})`);
+    }
+    enable = gates.join("*");
+  }
+  const overlay = op.trackId !== "v1";
+  const rgb = overlay ? "gbrap" : "gbrp";
+  const { red, green, blue } = compilePixelProgram(program, Number(start.num) / Number(start.den));
+  const equation = `geq=r='${red}':g='${green}':b='${blue}':interpolation=nearest` +
+    (overlay ? ":a='alpha(X,Y)'" : "");
+  if (!enable) return `${inputChain},format=${rgb},${equation}`;
+
+  // Give the blend the original samples on its first input. A same-size scaler
+  // lets the processed input negotiate that format (including chroma and bit depth).
+  filters.push(`${inputChain},split[pixel_orig${index}][pixel_input${index}]`);
+  filters.push(`[pixel_input${index}]format=${rgb},${equation}:enable='${enable}',scale=iw:ih[pixel_edit${index}]`);
+  return `[pixel_orig${index}][pixel_edit${index}]blend=all_expr=B:shortest=1:enable='${enable}'`;
 }
 

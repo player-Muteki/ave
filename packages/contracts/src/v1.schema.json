@@ -151,6 +151,9 @@
               },
               "frameHold": {
                 "$ref": "urn:video-editor:v1:Rational"
+              },
+              "pixelProgram": {
+                "$ref": "urn:video-editor:v1:PixelProgram"
               }
             },
             "required": [
@@ -2454,6 +2457,9 @@
               },
               "frameHold": {
                 "$ref": "urn:video-editor:v1:Rational"
+              },
+              "pixelProgram": {
+                "$ref": "urn:video-editor:v1:PixelProgram"
               }
             },
             "required": [
@@ -5180,6 +5186,9 @@
               },
               "frameHold": {
                 "$ref": "urn:video-editor:v1:Rational"
+              },
+              "pixelProgram": {
+                "$ref": "urn:video-editor:v1:PixelProgram"
               }
             },
             "required": [
@@ -7921,6 +7930,37 @@
         "background",
         "uncertain"
       ]
+    },
+    "PixelProgram": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:PixelProgram",
+      "type": "object",
+      "properties": {
+        "red": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "green": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "blue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "activeRange": {
+          "$ref": "urn:video-editor:v1:TimeRange"
+        }
+      },
+      "required": [
+        "red",
+        "green",
+        "blue"
+      ],
+      "additionalProperties": false
     },
     "PlanReviewRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
