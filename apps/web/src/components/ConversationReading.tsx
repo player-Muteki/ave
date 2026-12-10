@@ -512,6 +512,7 @@ export function ConversationFinder({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(30);
+  const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const search = query.trim().toLocaleLowerCase();
   const includeReplies = Boolean(search);
@@ -532,6 +533,7 @@ export function ConversationFinder({
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
       if (
+        !trigger.current?.getClientRects().length ||
         event.defaultPrevented ||
         event.isComposing ||
         event.altKey ||
@@ -555,6 +557,7 @@ export function ConversationFinder({
       <button
         type="button"
         className="ghost icon-button"
+        ref={trigger}
         title="查找对话或跳至提问"
         aria-label="查找对话或跳至提问"
         onClick={() => setOpen(true)}

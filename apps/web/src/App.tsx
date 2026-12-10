@@ -33,6 +33,7 @@ import type {
   WaveformSummary,
 } from "@ave/contracts";
 import type { z } from "zod";
+import { useManualConversation } from "./use-manual-conversation.js";
 import { pauseLegacyEditor } from "./legacy-editor.js";
 import type { ChatGptBridge } from "./ChatGptPanel.js";
 import { ACTIVE_RUN_WINDOW, appendLocalMessage, confirmedSubmission, mergeRunEvents, PlanningSubmissionError } from "./conversation-feed.js";
@@ -367,19 +368,17 @@ export function App() {
   useEffect(() => {
     if (sharedSequenceId) setViewSource(false);
   }, [sharedSequenceId]);
-  useEffect(() => {
-    if (!sharedSequenceId || mode !== "manual" || !showAgent) return;
-    const compact = window.matchMedia("(max-width: 850px)");
-    const pauseHiddenVideo = () => {
-      if (compact.matches)
-        rootRef.current
-          ?.querySelectorAll("video")
-          .forEach((video) => video.pause());
-    };
-    pauseHiddenVideo();
-    compact.addEventListener("change", pauseHiddenVideo);
-    return () => compact.removeEventListener("change", pauseHiddenVideo);
-  }, [mode, showAgent, sharedSequenceId]);
+  const restoreWorkspace = useCallback(() => setMaximizedPane("none"), []);
+  const manualChatVisible = mode === "manual" && showAgent && maximizedPane === "none" && !desktopEditorVisible;
+  const manualChat = useManualConversation({
+    enabled: mode === "manual", rail: showRail ? railWidth : 0,
+    gesture: gestureActive, setOpen: setShowAgent, unmaximize: restoreWorkspace,
+  });
+  const toggleManualChat = useCallback(() => {
+    if (gestureActive.current) return;
+    if (manualChatVisible) manualChat.close();
+    else manualChat.open("read");
+  }, [manualChatVisible, manualChat.open, manualChat.close]);
   const selectedProject = useRef("");
   const projectSelection = useRef(0);
   const refreshSequence = useRef(0);
@@ -2323,7 +2322,7 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     desktopEditorVisible,
-    editing, viewSource,
+    editing, viewSource, showAgent,
     mode,
     tabSwitch,
     switchMode,
@@ -2479,9 +2478,12 @@ export function App() {
       },
       {
         id: "toggle-agent",
-        label: "显示/隐藏右侧 Agent 栏",
+        label: mode === "manual" ? "显示/隐藏 AI 会话" : "显示/隐藏视频预览",
         category: "views",
-        run: () => setShowAgent((v) => !v),
+        run: mode === "manual" ? toggleManualChat : () => {
+          const next = window.innerWidth <= 1100 ? !compactPreview : !showAgent;
+          setShowAgent(next); setCompactPreview(next && window.innerWidth <= 1100);
+        },
       },
     ];
     for (const asset of snapshot?.assets ?? []) {
@@ -2496,7 +2498,7 @@ export function App() {
     return cmds;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    switchMode,
+    switchMode, toggleManualChat, mode, compactPreview, showAgent,
     openSourcePreview,
     snapshot,
     selectedAsset,
@@ -2508,6 +2510,9 @@ export function App() {
     toggleMaximizePane,
   ]);
 
+  const currentChatTitle = snapshot?.conversations?.find(chat => chat.conversationId === conversationId)?.title ??
+            (conversationId === "legacy" && snapshot?.planningRuns?.some(run => !run.conversationId) ? "以前的对话" : undefined);
+
   return (
     <div
       ref={rootRef}
@@ -2518,6 +2523,7 @@ export function App() {
       onPlayCapture={e=>{rootRef.current?.querySelectorAll("video").forEach(v=>{if(v!==e.target && !v.paused)v.pause();});}}
       data-focus-preview={maximizedPane !== "none"}
       data-show-rail={showRail}
+      data-manual-chat={manualChatVisible ? (manualChat.docked ? "docked" : "overlay") : undefined}
       data-show-agent={showAgent}
       data-show-timeline={showTimeline}
       data-compact-preview={compactPreview}
@@ -2572,7 +2578,7 @@ export function App() {
       {desktopEditorVisible ? (
         <header className="ave-topbar" aria-label="AVE Studio 顶栏">
           <span className="ave-brand">AVE</span>
-          <ModeSwitch mode={mode} onChange={switchMode} tabSwitch={false} />
+          <ModeSwitch mode={mode} onChange={switchMode} />
           <div className="ave-topbar-right">
             <button type="button" className="ghost" onClick={() => setProjectEditor(true)}>
               返回共享工程
@@ -2581,7 +2587,7 @@ export function App() {
         </header>
       ) : (
         <TopBar
-          onAssistant={() => {setAgentTab("stream");setShowAgent(v => agentTab==="stream" ? !v:true);}}
+          assistantButton={manualChat.trigger} onAssistant={toggleManualChat}
           editorActions={snapshot && clientRef.current && <EditingActions key={snapshot.projectId}
             client={clientRef.current} project={snapshot} editing={editing} asset={selectedAsset}
             fromAsset={() => clipDraft(clientRef.current!, snapshot, selectedAsset!, readTrimRange(startSec,durSec))}
@@ -2589,15 +2595,13 @@ export function App() {
             exportOpen={renderDialog} setExportOpen={setRenderDialog} onSave={j=>void handleDownloadJobArtifact(j,true)} />}
           onExport={() => editing.current ? setRenderDialog(true) : setDeliveryOpen(true)}
           mode={mode}
-          tabSwitch={tabSwitch}
           onModeChange={next => {void flushEditing().then(()=>switchMode(next)).catch(err=>setStatus(formatError(err)));}}
           connected={connected}
           snapshot={snapshot}
-          chatTitle={snapshot?.conversations?.find(chat => chat.conversationId === conversationId)?.title ??
-            (conversationId === "legacy" && snapshot?.planningRuns?.some(run => !run.conversationId) ? "以前的对话" : undefined)}
+          chatTitle={currentChatTitle}
           showRail={showRail}
           showTimeline={showTimeline}
-          showPreview={showAgent}
+          showPreview={mode === "manual" ? manualChatVisible : showAgent}
           compactPreview={compactPreview}
           onCompactPreview={() => {
             setShowAgent(true);
@@ -2655,12 +2659,11 @@ export function App() {
               setPaletteOpen(false);
               setSettingsOpen(false);
               setDeliveryOpen(false);
-              if(mode==="manual") {setShowAgent(true);setAgentTab("stream");}
               setMaximizedPane("none");
             }}
             onSearch={() => setPaletteOpen(true)}
             onSettings={() => setSettingsOpen(true)}
-            onAccount={() => {setAgentTab("models");setShowAgent(true);}}
+            onAccount={() => setAgentTab("models")}
           />}
         <div className="ave-rail-slot" hidden={!showRail}>
           <ProjectRail
@@ -2761,8 +2764,11 @@ export function App() {
             </div>
             <SharedTimeline key={snapshot.projectId} client={clientRef.current} snapshot={snapshot} mode={mode} editing={editing} chat={conversationId}
               selectedAsset={selectedAsset} metadata={assetMetadataMap} showTimeline={showTimeline} visible={!viewSource && !desktopEditorVisible}
-              onChat={()=>{setAgentTab("stream");setShowAgent(true);setCompactPreview(false);
-                requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>(".ave-composer textarea")?.focus());}}
+              onChat={()=>{
+                setAgentTab("stream"); setCompactPreview(false);
+                if (mode === "manual") manualChat.open("write");
+                else requestAnimationFrame(() => manualChat.composer.current?.focus());
+              }}
               onTakeOver={()=>{void flushEditing().then(()=>switchMode("manual")).catch(e=>setStatus(formatError(e)));}}
               onExport={()=>setRenderDialog(true)} onReplan={async c=>{
                 const previous=snapshot.planningRuns?.find(r=>r.runId===c.runId && r.conversationId===conversationId);
@@ -2804,7 +2810,6 @@ export function App() {
                 ?.click()
             }
             onShowModels={() => {
-              setShowAgent(true);
               setAgentTab("models");
             }}
             client={clientRef.current}
@@ -3157,8 +3162,8 @@ export function App() {
         </div>
 
         <div
-          className="ave-agent-slot"
-          hidden={mode === "manual" && !showAgent}
+          className="ave-agent-slot" id="workspace-conversation"
+          hidden={mode === "manual" && !manualChatVisible}
         >
           <ResizeHandle
             axis="x"
@@ -3174,8 +3179,7 @@ export function App() {
             onOpenSource={openSourcePreview}
             onOpenArtifact={(job) => {
               setViewSource(true);
-              setShowAgent(true);
-              setCompactPreview(true);
+              if (mode === "ai") { setShowAgent(true); setCompactPreview(true); }
               void handleDownloadJobArtifact(job);
             }}
             capabilities={capabilities}
@@ -3210,11 +3214,13 @@ export function App() {
             onInspectApproval={(approval, adjust) =>
               void inspectApproval(approval, adjust)
             }
+            composerRef={manualChat.composer}
+            manualPanel={mode === "manual" ? { title: currentChatTitle || "AI 会话", close: manualChat.close } : undefined}
             width={undefined}
             hideComposer={false}
             scopeControl={editing.current && <div className="ave-scope-control">
-              工程 v{editing.current.version} · {editing.scope.range ? `${secondsToCleanString(rationalToSeconds(editing.scope.range.start))}–${secondsToCleanString(rationalToSeconds(editing.scope.range.start)+rationalToSeconds(editing.scope.range.duration))} 秒` : "整个当前序列"}
-              {!!editing.scope.clipIds.length && <> · {editing.scope.clipIds.length} 个片段 <button aria-label="清除 Agent 选区" onClick={()=>editing.setScope({clipIds:[]})}>清除</button></>}
+              工程 v{editing.current.version} · {editing.scope.range ? `选区 ${secondsToCleanString(rationalToSeconds(editing.scope.range.start))}–${secondsToCleanString(rationalToSeconds(editing.scope.range.start)+rationalToSeconds(editing.scope.range.duration))} 秒` : "整个当前序列"}
+              {!!editing.scope.clipIds.length && <> · {editing.scope.clipIds.length} 个片段 <button className="ghost sm" aria-label="清除 Agent 选区" onClick={()=>editing.setScope({clipIds:[]})}>清除</button></>}
             </div>}
             conversationOnly={true}
             onOpenConversation={() => switchMode("ai")}
@@ -3391,10 +3397,6 @@ export function App() {
       </main>
 
       <footer className="ave-statusbar" hidden={desktopEditorVisible}>
-        <span className="ave-shortcuts">
-          {mode === "ai" ? "审片" : "精剪"} ·{" "}
-          {tabSwitch ? "F6 切换 · " : ""}Space 播放 · I / O 入出点 · ⌘K 命令
-        </span>
         <span role="status" className="ave-live-status" title={status}>
           {status}
         </span>
@@ -3408,7 +3410,6 @@ export function App() {
         capabilities={capabilities}
         onModels={() => {
           setSettingsOpen(false);
-          setShowAgent(true);
           setAgentTab("models");
         }}
       />

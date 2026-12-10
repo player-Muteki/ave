@@ -58,7 +58,10 @@
   --shadow-dialog: 0 4px 12px rgb(0 0 0 / 0.34), 0 24px 64px rgb(0 0 0 / 0.56);
   --shadow-drawer: 0 0 0 1px rgb(255 255 255 / 0.04), 0 12px 32px rgb(0 0 0 / 0.42);
   --surface-highlight: inset 0 1px 0 rgb(255 255 255 / 0.05);
-  --control-radius: var(--radius-md);
+  --type-action: 13px;
+  --type-compact: 12px;
+  --composer-radius: 16px;
+  --control-radius: var(--radius-sm);
   --control-height: 30px;
   --icon-control: 30px;
   --control-small: 26px;
@@ -163,7 +166,6 @@
   --clip-bg: var(--bg-active);
   --clip-edge: var(--border-strong);
   --clip-fx-edge: var(--border-strong);
-  --control-radius: var(--radius-md);
   --control-height: 32px;
   --icon-control: 28px;
   --control-small: 28px;
@@ -340,7 +342,8 @@ button.danger:hover:not(:disabled) {
 button.sm {
   min-height: var(--control-small);
   padding: 3px 8px;
-  font-size: 12px;
+  font-size: var(--type-compact);
+  border-radius: var(--radius-xs);
   list-style: none;
 }
 summary::-webkit-details-marker {
@@ -479,7 +482,7 @@ code {
   border-bottom: 1px solid var(--border-subtle);
 }
 .ave-studio[data-workspace="ai"] .ave-topbar {
-  --icon-control: 26px;
+  --icon-control: 32px;
 }
 .ave-brand {
   font-size: 12px;
@@ -500,12 +503,13 @@ code {
   min-width: 90px;
   max-width: 220px;
   gap: 1px;
+  line-height: 1.25;
 }
 .ave-project-title strong {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
-  font-size: 13px;
+  font-size: 14px;
 }
 .ave-current-chat {
   color: var(--text-secondary);
@@ -556,7 +560,7 @@ code {
 }
 .ave-export-button {
   margin-left: 5px;
-  font-size: 12px;
+  font-size: var(--type-action);
 }
 .ave-view-menu,
 .ave-edit-options,
@@ -629,27 +633,53 @@ code {
   flex-direction: column;
   overflow: hidden;
 }
+.ave-topbar .icon-button {
+  width: var(--icon-control);
+  padding: 0;
+  height: var(--icon-control);
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+}
+.ave-topbar-right .ave-panel-toggle { --icon-control: 32px; }
+.ave-topbar .ave-icon,
+.ave-timeline-tools .ave-icon {
+  stroke-width: 1.75;
+}
+.ave-topbar .icon-button[aria-pressed="true"] {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+.ave-topbar .ave-export-button {
+  margin: 0;
+  background: var(--bg-active);
+  color: var(--text-primary);
+  border-color: transparent;
+}
+.ave-topbar .ave-export-button:disabled {
+  background: transparent;
+  color: var(--text-muted);
+}
 .ave-mode-switch {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
   flex-shrink: 0;
+  padding: 2px;
+  gap: 2px;
+  background: var(--bg-surface);
+  border-radius: var(--radius-sm);
 }
 .ave-mode-switch button {
-  border-radius: 0;
-  min-height: 32px;
-  padding: 4px 8px;
-  font-size: 12px;
+  min-height: var(--control-small);
+  padding: 2px 11px;
+  line-height: 1.3;
+  font-size: var(--type-action);
+  border-radius: var(--radius-xs);
 }
 .ave-mode-switch button[aria-pressed="true"] {
-  background: transparent;
   border-color: transparent;
-  border-bottom-color: var(--text-primary);
-}
-.ave-mode-switch kbd {
-  color: var(--text-muted);
-  font-size: 11px;
-  margin-inline: 4px 10px;
+  background: var(--bg-active);
+  color: var(--text-primary);
+  font-weight: 600;
 }
 .ave-count {
   border-radius: 999px;
@@ -710,13 +740,6 @@ code {
   flex: none;
   width: clamp(340px, var(--preview-width), 48vw);
   border-left: 1px solid var(--border-subtle);
-}
-.ave-studio[data-workspace="ai"] .ave-mode-switch button {
-  border-radius: var(--radius-sm);
-}
-.ave-studio[data-workspace="ai"] .ave-mode-switch button[aria-pressed="true"] {
-  background: var(--bg-elevated);
-  border-bottom-color: transparent;
 }
 .ave-source-workspace {
   display: contents;
@@ -835,7 +858,8 @@ code {
   font-size: 12px;
 }
 .ave-scope-control {
-  padding: 4px var(--space-3);
+  padding: 4px 0;
+  font-variant-numeric: tabular-nums;
 }
 .ave-edit-candidate {
   border: 1px solid var(--border-subtle);
@@ -895,37 +919,47 @@ code {
 .ave-studio[data-workspace="ai"][data-shared="true"] .ave-center {
   width: clamp(420px, 48%, 980px);
 }
+/* The host chooses the presentation; neither layout remounts the conversation. */
+.ave-studio[data-manual-chat="docked"] .ave-body {
+  --chat-width: clamp(320px, 24vw, 400px);
+  grid-template-columns: var(--app-nav-width) var(--rail-width) minmax(600px, 1fr)
+    min(var(--chat-width), calc(100% - var(--app-nav-width) - var(--rail-width) - 600px));
+}
+.ave-studio[data-workspace="manual"][data-manual-chat="docked"][data-show-rail="false"] .ave-body {
+  grid-template-columns: var(--app-nav-width) minmax(600px, 1fr)
+    min(var(--chat-width), calc(100% - var(--app-nav-width) - 600px));
+}
+.ave-studio[data-workspace="manual"][data-manual-chat="docked"] .ave-monitors,
+.ave-studio[data-shared="true"][data-manual-chat="docked"] .ave-center { grid-column: -3; }
+.ave-studio[data-manual-chat="docked"] .ave-timeline-slot { grid-column: 2 / -2; }
 .ave-studio[data-workspace="manual"] .ave-agent-slot {
+  grid-column: -2;
+  grid-row: 1 / -1;
+  background: var(--bg-panel);
+}
+.ave-studio[data-manual-chat="overlay"] .ave-agent-slot {
   position: absolute;
   inset: var(--header-height) 0 25px auto;
-  width: min(480px, 94vw);
-  flex-direction: column;
-  z-index: 60;
-  background: var(--bg-panel);
-  border-left: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-drawer);
+  width: min(320px, 72vw);
+  z-index: 51;
 }
-.ave-studio[data-workspace="manual"][data-shared="true"][data-show-agent="true"]
-  .ave-body {
-  grid-template-columns: var(--app-nav-width) var(--rail-width) minmax(
-      0,
-      1fr
-    ) minmax(280px, 28%);
+@media (max-width: 850px) {
+  .ave-studio[data-manual-chat="overlay"] .ave-rail-slot { display: none; }
 }
-.ave-studio[data-workspace="manual"][data-shared="true"][data-show-agent="true"][data-show-rail="false"]
-  .ave-body {
-  grid-template-columns: var(--app-nav-width) minmax(0, 1fr) minmax(280px, 28%);
+.ave-conversation-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--pane-header-height);
+  padding-inline: 14px 8px;
+  border-bottom: 1px solid var(--border-subtle);
 }
-.ave-studio[data-workspace="manual"][data-shared="true"][data-show-agent="true"]
-  .ave-center {
-  grid-column: -3;
-}
-.ave-studio[data-workspace="manual"][data-shared="true"] .ave-agent-slot {
-  position: static;
-  grid-column: -2;
-  grid-row: 1/-1;
-  width: auto;
-  box-shadow: none;
+.ave-conversation-head strong { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ave-conversation-head button { flex-shrink: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .ave-studio[data-manual-chat] .ave-agent-stream-wrap { animation: ave-chat-appear 120ms ease-out; }
+  @keyframes ave-chat-appear { from { opacity: 0; } to { opacity: 1; } }
 }
 .ave-edit-fields button,
 .ave-edit-scroll button:not(.ave-shared-timeline button):not(.primary) {
@@ -956,13 +990,12 @@ code {
   grid-column: 1 / -1;
 }
 .ave-monitors[data-dual="true"] > [data-monitor="program"] {
-  border-left: 3px solid var(--bg-seam);
+  border-left: 1px solid var(--border-strong);
 }
 .ave-monitor-label {
   padding: 6px 12px;
   color: var(--text-secondary);
   font-size: 12px;
-  border-bottom: 1px solid var(--border-subtle);
 }
 .ave-rail-nav {
   padding: 12px 8px;
@@ -1077,9 +1110,9 @@ button.ave-app-nav-button.ave-account-entry {
   padding: 6px;
   justify-content: flex-start;
   text-align: left;
-  font-size: 12px;
+  font-size: var(--type-action);
   font-weight: 400;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   flex-shrink: 0;
   content-visibility: auto;
   contain-intrinsic-size: auto 32px;
@@ -1113,8 +1146,8 @@ button.ave-project-file.active:hover:not(:disabled) {
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 6px 10px;
-  font-size: 12px;
-  border-radius: var(--radius-md);
+  font-size: var(--type-action);
+  border-radius: var(--radius-sm);
   flex-shrink: 0;
 }
 .ave-chat-name {
@@ -1138,7 +1171,7 @@ button.ave-chat-item.active:hover:not(:disabled) {
   display: flex;
   align-items: center;
   min-width: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   transition: background-color var(--motion-feedback) var(--ease-ui);
 }
 .ave-studio[data-workspace="ai"] .ave-project-heading:hover,
@@ -1372,7 +1405,7 @@ button.ave-chat-item.active:hover:not(:disabled) {
   margin-inline: auto;
 }
 .ave-studio[data-workspace="ai"] .ave-composer {
-  border-radius: var(--radius-lg);
+  border-radius: var(--composer-radius);
   background: var(--bg-surface);
 }
 .ave-studio[data-workspace="ai"] .ave-composer textarea {
@@ -1385,7 +1418,7 @@ button.ave-chat-item.active:hover:not(:disabled) {
   resize: none;
 }
 .ave-studio[data-workspace="ai"] .ave-composer-meta {
-  padding: 0 10px 12px 16px;
+  padding: 0 12px 12px 16px;
   justify-content: flex-end;
   gap: 8px;
 }
@@ -1471,7 +1504,7 @@ button.ave-chat-item.active:hover:not(:disabled) {
   color: var(--text-muted);
   border: 0;
   border-bottom: 2px solid transparent;
-  font-size: 12px;
+  font-size: var(--type-action);
   font-weight: 400;
 }
 .ave-pane-tab:hover:not(:disabled) {
@@ -1479,6 +1512,7 @@ button.ave-chat-item.active:hover:not(:disabled) {
 }
 .ave-pane-tab.active {
   color: var(--text-primary);
+  font-weight: 500;
   background: transparent;
   border-bottom-color: var(--accent);
 }
@@ -1563,7 +1597,8 @@ button.ave-chat-item.active:hover:not(:disabled) {
   background: transparent;
   color: var(--text-muted);
   font-weight: 400;
-  font-size: 11px;
+  font-size: var(--type-compact);
+  border-radius: var(--radius-xs);
   min-height: 26px;
   padding: 3px 6px;
 }
@@ -1624,12 +1659,12 @@ button.ave-chat-item.active:hover:not(:disabled) {
 }
 .ave-project-create input {
   width: 100%;
-  font-size: 12px;
+  font-size: var(--type-action);
 }
 .ave-project-create button {
   width: 100%;
   min-height: 28px;
-  font-size: 12px;
+  font-size: var(--type-action);
 }
 .ave-project-list {
   display: flex;
@@ -1644,7 +1679,7 @@ button.ave-chat-item.active:hover:not(:disabled) {
   padding: 6px;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--type-action);
   font-weight: 400;
 }
 .ave-project-item .title {
@@ -1661,7 +1696,7 @@ button.ave-chat-item.active:hover:not(:disabled) {
 }
 .ave-bin-toolbar input {
   width: 100%;
-  font-size: 12px;
+  font-size: var(--type-action);
   min-height: 28px;
 }
 .ave-bin-body {
@@ -1746,7 +1781,7 @@ button.ave-chat-item.active:hover:not(:disabled) {
   gap: 4px;
 }
 .ave-asset-card-name {
-  font-size: 12px;
+  font-size: var(--type-action);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2178,19 +2213,24 @@ button.ave-chat-item.active:hover:not(:disabled) {
   touch-action: none;
 }
 .ave-resize-handle.x {
-  width: 4px;
+  width: 8px;
   cursor: col-resize;
-  margin-inline: -2px;
+  margin-inline: -4px;
 }
 .ave-resize-handle.y {
-  height: 4px;
+  height: 8px;
   cursor: row-resize;
-  margin-block: -2px;
+  margin-block: -4px;
 }
-.ave-resize-handle:hover,
-.ave-resize-handle.dragging {
-  background: var(--focus-ring);
+.ave-resize-handle::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
 }
+.ave-resize-handle.x::after { inset: 0 3px; }
+.ave-resize-handle.y::after { inset: 3px 0; }
+.ave-resize-handle:hover::after { background: var(--border-strong); }
+.ave-resize-handle.dragging::after { background: var(--focus-ring); }
 .ave-timeline {
   display: flex;
   flex-direction: column;
@@ -2218,6 +2258,35 @@ button.ave-chat-item.active:hover:not(:disabled) {
   display: flex;
   gap: 10px;
   align-items: center;
+}
+.ave-timeline-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.ave-timeline-title { font-size: var(--type-action); font-weight: 500; }
+.ave-timeline-tools .ghost.sm {
+  min-height: 28px;
+  font-size: var(--type-action);
+}
+.ave-timeline-tools .ghost.sm:has(> .ave-icon:only-child) {
+  width: 28px;
+  padding: 0;
+}
+.ave-timeline-tools button[aria-pressed="true"] {
+  background: var(--bg-active);
+  color: var(--text-primary);
+  border-color: transparent;
+}
+.ave-timeline-tools [aria-pressed],
+.ave-timeline-tools .ave-segmented { margin-inline-start: var(--space-2); }
+.ave-timeline-tools .ave-segmented { font-variant-numeric: tabular-nums; }
+.ave-monitor-empty button:disabled,
+.ave-dropzone button:disabled {
+  background: transparent;
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
 }
 .ave-timeline-grid {
   display: flex;
@@ -2718,7 +2787,7 @@ button.ave-chat-item.active:hover:not(:disabled) {
   border-radius: var(--radius-sm);
   background: var(--bg-canvas);
 }
-.ave-composer:focus-within {
+.ave-studio[data-workspace] .ave-composer:has(textarea:focus-visible) {
   border-color: var(--accent);
 }
 .ave-composer-target,
@@ -3009,12 +3078,9 @@ button.ave-chat-item.active:hover:not(:disabled) {
   background: var(--bg-canvas);
 }
 .ave-live-status {
-  max-width: 65%;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ave-shortcuts {
   white-space: nowrap;
 }
 .ave-dialog {
@@ -3229,9 +3295,6 @@ button.ave-chat-item.active:hover:not(:disabled) {
     position: static;
     transform: none;
   }
-  .ave-mode-switch kbd {
-    display: none;
-  }
   .ave-connection {
     display: none;
   }
@@ -3266,22 +3329,11 @@ button.ave-chat-item.active:hover:not(:disabled) {
   .ave-timeline-toolbar .ave-timecode {
     display: none;
   }
-  .ave-shortcuts {
-    display: none;
-  }
-  .ave-live-status {
-    max-width: 100%;
-  }
   .ave-track-headers {
     width: 80px;
   }
 }
 @media (max-width: 850px) {
-  .ave-studio[data-workspace="manual"][data-shared="true"][data-show-agent="true"] .ave-body,
-  .ave-studio[data-workspace="manual"][data-shared="true"][data-show-agent="true"][data-show-rail="false"] .ave-body {
-    grid-template-columns: var(--app-nav-width) minmax(0,1fr);
-  }
-  .ave-studio[data-workspace="manual"][data-shared="true"][data-show-agent="true"] .ave-center { display: none; }
   .ave-studio[data-workspace] .ave-rail-slot {
     position: absolute;
     inset: var(--header-height) auto 25px var(--app-nav-width, 0px);
@@ -3374,13 +3426,16 @@ button.ave-chat-item.active:hover:not(:disabled) {
   .ave-trim-handle {
     width: 12px;
   }
-  .ave-resize-handle.x {
-    width: 8px;
-  }
+}
+
+@media (max-width: 520px) {
+  .ave-studio[data-workspace="manual"] { --header-height: 80px; }
+  .ave-studio[data-workspace="manual"] .ave-topbar { flex-wrap: wrap; row-gap: 0; }
+  .ave-studio[data-workspace="manual"] .ave-topbar-right { width: 100%; justify-content: flex-end; }
 }
 
 @media (max-width: 720px) {
-  .ave-studio[data-workspace] .ave-agent-dock {
+  .ave-studio[data-workspace="ai"] .ave-agent-dock {
     position: absolute;
     right: 0;
     top: var(--header-height, 40px);
@@ -3395,8 +3450,7 @@ button.ave-chat-item.active:hover:not(:disabled) {
   .ave-topbar .ave-project-title {
     max-width: 100px;
   }
-  .ave-connection,
-  .ave-shortcuts {
+  .ave-connection {
     display: none;
   }
   .ave-topbar {
@@ -3780,182 +3834,6 @@ button.ave-chat-item.active:hover:not(:disabled) {
   color: var(--danger);
 }
 
-/* Squircle sidebar toggle buttons (left & right panels) */
-button.ave-panel-toggle,
-.ave-studio[data-workspace] button.ave-panel-toggle {
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  min-height: 32px;
-  padding: 0;
-  border-radius: var(--radius-md);
-  border: 1px solid #353944;
-  background: #22242a;
-  color: #c8cdd6;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 140ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-button.ave-panel-toggle:hover:not(:disabled),
-.ave-studio[data-workspace] button.ave-panel-toggle:hover:not(:disabled) {
-  background: #2b2e36;
-  border-color: #464c5a;
-  color: #f4f4f5;
-}
-button.ave-panel-toggle[aria-pressed="true"],
-.ave-studio[data-workspace] button.ave-panel-toggle[aria-pressed="true"] {
-  background: #2a2f3a;
-  border-color: #525b6e;
-  color: #f4f4f5;
-}
-.ave-studio[data-workspace="ai"] button.ave-panel-toggle {
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
-  min-height: 34px;
-  border-radius: var(--radius-md);
-  border: 1px solid #dcdfe6;
-  background: #f3f4f6;
-  color: #464e5b;
-}
-.ave-studio[data-workspace="ai"] button.ave-panel-toggle:hover:not(:disabled) {
-  background: #e9ecf0;
-  border-color: #cfd4dd;
-  color: #272d37;
-}
-.ave-studio[data-workspace="ai"] button.ave-panel-toggle[aria-pressed="true"] {
-  background: #eceef2;
-  border-color: #c7cdd8;
-  color: #1f242d;
-}
-button.ave-panel-toggle .ave-icon {
-  width: 18px;
-  height: 18px;
-  stroke-width: 1.8;
-}
-
-/* Unified squircle styling for ALL TopBar controls (matching left/right panel toggles) */
-.ave-topbar {
-  gap: 8px;
-}
-.ave-topbar-right {
-  gap: 8px;
-}
-.ave-topbar > button,
-.ave-topbar-right > button,
-.ave-topbar .ave-export-button,
-.ave-topbar .ave-topbar-btn {
-  height: 32px;
-  min-height: 32px;
-  border-radius: var(--radius-md);
-  border: 1px solid #353944;
-  background: #22242a;
-  color: #c8cdd6;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 0 11px;
-  font-size: 12px;
-  font-weight: 500;
-  margin: 0;
-  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 140ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.ave-topbar .ave-topbar-btn,
-.ave-topbar .icon-button {
-  width: 32px;
-  min-width: 32px;
-  padding: 0;
-}
-.ave-topbar > button:hover:not(:disabled),
-.ave-topbar-right > button:hover:not(:disabled),
-.ave-topbar .ave-export-button:hover:not(:disabled) {
-  background: #2b2e36;
-  border-color: #464c5a;
-  color: #f4f4f5;
-}
-.ave-topbar .ave-export-button {
-  font-weight: 600;
-}
-.ave-topbar .ave-mode-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 32px;
-  padding: 2px;
-  border-radius: var(--radius-md);
-  border: 1px solid #353944;
-  background: #22242a;
-}
-.ave-topbar .ave-mode-switch button {
-  height: 26px;
-  min-height: 26px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  color: #9aa2b1;
-  font-size: 12px;
-  font-weight: 500;
-}
-.ave-topbar .ave-mode-switch button[aria-pressed="true"] {
-  background: #303542;
-  border-color: #454c5d;
-  color: #f4f4f5;
-  font-weight: 600;
-}
-.ave-studio[data-workspace="ai"] .ave-topbar > button,
-.ave-studio[data-workspace="ai"] .ave-topbar-right > button,
-.ave-studio[data-workspace="ai"] .ave-topbar .ave-export-button,
-.ave-studio[data-workspace="ai"] .ave-topbar .ave-topbar-btn {
-  height: 34px;
-  min-height: 34px;
-  border-radius: var(--radius-md);
-  border: 1px solid #dcdfe6;
-  background: #f3f4f6;
-  color: #464e5b;
-}
-.ave-studio[data-workspace="ai"] .ave-topbar .ave-topbar-btn,
-.ave-studio[data-workspace="ai"] .ave-topbar .icon-button {
-  width: 34px;
-  min-width: 34px;
-  padding: 0;
-}
-.ave-studio[data-workspace="ai"] .ave-topbar > button:hover:not(:disabled),
-.ave-studio[data-workspace="ai"] .ave-topbar-right > button:hover:not(:disabled),
-.ave-studio[data-workspace="ai"] .ave-topbar .ave-export-button:hover:not(:disabled) {
-  background: #e9ecf0;
-  border-color: #cfd4dd;
-  color: #272d37;
-}
-.ave-studio[data-workspace="ai"] .ave-topbar .ave-mode-switch {
-  height: 34px;
-  border-radius: var(--radius-md);
-  border: 1px solid #dcdfe6;
-  background: #f3f4f6;
-}
-.ave-studio[data-workspace="ai"] .ave-topbar .ave-mode-switch button {
-  height: 28px;
-  min-height: 28px;
-  border-radius: var(--radius-sm);
-  color: #5e6675;
-}
-.ave-studio[data-workspace="ai"] .ave-topbar .ave-mode-switch button[aria-pressed="true"] {
-  background: #ffffff;
-  border-color: #dcdfe6;
-  color: #1f242d;
-}
-.ave-topbar .ave-icon {
-  width: 17px;
-  height: 17px;
-  stroke-width: 1.8;
-}
-
 /* Tabular numerals for timecodes, counters, and timeline metrics */
 .ave-ruler-tick,
 .ave-seq-dur,
@@ -3980,7 +3858,7 @@ button.ave-panel-toggle .ave-icon {
 
 /* Manual mode right AgentDock: mirror AI conversation workbench in dark theme */
 .ave-studio[data-workspace="manual"] .ave-agent-stream {
-  padding: 16px 16px;
+  padding: 14px;
 }
 .ave-studio[data-workspace="manual"] .ave-agent-stream > * {
   width: 100%;
@@ -4021,13 +3899,13 @@ button.ave-panel-toggle .ave-icon {
   width: 100%;
 }
 .ave-studio[data-workspace="manual"] .ave-composer {
-  border-radius: var(--radius-lg);
+  border-radius: var(--composer-radius);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
 }
 .ave-studio[data-workspace="manual"] .ave-composer textarea {
   padding: 12px 14px;
-  font-size: 13px;
+  font-size: 14px;
   field-sizing: content;
   display: block;
   min-height: 48px;

@@ -346,13 +346,7 @@ const WaveformLayer = React.memo(function WaveformLayer({
   analyzingMedia: boolean;
   onAnalyzeWaveform: () => void;
 }) {
-  if (!selected) {
-    return (
-      <span className="ave-status-msg" style={{ paddingLeft: 12 }}>
-        A1 音频轨
-      </span>
-    );
-  }
+  if (!selected) return null;
   if (bars.length === 0) {
     return (
       <div
@@ -928,7 +922,7 @@ export function TimelineDeck({
         <div
           style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}
         >
-          <span style={{ fontWeight: 600, fontSize: 11.5 }}>时间线</span>
+          <span className="ave-timeline-title">时间线</span>
           <span className="ave-timecode">
             {formatTimecode(playheadSec, fps)}
           </span>
@@ -955,7 +949,7 @@ export function TimelineDeck({
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+        <div className="ave-timeline-tools">
           {/* Undo lives in the toolbar, not in the band: clearing the band removes
               its own buttons, and that is exactly when undo matters most. */}
           {/* The step's name lives in the title, not in the aria-label: the band's
@@ -963,7 +957,7 @@ export function TimelineDeck({
               them would make every one of those queries ambiguous. */}
           <button
             type="button"
-            className="secondary sm"
+            className="ghost sm"
             aria-label="撤销上一步"
             data-sequence-undo={sequenceUndoLabel}
             title={
@@ -975,11 +969,10 @@ export function TimelineDeck({
             onClick={onUndoSequence}
           >
             <Icon name="undo" />
-            撤销
           </button>
           <button
             type="button"
-            className="secondary sm"
+            className="ghost sm"
             aria-label="重做一步"
             data-sequence-redo={sequenceRedoLabel}
             title={
@@ -991,20 +984,19 @@ export function TimelineDeck({
             onClick={onRedoSequence}
           >
             <Icon name="redo" />
-            重做
           </button>
           <button
             type="button"
-            className={`secondary sm ${snapEnabled ? "active" : ""}`}
+            className="ghost sm"
             aria-pressed={snapEnabled}
             onClick={onToggleSnap}
             title="磁吸开关 (S)：自动吸附切点、标记与首尾"
           >
-            吸附 S
+            吸附
           </button>
           <button
             type="button"
-            className="secondary sm"
+            className="ghost sm"
             disabled={!selectedAsset}
             onClick={onAddMarker}
             title="在播放头位置添加彩色标记 (M)"
@@ -1013,7 +1005,7 @@ export function TimelineDeck({
           </button>
           <button
             type="button"
-            className="secondary sm"
+            className="ghost sm"
             disabled={!selectedAsset}
             onClick={onAppendSequenceClip}
             title="把当前裁剪窗口追加到串联序列末尾（多片段 concat 渲染）"
@@ -1022,7 +1014,7 @@ export function TimelineDeck({
           </button>
           <button
             type="button"
-            className="secondary sm"
+            className="ghost sm"
             disabled={!selectedAsset || analyzingMedia}
             onClick={onAnalyzeCuts}
           >
@@ -1030,7 +1022,7 @@ export function TimelineDeck({
           </button>
           <button
             type="button"
-            className="secondary sm"
+            className="ghost sm"
             disabled={!selectedAsset || analyzingMedia}
             onClick={onAnalyzeWaveform}
           >
@@ -2123,7 +2115,7 @@ export function TimelineDeck({
               position: "relative",
               width: `${Math.round(zoom * 100)}%`,
               minWidth: "100%",
-              flex: 1,
+              flex: "none",
               display: "flex",
               flexDirection: "column",
             }}
@@ -2250,11 +2242,7 @@ export function TimelineDeck({
                     />
                   </div>
                 </>
-              ) : (
-                <span className="ave-status-msg" style={{ paddingLeft: 12 }}>
-                  导入并选择素材后，V1 轨道将展示素材片段与可拖拽裁剪区间。
-                </span>
-              )}
+              ) : null}
             </div>
 
             {/* A1 Audio Waveform Track */}
@@ -2290,11 +2278,7 @@ export function TimelineDeck({
                     </div>
                   );
                 })
-              ) : (
-                <span className="ave-status-msg" style={{ paddingLeft: 12 }}>
-                  FX 对象轨 · 开启去人/对象编辑后将显示处理区间与掩码状态
-                </span>
-              )}
+              ) : null}
             </div>
           </div>
         </div>

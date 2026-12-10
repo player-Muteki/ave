@@ -59,8 +59,8 @@ it("keeps one project and both drafts across review and fine-edit layouts, prote
     await page.keyboard.press("F6");
     expect(await root.getAttribute("data-workspace")).toBe("manual");
     expect(await page.getByRole("navigation", { name: "应用导航", exact: true }).count()).toBe(1);
-    expect(await page.getByText("Source · 原素材", { exact: true }).isVisible()).toBe(true);
-    expect(await page.getByText("Program · 成片", { exact: true }).isVisible()).toBe(true);
+    expect(await page.locator('[data-monitor="source"] .ave-monitor-label').textContent()).toBe("源素材");
+    expect(await page.locator('[data-monitor="program"] .ave-monitor-label').textContent()).toBe("成片");
     await page.getByRole("tab", { name: "属性", exact: true }).click();
     await page.getByLabel("属性裁剪长度", { exact: true }).fill("1.6");
     await page.getByRole("tab", { name: "属性", exact: true }).press("ArrowLeft");
@@ -132,6 +132,102 @@ it("keeps one project and both drafts across review and fine-edit layouts, prote
     } finally { await highDpi.close(); }
   }, { mediaWorkerTestAdapter: undefined });
 }, 90_000);
+
+it("docks the current conversation without covering the timeline and returns to the initiating edit", async () => {
+  await withWorkbench(async (page, home) => {
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const root = page.locator(".ave-studio");
+    const slot = page.locator("#workspace-conversation");
+    const composer = page.getByLabel("Agent 剪辑指令", { exact: true });
+    const toggle = button("AI 会话");
+    const shot = async (name: string) => {
+      if (!process.env.AVE_DOCK_EVIDENCE) return;
+      await page.screenshot({ path: path.join(process.env.AVE_DOCK_EVIDENCE, name + ".png"), animations: "disabled" });
+    };
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const clip = path.join(home, "dock-test.mp4");
+    await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25", "-t", "3", "-c:v", "libx264", clip]);
+    await page.locator('input[type="file"]').setInputFiles(clip);
+    await page.getByText("已导入 dock-test.mp4", { exact: true }).waitFor();
+    await button("审片").click();
+    const reviewToggle = button("显示或收起右侧视频预览");
+    const iconPath = await reviewToggle.locator("svg path").getAttribute("d");
+    const reviewBox = (await reviewToggle.boundingBox())!;
+    await button("精剪").click();
+    expect(await toggle.innerText()).toBe("");
+    expect(await toggle.locator("svg path").getAttribute("d")).toBe(iconPath);
+    expect(await toggle.boundingBox()).toMatchObject({ width: reviewBox.width, height: reviewBox.height });
+    const ruler = page.getByRole("slider", { name: "时间线播放头" });
+    await page.getByTitle("放大时间线 (=)").click();
+    const canvas = page.locator(".ave-tracks-canvas");
+    const scrollOffset = () => canvas.evaluate(el => el.scrollLeft);
+    await canvas.evaluate(el => { el.scrollLeft = 80; });
+    expect(await scrollOffset()).toBe(80);
+    const seekMidpoint = async () => {
+      const box = (await ruler.boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await expect.poll(async () => Number(await ruler.getAttribute("aria-valuenow"))).toBeCloseTo(Number(await ruler.getAttribute("aria-valuemax")) / 2, 1);
+    };
+    await seekMidpoint();
+    const playhead = await ruler.getAttribute("aria-valuenow");
+    await shot("before");
+    await toggle.click();
+    await expect.poll(() => root.getAttribute("data-manual-chat")).toBe("docked");
+    const dock = await slot.boundingBox();
+    const timeline = await page.locator(".ave-timeline").boundingBox();
+    const monitor = await page.locator(".ave-monitors").boundingBox();
+    expect(dock && timeline && monitor && timeline.x + timeline.width <= dock.x + 1 && monitor.x + monitor.width <= dock.x + 1).toBe(true);
+    expect(await toggle.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await ruler.getAttribute("aria-valuenow")).toBe(playhead);
+    expect(await scrollOffset()).toBe(80);
+    await seekMidpoint();
+    await composer.fill("保留这个剪辑要求");
+    await shot("docked");
+    await button("收起 AI 会话").click();
+    await slot.waitFor({ state: "hidden" });
+    await expect.poll(() => toggle.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await ruler.getAttribute("aria-valuenow")).toBe(playhead);
+    expect(await scrollOffset()).toBe(80);
+    await shot("returned");
+    await button("登录与模型授权").click();
+    await page.getByRole("dialog", { name: "模型与授权" }).waitFor();
+    await page.keyboard.press("Escape");
+    expect(await slot.isVisible()).toBe(false);
+    await page.locator(".ave-save-state").click();
+    await page.getByRole("button", { name: /从所选素材建立/ }).click();
+    const adjust = button("让 Agent 调整这段");
+    await adjust.click();
+    await expect.poll(() => composer.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await composer.inputValue()).toBe("保留这个剪辑要求");
+    expect(await slot.locator(".ave-scope-control").innerText()).toContain("1 个片段");
+    await shot("shared");
+    for (const width of [1920, 1280, 851, 850, 720, 680]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => root.getAttribute("data-manual-chat")).toBe(width >= 1280 ? "docked" : "overlay");
+      expect(await page.getByLabel("共享剪辑工程").isVisible()).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+    await shot("narrow");
+    await button("收起 AI 会话").click();
+    await expect.poll(() => adjust.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await page.getByLabel("共享剪辑工程").isVisible()).toBe(true);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await toggle.click();
+    expect(await composer.inputValue()).toBe("保留这个剪辑要求");
+    expect(await slot.locator(".ave-agent-stream-wrap").evaluate(el => getComputedStyle(el).animationName)).toBe("none");
+    expect(await slot.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.left >= innerWidth / 4 && Math.abs(box.right - innerWidth) < 1 && window.scrollX === 0;
+    })).toBe(true);
+    await shot("phone-reduced-motion");
+    await composer.dispatchEvent("keydown", { key: "Escape", isComposing: true, bubbles: true });
+    expect(await slot.isVisible()).toBe(true);
+    await composer.press("Escape");
+    await slot.waitFor({ state: "hidden" });
+    expect(await page.locator(".ave-agent-dock").count()).toBe(1);
+  });
+}, 45_000);
 
 it("freezes the queued follow-up asset and model while browsing another source", async () => {
   let release!: () => void;
@@ -431,7 +527,7 @@ async function previewLatest(page: Page) {
 async function showAgentDock(page: Page) {
   const slot = page.locator(".ave-agent-slot");
   if (!(await slot.isVisible())) {
-    await page.locator(".ave-topbar").getByRole("button", { name: /^显示或收起右侧/ }).click();
+    await page.getByRole("button", { name: "AI 会话", exact: true }).click();
     await slot.waitFor();
   }
 }
@@ -597,7 +693,7 @@ it("delivers the cut end to end: preview, final, export, and a saved file", asyn
       undefined,
       { timeout: 30_000 },
     );
-    await page.getByRole("button", { name: "对比 Split", exact: true }).click();
+    await page.getByRole("button", { name: "分屏对比", exact: true }).click();
     await page.getByLabel("成片预览", { exact: true }).evaluate((node) => {
       (node as HTMLVideoElement).currentTime = 0.5;
     });
@@ -701,9 +797,9 @@ it("drives the NLE dual-monitor timeline, waveform analysis, and Agent slash-com
     // The meter is folded into 文件与声音检查 unless the operator opens it.
     await page.getByText("文件与声音检查", { exact: true }).click();
     await page.getByLabel("音频电平与响度表").waitFor();
-    await page.getByRole("button", { name: "对比 Split" }).click();
+    await page.getByRole("button", { name: "分屏对比" }).click();
     await page.getByLabel("原片与成片分屏对比").waitFor();
-    await page.getByRole("button", { name: "对比 Split" }).click();
+    await page.getByRole("button", { name: "分屏对比" }).click();
 
     // Verify Composer @mention autocomplete + ArrowUp history recall
     await page.getByRole("button", { name: "审片", exact: true }).click();

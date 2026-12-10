@@ -98,13 +98,17 @@ interface MonitorDeckProps {
 }
 
 export function MonitorDeck(p: MonitorDeckProps) {
-  const [wide, setWide] = useState(() => window.innerWidth > 1360);
+  const monitor = useRef<HTMLElement>(null);
+  const [wide, setWide] = useState(false);
   useEffect(() => {
-    const media = window.matchMedia("(min-width: 1361px)");
-    const update = () => setWide(media.matches);
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
+    const el = monitor.current;
+    if (!el || p.mode !== "manual") return;
+    const update = () => setWide(window.innerWidth > 1360 && el.clientWidth >= 880);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [p.mode]);
   const [view, setView] = useState<"source" | RightMonitorTab>("source");
   useEffect(() => {
     p.onViewChange?.(view);
@@ -215,6 +219,7 @@ export function MonitorDeck(p: MonitorDeckProps) {
     ) ?? p.snapshot?.jobs.findLast(canPreviewJob);
   return (
     <section
+      ref={monitor}
       className="ave-monitors"
       data-dual={dual}
       aria-label="视频预览工作区"
@@ -311,7 +316,7 @@ export function MonitorDeck(p: MonitorDeckProps) {
           if (dual) setView("source");
         }}
       >
-        {dual && <div className="ave-monitor-label">Source · 原素材</div>}
+        {dual && <div className="ave-monitor-label">源素材</div>}
         <div className="ave-monitor-stage">
           {p.snapshot && p.selectedAsset && p.client ? (
             <SourcePreview
@@ -346,7 +351,6 @@ export function MonitorDeck(p: MonitorDeckProps) {
                 <Icon name="plus" />
                 导入视频
               </button>
-              <span>原片保留 · 结果保存到工作文件夹</span>
             </div>
           )}
         </div>
@@ -603,7 +607,7 @@ export function MonitorDeck(p: MonitorDeckProps) {
           if (dual) setView("program");
         }}
       >
-        {dual && <div className="ave-monitor-label">Program · 成片</div>}
+        {dual && <div className="ave-monitor-label">成片</div>}
         <div className="ave-monitor-stage">
           {p.previewRead ? (
             <div className="ave-monitor-empty">
@@ -756,7 +760,7 @@ export function MonitorDeck(p: MonitorDeckProps) {
             aria-pressed={compareMode}
             onClick={() => setCompareMode((v) => !v)}
           >
-            对比 Split
+            分屏对比
           </button>
           <details>
             <summary>文件与声音检查</summary>

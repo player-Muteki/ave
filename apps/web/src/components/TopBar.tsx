@@ -7,7 +7,6 @@ import { Icon } from "./Icon.js";
 interface TopBarProps {
   mode: WorkspaceMode;
   onModeChange: (mode: WorkspaceMode) => void;
-  tabSwitch: boolean;
   connected: boolean;
   snapshot: ProjectSnapshot | null;
   chatTitle?: string;
@@ -25,6 +24,7 @@ interface TopBarProps {
   onOpenDesktopEditor?: () => void;
   onOpenRemoteDevices?: () => void;
   editorActions: React.ReactNode;
+  assistantButton: React.RefObject<HTMLButtonElement | null>;
   onAssistant: () => void;
   onExport: () => void;
 }
@@ -45,7 +45,6 @@ export function TopBar(p: TopBarProps) {
       <ModeSwitch
         mode={p.mode}
         onChange={p.onModeChange}
-        tabSwitch={p.tabSwitch}
       />
       <div className="ave-project-title">
         <strong>{p.snapshot?.title ?? "未命名项目"}</strong>
@@ -60,7 +59,7 @@ export function TopBar(p: TopBarProps) {
         )}
         <span className="ave-status-msg">
           {p.snapshot
-            ? `版本 ${p.snapshot.revision} · 原片保留`
+            ? `版本 ${p.snapshot.revision}`
             : "本地视频编辑"}
         </span>
       </div>
@@ -79,9 +78,11 @@ export function TopBar(p: TopBarProps) {
         <ToolButton
           icon="sidebarRight"
           className="ave-panel-toggle"
-          label={p.mode === "ai" ? "显示或收起右侧视频预览" : "显示或收起右侧 AI 助手"}
+          ref={p.mode === "manual" ? p.assistantButton : undefined}
+          controls={p.mode === "manual" ? "workspace-conversation" : undefined}
+          label={p.mode === "manual" ? "AI 会话" : "显示或收起右侧视频预览"}
           pressed={p.showPreview}
-          onClick={p.mode === "ai" ? p.onTogglePreview : p.onAssistant}
+          onClick={p.mode === "manual" ? p.onAssistant : p.onTogglePreview}
         />
       </div>
     </header>

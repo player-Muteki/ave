@@ -881,10 +881,6 @@ export function ProjectRail({
                 className={`ave-status-dot ${connected ? "attention" : "needs_input"}`}
               />
               <span>{connected ? "在线" : "离线"}</span>
-              <span>·</span>
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                {status}
-              </span>
             </div>
           )}
         </div>

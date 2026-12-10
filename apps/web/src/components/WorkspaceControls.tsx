@@ -18,11 +18,9 @@ export function RetainedView({
 export function ModeSwitch({
   mode,
   onChange,
-  tabSwitch,
 }: {
   mode: WorkspaceMode;
   onChange: (mode: WorkspaceMode) => void;
-  tabSwitch: boolean;
 }) {
   return (
     <nav className="ave-mode-switch" aria-label="工作模式">
@@ -42,7 +40,6 @@ export function ModeSwitch({
           {title}
         </button>
       ))}
-      {tabSwitch && <kbd title="非输入状态下切换工作模式">F6 切换</kbd>}
     </nav>
   );
 }
@@ -52,6 +49,8 @@ export function ToolButton({
   label,
   onClick,
   pressed,
+  controls,
+  ref,
   disabled,
   className = "",
 }: {
@@ -59,6 +58,8 @@ export function ToolButton({
   label: string;
   onClick: () => void;
   pressed?: boolean;
+  controls?: string;
+  ref?: React.Ref<HTMLButtonElement>;
   disabled?: boolean;
   className?: string;
 }) {
@@ -68,6 +69,9 @@ export function ToolButton({
       className={`ghost icon-button ${className}`.trim()}
       aria-label={label}
       title={label}
+      ref={ref}
+      aria-controls={controls}
+      aria-expanded={controls ? pressed : undefined}
       aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}

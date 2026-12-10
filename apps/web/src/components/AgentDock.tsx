@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import type { AveClient } from "@ave/client-sdk";
 import type {
   AcceptedEditPlan,
@@ -887,6 +888,8 @@ const SettledRow = React.memo(function SettledRow({
 });
 
 interface AgentDockProps {
+  composerRef?: React.RefObject<HTMLTextAreaElement | null>;
+  manualPanel?: { title: string; close: () => void };
   draftKey?: string;
   onOpenArtifact?: (job: JobSnapshot) => void;
   onOpenSource?: (assetId: string) => void;
@@ -980,7 +983,7 @@ const RUNNING_JOB_STATES = new Set(
   [...ACTIVE_JOB_STATES].filter((state) => state !== "paused"),
 );
 export function AgentDock({
-  draftKey,
+  draftKey, composerRef, manualPanel,
   onOpenArtifact,
   onOpenSource,
   width,
@@ -1454,7 +1457,8 @@ export function AgentDock({
     setAcIdx(0);
   }, [activeMention?.kind, activeMention?.query]);
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const ownTextarea = useRef<HTMLTextAreaElement>(null);
+  const textareaRef = composerRef ?? ownTextarea;
   const composingRef = useRef(false);
   const [dismissedMentionKey, setDismissedMentionKey] = useState<string | null>(null);
   const currentMentionKey = activeMention
@@ -1727,18 +1731,38 @@ export function AgentDock({
     </>
   );
 
+  const hasHistory = conversationMessages.length > 0 || requests.length > 0;
+  const finder = conversationOnly && hasHistory && (
+    <ConversationFinder messages={conversationMessages} requests={requests} snapshot={snapshot} jump={reader.jump} />
+  );
   return (
     <aside
       className={`ave-panel-frame ave-agent-dock ${focused ? "focused" : ""}`}
       style={{ width }}
       aria-label={conversationOnly ? "AI 对话" : "Agent 对话与审批面板"}
       onPointerDown={onFocus}
+      onKeyDown={event => {
+        if (!manualPanel || event.key !== "Escape" || event.defaultPrevented ||
+            composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229 ||
+            document.querySelector("dialog[open], :popover-open")) return;
+        event.preventDefault();
+        manualPanel.close();
+      }}
     >
       <ConversationDisclosureProvider value={reader.disclosures}>
-      {(conversationOnly || tab === "stream") && (conversationMessages.length > 0 || requests.length > 0) && (
+      {manualPanel && (
+        <header className="ave-conversation-head">
+          <strong title={manualPanel.title}>{manualPanel.title}</strong>
+          {finder}
+          <button type="button" className="ghost sm" aria-label="收起 AI 会话" title="收起 AI 会话" onClick={manualPanel.close}>
+            <Icon name="sidebarRight" />
+          </button>
+        </header>
+      )}
+      {(conversationOnly || tab === "stream") && hasHistory && (!manualPanel || !nearBottom) && (
         <div className="ave-reading-actions">
           {!nearBottom && <button type="button" className="ghost sm ave-scroll-bottom-btn" onClick={jumpToBottom}>回到最新</button>}
-          {conversationOnly && <ConversationFinder messages={conversationMessages} requests={requests} snapshot={snapshot} jump={reader.jump} />}
+          {!manualPanel && finder}
         </div>
       )}
       <div className="ave-agent-stream-wrap">
@@ -2315,14 +2339,14 @@ export function AgentDock({
           </div>
         </div>
       </div>
-      {conversationOnly && (
+      {conversationOnly && tab !== "stream" && createPortal(
         <Modal
-          open={tab !== "stream"}
+          open
           title="模型与授权"
           onClose={() => changeTab("stream")}
         >
           {managementContent}
-        </Modal>
+        </Modal>, textareaRef.current?.closest(".ave-studio") ?? document.body,
       )}
     </aside>
   );
