@@ -78,6 +78,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("support")
     sub.add_parser("detect-people").add_argument("--directory", required=True)
+    sub.add_parser("label-observation").add_argument("--directory", required=True)
     sm = sub.add_parser("sampling-map")
     sm.add_argument("--index", required=True)
     sm.add_argument("--index-sha256", required=True)
@@ -88,8 +89,13 @@ def main() -> int:
     sm.add_argument("--rate", required=True, help="num/den, e.g. 25/1")
     args = parser.parse_args()
     try:
-        result = (_support() if args.command == "support" else
-                  _detect_people(args) if args.command == "detect-people" else _sampling_map(args))
+        if args.command == "label-observation":
+            from observation_sheet import label_observation_sheet
+            label_observation_sheet(Path(args.directory))
+            result = {"labeled": True}
+        else:
+            result = (_support() if args.command == "support" else
+                      _detect_people(args) if args.command == "detect-people" else _sampling_map(args))
     except Exception as error:  # surfaced to the daemon as a structured failure
         print(json.dumps({"error": type(error).__name__, "message": str(error)}))
         return 1

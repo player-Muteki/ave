@@ -125,7 +125,10 @@ function clipViews(doc: EditingDocument): Map<string, ClipView> {
     cue.cueId, list.slice(0, i).filter(other => intersects(other.range, cue.range)).map(other => other.cueId),
   ]));
   for (const trim of draft.trimOperations) {
-    const { clipId, opId, trackId, order, recordRange, source, sourceRange, ...effects } = trim;
+    const { clipId, opId, trackId, order, recordRange, source, sourceRange, pixelProgram, ...effects } = trim;
+    // Repositioning a clip can change the picture itself when it reads the track clock.
+    const usesTrackTime = pixelProgram && (pixelProgram.activeRange ||
+      [pixelProgram.red, pixelProgram.green, pixelProgram.blue].some(expression => /\bt\b/.test(expression)));
     const range = ranges.get(clipId)!;
     const relativeStreamOp = (op: EditPlanDraftV1["trimOperations"][number]) => {
       const { opId, order, recordRange, ...data } = op;
@@ -141,6 +144,7 @@ function clipViews(doc: EditingDocument): Map<string, ClipView> {
       },
       fields: {
         "轨道": trackId, "素材": source, "源区间": sourceRange, "时长": recordRange.duration, "镜头效果": effects,
+        "画面效果": pixelProgram ? { program: pixelProgram, ...(usesTrackTime && { trackStart: recordRange.start }) } : null,
         "音频": audio.map(relativeStreamOp), "画面变换": transforms.map(relativeStreamOp),
         "转场": transitions.map(({ opId, order, ...data }) => data),
         "字幕": cues.map(({ opId, range: cue, ...data }) => ({
@@ -171,6 +175,23 @@ function changedCueRanges(before: ClipView | undefined, after: ClipView | undefi
   return before?.cues.filter(cue => !same(cue, other.get(cue.cueId))).map(cue => cue.range) ?? [];
 }
 
+// Effects use the track's pre-transition clock. Selection and protection use programme time.
+function pixelEffectRanges(view: ClipView | undefined): TimeRange[] {
+  const program = view?.trim.pixelProgram;
+  if (!view || !program) return [];
+  if (!program.activeRange) return [view.range];
+  const clip = view.trim.recordRange;
+  const window = program.activeRange;
+  const start = rationalCompare(clip.start, window.start) > 0 ? clip.start : window.start;
+  const clipEnd = end(clip), windowEnd = end(window);
+  const stop = rationalCompare(clipEnd, windowEnd) < 0 ? clipEnd : windowEnd;
+  if (rationalCompare(start, stop) >= 0) return [];
+  return [{
+    start: addEditingTime(view.range.start, addEditingTime(start, clip.start, -1)),
+    duration: addEditingTime(stop, start, -1),
+  }];
+}
+
 function displayTime(value: Rational) {
   const seconds = Number(value.num) / Number(value.den);
   return Number.isFinite(seconds) ? seconds.toFixed(3).replace(/\.?0+$/, "") + "s" : value.num + "/" + value.den + "s";
@@ -187,6 +208,7 @@ function describeChange(fields: string[], before?: ClipView, after?: ClipView): 
       case "源区间": return segment(view.trim.sourceRange);
       case "素材": return view.trim.source.assetId + "/" + view.trim.source.streamUid;
       case "轨道": return view.trackId;
+      case "画面效果": return pixelEffectRanges(view).map(segment).join("、") || "无";
       case "音频": return view.audio.map(a => a.mute ? "静音" : Number(a.gainMilli) / 1000 + " dB").join("、") || "原音";
       case "转场": return view.transitions.map(t => t.kind + " " + displayTime(t.duration)).join("、") || "直切";
       case "字幕": {
@@ -215,8 +237,12 @@ function mediaChanges(before: EditingDocument, after: EditingDocument): Change[]
     if (moved) fields.push("节目位置");
     if (!fields.length) continue;
     const onlyCues = fields.length === 1 && fields[0] === "字幕";
-    const footprint = (clip?: ClipView, other?: ClipView) =>
-      onlyCues ? changedCueRanges(clip, other) : clip ? [clip.range, ...clip.cues.map(cue => cue.range)] : [];
+    const onlyPixels = fields.length === 1 && fields[0] === "画面效果";
+    const footprint = (clip?: ClipView, other?: ClipView) => {
+      if (onlyPixels) return pixelEffectRanges(clip);
+      if (onlyCues) return changedCueRanges(clip, other);
+      return clip ? [clip.range, ...clip.cues.map(cue => cue.range)] : [];
+    };
     const oldFootprint = footprint(prev, next), newFootprint = footprint(next, prev);
     changes.push({ difference: {
       clipId, trackId: view.trackId, range: newFootprint[0] ?? oldFootprint[0] ?? view.range, fields,
@@ -315,7 +341,7 @@ export function assertEditingCandidate(before: EditingDocument, after: EditingDo
       for (const [view, ranges, footprint] of [[prev, oldRanges, oldFootprint], [next, newRanges, newFootprint]] as const) {
         const protectedRange = ranges.get(id);
         if (!protectedRange || !view) continue;
-        const external = view.trackId === "v2" || d.fields.includes("字幕") || d.kind === "added" || d.kind === "removed" || d.kind === "moved"
+        const external = view.trackId === "v2" || d.fields.includes("字幕") || d.fields.includes("画面效果") || d.kind === "added" || d.kind === "removed" || d.kind === "moved"
           ? footprint : [view.range];
         if (external.some(r => intersects(r, protectedRange))) {
           editorFailure("PLAN_SEMANTIC_INVALID", "候选改变了受保护片段 " + id + " 内的画面、字幕或声音。");

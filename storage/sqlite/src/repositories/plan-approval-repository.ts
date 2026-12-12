@@ -16,6 +16,7 @@ import {
   type ModelPolicy,
   type ModelStage,
   type RevokeApprovalRequest,
+  type SetModelPolicyInput,
 } from "@ave/contracts";
 import {
   sha256Json,
@@ -584,7 +585,7 @@ export class PlanApprovalRepository {
   }
 
   setModelPolicy(
-    input: { requestId: string; projectId: string; policy: ModelPolicy },
+    input: SetModelPolicyInput,
     principal: EditorPrincipal,
   ) {
     return this.tx.mutate({
@@ -594,6 +595,14 @@ export class PlanApprovalRepository {
       execute: (projectId) => {
         this.grants.authorizeProject(projectId, principal, "owner");
         const policy = ModelPolicySchema.parse(input.policy);
+        if (input.expectedPolicy) {
+          const [document] = this.tx.rows(
+            "SELECT document FROM model_policies WHERE project_id = ? AND provider = ? AND model_id = ?",
+            projectId, policy.provider, policy.modelId,
+          );
+          if (!document || sha256Json(JSON.parse(document)) !== sha256Json(input.expectedPolicy))
+            editorFailure("REVISION_CONFLICT", "模型授权已变化，请检查当前设置后再试。");
+        }
         this.tx.db
           .prepare(
             "INSERT INTO model_policies(project_id, provider, model_id, document) VALUES (?, ?, ?, ?) ON CONFLICT(project_id, provider, model_id) DO UPDATE SET document = excluded.document",

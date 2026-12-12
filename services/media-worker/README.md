@@ -6,7 +6,8 @@ Isolated Python worker kernels invoked exclusively by `@ave/daemon` (`shell: fal
 
 Standard open-source dependencies (permitted per ADR 012):
 - `numpy` (BSD-3-Clause) — integer/rational frame sampling, binary mask verification, protected compositing
-- `Pillow` (HPND) — anchor overlay thumbnail generation
+- `Pillow` (HPND) — anchor overlays and observation-sheet labels
+- `observation_sheet.py` adapts the [VIVID contact-sheet layout](https://github.com/yuwenhan07/VIVID/blob/d0dcc42a085ec2452fc3f40894fa0d5f0d5b601f/src/vivid/media.py#L142-L164). The source file includes the upstream MIT notice and ships with the worker.
 - `scenedetect` (BSD-3-Clause, optional) — CPU adaptive shot detection (`shot_index.py`)
 - `opencv-python-headless` (Apache-2.0, optional) — BGR frame utilities & person detection preprocessing
 - `onnxruntime` (MIT, optional) — CPU person detector (`people_detector.py`)

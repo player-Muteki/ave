@@ -72,7 +72,7 @@ export class SourceImport {
     private readonly requestId: string,
   ) {
     if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_DESK_SOURCE_BYTES) {
-      throw new Error("请选择非空且不超过 64 MiB 的视频。");
+      throw new Error("请选择非空且不超过 64 MiB 的素材文件。");
     }
   }
 

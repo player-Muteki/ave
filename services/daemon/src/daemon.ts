@@ -101,6 +101,9 @@ export class AveDaemon {
     this.queries = new DaemonQueries(this.store, this.cas);
     this.planner = new AvePlannerController({
       store: this.store,
+      cas: this.cas,
+      ffmpeg: ffmpegBin,
+      mediaWorkerDir: options.mediaWorkerDir,
       queries: this.queries,
       onProjectEvent,
       providerDefaults: options.planner,

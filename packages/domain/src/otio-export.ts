@@ -283,6 +283,14 @@ export function exportPlanToOtio(
           metadata: { aveFrameHold: trim.frameHold },
         });
       }
+      if (trim.pixelProgram) {
+        effects.push({
+          OTIO_SCHEMA: "Effect.1",
+          name: "AVE Pixel Program",
+          effect_name: "AVE.PixelProgram",
+          metadata: { avePixelProgram: trim.pixelProgram },
+        });
+      }
 
       const transform = transformByClip.get(trim.clipId);
       const audio = audioByClip.get(trim.clipId);

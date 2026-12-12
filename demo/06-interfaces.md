@@ -145,7 +145,9 @@ trim 操作的 `speed`（缺省 1×）是片段播放速度：`recordRange.durat
 
 `StreamDescriptor.still` 为 `true` 表示该视频流只有一张静止画面：导入时的解复用器是 image2 系列图片读取器，文件不含时长，也没有作者帧率（解复用器默认的 25/1 不算帧率，探测时被丢弃）。客户端据此把片段时长交给作者（工作台默认 `STILL_DEFAULT_SECONDS` = 5 秒，向下对齐帧栅格），渲染器按 `-loop 1` 循环画面；整条序列只有静帧时用 `STILL_ONLY_SEQUENCE_RATE`（30/1）建栅格。这两个常量与 `still` 字段同源于 `packages/contracts`，避免工作台与 daemon 各自发明默认值。
 
-规划工具 `get_asset_metadata` 按项目、资产 ID 和内容哈希读取导入时保存的探测结果。返回的 `PlannerAssetMetadata` 可包含各流的 `startPts` 和 `durationTicks`，均为整数字符串，乘以该流的 `timeBase` 即为秒。音视频流头缺少时长时，工具可从同一源和时基的 v2 显示索引读取每帧 PTS 和时长，按最早起点到最晚终点计算范围。索引时间缺失或与已知起点不一致时省略时长。可选的 `averageRate` 表示平均帧率。可选的 `inputStartTime` 是容器报告的起始时间（有理数秒）。FFmpeg 确定性裁剪使用输入播放时间：将源 PTS 乘以时基后减去该输入的 `inputStartTime`。音频、视频分别保留相对同一输入起点的偏移。此读取方式也适用于已有资产。
+规划工具 `get_asset_metadata` 按项目、资产 ID 和内容哈希读取导入时保存的探测结果。返回的 `PlannerAssetMetadata` 可包含各流的 `startPts` 和 `durationTicks`，均为整数字符串，乘以该流的 `timeBase` 即为秒。音视频流头缺少时长时，工具可从同一源和时基的 v2 显示索引读取每帧 PTS 和时长，按最早起点到最晚终点计算范围。索引时间缺失或与已知起点不一致时省略时长。可选的 `averageRate` 表示平均帧率。单张导入的 PNG 或 JPEG 在视频流上返回 `still: true`，放入时间线时由片段指定显示时长。可选的 `inputStartTime` 是容器报告的起始时间（有理数秒）。FFmpeg 确定性裁剪使用输入播放时间：将源 PTS 乘以时基后减去该输入的 `inputStartTime`。音频、视频分别保留相对同一输入起点的偏移。此读取方式也适用于已有资产。
+
+规划工具 `get_contact_sheet` 接受同一素材标识和可选的 `observation`。指定视频流后，`overview` 抽样，`inspect` 按原片时间范围连续取帧。时间清单记录模型收到的 JPEG 的 SHA-256 摘要。云模型的预览帧许可由项目策略 `framePreviewDestination` 绑定到该模型的 HTTPS 来源。[请求、选区和图像交付示例](18-agent-video-observation-tools.md)
 
 ## 4. EditPlan 与 EditGraph
 
@@ -195,13 +197,14 @@ type TrimOperation = OperationBase & {
   speed?: Rational; // 播放速度（缺省 1），source = record × speed
   reverse?: boolean; // 画面与声音倒放（单段 ≤ 30 秒）
   frameHold?: Rational; // 定格：整段只显示这个媒体时刻的那一帧，声音照常走；与 reverse / ≠1× speed 互斥
+  pixelProgram?: { red: string; green: string; blue: string; activeRange?: TimeRange };
 };
-type TransformOperation = TrimOperation & {
+type TransformOperation = Omit<TrimOperation, "pixelProgram"> & {
   crop: { x: string; y: string; width: string; height: string };
   scale: { width: string; height: string };
   rotationDegrees: RotationDegrees; // 只能是 ROTATIONS 之一
 };
-type AudioOperation = TrimOperation & { gainMilli: string; mute: boolean }; // fadeIn/fadeOut 同样可用（afade）
+type AudioOperation = Omit<TrimOperation, "pixelProgram"> & { gainMilli: string; mute: boolean }; // fadeIn/fadeOut 同样可用（afade）
 type TransitionOperation = OperationBase & {
   leftClipId: string;
   rightClipId: string;
@@ -231,6 +234,10 @@ type AcceptedEditPlan = EditPlanDraftV1 & {
 模型只提交 `EditPlanDraftV1`，不拥有 `planId/revision/runId/idempotencyKey/planHash`。这些字段由 agent-worker 上下文和 daemon 生成；daemon 以 `runId + toolCallId` 形成持久幂等键并分配 Plan 标识。
 
 模型 wire 按操作类型使用五个封闭数组，避免复杂 union；每个数组元素字段全部 required，以零值/空数组表达无操作。daemon 按全局 `order + opId` 排序并规范化为内部 discriminated `EditOperation` DAG；重复 order/opId、跨类型重复 clip 或非法依赖均拒绝。
+
+规划模型可以在视频片段上填写 `pixelProgram`，通过已有的 `validate_edit_plan` 和 `submit_edit_plan` 提出画面修改。三个表达式分别计算输出的红、绿、蓝通道。输入 `r/g/b` 为当前位置的颜色，`x/y` 为从左上角开始的归一化坐标，`t` 为该轨道转场重叠前的记录时间（秒）。例如 `{red:"sampleR(1-x,y)",green:"sampleG(1-x,y)",blue:"sampleB(1-x,y)"}` 将画面左右镜像。表达式可以组合取样、算术、条件、三角函数和颜色混合，随位置与时间连续变化。
+
+可选的 `activeRange` 在相同轨道时钟上限定生效区间，含起点、不含终点。选区审批按节目时钟校验原效果和新效果实际影响的范围。工作站使用 FFmpeg 在本机逐帧计算，预览和导出读取同一份方案。[表达式契约](../packages/contracts/src/pixel-program.ts)
 
 `GenerationRequest` 至少包含：
 

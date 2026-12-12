@@ -169,6 +169,7 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
       draft.subtitleOperations.length ||
       draft.trimOperations[0]?.fadeIn ||
       draft.trimOperations[0]?.fadeOut ||
+      draft.trimOperations[0]?.pixelProgram ||
       draft.trimOperations[0]?.trackId !== "v1" ||
       !g?.maskApprovalId ||
       g.frameCount !== "9" ||
@@ -319,6 +320,7 @@ export function assertRenderablePreview(draft: EditPlanDraftV1): void {
       }
     });
     for (const op of list) {
+      if (op.pixelProgram?.activeRange) assertPositiveRange(op.pixelProgram.activeRange);
       if (op.overlayX !== undefined || op.overlayY !== undefined) {
         if (trackId === "v1") {
           editorFailure("CAPABILITY_UNAVAILABLE", "Omit overlayX and overlayY on v1, including zero offsets");

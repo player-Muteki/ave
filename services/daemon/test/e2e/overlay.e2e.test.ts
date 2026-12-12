@@ -17,6 +17,9 @@ import {
   meanLuma,
   meanLumaInCrop,
   importMedia,
+  clipDraft,
+  deliver,
+  probeJson,
   createHarness,
 } from "./harness.js";
 
@@ -30,6 +33,56 @@ afterEach(async () => {
 });
 
 describe("@ave/daemon R2 real FFmpeg E2E — overlay", () => {
+  it("imports PNG and JPEG stills and positions a transparent image over the original picture and sound", async () => {
+    const { client, mediaDir } = await harness.openWorkbench("ave-still-overlay-");
+    const base = path.join(mediaDir, "base.mp4");
+    await execFileAsync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=blue:s=128x72:r=20:d=2",
+      "-f", "lavfi", "-i", "sine=f=550:sample_rate=48000:duration=2", "-c:v", "libx264", "-c:a", "aac", base]);
+    const { projectId } = await client.createProject({ requestId: "project", title: "Image overlays" });
+    const footage = await importMedia(client, projectId, base, "footage");
+    const uploadImage = async (name: string, type: string, filter: string) => {
+      const file = path.join(mediaDir, name);
+      await execFileAsync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", filter, "-frames:v", "1", file]);
+      const image = new File([new Uint8Array(await readFile(file))], name, { type });
+      const asset = await new SourceImport(projectId, image, name).transfer(createUploadChannels(client), sha256HexBrowserSafe);
+      expect(asset.streams).toMatchObject([{ kind: "video", still: true, width: 64, height: 32 }]);
+      const [daemon] = harness.daemons;
+      const metadata = await daemon!.store.projects.plannerAssetMetadata(projectId, asset.assetId, asset.original.sha256,
+        daemon!.ownerPrincipal());
+      expect(metadata.streams).toMatchObject([{ kind: "video", still: true }]);
+      return asset;
+    };
+    const png = await uploadImage("cutout.png", "image/png",
+      "nullsrc=s=64x32,format=gbrap,geq=r=255:g=255:b=255:a='if(lt(X,W/2),255,0)',format=rgba");
+    await uploadImage("reference.jpg", "image/jpeg", "color=white:s=64x32");
+    const project = await client.getProject(projectId);
+    const draft = clipDraft(project, footage, { tag: "base", intent: "Add the cutout during the middle second" });
+    const layer = clipDraft(project, png, { tag: "layer", intent: "Overlay" }).trimOperations[0]!;
+    layer.trackId = "v2";
+    layer.sourceRange.duration = { num: "1", den: "1" };
+    layer.recordRange = { start: { num: "1", den: "2" }, duration: layer.sourceRange.duration };
+    draft.trimOperations.push({ ...layer, overlayX: "32", overlayY: "24" });
+    draft.transformOperations.push({ ...layer, opId: "size", crop: { x: "0", y: "0", width: "64", height: "32" },
+      scale: { width: "32", height: "16" }, rotationDegrees: "0" });
+    const result = await deliver(client, draft, mediaDir, "composite");
+    const { streams, format } = await probeJson(result);
+    expect(streams).toMatchObject([{ codec_type: "video", width: 128, height: 72 }, { codec_type: "audio" }]);
+    expect(Number(format.duration)).toBeCloseTo(2, 2);
+    const baseLuma = await meanLumaInCrop(base, "crop=8:8:36:28", 1);
+    expect(await meanLumaInCrop(result, "crop=8:8:36:28", 1)).toBeGreaterThan(baseLuma + 120);
+    for (const [at, x] of [[0.25, 36], [1.75, 36], [1, 52], [1, 16]] as const) {
+      expect(Math.abs(await meanLumaInCrop(result, `crop=8:8:${x}:28`, at) - baseLuma)).toBeLessThan(5);
+    }
+    const { stdout: pcm } = await execFileAsync("ffmpeg", ["-v", "error", "-ss", "0.75", "-i", result,
+      "-map", "0:a:0", "-t", "0.5", "-ar", "48000", "-ac", "1", "-f", "s16le", "-"], { encoding: "buffer" });
+    let upwardCrossings = 0;
+    for (let i = 2; i < pcm.length; i += 2) {
+      if (pcm.readInt16LE(i - 2) <= 0 && pcm.readInt16LE(i) > 0) upwardCrossings++;
+    }
+    expect(Math.abs(upwardCrossings - 275)).toBeLessThan(3);
+    client.close();
+  }, 120_000);
+
   it("fades one clip's picture and sound in and out on the approved lengths", async () => {
     const { client, mediaDir } = await harness.openWorkbench("ave-fade-", "mediaDir");
     await generateGoldenMedia(mediaDir);

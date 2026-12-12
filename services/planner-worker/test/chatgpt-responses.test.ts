@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   NativePlannerLoop,
   videoPlannerPromptSignature,
+  type VideoToolCall,
 } from "../src/index.js";
 import { ChatGptResponses, completedOutput } from "../src/chatgpt-responses.js";
 
@@ -19,6 +20,77 @@ function stream(events: unknown[]) {
   );
 }
 afterEach(() => vi.unstubAllGlobals());
+
+it("exposes scoped pixel edits on the ChatGPT wire and dispatches the validated proposal", async () => {
+  const range = { start: { num: "0", den: "1" }, duration: { num: "3", den: "1" } };
+  const pixelProgram = {
+    red: "sampleR(x+0.02*sin(y*20+t*3),y)",
+    green: "g",
+    blue: "mix(b,1,0.15+0.15*sin(t*2))",
+    activeRange: { start: { num: "1", den: "1" }, duration: { num: "1", den: "1" } },
+  };
+  const draft = {
+    schemaVersion: "video.edit-plan/v1", projectId: "project", baseTimelineRevision: "0",
+    baseAssetManifestHash: "b".repeat(64), intent: "让画面的红色波动，蓝色呼吸一秒",
+    trimOperations: [{
+      opId: "trim-1", order: "1", trackId: "v1", clipId: "clip-1", recordRange: range, sourceRange: range,
+      source: { assetId: "source", assetContentHash: "a".repeat(64), streamUid: "video-0", probeRevision: "1" },
+      frameHold: null, pixelProgram,
+    }],
+    audioOperations: [], transformOperations: [], transitionOperations: [], subtitleOperations: [],
+    generationRequests: [], qaRequirements: [], externalDestinations: [], maxCostMicros: "0",
+  };
+  const completion = (name: string) => stream([{ type: "response.completed", response: { output: [{
+    type: "function_call", namespace: "ave", call_id: name, name, arguments: JSON.stringify(draft),
+  }] } }]);
+  const mock = vi.fn()
+    .mockResolvedValueOnce(completion("validate_edit_plan"))
+    .mockResolvedValueOnce(completion("submit_edit_plan"));
+  vi.stubGlobal("fetch", mock);
+  const calls: VideoToolCall[] = [];
+  const result = await new NativePlannerLoop({
+    projectId: draft.projectId, runId: "run", sessionId: "session", promptSignature: videoPlannerPromptSignature(),
+    provider: new ChatGptResponses("fixture-token", "fixture-model", 30000),
+    callTool: async call => {
+      calls.push(call);
+      return call.tool === "submit_edit_plan" ? { planId: "visual-plan" } : { ok: true };
+    },
+    onEvent: () => {},
+  }).execute(draft.intent);
+
+  expect(result).toMatchObject({ status: "settled", planId: "visual-plan" });
+  expect(calls.map(c => c.tool)).toEqual(["get_project_snapshot", "validate_edit_plan", "submit_edit_plan"]);
+  const wire = JSON.parse(mock.mock.calls[0][1].body);
+  expect(wire.tools[0]).toMatchObject({ type: "namespace", name: "ave" });
+  for (const call of calls) {
+    if (call.tool !== "validate_edit_plan" && call.tool !== "submit_edit_plan") continue;
+    expect(call.args.trimOperations[0].pixelProgram).toEqual(pixelProgram);
+    expect(call.args.trimOperations[0]).not.toHaveProperty("frameHold");
+    const tool = wire.tools[0].tools.find((entry: { name: string }) => entry.name === call.tool);
+    expect(tool.strict).toBe(true);
+    const fields = tool.parameters.properties;
+    const trim = fields.trimOperations.items;
+    expect(trim.required).toContain("pixelProgram");
+    expect(trim.properties.pixelProgram.anyOf).toEqual([
+      expect.objectContaining({
+        type: "object", additionalProperties: false,
+        required: expect.arrayContaining(["red", "green", "blue", "activeRange"]),
+        properties: expect.objectContaining({
+          red: expect.objectContaining({ type: "string" }),
+          green: expect.objectContaining({ type: "string" }),
+          blue: expect.objectContaining({ type: "string" }),
+          activeRange: { anyOf: [expect.objectContaining({ type: "object" }), { type: "null" }] },
+        }),
+      }),
+      { type: "null" },
+    ]);
+    expect(fields.transformOperations.items.properties).not.toHaveProperty("pixelProgram");
+    expect(fields.audioOperations.items.properties).not.toHaveProperty("pixelProgram");
+  }
+  const next = JSON.parse(mock.mock.calls[1][1].body);
+  expect(next.input.at(-1)).toEqual({ type: "function_call_output", call_id: "validate_edit_plan", output: '{"ok":true}' });
+});
+
 it("only dispatches completed tool calls and retains reasoning and call IDs across turns", async () => {
   const call = {
     type: "function_call",
@@ -89,6 +161,75 @@ it("rejects an interrupted or failed response before dispatch", async () => {
   await expect(
     completedOutput(stream([{ type: "response.failed" }])),
   ).rejects.toThrow();
+});
+
+it.each([
+  [{ type: "response.failed", response: { error: { code: "context_length_exceeded", message: "private" } } },
+    "RESOURCE_EXHAUSTED", "上下文"],
+  [{ type: "response.incomplete", response: { incomplete_details: { reason: "max_output_tokens" } } },
+    "RESOURCE_EXHAUSTED", "输出额度"],
+  [{ type: "error", code: "insufficient_quota", message: "private" }, "RESOURCE_EXHAUSTED", "可用额度"],
+  [{ type: "response.failed", response: { error: { code: "private", message: "private" } } },
+    "UPSTREAM_UNAVAILABLE", "ChatGPT 报告"],
+  [{ type: "response.completed", response: { output: [null] } }, "SCHEMA_UNSUPPORTED", "响应格式"],
+  [{ type: "response.in_progress" }, "UPSTREAM_UNAVAILABLE", "连接"],
+] as const)("preserves a safe provider diagnosis in the failed planning run (%#)", async (event, code, detail) => {
+  const fetch = vi.fn().mockResolvedValue(stream([event]));
+  vi.stubGlobal("fetch", fetch);
+  const result = await new NativePlannerLoop({
+    projectId: "p", runId: "r", sessionId: "s", promptSignature: videoPlannerPromptSignature(),
+    provider: new ChatGptResponses("private", "fixture", 30000), callTool: async () => ({}), onEvent: () => {},
+  }).execute("检查画面");
+  expect(result).toMatchObject({ status: "failed", error: { code, sanitizedDetail: expect.stringContaining(detail) } });
+  expect(JSON.stringify(result)).not.toContain("private");
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("distinguishes malformed SSE, a network failure, request timeout and cancellation", async () => {
+  await expect(completedOutput(new Response("data: {private\n\n")))
+    .rejects.toMatchObject({ code: "SCHEMA_UNSUPPORTED", message: expect.stringContaining("格式") });
+  const fetch = vi.fn()
+    .mockRejectedValueOnce(new TypeError("private network detail"))
+    .mockImplementation((_url, init: RequestInit) => new Promise((_resolve, reject) => {
+      const signal = init.signal!;
+      if (signal.aborted) reject(signal.reason);
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }));
+  vi.stubGlobal("fetch", fetch);
+  const provider = new ChatGptResponses("private", "fixture", 25);
+  const request = (signal = new AbortController().signal) => provider.complete([], [], signal);
+  await expect(request()).rejects.toMatchObject({ code: "UPSTREAM_UNAVAILABLE", message: expect.stringContaining("无法连接") });
+  await expect(request()).rejects.toMatchObject({ code: "UPSTREAM_UNAVAILABLE", message: expect.stringContaining("超时") });
+  await expect(request(AbortSignal.abort())).rejects.toMatchObject({ code: "CANCELLED" });
+});
+
+it("keeps a refused parallel tool batch atomic and rejects completed call ids on replay", async () => {
+  const call = { type: "function_call", namespace: "ave", name: "get_plan", call_id: "first", arguments: "{}" };
+  const batch = (...calls: unknown[]) => stream([{ type: "response.completed", response: { output: calls } }]);
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(batch(call, call))
+    .mockResolvedValueOnce(batch(call))
+    .mockResolvedValueOnce(batch(call)));
+  const provider = new ChatGptResponses("private", "fixture", 30000);
+  const request = () => provider.complete([], [], new AbortController().signal);
+  await expect(request()).rejects.toMatchObject({ code: "SCHEMA_UNSUPPORTED" });
+  await expect(request()).resolves.toMatchObject({ toolCalls: [{ id: "first" }] });
+  await expect(request()).rejects.toMatchObject({ code: "SCHEMA_UNSUPPORTED" });
+});
+
+it("keeps quota details private and does not retransmit an image on a transient HTTP failure", async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: { code: "insufficient_quota", message: "private" } }, { status: 429 }))
+    .mockResolvedValueOnce(new Response("private", { status: 503 }));
+  vi.stubGlobal("fetch", fetch);
+  const provider = new ChatGptResponses("private", "fixture", 30000);
+  const signal = new AbortController().signal;
+  await expect(provider.complete([], [], signal)).rejects.toMatchObject({
+    code: "RESOURCE_EXHAUSTED", retryable: false, message: expect.stringContaining("HTTP 429"),
+  });
+  await expect(provider.complete([{ role: "user", content: "看图", image: { mediaType: "image/jpeg", data: "/9j/2Q==" } }], [], signal))
+    .rejects.toMatchObject({ code: "UPSTREAM_UNAVAILABLE", message: expect.stringContaining("HTTP 503") });
+  expect(fetch).toHaveBeenCalledTimes(2);
 });
 
 it("publishes complete public commentary immediately, once, while the response is still open", async () => {

@@ -47,7 +47,7 @@ FilmCraft 是候选确定性执行后端，**不是新的 Agent 控制面**。�
 | --- | --- | --- |
 | `get_project_snapshot` | `projectId` | 紧凑镜头、当前 Revision、后端能力；assets（≤64，带 contentHash 与最新 analysisState）、plans（≤32）、jobs（≤64）、approval/pendingApproval 计数，不下发整份时间线 |
 | `get_asset_metadata` | `assetId + contentHash` | 流表（含 averageRate）+ 输出时长/帧数（读 CAS 内 probe/index），有界元数据 |
-| `get_contact_sheet` | 镜头、帧索引、数量、用途 | 限尺寸/数量的派生图像引用；记录预算 |
+| `get_contact_sheet` | `assetId + contentHash`，可指定视频流、观察模式、范围与帧数 | 默认返回流信息。概览或逐帧追看时，模型收到 JPEG 和原片时间清单，每次最多 8 帧。[视频观察工具](18-agent-video-observation-tools.md) |
 | `get_audio_context` | 资产、区间、转写配置 ID | 音频元数据/已存在转写；云转写需用户另行批准 |
 | `validate_edit_plan` | 候选 EditPlan | schema + 业务错误；不落库、不执行 |
 | `submit_edit_plan` | `EditPlanDraftV1`（不含持久标识） | daemon 分配 `planId/revision/planHash`，按 runId/toolCallId 幂等持久化 proposed plan 后 terminate |

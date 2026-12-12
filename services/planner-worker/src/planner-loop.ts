@@ -4,7 +4,8 @@ import {
   editorFailure,
   type EditorEvent,
 } from "@ave/contracts";
-import { sha256Hex, type VideoToolCall } from "./ipc.js";
+import { MAX_PLANNER_SHEETS_PER_TURN, sha256Hex, type RequestedObservation, type VideoToolCall } from "./ipc.js";
+import { MAX_OBSERVATION_BYTES_PER_TURN, readObservationSheet, type ObservationReceipt } from "./observation.js";
 import { VIDEO_PLANNER_PROMPT, videoPlannerPromptSignature } from "./prompt.js";
 import { enforceContextBudget, type PlannerMessage, type PlannerProvider } from "./provider.js";
 import { PLANNER_OPENAI_TOOLS, validateModelToolCall } from "./tool-schemas.js";
@@ -21,10 +22,12 @@ export interface PlannerLoopOptions {
   promptSignature: string;
   provider: PlannerProvider;
   history?: Array<{ prompt: string; reply: string }>;
+  requestedObservation?: RequestedObservation;
   maxTurns?: number;
   maxToolResultChars?: number;
   maxMessages?: number;
   callTool: (call: VideoToolCall) => Promise<unknown>;
+  authorizeObservations?: (toolCallIds: string[]) => Promise<void>;
   onEvent: (event: EditorEvent) => void;
 }
 
@@ -94,20 +97,43 @@ export class NativePlannerLoop {
         return { status: "interrupted", reason: "aborted before first model turn" };
       }
 
-      const messages: PlannerMessage[] = [
-        { role: "system", content: VIDEO_PLANNER_PROMPT },
-        {
-          role: "user",
-          content:
-            `The daemon bound this planning run to projectId "${this.options.projectId}".\n\n` +
-            `Canonical project snapshot:\n${JSON.stringify(initialSnapshot)}\n\n` +
-            (this.options.history?.length
-              ? `Earlier completed exchanges in this project (oldest first). Use them to resolve follow-ups. Consult the current snapshot and get_plan for the actual state of proposed edits:\n${JSON.stringify(this.options.history)}\n\n`
-              : "") +
-            `User edit request:\n${userPrompt}`,
-        },
-      ];
+      const userMessage: Extract<PlannerMessage, { role: "user" }> = {
+        role: "user",
+        content:
+          `The daemon bound this planning run to projectId "${this.options.projectId}".\n\n` +
+          `Canonical project snapshot:\n${JSON.stringify(initialSnapshot)}\n\n` +
+          (this.options.history?.length
+            ? `Earlier completed exchanges in this project (oldest first). Use them to resolve follow-ups. Consult the current snapshot and get_plan for the actual state of proposed edits:\n${JSON.stringify(this.options.history)}\n\n`
+            : ""),
+      };
+      const messages: PlannerMessage[] = [{ role: "system", content: VIDEO_PLANNER_PROMPT }, userMessage];
+      const pendingSheets = new Map<Extract<PlannerMessage, { role: "user" | "tool" }>, {
+        toolCallId: string; receipt: ObservationReceipt;
+      }>();
+      if (this.options.requestedObservation) {
+        const call = {
+          protocolVersion: "1", tool: "get_contact_sheet", args: this.options.requestedObservation,
+          toolCallId: sha256Hex(`${this.options.runId}:user-requested-overview`),
+        } as const;
+        const event = { tool: call.tool, source: "user" };
+        this.emit("agent.tool_execution_start", event, call.toolCallId);
+        try {
+          const output = await this.options.callTool(call);
+          const sheet = readObservationSheet(call, output, MAX_OBSERVATION_BYTES_PER_TURN, maxToolResultChars);
+          if (!sheet) editorFailure("CAPABILITY_UNAVAILABLE", "所选素材范围内没有可供模型查看的画面。");
+          userMessage.content += `User-requested source frame manifest:\n${sheet.content}\n\n`;
+          userMessage.image = sheet.image;
+          pendingSheets.set(userMessage, { toolCallId: call.toolCallId, receipt: sheet.receipt });
+          this.emit("agent.tool_execution_end", {
+            ...event, ok: true, summary: `已提取 ${sheet.receipt.frames.length} 帧，尚无模型接收回执`,
+          }, call.toolCallId);
+        } catch (error) {
+          this.emit("agent.tool_execution_end", { ...event, ok: false, code: describeEditorError(error).code }, call.toolCallId);
+          throw error;
+        }
+      }
 
+      userMessage.content += `User edit request:\n${userPrompt}`;
       for (let turn = 1; turn <= maxTurns; turn += 1) {
         if (this.abortController.signal.aborted) {
           return { status: "interrupted", reason: "aborted by operator" };
@@ -119,6 +145,15 @@ export class NativePlannerLoop {
         }
 
         const bounded = enforceContextBudget(messages, maxMessages, maxToolResultChars);
+        const delivering = [...pendingSheets].filter(([message]) => bounded.includes(message));
+        if (userMessage.image && !bounded.includes(userMessage))
+          editorFailure("RESOURCE_EXHAUSTED", "所选画面超过本轮模型上下文限制。");
+        if (delivering.length) {
+          if (!this.options.authorizeObservations)
+            editorFailure("PERMISSION_DENIED", "Video observation delivery requires authorization");
+          await this.options.authorizeObservations(delivering.map(([, sheet]) => sheet.toolCallId));
+          if (this.abortController.signal.aborted) return { status: "interrupted", reason: "aborted before image delivery" };
+        }
         let reportedCommentary = false;
         const report = (text: string) => {
           if (this.abortController.signal.aborted || !text.trim()) return;
@@ -131,6 +166,16 @@ export class NativePlannerLoop {
           this.abortController.signal,
           report,
         );
+        for (const [message, { receipt, toolCallId }] of pendingSheets) {
+          if (bounded.includes(message)) {
+            this.emit("agent.observation_delivered", {
+              delivery: "images_attached", ...(message.role === "user" && { source: "user" }), ...receipt,
+            }, toolCallId);
+          }
+          // Future turns retain source/frame references, never image bytes.
+          delete message.image;
+        }
+        pendingSheets.clear();
         if (this.abortController.signal.aborted) return { status: "interrupted", reason: "aborted during model turn" };
 
         this.emit("agent.turn", {
@@ -177,6 +222,7 @@ export class NativePlannerLoop {
           return { status: "settled", summary };
         }
 
+        let observationBudget = MAX_OBSERVATION_BYTES_PER_TURN;
         for (const tc of completion.toolCalls) {
           if (this.abortController.signal.aborted) {
             return { status: "interrupted", reason: "aborted during tool loop" };
@@ -218,14 +264,30 @@ export class NativePlannerLoop {
           }
 
           try {
+            if (validated.tool === "get_contact_sheet" && validated.args.observation &&
+                (pendingSheets.size >= MAX_PLANNER_SHEETS_PER_TURN || observationBudget <= 0))
+              editorFailure("RESOURCE_EXHAUSTED", "Request additional video observations in a separate turn");
             const output = await this.options.callTool(validated);
-            this.emit("agent.tool_execution_end", { tool: validated.tool, ok: true }, causationId);
-            messages.push({
-              role: "tool",
-              tool_call_id: tc.id,
-              name: validated.tool,
-              content: JSON.stringify(output),
-            });
+            const sheet = validated.tool === "get_contact_sheet"
+              ? readObservationSheet(validated, output, observationBudget, maxToolResultChars)
+              : undefined;
+            const message: Extract<PlannerMessage, { role: "tool" }> = {
+              role: "tool", tool_call_id: tc.id, name: validated.tool,
+              content: sheet?.content ?? JSON.stringify(output),
+            };
+            if (sheet) {
+              message.image = sheet.image;
+              observationBudget -= sheet.byteLength;
+              pendingSheets.set(message, { toolCallId: validated.toolCallId, receipt: sheet.receipt });
+            }
+            const preview = validated.tool === "get_contact_sheet"
+              ? sheet ? `已提取 ${sheet.receipt.frames.length} 帧，尚无模型接收回执`
+                : validated.args.observation ? "本次未返回可发送的画面" : "已读取视频流和索引信息"
+              : undefined;
+            this.emit("agent.tool_execution_end", {
+              tool: validated.tool, ok: true, ...(preview && { summary: preview }),
+            }, causationId);
+            messages.push(message);
 
             if (validated.tool === "submit_edit_plan") {
               const submitted = (output ?? {}) as { planId?: string; planHash?: string };

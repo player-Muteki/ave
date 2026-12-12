@@ -80,8 +80,14 @@ function main(): void {
           promptSignature: message.promptSignature,
           provider,
           history: message.history,
+          requestedObservation: message.requestedObservation,
           maxTurns: message.provider.maxTurns,
           callTool: invokeTool,
+          authorizeObservations: async (toolCallIds) => {
+            const reply = await channel.request({ kind: "authorize_observations", requestId: newRequestId(), toolCallIds });
+            if (reply.kind !== "tool_result" || !reply.ok)
+              editorFailure("PERMISSION_DENIED", "Video observation delivery is no longer authorized");
+          },
           onEvent: (event) => {
             channel.sendValidated({ kind: "event", event }, WorkerToDaemonSchema);
           },

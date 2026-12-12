@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pixelExpressionSchema } from "./pixel-program.js";
 
 export const VIDEO_PROTOCOL_VERSION = "1" as const;
 export const VIDEO_PLUGIN_ID = "video-editor" as const;
@@ -179,7 +180,7 @@ export const PlannerAssetMetadataSchema = z.object({
   inputStartTime: RationalSchema.optional(),
   streams: z.array(StreamDescriptorSchema.pick({
     streamUid: true, kind: true, codec: true, timeBase: true,
-    averageRate: true, width: true, height: true, sampleRate: true,
+    averageRate: true, width: true, height: true, sampleRate: true, still: true,
   }).extend({
     startPts: RationalSchema.shape.num.optional(),
     durationTicks: uint.optional(),
@@ -246,6 +247,18 @@ const TrimOperationSchema = z
     frameHold: RationalSchema.optional(),
   })
   .strict();
+export const PixelProgramSchema = z.object({
+  red: pixelExpressionSchema,
+  green: pixelExpressionSchema,
+  blue: pixelExpressionSchema,
+  /** Half-open range in track time. Absent applies to the entire segment. */
+  activeRange: TimeRangeSchema.optional(),
+}).strict();
+export type PixelProgram = z.infer<typeof PixelProgramSchema>;
+
+const VideoTrimOperationSchema = TrimOperationSchema.extend({
+  pixelProgram: PixelProgramSchema.optional(),
+});
 const TransformOperationSchema = TrimOperationSchema.extend({
   crop: z.object({ x: uint, y: uint, width: uint, height: uint }).strict(),
   scale: z.object({ width: uint, height: uint }).strict(),
@@ -505,7 +518,7 @@ export const EditPlanDraftV1Schema = z
      * before this field delivers exactly what it used to.
      */
     outputRange: TimeRangeSchema.optional(),
-    trimOperations: z.array(TrimOperationSchema).max(1024),
+    trimOperations: z.array(VideoTrimOperationSchema).max(1024),
     transformOperations: z.array(TransformOperationSchema).max(1024),
     audioOperations: z.array(AudioOperationSchema).max(1024),
     // Optional so every plan written before track audio existed stays valid.
@@ -913,6 +926,30 @@ const savedPlanArgs = z.object({ planId: id }).strict();
 // union below enforces the two mutually exclusive shapes before invoking the daemon.
 export const EstimateTimelineModelParameters = EditPlanDraftV1Schema.partial().extend(savedPlanArgs.partial().shape);
 
+const observationRange = TimeRangeSchema.extend({
+  start: RationalSchema.extend({ num: uint }),
+  duration: RationalSchema.extend({ num: z.string().regex(/^[1-9][0-9]*$/) }),
+});
+export const VIDEO_OBSERVATION_MAX_FRAMES = 8;
+const observationFields = {
+  streamUid: id,
+  maxFrames: z.number().int().min(1).max(VIDEO_OBSERVATION_MAX_FRAMES).optional(),
+};
+export const VideoObservationRequestSchema = z.union([
+  z.object({
+    ...observationFields,
+    mode: z.literal("overview"),
+    sourceRange: observationRange.optional(),
+  }).strict(),
+  z.object({
+    ...observationFields,
+    mode: z.literal("inspect"),
+    sourceRange: observationRange,
+    cursor: z.string().min(1).max(1024).optional(),
+  }).strict(),
+]);
+export type VideoObservationRequest = z.infer<typeof VideoObservationRequestSchema>;
+
 const toolEnvelope = z.object({ protocolVersion: z.literal("1"), toolCallId: id }).strict();
 export const VideoToolCallSchema = z.discriminatedUnion("tool", [
   toolEnvelope.extend({ tool: z.literal("get_project_snapshot"), args: ProjectRequestSchema }),
@@ -937,7 +974,7 @@ export const VideoToolCallSchema = z.discriminatedUnion("tool", [
   toolEnvelope.extend({ tool: z.literal("submit_edit_plan"), args: EditPlanDraftV1Schema }),
   toolEnvelope.extend({
     tool: z.literal("get_contact_sheet"),
-    args: z.object({ assetId: id, contentHash: sha256 }).strict(),
+    args: z.object({ assetId: id, contentHash: sha256, observation: VideoObservationRequestSchema.optional() }).strict(),
   }),
   toolEnvelope.extend({ tool: z.literal("get_qa_report"), args: z.object({ jobId: id }).strict() }),
   toolEnvelope.extend({
@@ -1345,6 +1382,11 @@ export const ModelStageSchema = z.enum([
   "qa",
 ]);
 export type ModelStage = z.infer<typeof ModelStageSchema>;
+export const CHATGPT_PLANNER_ORIGIN = "https://api.openai.com";
+export const FramePreviewDestinationSchema = z.string().max(2048).regex(/^https:\/\//).refine(
+  (value) => URL.canParse(value) && new URL(value).origin === value,
+  { message: "Expected a canonical HTTPS origin without a path, user info, query, or fragment" },
+);
 export const ModelPolicySchema = z
   .object({
     provider: z.string().min(1).max(128),
@@ -1353,15 +1395,23 @@ export const ModelPolicySchema = z
     location: z.enum(["local", "cloud"]),
     maxFrames: uint.optional(),
     note: z.string().max(512).optional(),
+    framePreviewDestination: FramePreviewDestinationSchema.optional(),
     enabled: z.boolean(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (p) => p.framePreviewDestination === undefined || (
+      p.location === "cloud" && p.stages.includes("planning") &&
+      (p.provider !== "chatgpt" || p.framePreviewDestination === CHATGPT_PLANNER_ORIGIN)
+    ),
+    { message: "Frame previews must be scoped to a cloud planning model and its destination" },
+  );
 export type ModelPolicy = z.infer<typeof ModelPolicySchema>;
 export const SetModelPolicyInputSchema = z
-  .object({ requestId, projectId: id, policy: ModelPolicySchema })
+  .object({ requestId, projectId: id, policy: ModelPolicySchema, expectedPolicy: ModelPolicySchema.optional() })
   .strict();
 export type SetModelPolicyInput = z.infer<typeof SetModelPolicyInputSchema>;
-export const ModelPolicyResultSchema = ModelPolicySchema.extend({ requestId, projectId: id }).strict();
+export const ModelPolicyResultSchema = ModelPolicySchema.safeExtend({ requestId, projectId: id }).strict();
 export const setModelPolicyRpc = {
   name: "video.v1.set_model_policy",
   input: SetModelPolicyInputSchema,

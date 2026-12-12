@@ -46,6 +46,7 @@ export function assetTiming(
       width,
       height,
       sampleRate,
+      still,
     }) => {
       const stream = byIndex.get(streamIndex);
       const sameClock =
@@ -69,6 +70,7 @@ export function assetTiming(
         width,
         height,
         sampleRate,
+        ...(still && { still }),
         startPts: Number.isSafeInteger(start)
           ? String(start)
           : measured?.first.toString(),

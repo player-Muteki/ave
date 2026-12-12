@@ -9,6 +9,23 @@ import { AveStore, resolveAveHome } from "../src/index.js";
 const OWNER: EditorPrincipal = { principalId: "owner", role: "owner", projectIds: null };
 const tempDirs: string[] = [];
 
+it("rejects stale model policy updates racing a frame-preview revocation", async () => {
+  const { store } = await createTempEnv();
+  try {
+    const { projectId } = store.projects.createProject({ requestId: "p", title: "画面授权", principal: OWNER });
+    const policy = store.plans.setModelPolicy({ projectId, requestId: "allow", policy: {
+      provider: "custom", modelId: "vision", enabled: true, location: "cloud", stages: ["planning", "qa"],
+      note: "保留", maxFrames: "8", framePreviewDestination: "https://model.example",
+    } }, OWNER);
+    const { framePreviewDestination: _, ...revoked } = policy;
+    store.plans.setModelPolicy({ projectId, requestId: "revoke", expectedPolicy: policy, policy: revoked }, OWNER);
+    expect(() => store.plans.setModelPolicy({
+      projectId, requestId: "stale", expectedPolicy: policy, policy: { ...policy, maxFrames: "4" },
+    }, OWNER)).toThrow(/授权已变化/);
+    expect(store.plans.listModelPolicies(projectId, OWNER)).toEqual([revoked]);
+  } finally { store.close(); }
+});
+
 it("restores request context and answers, and links equal-hash plans through their actual approvals", async () => {
   const { root, store } = await createTempEnv();
   const project = store.projects.createProject({ requestId: "request-history", title: "请求隔离", principal: OWNER });

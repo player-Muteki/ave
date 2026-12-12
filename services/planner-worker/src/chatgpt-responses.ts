@@ -1,8 +1,10 @@
 import { editorFailure } from "@ave/contracts";
-import type {
-  PlannerCompletionResult,
-  PlannerMessage,
-  PlannerProvider,
+import {
+  hasObservationImage,
+  type PlannerObservationImage,
+  type PlannerCompletionResult,
+  type PlannerMessage,
+  type PlannerProvider,
 } from "./provider.js";
 import type { OpenAiToolDefinition } from "./tool-schemas.js";
 
@@ -19,6 +21,77 @@ interface OutputItem {
   content?: Array<{ type?: string; text?: string; refusal?: string }>;
 }
 
+function protocolFailure(): never {
+  editorFailure("SCHEMA_UNSUPPORTED", "ChatGPT 返回的响应格式无效。请重新发送本次请求。");
+}
+
+function connectionFailure(signal?: AbortSignal, reading = false): never {
+  if (signal?.aborted) {
+    if (signal.reason?.name === "TimeoutError")
+      editorFailure("UPSTREAM_UNAVAILABLE", "等待 ChatGPT 回复超时。请稍后重试，或将编辑分成较小的步骤。");
+    editorFailure("CANCELLED", "已取消本轮 ChatGPT 请求。");
+  }
+  editorFailure("UPSTREAM_UNAVAILABLE", reading
+    ? "与 ChatGPT 的连接在回复完成前中断。请重新发送本次请求。"
+    : "无法连接 ChatGPT。请检查网络后重试。");
+}
+
+// Use only documented reason codes. Upstream message/detail fields may quote project content.
+function providerFailure(reason: unknown, status?: number, incomplete = false): never {
+  const suffix = status ? `（HTTP ${status}）` : "";
+  switch (reason) {
+    case "context_length_exceeded":
+      editorFailure("RESOURCE_EXHAUSTED", "本轮内容超过 ChatGPT 的上下文容量。请缩小选区或在新对话中重试。" + suffix);
+    case "max_output_tokens":
+      editorFailure("RESOURCE_EXHAUSTED", "ChatGPT 在完成这一步前用完了输出额度。请将编辑拆成较小的步骤。" + suffix);
+    case "insufficient_quota":
+      editorFailure("RESOURCE_EXHAUSTED", "ChatGPT 账号当前的可用额度不足。请检查账号用量。" + suffix);
+    case "content_filter":
+    case "content_policy_violation":
+      editorFailure("CAPABILITY_UNAVAILABLE", "ChatGPT 的内容过滤器中止了本次回复。请调整请求。" + suffix);
+    case "rate_limit_exceeded":
+      editorFailure("UPSTREAM_UNAVAILABLE", "ChatGPT 的请求频率已达上限。请稍后重试。" + suffix, status === 429);
+    case "server_error":
+      editorFailure("UPSTREAM_UNAVAILABLE", "ChatGPT 服务暂时无法完成本轮请求。请稍后重试。" + suffix, !!status && status >= 500);
+  }
+  if (status === 401) editorFailure("UNAUTHENTICATED", "ChatGPT 登录已失效。请重新登录。" + suffix);
+  if (status === 403) editorFailure("PERMISSION_DENIED", "ChatGPT 拒绝访问。请检查当前账号和模型权限。" + suffix);
+  if (status === 429)
+    editorFailure("UPSTREAM_UNAVAILABLE", "ChatGPT 用量或频率已达上限。请检查用量或稍后重试。" + suffix, true);
+  if (status)
+    editorFailure("UPSTREAM_UNAVAILABLE", "ChatGPT 模型请求失败。请检查模型设置或稍后重试。" + suffix, status >= 500);
+  editorFailure("UPSTREAM_UNAVAILABLE", incomplete
+    ? "ChatGPT 提前结束了本轮回复。请缩小编辑范围或重新发送请求。"
+    : "ChatGPT 报告本轮请求失败。请稍后重试。");
+}
+
+/** Limit error bodies separately from successful streams; never display or log their contents. */
+async function httpFailure(response: Response, signal: AbortSignal): Promise<never> {
+  let reason: unknown;
+  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
+  if (reader) {
+    try {
+      let json = "";
+      while (json.length <= 8192) {
+        const { value, done } = await reader.read();
+        if (done) {
+          reason = JSON.parse(json)?.error?.code;
+          break;
+        }
+        if (value.length > 8192 - json.length) break;
+        json += value;
+      }
+    } catch {
+      // The numeric HTTP status still identifies the failure.
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
+  if (signal.aborted) connectionFailure(signal, true);
+  return providerFailure(reason, response.status);
+}
+
 function messageText(item: OutputItem): string {
   if (
     item.type !== "message" ||
@@ -29,6 +102,7 @@ function messageText(item: OutputItem): string {
   const parts = Array.isArray(item.content) ? item.content : [];
   return parts
     .map((part) => {
+      if (!part || typeof part !== "object") protocolFailure();
       // Untyped text parts occur on older compatible endpoints.
       if (part.type === "output_text" || part.type == null)
         return typeof part.text === "string" ? part.text : "";
@@ -44,8 +118,9 @@ function messageText(item: OutputItem): string {
 export async function completedOutput(
   response: Response,
   onCommentary?: (text: string) => void,
+  signal?: AbortSignal,
 ): Promise<OutputItem[]> {
-  if (!response.body) throw new Error("模型响应缺少事件流");
+  if (!response.body) protocolFailure();
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   let size = 0;
@@ -64,10 +139,10 @@ export async function completedOutput(
   };
   try {
     for (;;) {
-      const { value, done } = await reader.read();
+      const { value, done } = await reader.read().catch(() => connectionFailure(signal, true));
       buffer += value ?? "";
       size += value?.length ?? 0;
-      if (size > 16_000_000) throw new Error("模型响应超过限制");
+      if (size > 16_000_000) editorFailure("RESOURCE_EXHAUSTED", "ChatGPT 的回复超过 AVE 的接收上限。请将编辑拆成较小的步骤。");
       if (done) buffer += "\n\n";
       let separator;
       while ((separator = /\r?\n\r?\n/.exec(buffer))) {
@@ -79,25 +154,23 @@ export async function completedOutput(
           .map((s) => s.slice(5).trimStart())
           .join("\n");
         if (!data || data === "[DONE]") continue;
-        const event = JSON.parse(data);
+        let event;
+        try { event = JSON.parse(data); } catch { protocolFailure(); }
+        if (!event || typeof event.type !== "string") protocolFailure();
         if (event.type === "response.output_item.done")
           reportItem(event.item, event.output_index);
-        if (
-          event.type === "response.completed" &&
-          Array.isArray(event.response?.output)
-        ) {
-          const items: OutputItem[] = event.response.output;
+        if (event.type === "response.completed") {
+          const items: OutputItem[] = event.response?.output;
+          if (event.response?.status && event.response.status !== "completed") protocolFailure();
+          if (!Array.isArray(items) || items.some(item => !item || typeof item.type !== "string")) protocolFailure();
           items.forEach(reportItem);
           return items;
         }
-        if (
-          ["response.failed", "response.incomplete", "error"].includes(
-            event.type,
-          )
-        )
-          throw new Error("模型未完成本轮响应");
+        if (event.type === "response.incomplete") providerFailure(event.response?.incomplete_details?.reason, undefined, true);
+        if (event.type === "response.failed") providerFailure(event.response?.error?.code);
+        if (event.type === "error") providerFailure(event.code ?? event.error?.code);
       }
-      if (done) throw new Error("模型连接在响应完成前中断");
+      if (done) connectionFailure(signal, true);
     }
   } finally {
     await reader.cancel().catch(() => {});
@@ -138,7 +211,8 @@ export class ChatGptResponses implements PlannerProvider {
           error.name === "EditorError" &&
           "retryable" in error &&
           (error as { retryable?: boolean }).retryable === true;
-        if (!retryable || signal.aborted || attempt >= this.maxRetries) {
+        if (!retryable || signal.aborted || attempt >= this.maxRetries ||
+            hasObservationImage(messages)) {
           throw error;
         }
         const delayMs = this.retryBaseMs * 2 ** attempt;
@@ -167,24 +241,31 @@ export class ChatGptResponses implements PlannerProvider {
   ): Promise<PlannerCompletionResult> {
     const input: unknown[] = [];
     let instructions = "";
+    const imageContent = (text: string, image: PlannerObservationImage) => [
+      { type: "input_text", text },
+      { type: "input_image", image_url: `data:${image.mediaType};base64,${image.data}`, detail: "auto" },
+    ];
     for (const m of messages) {
       if (m.role === "system") instructions += m.content + "\n";
       else if (m.role === "tool")
         input.push({
           type: "function_call_output",
           call_id: m.tool_call_id,
-          output: m.content,
+          output: m.image ? imageContent(m.content, m.image) : m.content,
         });
+      else if (m.role === "user" && m.image)
+        input.push({ role: "user", content: imageContent(m.content, m.image) });
       else if (
         m.role === "assistant" &&
         (m.responseHistoryKey || m.tool_calls?.length)
       ) {
         const key = m.responseHistoryKey ?? "tool:" + m.tool_calls![0].id;
         const items = this.history.get(key);
-        if (!items) throw new Error("缺少上一轮模型响应记录");
+        if (!items) editorFailure("WORKFLOW_STATE", "AVE 无法衔接上一轮 ChatGPT 工具调用。请重新发送本次请求。");
         input.push(...items);
       } else if (m.content) input.push({ role: m.role, content: m.content });
     }
+    const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(this.timeout)]);
     const res = await fetch(this.endpoint, {
       method: "POST",
       redirect: "error",
@@ -192,7 +273,7 @@ export class ChatGptResponses implements PlannerProvider {
         authorization: "Bearer " + this.token,
         "content-type": "application/json",
       },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeout)]),
+      signal: requestSignal,
       body: JSON.stringify({
         model: this.model,
         instructions,
@@ -209,22 +290,11 @@ export class ChatGptResponses implements PlannerProvider {
           },
         ],
       }),
-    });
-    if (!res.ok) {
-      const detail =
-        res.status === 429
-          ? "ChatGPT 用量或频率已达上限"
-          : res.status === 401
-            ? "请重新登录 ChatGPT"
-            : "ChatGPT 模型请求失败";
-      editorFailure(
-        "UPSTREAM_UNAVAILABLE",
-        detail + " (HTTP " + res.status + ")",
-        res.status >= 500 || res.status === 429,
-      );
-    }
-    const output = await completedOutput(res, onCommentary);
+    }).catch(() => connectionFailure(requestSignal));
+    if (!res.ok) return httpFailure(res, requestSignal);
+    const output = await completedOutput(res, onCommentary, requestSignal);
     const toolCalls = [];
+    const newCallIds = new Set<string>();
     const commentary: string[] = [];
     const final: string[] = [];
     const legacy: string[] = [];
@@ -238,19 +308,22 @@ export class ChatGptResponses implements PlannerProvider {
       if (item.type !== "function_call") continue;
       if (
         (item.namespace && item.namespace !== "ave") ||
-        !item.call_id ||
-        !item.name ||
+        (item.status && item.status !== "completed") ||
+        typeof item.call_id !== "string" || !item.call_id ||
+        typeof item.name !== "string" || !item.name ||
         typeof item.arguments !== "string" ||
-        this.executed.has(item.call_id)
+        this.executed.has(item.call_id) || newCallIds.has(item.call_id)
       )
-        throw new Error("无效或重复的工具调用");
-      this.executed.add(item.call_id);
+        editorFailure("SCHEMA_UNSUPPORTED", "ChatGPT 返回了无效或重复的工具调用。本轮工具请求已停止，请重新发送指令。");
+      newCallIds.add(item.call_id);
       toolCalls.push({
         id: item.call_id,
         name: item.name,
         argumentsJson: item.arguments,
       });
     }
+    // Publish the whole batch only after every item validated.
+    for (const id of newCallIds) this.executed.add(id);
     let content = legacy.join("\n\n") || null;
     let phase: "commentary" | "final_answer" | undefined;
     if (final.length) {

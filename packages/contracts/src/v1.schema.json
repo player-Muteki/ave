@@ -151,6 +151,9 @@
               },
               "frameHold": {
                 "$ref": "urn:video-editor:v1:Rational"
+              },
+              "pixelProgram": {
+                "$ref": "urn:video-editor:v1:PixelProgram"
               }
             },
             "required": [
@@ -2454,6 +2457,9 @@
               },
               "frameHold": {
                 "$ref": "urn:video-editor:v1:Rational"
+              },
+              "pixelProgram": {
+                "$ref": "urn:video-editor:v1:PixelProgram"
               }
             },
             "required": [
@@ -4301,6 +4307,13 @@
       ],
       "additionalProperties": false
     },
+    "FramePreviewDestination": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:FramePreviewDestination",
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^https:\\/\\/"
+    },
     "GetAnalysisInput": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:video-editor:v1:GetAnalysisInput",
@@ -5173,6 +5186,9 @@
               },
               "frameHold": {
                 "$ref": "urn:video-editor:v1:Rational"
+              },
+              "pixelProgram": {
+                "$ref": "urn:video-editor:v1:PixelProgram"
               }
             },
             "required": [
@@ -7297,6 +7313,9 @@
           "type": "string",
           "maxLength": 512
         },
+        "framePreviewDestination": {
+          "$ref": "urn:video-editor:v1:FramePreviewDestination"
+        },
         "enabled": {
           "type": "boolean"
         },
@@ -7357,6 +7376,9 @@
         "note": {
           "type": "string",
           "maxLength": 512
+        },
+        "framePreviewDestination": {
+          "$ref": "urn:video-editor:v1:FramePreviewDestination"
         },
         "enabled": {
           "type": "boolean"
@@ -7909,6 +7931,37 @@
         "uncertain"
       ]
     },
+    "PixelProgram": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:PixelProgram",
+      "type": "object",
+      "properties": {
+        "red": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "green": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "blue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "activeRange": {
+          "$ref": "urn:video-editor:v1:TimeRange"
+        }
+      },
+      "required": [
+        "red",
+        "green",
+        "blue"
+      ],
+      "additionalProperties": false
+    },
     "PlanReviewRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:video-editor:v1:PlanReviewRequest",
@@ -8080,6 +8133,10 @@
                 "type": "integer",
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991
+              },
+              "still": {
+                "type": "boolean",
+                "const": true
               },
               "startPts": {
                 "type": "string",
@@ -9533,6 +9590,9 @@
         },
         "policy": {
           "$ref": "urn:video-editor:v1:ModelPolicy"
+        },
+        "expectedPolicy": {
+          "$ref": "urn:video-editor:v1:ModelPolicy"
         }
       },
       "required": [
@@ -10183,6 +10243,156 @@
       ],
       "additionalProperties": false
     },
+    "VideoObservationRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:video-editor:v1:VideoObservationRequest",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "streamUid": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            },
+            "maxFrames": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            },
+            "mode": {
+              "type": "string",
+              "const": "overview"
+            },
+            "sourceRange": {
+              "type": "object",
+              "properties": {
+                "start": {
+                  "type": "object",
+                  "properties": {
+                    "num": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$"
+                    },
+                    "den": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]*$"
+                    }
+                  },
+                  "required": [
+                    "num",
+                    "den"
+                  ],
+                  "additionalProperties": false
+                },
+                "duration": {
+                  "type": "object",
+                  "properties": {
+                    "num": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]*$"
+                    },
+                    "den": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]*$"
+                    }
+                  },
+                  "required": [
+                    "num",
+                    "den"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "start",
+                "duration"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "streamUid",
+            "mode"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "streamUid": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            },
+            "maxFrames": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            },
+            "mode": {
+              "type": "string",
+              "const": "inspect"
+            },
+            "sourceRange": {
+              "type": "object",
+              "properties": {
+                "start": {
+                  "type": "object",
+                  "properties": {
+                    "num": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$"
+                    },
+                    "den": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]*$"
+                    }
+                  },
+                  "required": [
+                    "num",
+                    "den"
+                  ],
+                  "additionalProperties": false
+                },
+                "duration": {
+                  "type": "object",
+                  "properties": {
+                    "num": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]*$"
+                    },
+                    "den": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]*$"
+                    }
+                  },
+                  "required": [
+                    "num",
+                    "den"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "start",
+                "duration"
+              ],
+              "additionalProperties": false
+            },
+            "cursor": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "streamUid",
+            "mode",
+            "sourceRange"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "VideoToolCall": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:video-editor:v1:VideoToolCall",
@@ -10494,6 +10704,9 @@
                 "contentHash": {
                   "type": "string",
                   "pattern": "^[0-9a-f]{64}$"
+                },
+                "observation": {
+                  "$ref": "urn:video-editor:v1:VideoObservationRequest"
                 }
               },
               "required": [

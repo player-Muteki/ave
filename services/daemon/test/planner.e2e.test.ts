@@ -21,6 +21,7 @@ import type {
   SourceAsset,
 } from "@ave/contracts";
 import { AveDaemon } from "../src/index.js";
+import { clipDraft, importMedia } from "./e2e/harness.js";
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -78,6 +79,7 @@ async function waitForJobTerminal(
 
 async function startMockProviderServer(
   handler: (body: { messages: Array<{ role: string; content?: string }> }) => Promise<unknown> | unknown,
+  onError?: (error: unknown) => void,
 ): Promise<string> {
   const server = http.createServer(async (req, res) => {
     if (req.method !== "POST" || !req.url?.endsWith("/chat/completions")) {
@@ -94,6 +96,7 @@ async function startMockProviderServer(
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(reply));
     } catch (err) {
+      onError?.(err);
       res.writeHead(500, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { message: String(err) } }));
     }
@@ -116,6 +119,169 @@ afterEach(async () => {
     await rm(tempDirs.pop()!, { recursive: true, force: true });
   }
 });
+
+it("sends the selected source pixels through the worker and binds a cut to the observed frame", async () => {
+  const home = await makeTempDir("ave-observation-run-");
+  const file = path.join(home, "two-colors.mp4");
+  await execFileAsync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=red:s=160x90:r=4:d=1",
+    "-f", "lavfi", "-i", "color=blue:s=160x90:r=4:d=1", "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0",
+    "-c:v", "libx264", file]);
+  let receiverError: unknown;
+  let source!: SourceAsset;
+  let draft!: EditPlanDraftV1;
+  let step = 0;
+  const sec = (num: number, den = 1) => ({ num: String(num), den: String(den) });
+  const call = (name: string, args: unknown) => ({ choices: [{ message: {
+    role: "assistant", content: null, tool_calls: [{ id: "call-" + step, type: "function",
+      function: { name, arguments: JSON.stringify(args) } }],
+  } }] });
+  const baseUrl = await startMockProviderServer(async body => {
+    step++;
+    const args = { assetId: source.assetId, contentHash: source.original.sha256 };
+    const toolOutput = body.messages.filter(m => m.role === "tool").at(-1)?.content;
+    if (step === 1) {
+      expect(body.messages.at(-1)?.content).toContain(JSON.stringify({
+        ...args, observation: { mode: "overview", streamUid: source.streams[0]!.streamUid },
+      }));
+      return call("get_contact_sheet", args);
+    }
+    if (step === 2 || step === 3) {
+      if (step === 2) expect(JSON.parse(toolOutput!).streams[0].streamUid).toBe(source.streams[0]!.streamUid);
+      else expect(toolOutput).toContain("PERMISSION_DENIED");
+      // Asking for an earlier frame outside the operator's bound selection must fail.
+      return call("get_contact_sheet", { ...args, observation: { mode: "inspect", streamUid: source.streams[0]!.streamUid,
+        sourceRange: { start: step === 2 ? sec(0) : sec(3, 4), duration: sec(1, 2) }, maxFrames: 2 } });
+    }
+    if (step !== 4) throw new Error("Unexpected provider turn");
+    const image = (body.messages.at(-1)!.content as unknown as Array<{ type: string; image_url?: {url: string} }>)
+      .find(part => part.type === "image_url")!.image_url!.url;
+    expect(image).toMatch(/^data:image\/jpeg;base64,/);
+    const jpeg = Buffer.from(image.split(",")[1]!, "base64");
+    const manifest = JSON.parse(toolOutput!);
+    expect(manifest.previewSha256).toBe(createHash("sha256").update(jpeg).digest("hex"));
+    expect(manifest.frames.map((f: {sourceTime: unknown}) => f.sourceTime)).toEqual([sec(3, 4), sec(1)]);
+    expect(manifest.columns).toBe(2);
+    const sheet = path.join(home, "received.jpg");
+    await writeFile(sheet, jpeg);
+    const { stdout: rgb } = await execFileAsync("ffmpeg", ["-v","error","-i",sheet,
+      "-vf","scale=32:16:flags=area","-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","pipe:1"], { encoding: "buffer" });
+    const left = (8 * 32 + 8) * 3;
+    const right = (8 * 32 + 24) * 3;
+    expect(rgb[left]!).toBeGreaterThan(rgb[left + 2]! + 80);
+    expect(rgb[right + 2]!).toBeGreaterThan(rgb[right]! + 80);
+    draft.trimOperations[0]!.sourceRange = { start: manifest.frames[1].sourceTime, duration: sec(1) };
+    draft.trimOperations[0]!.recordRange.duration = sec(1);
+    return call("submit_edit_plan", draft);
+  }, error => { receiverError = error; });
+  const daemon = await AveDaemon.create({ aveHome: home, planner: { baseUrl } });
+  daemons.push(daemon);
+  const addr = await daemon.start();
+  const client = new AveClient({ url: addr.wsUrl, auth: { kind: "localOwner", token: addr.ownerToken },
+    WebSocketImpl: WebSocket as unknown as new (url: string) => never });
+  try {
+    await client.connect();
+    const { projectId } = await client.createProject({ requestId: "create", title: "Observe before cutting" });
+    source = await importMedia(client, projectId, file, "source");
+    const project = await client.getProject(projectId);
+    draft = clipDraft(project, source, { tag: "observed", intent: "保留蓝色画面" });
+    const model = { provider: "local", id: "image-receiver" };
+    await client.call("video.v1.set_model_policy", { requestId: "policy", projectId,
+      policy: { provider: model.provider, modelId: model.id, enabled: true, stages: ["planning"], location: "local" } });
+    const run = await client.call<PlanningRunStatus>("video.v1.start_planning_run", {
+      requestId: "observe", projectId, prompt: "从红色变蓝时开始剪", model,
+      objectEditScope: { assetId: source.assetId, expectedRevision: project.revision,
+        sourceRange: { start: sec(3,4), duration: sec(5,4) } },
+    });
+    const terminal = await waitForRunTerminal(client, projectId, run.runId);
+    const { events } = await client.call<{events: Array<{type: string; payload: {delivery?: string}}>}>(
+      "video.v1.get_run_events", { requestId: "events", projectId, runId: run.runId });
+    if (receiverError) throw receiverError;
+    expect(terminal.state).toBe("settled");
+    const result = await client.getProject(projectId);
+    expect(step).toBe(4);
+    expect(result.plans[0]!.trimOperations[0]!.sourceRange.start).toEqual(sec(1));
+    expect(events.filter(e => e.type === "agent.observation_delivered").map(e => e.payload.delivery)).toEqual(["images_attached"]);
+    expect(JSON.stringify(events)).not.toContain("base64,");
+  } finally { client.close(); }
+}, 60_000);
+
+it("sends real selected pixels for scene questions and follow-ups, and enforces per-turn and project image restrictions", async () => {
+  const home = await makeTempDir("ave-user-requested-frames-");
+  const file = path.join(home, "source.mp4");
+  await execFileAsync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=blue:s=160x90:r=4:d=2", "-c:v", "libx264", file]);
+  let requests = 0;
+  let receiverError: unknown;
+  let forbiddenArgs: object | undefined;
+  const baseUrl = await startMockProviderServer(async body => {
+    requests++;
+    if (forbiddenArgs) {
+      expect(JSON.stringify(body.messages)).not.toContain("data:image/");
+      if (!body.messages.some(m => m.role === "tool")) return { choices: [{ message: {
+        role: "assistant", content: null, tool_calls: [{ id: "refused", type: "function", function: {
+          name: "get_contact_sheet", arguments: JSON.stringify(forbiddenArgs),
+        } }],
+      } }] };
+      expect(body.messages.at(-1)?.content).toContain("PERMISSION_DENIED");
+      return { choices: [{ message: { role: "assistant", content: "只使用元数据。" } }] };
+    }
+    expect(body.messages.some(m => m.role === "assistant" || m.role === "tool")).toBe(false);
+    const parts = body.messages.flatMap(m => Array.isArray(m.content) ? m.content : []) as
+      Array<{ type: string; image_url?: { url: string }; text?: string }>;
+    const dataUrl = parts.find(p => p.type === "image_url")?.image_url?.url;
+    expect(dataUrl).toMatch(/^data:image\/jpeg;base64,/);
+    const jpeg = Buffer.from(dataUrl!.split(",")[1]!, "base64");
+    expect(JSON.stringify(body.messages)).toContain(createHash("sha256").update(jpeg).digest("hex"));
+    const received = path.join(home, "received.jpg");
+    await writeFile(received, jpeg);
+    const { stdout } = await execFileAsync("ffmpeg", ["-v", "error", "-i", received, "-vf", "scale=1:1",
+      "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer" });
+    expect(stdout[2]!).toBeGreaterThan(stdout[0]! + 120);
+    return { choices: [{ message: { role: "assistant", content: "蓝色" } }] };
+  }, error => { receiverError = error; });
+  const daemon = await AveDaemon.create({ aveHome: home, planner: { baseUrl } });
+  daemons.push(daemon);
+  const address = await daemon.start();
+  const client = new AveClient({ url: address.wsUrl, auth: { kind: "localOwner", token: address.ownerToken },
+    WebSocketImpl: WebSocket as unknown as new (url: string) => never });
+  await client.connect();
+  try {
+    const { projectId } = await client.createProject({ requestId: "create", title: "直接观察" });
+    const asset = await importMedia(client, projectId, file, "selected");
+    const project = await client.getProject(projectId);
+    const model = { provider: "local", id: "vision" };
+    const policy = { provider: model.provider, modelId: model.id, location: "local", stages: ["planning"], enabled: true };
+    await client.call("video.v1.set_model_policy", { projectId, requestId: "allow", policy: { ...policy, maxFrames: "1" } });
+    const input = { projectId, model, objectEditScope: {
+      assetId: asset.assetId, expectedRevision: project.revision,
+      sourceRange: { start: { num: "1", den: "1" }, duration: { num: "1", den: "4" } },
+    } };
+    const ask = async (requestId: string, prompt: string) => {
+      const run = await client.call<PlanningRunStatus>("video.v1.start_planning_run", { ...input, requestId, prompt });
+      return waitForRunTerminal(client, projectId, run.runId);
+    };
+    for (const [requestId, prompt] of [
+      ["scene", "你能告诉我视频里发生了什么吗"], ["follow-up", "你看不到画面吗"],
+      ["again", "那你再看看呢？"], ["explicit", "/看画面 选区是什么颜色？"],
+    ] as const) {
+      const success = await ask(requestId, prompt);
+      if (receiverError) throw receiverError;
+      expect(success.state).toBe("settled");
+      const { events } = await client.call<{ events: Array<{ type: string; payload: { source?: string } }> }>(
+        "video.v1.get_run_events", { projectId, runId: success.runId, requestId: "receipt-" + requestId });
+      expect(events.filter(e => e.type === "agent.observation_delivered").map(e => e.payload.source)).toEqual(["user"]);
+    }
+    expect(requests).toBe(4);
+    forbiddenArgs = { assetId: asset.assetId, contentHash: asset.original.sha256,
+      observation: { mode: "overview", streamUid: asset.streams[0]!.streamUid } };
+    expect((await ask("privacy", "不要看画面，只看元数据。")).state).toBe("settled");
+    if (receiverError) throw receiverError;
+    expect(requests).toBe(6);
+    forbiddenArgs = undefined;
+    await client.call("video.v1.set_model_policy", { projectId, requestId: "deny", policy: { ...policy, maxFrames: "0" } });
+    expect((await ask("denied", "你看不到画面吗")).state).toBe("failed");
+    expect(requests).toBe(6);
+  } finally { client.close(); }
+}, 60_000);
 
 describe("@ave/daemon R3 Native Planner E2E", () => {
   it("runs NL -> native planner-worker -> EditPlan -> human approval -> real FFmpeg render and enforces closed tool boundaries", async () => {

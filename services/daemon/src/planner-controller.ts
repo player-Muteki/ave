@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  CHATGPT_PLANNER_ORIGIN,
   describeEditorError,
   editorFailure,
   type EditorPrincipal,
@@ -17,6 +18,7 @@ import {
   WorkerToDaemonSchema,
   type DaemonToWorker,
   type ProviderConfig,
+  type RequestedObservation,
   type WorkerToDaemon,
   videoPlannerPromptSignature,
 } from "@ave/planner-worker";
@@ -27,6 +29,10 @@ import { AveToolBroker } from "./tool-broker.js";
 import { sha256Json } from "@ave/domain";
 import { freezeEditingContext, type FrozenEditingContext } from "./editing-planning.js";
 import { isPeopleRemovalIntent } from "./people-removal-intent.js";
+import { videoObservationIntent } from "./video-observation-intent.js";
+import { isLoopbackPlanner, observationFrameLimit, observationScope } from "./planner-observation.js";
+import { observeVideo } from "./video-observation.js";
+import type { ContentAddressedStore } from "@ave/cas";
 
 export interface PlannerDefaults {
   baseUrl?: string;
@@ -38,6 +44,9 @@ export interface PlannerDefaults {
 
 export interface AvePlannerControllerOptions {
   store: AveStore;
+  cas: ContentAddressedStore;
+  ffmpeg: string;
+  mediaWorkerDir?: string;
   queries: DaemonQueries;
   onProjectEvent: (projectId: string) => void;
   providerDefaults?: PlannerDefaults;
@@ -47,6 +56,7 @@ export interface AvePlannerControllerOptions {
 
 interface RunHandle {
   chatgpt:boolean;
+  observationAbort: AbortController;
   projectId: string;
   runId: string;
   sessionId: string;
@@ -81,7 +91,7 @@ export class AvePlannerController implements PlannerControllerHook {
   private readonly providerDefaults: PlannerDefaults;
   private readonly workerEntryPath: string;
 
-  constructor(options: AvePlannerControllerOptions) {
+  constructor(private readonly options: AvePlannerControllerOptions) {
     this.store = options.store;
     this.queries = options.queries;
     this.onProjectEvent = options.onProjectEvent;
@@ -98,6 +108,7 @@ export class AvePlannerController implements PlannerControllerHook {
         "Planner provider endpoint is not configured (set AVE_PLANNER_BASE_URL or daemon planner.baseUrl)",
       );
     }
+    if (!URL.canParse(baseUrl)) editorFailure("INVALID_ARGUMENT", "Invalid planner provider URL");
     const apiKey = this.providerDefaults.apiKey ?? process.env.AVE_PLANNER_API_KEY;
     const model =
       modelOverride?.id ??
@@ -109,7 +120,8 @@ export class AvePlannerController implements PlannerControllerHook {
       ...(apiKey ? { apiKey } : {}),
       model,
       maxTurns: this.providerDefaults.maxTurns ?? 12,
-      timeoutMs: this.providerDefaults.timeoutMs ?? 30_000,
+      // A local VLM may need more than 30 s to process the tool schemas on its first turn.
+      timeoutMs: this.providerDefaults.timeoutMs ?? (isLoopbackPlanner(new URL(baseUrl)) ? 120_000 : 30_000),
     };
   }
 
@@ -120,7 +132,9 @@ export class AvePlannerController implements PlannerControllerHook {
   ): Promise<PlanningRunStatus> {
     this.store.devices.authorizeProject(input.projectId, principal, "operator");
     if (input.conversationId) this.store.projects.requireConversation(input.projectId, input.conversationId, principal);
-    if (isPeopleRemovalIntent(input.prompt)) {
+    const viewCommand = /^\/看画面(?:\s+|$)/u.exec(input.prompt.trim());
+    if (viewCommand && !input.objectEditScope) editorFailure("INVALID_ARGUMENT", "请先选择要查看的视频素材和时间范围");
+    if (!viewCommand && isPeopleRemovalIntent(input.prompt)) {
       if (input.editing?.baseVersion || input.editing?.scope.range || input.editing?.scope.clipIds.length)
         editorFailure("CAPABILITY_UNAVAILABLE", "人物移除需要单独的对象审片流程，当前剪辑版本保留");
       const scope = input.objectEditScope;
@@ -155,15 +169,6 @@ export class AvePlannerController implements PlannerControllerHook {
     if (input.objectEditScope && !input.model) {
       editorFailure("CAPABILITY_UNAVAILABLE", "请先配置可用的规划模型");
     }
-    if (input.objectEditScope) {
-      const project = this.store.projects.getProjectSnapshot(input.projectId, principal);
-      if (project.revision !== input.objectEditScope.expectedRevision) {
-        editorFailure("REVISION_CONFLICT", "项目版本已变化，请刷新后重新选择编辑对象");
-      }
-      if (!project.assets.some(asset => asset.assetId === input.objectEditScope!.assetId)) {
-        editorFailure("ASSET_NOT_FOUND", "编辑对象不属于当前项目");
-      }
-    }
     const chatgpt = input.model?.provider === "chatgpt";
     const checkCloud = () => {
       if (!desktopAccess || !input.model || !this.store.projects.cloudModelsAllowed(input.projectId) ||
@@ -176,7 +181,7 @@ export class AvePlannerController implements PlannerControllerHook {
       checkCloud();
       const token = await desktopAccess!();
       checkCloud();
-      provider = { transport:"chatgpt-responses", baseUrl:"https://api.openai.com/v1", model:input.model!.id,
+      provider = { transport:"chatgpt-responses", baseUrl:CHATGPT_PLANNER_ORIGIN + "/v1", model:input.model!.id,
         apiKey:token, timeoutMs:120000, maxTurns:12 };
     } else {
       provider = this.resolveProviderConfig(input.model);
@@ -190,12 +195,50 @@ export class AvePlannerController implements PlannerControllerHook {
     }
 
     let editing: FrozenEditingContext | undefined;
+    let prompt = input.prompt;
+    let requestedObservation: RequestedObservation | undefined;
+    const providerScope = (chatgpt ? "chatgpt" : createHash("sha256").update(provider.baseUrl).digest("hex")) + (input.conversationId ? `:${input.conversationId}` : "");
+    const history = this.store.jobs.recentPlanningHistory(input.projectId, principal, providerScope);
+    const imageIntent = videoObservationIntent(input.prompt, history);
+    const availableAssets = new Map<string, string>();
     const { receipt, created } = this.store.coordinator.runInTransaction(() => {
+      const selected = input.objectEditScope;
+      const project = selected ? this.store.projects.getProjectSnapshot(input.projectId, principal) : undefined;
+      if (selected && project) {
+        if (project.revision !== selected.expectedRevision)
+          editorFailure("REVISION_CONFLICT", "项目版本已变化，请刷新后重新选择编辑对象");
+        const asset = project.assets.find(a => a.assetId === selected.assetId);
+        if (!asset) editorFailure("ASSET_NOT_FOUND", "编辑对象不属于当前项目");
+        const videoStreams = asset.streams.filter(s => s.kind === "video" && !s.disposition.attached_pic);
+        const identity = { assetId: asset.assetId, contentHash: asset.original.sha256 };
+        const contactSheetArgs = videoStreams.length === 1
+          ? { ...identity, observation: { mode: "overview", streamUid: videoStreams[0]!.streamUid } }
+          : identity;
+        const stream = videoStreams.find(s => s.disposition.default) ?? videoStreams[0];
+        if (viewCommand && !stream) editorFailure("CAPABILITY_UNAVAILABLE", "所选素材没有可观察的视频流");
+        if (imageIntent === "requested" && stream) {
+          requestedObservation = { ...identity, observation: { mode: "overview", streamUid: stream.streamUid } };
+          if (viewCommand) prompt = input.prompt.trim().slice(viewCommand[0].length) || "请描述当前选区中实际可见的画面。";
+        } else {
+          prompt = [
+            `当前选中素材 ID：${asset.assetId}`,
+            `当前选中时间区间（有理数秒）：${JSON.stringify(selected.sourceRange)}`,
+            imageIntent === "forbidden" ? "本轮只使用文字信息。" :
+              `需要观察这个选区时可直接调用 get_contact_sheet，参数为 ${JSON.stringify(contactSheetArgs)}`,
+            "", input.prompt,
+          ].join("\n");
+        }
+      }
       const reservation = this.store.jobs.reservePlanningRun(
         input.projectId, input.requestId, input.prompt, principal, input.model,
         input.objectEditScope, input.conversationId, input.editing,
       );
-      if (reservation.created) editing = freezeEditingContext(this.store, input, principal);
+      if (reservation.created) {
+        editing = freezeEditingContext(this.store, input, principal);
+        const assets = editing?.assets ?? (project ?? this.store.projects.getProjectSnapshot(input.projectId, principal))
+          .assets.map(a => ({ assetId: a.assetId, contentHash: a.original.sha256 }));
+        for (const asset of assets) availableAssets.set(asset.assetId, asset.contentHash);
+      }
       return reservation;
     });
     if (!created) {
@@ -208,8 +251,6 @@ export class AvePlannerController implements PlannerControllerHook {
     }
 
     const { runId, sessionId } = receipt;
-    const providerScope = (chatgpt ? "chatgpt" : createHash("sha256").update(provider.baseUrl).digest("hex")) + (input.conversationId ? `:${input.conversationId}` : "");
-    const history = this.store.jobs.recentPlanningHistory(input.projectId, principal, providerScope);
     const child = spawn(process.execPath, [this.workerEntryPath], {
       stdio: ["pipe", "pipe", "ignore"],
       env: {
@@ -222,7 +263,9 @@ export class AvePlannerController implements PlannerControllerHook {
       child.once("close", () => resolve());
     });
 
+    const observationAbort = new AbortController();
     const handle: RunHandle = {
+      observationAbort,
       chatgpt,
       projectId: input.projectId,
       runId,
@@ -236,10 +279,22 @@ export class AvePlannerController implements PlannerControllerHook {
         projectId: input.projectId,
         runId,
         principal,
+        checkObservationGrant: () => {
+          if (observationAbort.signal.aborted) editorFailure("CANCELLED", "视频观察已停止");
+          if (imageIntent === "forbidden") editorFailure("PERMISSION_DENIED", "已按本轮要求关闭画面读取");
+          return observationFrameLimit(this.store, input.projectId, principal, input.model, provider.baseUrl);
+        },
+        observe: (asset, observation) => {
+          if (availableAssets.get(asset.assetId) !== asset.original.sha256)
+            editorFailure("PERMISSION_DENIED", "素材不属于发起请求时的项目版本");
+          return observeVideo({
+            cas: this.options.cas, ffmpeg: this.options.ffmpeg, asset, observation,
+            binding: runId, allowedRange: observationScope(asset, observation, input.objectEditScope, editing),
+            signal: observationAbort.signal, workerDir: this.options.mediaWorkerDir,
+          });
+        },
       }),
-      prompt: input.objectEditScope
-        ? `当前选中素材 ID：${input.objectEditScope.assetId}\n当前选中时间区间（有理数秒）：${JSON.stringify(input.objectEditScope.sourceRange)}\n\n${input.prompt}`
-        : input.prompt,
+      prompt,
       providerScope,
       state: "running",
     };
@@ -259,6 +314,7 @@ export class AvePlannerController implements PlannerControllerHook {
       /* stdin EPIPE when worker exits */
     });
     child.once("close", (code) => {
+      observationAbort.abort();
       if (handle.state === "running" || handle.state === "awaiting_input") {
         handle.state = "failed";
         this.store.jobs.recordExternalEvent(
@@ -282,6 +338,7 @@ export class AvePlannerController implements PlannerControllerHook {
         promptSignature: videoPlannerPromptSignature(),
         provider,
         history,
+        ...(requestedObservation && { requestedObservation }),
       },
       DaemonToWorkerSchema,
     );
@@ -318,15 +375,20 @@ export class AvePlannerController implements PlannerControllerHook {
         );
         break;
 
+      case "authorize_observations":
       case "tool_call": {
         try {
-          const result = await handle.broker.invoke(message.call);
+          const result = message.kind === "authorize_observations"
+            ? handle.broker.consumeObservations(message.toolCallIds)
+            : await handle.broker.invoke(message.call);
+          if (handle.observationAbort.signal.aborted) break;
           handle.channel.sendValidated(
             { kind: "tool_result", requestId: message.requestId, ok: true, result },
             DaemonToWorkerSchema,
           );
           this.onProjectEvent(handle.projectId);
         } catch (error) {
+          if (handle.observationAbort.signal.aborted) break;
           const detail = describeEditorError(error);
           handle.channel.sendValidated(
             {
@@ -463,6 +525,7 @@ export class AvePlannerController implements PlannerControllerHook {
   }
 
   private async closeWorker(handle: RunHandle): Promise<void> {
+    handle.observationAbort.abort();
     try {
       handle.channel.sendValidated({ kind: "dispose" }, DaemonToWorkerSchema);
     } catch {

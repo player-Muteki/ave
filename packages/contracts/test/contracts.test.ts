@@ -76,4 +76,18 @@ describe("@ave/contracts R0 conformance", () => {
       encodeFramedChunk({ big: "x".repeat(70_000) }, new Uint8Array()),
     ).toThrow(RangeError);
   });
+
+  it("binds optional frame preview grants to canonical HTTPS origins of cloud planning policies", () => {
+    const policy = { provider: "chatgpt", modelId: "vision", stages: ["planning"], location: "cloud", enabled: true };
+    const parse = (extra: object) => contracts.ModelPolicySchema.safeParse({ ...policy, ...extra }).success;
+    expect(parse({})).toBe(true);
+    expect(parse({ framePreviewDestination: "https://api.openai.com" })).toBe(true);
+    expect(parse({ framePreviewDestination: "https://other.example" })).toBe(false);
+    expect(parse({ provider: "custom", framePreviewDestination: "https://vision.example:8443" })).toBe(true);
+    for (const origin of ["http://vision.example", "https://vision.example/v1", "https://user@vision.example",
+      "https://vision.example?a=b", "https://vision.example#x", "https://vision.example/", "https://"]) {
+      expect(parse({ provider: "custom", framePreviewDestination: origin })).toBe(false);
+    }
+    expect(parse({ location: "local", framePreviewDestination: "https://api.openai.com" })).toBe(false);
+  });
 });

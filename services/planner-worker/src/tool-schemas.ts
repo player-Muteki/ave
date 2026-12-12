@@ -38,13 +38,13 @@ export const PLANNER_TOOL_DESCRIPTIONS: Record<AllowedPlannerTool, string> = {
   get_object_edits:
     "Inspect copilot object-edit workflows, candidate targets, decisions, masks and QA state in this project.",
   validate_edit_plan:
-    "Validate a proposed EditPlan draft without saving or executing it. The draft may carry the optional delivery knobs (outputFrame, outputQuality, sequenceRate) and per-clip speed; omit them to keep the defaults.",
+    "Validate an EditPlan before submission, including clip pixelProgram RGB expressions and their optional activeRange in track time. The draft may also carry delivery settings and clip speed.",
   estimate_timeline:
     "Estimate duration and validation issues. Supply only planId for a saved plan, or all fields of an edit-plan draft without planId.",
   submit_edit_plan:
-    "Submit an edit proposal for human approval and terminate. Does NOT approve, render, or export. Accepts the full video.edit-plan/v1 draft, including per-clip speed (sourceRange = recordRange × speed), an authored sequenceRate, and an optional outputFrame/outputQuality.",
+    "Submit the complete video.edit-plan/v1 draft for human approval and terminate. Compose per-clip pixelProgram effects on trimOperations with framing, overlays, titles, transitions, speed (sourceRange = recordRange × speed) and delivery settings.",
   get_contact_sheet:
-    "Bounded contact-sheet metadata for one asset (streams, index hash). Never returns raw pixels.",
+    "Inspect an asset by assetId and contentHash. Omit observation to list its streams. For visual questions, use overview on a video stream to sample the authorized source range, then inspect a shorter sourceRange for consecutive frames. Use nextCursor for the next page. Refer to the returned source times and judge picture content only from images actually attached.",
   get_qa_report:
     "Read the daemon QA artifact reference for a job: state, revision, and qa hash.",
   get_analysis:
