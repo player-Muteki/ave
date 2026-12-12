@@ -2,7 +2,7 @@
 
 本地优先、跨平台的 Agent 视频编辑工作台：模块化单体 AVE daemon + 独立原生 Planner Worker + FFmpeg/Python Media Worker + Electron/React 桌面工作台 + Expo Android 远程监督端。
 
-按照 [ADR 012](docs/adr/0012-native-ave-architecture.md) 与 [原生迁移计划](demo/11-native-migration-plan.md)，本仓库已完成 R0–R5 原生化收敛：不再携带 Paseo、Pi 或 FilmCraft 的源码、包依赖或宿主进程（历史 Paseo 形态归档于 Git 分支/标签 `legacy/paseo-based` / `legacy-paseo-based`）。
+AVE 按照 [ADR 012](docs/adr/0012-native-ave-architecture.md) 使用独立桌面、daemon 和工作进程。规划工作进程内嵌 Pi 1.5.2 Agent Core，沿用 AVE 的工具授权和模型配置。
 
 ## 目录结构
 
@@ -18,7 +18,7 @@ packages/
   client-sdk/          类型化 AVE Client SDK、重连、afterSeq 事件补拉与 get_mutation_result 对账
 services/
   daemon/              唯一项目事实源、授权中间件、任务调度、FFmpeg 确定性后端与方法注册表
-  planner-worker/      原生 AVE 规划 Worker（JSONL stdio IPC、strict JSON Schema、17 受控工具）
+  planner-worker/      AVE 规划 Worker（Pi Agent Core、JSONL stdio IPC、strict JSON Schema、受控工具）
   media-worker/        Python 媒体内核（SamplingMap、镜头/人像检测、SAM2/VACE 掩码与保护合成）
   relay/               可选远期 E2EE 密文转发边界说明（首版直连不依赖）
 storage/
@@ -30,7 +30,7 @@ conformance/
 
 ## 快速构建与验证
 
-前置环境：Node.js 22+（内置 `node:sqlite`）、Python 3.11+（`pytest`、`numpy`、`Pillow`）、`ffmpeg`、`ffprobe`。本原生仓库可直接独立构建，无需恢复任何外部参考仓库。
+构建需要 Node.js 22.19+（内置 `node:sqlite`）、Python 3.11+（`pytest`、`numpy`、`Pillow`）、`ffmpeg` 和 `ffprobe`。
 
 浏览器端到端测试使用 Chromium。安装依赖后可运行 `npx playwright-core install chromium`，或将 `AVE_TEST_CHROMIUM` 指向已有的 Chromium 可执行文件。
 

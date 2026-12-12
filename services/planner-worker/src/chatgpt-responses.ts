@@ -2,9 +2,12 @@ import { editorFailure } from "@ave/contracts";
 import {
   hasObservationImage,
   type PlannerObservationImage,
+  plannerRequestBody,
+  readPlannerUsage,
   type PlannerCompletionResult,
   type PlannerMessage,
   type PlannerProvider,
+  type PlannerUsage,
 } from "./provider.js";
 import type { OpenAiToolDefinition } from "./tool-schemas.js";
 
@@ -28,12 +31,12 @@ function protocolFailure(): never {
 function connectionFailure(signal?: AbortSignal, reading = false): never {
   if (signal?.aborted) {
     if (signal.reason?.name === "TimeoutError")
-      editorFailure("UPSTREAM_UNAVAILABLE", "等待 ChatGPT 回复超时。请稍后重试，或将编辑分成较小的步骤。");
+      editorFailure("UPSTREAM_UNAVAILABLE", "等待 ChatGPT 回复超时。请稍后重试，或将编辑分成较小的步骤。", true);
     editorFailure("CANCELLED", "已取消本轮 ChatGPT 请求。");
   }
   editorFailure("UPSTREAM_UNAVAILABLE", reading
     ? "与 ChatGPT 的连接在回复完成前中断。请重新发送本次请求。"
-    : "无法连接 ChatGPT。请检查网络后重试。");
+    : "无法连接 ChatGPT。请检查网络后重试。", true);
 }
 
 // Use only documented reason codes. Upstream message/detail fields may quote project content.
@@ -119,6 +122,7 @@ export async function completedOutput(
   response: Response,
   onCommentary?: (text: string) => void,
   signal?: AbortSignal,
+  onUsage?: (usage: PlannerUsage | undefined) => void,
 ): Promise<OutputItem[]> {
   if (!response.body) protocolFailure();
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -164,6 +168,8 @@ export async function completedOutput(
           if (event.response?.status && event.response.status !== "completed") protocolFailure();
           if (!Array.isArray(items) || items.some(item => !item || typeof item.type !== "string")) protocolFailure();
           items.forEach(reportItem);
+          const usage = event.response.usage;
+          onUsage?.(readPlannerUsage(usage?.input_tokens, usage?.output_tokens, usage?.input_tokens_details?.cached_tokens));
           return items;
         }
         if (event.type === "response.incomplete") providerFailure(event.response?.incomplete_details?.reason, undefined, true);
@@ -181,6 +187,7 @@ export async function completedOutput(
 export class ChatGptResponses implements PlannerProvider {
   private readonly history = new Map<string, OutputItem[]>();
   private readonly executed = new Set<string>();
+  private turn = 0;
   private readonly endpoint: string;
   private readonly maxRetries: number;
   private readonly retryBaseMs: number;
@@ -202,16 +209,22 @@ export class ChatGptResponses implements PlannerProvider {
     onCommentary?: (text: string) => void,
   ): Promise<PlannerCompletionResult> {
     let attempt = 0;
+    let publishedProgress = false;
+    const report = onCommentary && ((text: string) => {
+      publishedProgress = true;
+      onCommentary(text);
+    });
     while (true) {
       try {
-        return await this.completeOnce(messages, tools, signal, onCommentary);
+        return await this.completeOnce(messages, tools, signal, report);
       } catch (error) {
+        if (signal.aborted) editorFailure("CANCELLED", "Planning run aborted");
         const retryable =
           error instanceof Error &&
           error.name === "EditorError" &&
           "retryable" in error &&
           (error as { retryable?: boolean }).retryable === true;
-        if (!retryable || signal.aborted || attempt >= this.maxRetries ||
+        if (!retryable || publishedProgress || attempt >= this.maxRetries ||
             hasObservationImage(messages)) {
           throw error;
         }
@@ -227,6 +240,7 @@ export class ChatGptResponses implements PlannerProvider {
             reject(new Error("ABORTED"));
           };
           signal.addEventListener("abort", onAbort, { once: true });
+          if (signal.aborted) onAbort();
         }).catch(() => {
           editorFailure("CANCELLED", "Planning run aborted");
         });
@@ -245,6 +259,7 @@ export class ChatGptResponses implements PlannerProvider {
       { type: "input_text", text },
       { type: "input_image", image_url: `data:${image.mediaType};base64,${image.data}`, detail: "auto" },
     ];
+    const retained = new Set<string>();
     for (const m of messages) {
       if (m.role === "system") instructions += m.content + "\n";
       else if (m.role === "tool")
@@ -261,6 +276,7 @@ export class ChatGptResponses implements PlannerProvider {
       ) {
         const key = m.responseHistoryKey ?? "tool:" + m.tool_calls![0].id;
         const items = this.history.get(key);
+        retained.add(key);
         if (!items) editorFailure("WORKFLOW_STATE", "AVE 无法衔接上一轮 ChatGPT 工具调用。请重新发送本次请求。");
         input.push(...items);
       } else if (m.content) input.push({ role: m.role, content: m.content });
@@ -274,7 +290,7 @@ export class ChatGptResponses implements PlannerProvider {
         "content-type": "application/json",
       },
       signal: requestSignal,
-      body: JSON.stringify({
+      body: plannerRequestBody({
         model: this.model,
         instructions,
         input,
@@ -289,10 +305,11 @@ export class ChatGptResponses implements PlannerProvider {
             tools: tools.map((t) => ({ type: "function", ...t.function })),
           },
         ],
-      }),
+      }, messages),
     }).catch(() => connectionFailure(requestSignal));
     if (!res.ok) return httpFailure(res, requestSignal);
-    const output = await completedOutput(res, onCommentary, requestSignal);
+    let usage: PlannerUsage | undefined;
+    const output = await completedOutput(res, onCommentary, requestSignal, value => { usage = value; });
     const toolCalls = [];
     const newCallIds = new Set<string>();
     const commentary: string[] = [];
@@ -335,15 +352,19 @@ export class ChatGptResponses implements PlannerProvider {
     }
     // With store:false, replay the original phase and opaque reasoning items.
     // Tool-call IDs already identify prior tool turns. A phase-only turn needs its own key.
+    for (const key of this.history.keys()) {
+      if (!retained.has(key)) this.history.delete(key);
+    }
     let responseHistoryKey: string | undefined;
     if (toolCalls.length) this.history.set("tool:" + toolCalls[0].id, output);
     else if (phase) {
-      responseHistoryKey = "turn:" + this.history.size;
+      responseHistoryKey = "turn:" + ++this.turn;
       this.history.set(responseHistoryKey, output);
     }
     return {
       content,
       toolCalls,
+      ...(usage ? { usage } : {}),
       ...(phase && { phase }),
       ...(responseHistoryKey && { responseHistoryKey }),
     };

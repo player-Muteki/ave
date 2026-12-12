@@ -57,6 +57,7 @@ import {
   SetProjectCloudPolicyInputSchema,
   StartPlanningRunInputSchema,
   SteerPlanningRunInputSchema,
+  SteerPlanningRunWithEditingInputSchema,
   TrackMaskRequestSchema,
   UploadRequestSchema,
   VerifyExportInputSchema,
@@ -69,6 +70,7 @@ import {
   type PlanningRunStatus,
   type StartPlanningRunInput,
   type SteerPlanningRunInput,
+  type SteerPlanningRunWithEditingInput,
 } from "@ave/contracts";
 import {
   MODEL_REGISTRY,
@@ -88,7 +90,7 @@ export interface PlannerControllerHook {
     principal: EditorPrincipal,
   ): Promise<PlanningRunStatus>;
   steerRun(
-    input: SteerPlanningRunInput,
+    input: SteerPlanningRunWithEditingInput,
     principal: EditorPrincipal,
   ): Promise<PlanningRunStatus>;
   followUpRun(
@@ -1063,7 +1065,7 @@ export class AveRpcRegistry {
     });
 
     this.register("video.v1.steer_planning_run", async (input, principal) => {
-      const parsed = this.parse(SteerPlanningRunInputSchema, input);
+      const parsed = this.parse(SteerPlanningRunWithEditingInputSchema, input);
       if (!this.planner) {
         editorFailure(
           "CAPABILITY_UNAVAILABLE",

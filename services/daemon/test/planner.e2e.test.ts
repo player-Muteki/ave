@@ -771,3 +771,156 @@ it("sends completed project exchanges to Responses after reopening the daemon an
   expect(isolated).not.toContain(original);
   expect(isolated).not.toContain("我建议用淡入作为开场。");
 });
+
+it("blocks a stale draft and adopts the latest timeline, protection and scope after steering", async () => {
+  const home = await makeTempDir("ave-planner-steering-");
+  let pendingTurn: { draft: EditPlanDraftV1; release: (reply: unknown) => void } | undefined;
+  const seen: Array<{ baseVersion: number; scope: { clipIds: string[] }; content: string }> = [];
+  let mode: "stale" | "steer" = "stale";
+  let turn = 0;
+  const reply = (draft: EditPlanDraftV1) => ({
+    usage: { prompt_tokens: 120, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 20 } },
+    choices: [{ message: { role: "assistant", tool_calls: [{
+      id: "submit-" + turn, type: "function",
+      function: { name: "submit_edit_plan", arguments: JSON.stringify(draft) },
+    }] } }],
+  });
+  const baseUrl = await startMockProviderServer(({ messages }) => {
+    turn++;
+    const content = messages.find((m) => m.role === "user")!.content!;
+    const frozen = JSON.parse(content.split("Canonical project snapshot:\n")[1]!.split("\n\n")[0]!).editing;
+    seen.push({ baseVersion: frozen.baseVersion, scope: frozen.scope, content });
+    const draft = structuredClone(frozen.document.draft) as EditPlanDraftV1;
+    const clip = draft.trimOperations.find((c) => c.clipId === frozen.scope.clipIds[0])!;
+    clip.sourceRange.start = { num: "1", den: "5" };
+    draft.intent = "只滑移选中片段";
+    if (turn === 1) return new Promise((release) => { pendingTurn = { draft, release }; });
+    if (mode === "stale") return { choices: [{ message: { role: "assistant", content: "请确认选区。" } }] };
+    return reply(draft);
+  });
+  const worker = path.join(home, "exit-after-submit.mjs");
+  const entry = path.resolve(__dirname, "../../planner-worker/dist/worker-main.js");
+  // Exit after the real Pi worker receives the commit but before its terminal
+  // event. The reopened daemon must recover the saved result exactly once.
+  await writeFile(worker, `
+    const write = process.stdout.write.bind(process.stdout);
+    process.stdout.write = function (data, ...args) {
+      if (String(data).includes('"type":"agent.plan_submitted"')) process.exit(91);
+      return write(data, ...args);
+    };
+    await import(${JSON.stringify(pathToFileURL(entry).href)});
+  `);
+  const options = { aveHome: home, plannerWorkerEntryPath: worker, planner: { baseUrl, model: "fixture", timeoutMs: 15000 } };
+  let daemon = await AveDaemon.create(options);
+  daemons.push(daemon);
+  const address = await daemon.start();
+  const client = new AveClient({ url: address.wsUrl, auth: { kind: "localOwner", token: address.ownerToken },
+    WebSocketImpl: WebSocket as unknown as new (url: string) => never, reconnect: false });
+  await client.connect();
+  try {
+    const project = await client.createProject({ requestId: "p", title: "规划期间手动编辑" });
+    const { projectId } = project;
+    const { conversationId } = await client.call<{ conversationId: string }>(
+      "video.v1.create_conversation", { projectId, requestId: "conversation" },
+    );
+    await execFileAsync("python3", [GOLDEN_SCRIPT, "--out-dir", home]);
+    const bytes = new Uint8Array(await readFile(path.join(home, "cfr_25fps_av.mp4")));
+    const asset = await new SourceImport(projectId, new File([bytes], "sample.mp4", { type: "video/mp4" }), "upload")
+      .transfer(createUploadChannels(client), sha256HexBrowserSafe);
+    const canonical = await client.getProject(projectId);
+    const range = (start: number, duration: number) => ({
+      start: { num: String(start), den: "1" }, duration: { num: String(duration), den: "1" },
+    });
+    const draft: EditPlanDraftV1 = {
+      schemaVersion: "video.edit-plan/v1", projectId, intent: "两段初稿",
+      baseTimelineRevision: canonical.revision, baseAssetManifestHash: canonical.baseAssetManifestHash,
+      trimOperations: [1, 2].map((index) => ({
+        trackId: "v1", clipId: "clip-" + index, opId: "trim-" + index, order: String(index),
+        source: { assetId: asset.assetId, assetContentHash: asset.original.sha256, probeRevision: "1",
+          streamUid: asset.streams.find((s) => s.kind === "video")!.streamUid },
+        sourceRange: range(0, 1), recordRange: range(index - 1, 1),
+      })),
+      audioOperations: [], transformOperations: [], transitionOperations: [], subtitleOperations: [],
+      generationRequests: [], qaRequirements: [], externalDestinations: [], maxCostMicros: "0",
+    };
+    const { freezeEditingContext, submitEditingProposal } = await import("../src/editing-planning.js");
+    const owner = daemon.ownerPrincipal();
+    const initial = { projectId, conversationId, requestId: "initial", prompt: "两段初稿",
+      editing: { baseVersion: 0, scope: { clipIds: [] } } };
+    submitEditingProposal(daemon.store, draft, "initial", "draft", owner, freezeEditingContext(daemon.store, initial, owner));
+    const start = (requestId: string, baseVersion: number) => client.call<PlanningRunStatus>("video.v1.start_planning_run", {
+      projectId, requestId, conversationId, prompt: "把第一段源入点右移五帧。",
+      editing: { baseVersion, scope: { clipIds: ["clip-1"] } },
+    });
+    const paused = () => expect.poll(() => pendingTurn, { timeout: 5000 }).toBeDefined();
+    const stale = await start("stale", 1);
+    await paused();
+    await client.changeEditingSequence({
+      projectId, conversationId, requestId: "caption", action: "edit", baseVersion: 1, changes: [
+        { kind: "subtitle", clipId: "clip-1", cueId: "manual", text: "手动字幕", range: range(0, 1) },
+      ],
+    });
+    pendingTurn!.release(reply(pendingTurn!.draft));
+    expect((await waitForRunTerminal(client, projectId, stale.runId)).state).toBe("failed");
+    const rejected = await client.getProject(projectId);
+    expect(rejected.plans.filter((plan) => plan.runId === stale.runId)).toHaveLength(0);
+    expect(rejected.planningRuns?.find((run) => run.runId === stale.runId)?.error?.code).toBe("REVISION_CONFLICT");
+
+    mode = "steer";
+    turn = 0;
+    pendingTurn = undefined;
+    const steered = await start("steered", 2);
+    await paused();
+    await client.changeEditingSequence({
+      projectId, conversationId, requestId: "protect", action: "edit", baseVersion: 2, changes: [
+        { kind: "protect", clipId: "clip-1", mode: "position" },
+      ],
+    });
+    const requestId = "steer-current";
+    const sendSteer = (clipIds: string[]) => client.call("video.v1.steer_planning_run", {
+      projectId, requestId, runId: steered.runId, text: "改第二段，第一段和字幕保持原样。",
+      editing: { baseVersion: 3, scope: { clipIds } },
+    });
+    await expect(client.call("video.v1.steer_planning_run", {
+      projectId, requestId: "invalid-steer", runId: steered.runId, text: "不扩大选区",
+      editing: { baseVersion: 3, scope: { clipIds: [] } },
+    })).rejects.toThrow();
+    const steerReceipt = await sendSteer(["clip-2"]);
+    expect(await sendSteer(["clip-2"])).toEqual(steerReceipt);
+    pendingTurn!.release(reply(pendingTurn!.draft));
+    expect((await waitForRunTerminal(client, projectId, steered.runId)).state).toBe("settled");
+    const result = await client.getEditingState({ projectId, conversationId });
+    expect(result.current?.version).toBe(3);
+    expect(result.candidates.filter((candidate) => candidate.runId === steered.runId)).toHaveLength(1);
+    const candidate = result.candidates.find((c) => c.runId === steered.runId)!;
+    expect(candidate).toMatchObject({ baseVersion: 3, status: "pending", scope: { clipIds: ["clip-2"] } });
+    expect(candidate.differences.map((change) => change.clipId)).toEqual(["clip-2"]);
+    expect(candidate.document.draft.subtitleOperations[0]?.text).toBe("手动字幕");
+    expect(candidate.document.protectedClips).toEqual([{ clipId: "clip-1", mode: "position" }]);
+    expect(seen.at(-1)).toMatchObject({ baseVersion: 3, scope: { clipIds: ["clip-2"] } });
+    expect(seen.at(-1)?.content).toContain("改第二段，第一段和字幕保持原样。");
+    expect(seen.at(-1)?.content).not.toContain('"baseVersion":2');
+    const { events } = await client.call<{ events: Array<{ type: string; payload: unknown }> }>("video.v1.get_run_events", {
+      projectId, runId: steered.runId, requestId: "events",
+    });
+    expect(events.filter((event) => event.type === "agent.instruction_applied")).toMatchObject([
+      { payload: { instructionId: requestId, turn: 2 } },
+    ]);
+    expect(events.filter((event) => event.type === "agent.turn").at(-1)).toMatchObject({
+      payload: { usage: { inputTokens: 120, outputTokens: 50, cachedInputTokens: 20 } },
+    });
+    expect(events.filter((event) => event.type === "run.settled")).toHaveLength(1);
+    expect(events.some((event) => event.type === "agent.plan_submitted")).toBe(false);
+    // Durable receipt survives the daemon process and is safe to reconcile/retry.
+    client.close();
+    await daemon.stop();
+    daemons.pop();
+    daemon = await AveDaemon.create(options);
+    daemons.push(daemon);
+    expect(daemon.planner.status(projectId, steered.runId, daemon.ownerPrincipal()).state).toBe("settled");
+    expect(daemon.store.projects.editing.state(projectId, daemon.ownerPrincipal(), conversationId)
+      .candidates.filter((c) => c.runId === steered.runId)).toHaveLength(1);
+  } finally {
+    client.close();
+  }
+}, 30000);

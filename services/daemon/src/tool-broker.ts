@@ -1,4 +1,4 @@
-import { VideoToolCallSchema, editorFailure, type EditorPrincipal, type SourceAsset, type VideoObservationRequest } from "@ave/contracts";
+import { VideoToolCallSchema, editorFailure, type EditorPrincipal, type EditPlanDraftV1, type SourceAsset, type VideoObservationRequest } from "@ave/contracts";
 import { sha256Json } from "@ave/domain";
 import type { AveStore } from "@ave/sqlite";
 import type { DaemonQueries } from "./store-queries.js";
@@ -32,6 +32,38 @@ export class AveToolBroker {
       if (count === undefined || limit === undefined || count > limit)
         editorFailure("PERMISSION_DENIED", "预览帧许可已失效，请重新观察");
     }
+  }
+
+  get editing(): FrozenEditingContext | undefined {
+    return this.scope.editing;
+  }
+
+  updateEditing(context: FrozenEditingContext): void {
+    this.issuedSheets.clear();
+    this.scope.editing = context;
+  }
+
+  private assertCurrentEditingVersion(): void {
+    if (!this.editing) return;
+    const { current } = this.store.projects.editing.state(this.scope.projectId, this.scope.principal);
+    if ((current?.version ?? 0) !== this.editing.baseVersion) {
+      editorFailure("REVISION_CONFLICT", "时间线在规划期间已更新，请在当前版本确认选区后继续。");
+    }
+  }
+
+  submitPlan(message: unknown) {
+    const parsed = VideoToolCallSchema.safeParse(message);
+    if (!parsed.success || parsed.data.tool !== "submit_edit_plan")
+      editorFailure("INVALID_ARGUMENT", "Invalid planner submission");
+    const call = parsed.data;
+    if (call.args.projectId !== this.scope.projectId)
+      editorFailure("PERMISSION_DENIED", "The planner is bound to another project");
+    return this.submitDraft(call.args, call.toolCallId);
+  }
+
+  private submitDraft(draft: EditPlanDraftV1, toolCallId: string) {
+    this.assertCurrentEditingVersion();
+    return submitEditingProposal(this.store, draft, this.scope.runId, toolCallId, this.scope.principal, this.editing);
   }
 
   async invoke(message: unknown): Promise<unknown> {
@@ -152,9 +184,12 @@ export class AveToolBroker {
           if (!this.scope.observe) editorFailure("CAPABILITY_UNAVAILABLE", "未配置视频观察服务");
           const checkGrant = this.scope.checkObservationGrant;
           if (!checkGrant) editorFailure("PERMISSION_DENIED", "此模型没有读取画面的许可");
+          const editingAtDecode = this.editing;
           const limit = checkGrant();
           const observation = { ...call.args.observation, maxFrames: Math.min(limit, call.args.observation.maxFrames ?? limit) };
           const { manifest, image } = await this.scope.observe(asset, observation);
+          if (editingAtDecode !== this.editing)
+            editorFailure("REVISION_CONFLICT", "取帧期间选区已更新，请重新观察。");
           if (!image) return { ...manifest, delivery: "manifest_only" };
           if (manifest.frames.length > checkGrant())
             editorFailure("PERMISSION_DENIED", "取帧期间模型许可发生变化");
@@ -266,6 +301,7 @@ export class AveToolBroker {
       case "get_plan":
         return this.store.plans.getPlan(projectId, call.args.planId, principal);
       case "validate_edit_plan":
+        this.assertCurrentEditingVersion();
         if (this.scope.editing) validateEditingProposal(call.args, this.scope.editing);
         this.store.plans.validateProposal(call.args, principal);
         return { valid: true };
@@ -279,9 +315,8 @@ export class AveToolBroker {
           },
           principal,
         );
-      case "submit_edit_plan": {
-        return submitEditingProposal(this.store, call.args, runId, call.toolCallId, principal, this.scope.editing);
-      }
+      case "submit_edit_plan":
+        return this.submitDraft(call.args, call.toolCallId);
     }
   }
 }

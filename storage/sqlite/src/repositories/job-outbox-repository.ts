@@ -736,7 +736,7 @@ export class JobOutboxRepository {
     const rows = this.tx.db.prepare(
       `SELECT prompt, reply FROM planning_history
        WHERE project_id = ? AND principal_id = ? AND provider_scope = ?
-       ORDER BY seq DESC LIMIT 8`,
+       ORDER BY seq DESC LIMIT 24`,
     ).all(projectId, principal.principalId, providerScope) as Array<{ prompt: string; reply: string }>;
     return rows.reverse();
   }
@@ -759,7 +759,7 @@ export class JobOutboxRepository {
       this.tx.db.prepare(
         `DELETE FROM planning_history WHERE seq IN (
            SELECT seq FROM planning_history WHERE project_id = ? AND principal_id = ? AND provider_scope = ?
-           ORDER BY seq DESC LIMIT -1 OFFSET 8
+           ORDER BY seq DESC LIMIT -1 OFFSET 24
          )`,
       ).run(...scope);
       this.tx.emit(projectId, "run.settled", result);

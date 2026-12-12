@@ -166,7 +166,6 @@ function agentProps(
     onSendComposer: noop,
     policies: null,
     onSavePolicy: async () => {},
-    onSetPreview: async () => {},
     onRemovePolicy: async () => {},
     onToggleCloudModels: async () => {},
   };

@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { editorFailure } from "@ave/contracts";
 import { ChatGptResponses } from "../src/chatgpt-responses.js";
-import { NativePlannerLoop, OpenAiCompatibleProvider, sha256Hex, videoPlannerPromptSignature } from "../src/index.js";
+import { PiPlannerLoop } from "../src/planner-loop.js";
+import { OpenAiCompatibleProvider, sha256Hex, videoPlannerPromptSignature } from "../src/index.js";
 
 // An actual 2x2 red JPEG. Exercise both HTTP payload formats and ensure the
 // encoded bytes never turn into tool text, event data or retained history.
@@ -43,7 +44,7 @@ it.each(["completions", "responses"] as const)("delivers bound pixels once on %s
   });
   const events: unknown[] = [];
   const authorize = vi.fn(async () => {});
-  const result = await new NativePlannerLoop({
+  const result = await new PiPlannerLoop({
     projectId: "p", runId: "r", sessionId: "s", promptSignature: videoPlannerPromptSignature(),
     provider: transport === "responses"
       ? new ChatGptResponses("test", "vision", 5000)
@@ -82,7 +83,7 @@ it("halts a revoked delivery before the next provider request", async () => {
     { id: "sheet", name: "get_contact_sheet", argumentsJson: JSON.stringify(args) },
   ] }));
   const events: string[] = [];
-  const result = await new NativePlannerLoop({
+  const result = await new PiPlannerLoop({
     projectId: "p", runId: "r", sessionId: "s", promptSignature: videoPlannerPromptSignature(),
     provider: { complete }, callTool: async call => call.tool === "get_contact_sheet" ? { image, manifest } : {},
     authorizeObservations: async () => editorFailure("PERMISSION_DENIED", "revoked"),
@@ -94,6 +95,14 @@ it("halts a revoked delivery before the next provider request", async () => {
 });
 
 it.each(["completions", "responses"] as const)("attaches an explicit user observation on the first %s request", async transport => {
+  // A valid JPEG with three application segments exceeds the text-only request budget.
+  const segment = Buffer.alloc(60_000);
+  segment.writeUInt16BE(0xffef);
+  segment.writeUInt16BE(segment.length - 2, 2);
+  const source = Buffer.from(jpeg, "base64");
+  const bytes = Buffer.concat([source.subarray(0, 2), segment, segment, segment, source.subarray(2)]);
+  const largeImage = { ...image, data: bytes.toString("base64") };
+  const largeManifest = { ...manifest, previewSha256: createHash("sha256").update(bytes).digest("hex") };
   const fetch = vi.fn(async (_url: string, _init: RequestInit) => transport === "completions"
     ? Response.json({ choices: [{ message: { role: "assistant", content: "red" } }] })
     : new Response("data: " + JSON.stringify({ type: "response.completed", response: { output: [
@@ -103,7 +112,7 @@ it.each(["completions", "responses"] as const)("attaches an explicit user observ
   const events: Array<{ type: string; payload: unknown; causationId?: string }> = [];
   const toolIds: string[] = [];
   const authorize = vi.fn(async () => {});
-  const result = await new NativePlannerLoop({
+  const result = await new PiPlannerLoop({
     projectId: "p", runId: "r", sessionId: "s", promptSignature: videoPlannerPromptSignature(),
     requestedObservation: args,
     provider: transport === "responses" ? new ChatGptResponses("test", "vision", 5000)
@@ -112,7 +121,7 @@ it.each(["completions", "responses"] as const)("attaches an explicit user observ
       if (call.tool !== "get_contact_sheet") return {};
       toolIds.push(call.toolCallId);
       expect(call.args).toEqual(args);
-      return { image, manifest };
+      return { image: largeImage, manifest: largeManifest };
     },
     authorizeObservations: authorize, onEvent: event => events.push(event),
   }).execute("/看画面 画面什么颜色？");
@@ -127,11 +136,11 @@ it.each(["completions", "responses"] as const)("attaches an explicit user observ
   expect(request.at(-1).role).toBe("user");
   const [text, picture] = request.at(-1).content;
   expect(text.text).toContain("画面什么颜色");
-  expect(text.text).toContain(manifest.previewSha256);
-  expect(text.text).not.toContain(jpeg);
+  expect(text.text).toContain(largeManifest.previewSha256);
+  expect(text.text).not.toContain(largeImage.data);
   expect(picture).toMatchObject(transport === "responses"
-    ? { type: "input_image", image_url: "data:image/jpeg;base64," + jpeg }
-    : { type: "image_url", image_url: { url: "data:image/jpeg;base64," + jpeg } });
+    ? { type: "input_image", image_url: "data:image/jpeg;base64," + largeImage.data }
+    : { type: "image_url", image_url: { url: "data:image/jpeg;base64," + largeImage.data } });
   expect(events).toContainEqual(expect.objectContaining({
     type: "agent.tool_execution_start", causationId: toolIds[0], payload: { tool: "get_contact_sheet", source: "user" },
   }));
@@ -139,13 +148,13 @@ it.each(["completions", "responses"] as const)("attaches an explicit user observ
     type: "agent.observation_delivered", causationId: toolIds[0],
     payload: expect.objectContaining({ delivery: "images_attached", source: "user", frames: manifest.frames }),
   }));
-  expect(JSON.stringify(events)).not.toContain(jpeg);
+  expect(JSON.stringify(events)).not.toContain(largeImage.data);
 });
 
 it.each(["no frames", "revoked grant"])("fails closed on explicit observations with %s", async reason => {
   const complete = vi.fn();
   const events: string[] = [];
-  const result = await new NativePlannerLoop({
+  const result = await new PiPlannerLoop({
     projectId: "p", runId: "r", sessionId: "s", promptSignature: videoPlannerPromptSignature(),
     requestedObservation: args, provider: { complete },
     callTool: async call => call.tool !== "get_contact_sheet" ? {}

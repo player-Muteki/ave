@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 import type { EditorPrincipal, ModelPolicy, SourceAsset } from "@ave/contracts";
 import type { AveStore } from "@ave/sqlite";
 import type { FrozenEditingContext } from "../src/editing-planning.js";
+import { AveToolBroker } from "../src/tool-broker.js";
+import type { DaemonQueries } from "../src/store-queries.js";
 import { observationFrameLimit, observationScope } from "../src/planner-observation.js";
 import { videoObservationIntent } from "../src/video-observation-intent.js";
 
@@ -78,4 +80,32 @@ it("binds remote previews to an enabled project, model and exact HTTPS destinati
   cloudAllowed = true;
   policy.enabled = false;
   expect(() => check(destination)).toThrow();
+});
+
+it("invalidates decoded and in-flight sheets when a steering instruction changes the selection", async () => {
+  const contentHash = "a".repeat(64);
+  const store = { projects: { getProjectSnapshot: () => ({
+    assets: [{ ...asset, original: { sha256: contentHash } }],
+  }) } } as unknown as AveStore;
+  const frame = { manifest: { frames: [1] }, image: Buffer.from("pixels") };
+  let finish: () => void;
+  const inFlight = new Promise<void>(resolve => { finish = resolve; });
+  let decoding = false;
+  const broker = new AveToolBroker(store, {} as DaemonQueries, {
+    projectId: "p", runId: "r", principal: { principalId: "owner", role: "owner", projectIds: null },
+    checkObservationGrant: () => 8,
+    observe: async () => { if (decoding) await inFlight; return frame; },
+  });
+  const read = (toolCallId: string) => broker.invoke({ protocolVersion: "1", toolCallId,
+    tool: "get_contact_sheet", args: { assetId: asset.assetId, contentHash, observation: overview } });
+  await read("ready");
+  decoding = true;
+  const pending = read("pending");
+  broker.updateEditing({ scope: { clipIds: ["other"] } } as FrozenEditingContext);
+  finish!();
+  await expect(pending).rejects.toMatchObject({ code: "REVISION_CONFLICT" });
+  expect(() => broker.consumeObservations(["ready"])).toThrow();
+  expect(() => broker.consumeObservations(["pending"])).toThrow();
+  await read("current");
+  expect(() => broker.consumeObservations(["current"])).not.toThrow();
 });

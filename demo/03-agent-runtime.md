@@ -4,38 +4,19 @@
 
 ## 1. 集成决策
 
-生产环境采用**独立 `agent-worker` 进程 + `createAgentSession()` + 项目自有版本化 IPC**。daemon 拥有项目、审批和任务；agent-worker 独占一条逻辑 Pi 会话，只能通过 `VideoToolBroker` 访问受控领域能力。
+生产环境使用独立 `planner-worker` 进程和 AVE JSONL IPC。进程内的 Pi 1.5.2 Agent Core 调度模型轮次、串行工具及取消。AVE 管理模型连接、工具校验和项目状态。`AveToolBroker` 只接受受控的查询和方案工具。
 
-不把 Pi 原始 RPC 暴露给桌面/Android，也不直接依赖当前轻量 `RpcClient` 作为生产监督器。锁定版本的 `rpc-client.ts` 存在固定启动等待、固定命令超时、较短停止宽限、缺少公开 `extension_ui_response` 等问题；原始 JSONL RPC 可用于 M1 探针，生产生命周期由自有 IPC 管理。
+## 2. 上下文与版本绑定
 
-不直接使用低层 `@earendil-works/pi-agent-core`：首版需要复用 SessionManager、模型认证、资源加载、压缩和恢复。Pi Durable 虽提供 durable task/replay/park，但当前标记 Experimental，只作为后续替换 agent-worker 内层的原型，不作为首版依赖。
+- 每次模型请求优先保留原始指令、本轮补充要求和最新绑定的时间线快照。请求按序列化大小控制，工具调用和结果作为整组保留或裁减。聊天保留最近 24 次完成请求，较早的回复只保留用户原话。
+- 桌面补充要求可带当前时间线版本及选区。daemon 校验新版本和范围，阻止因选中片段被删除而意外扩大编辑范围。已经发给模型的旧请求即使返回提交，也会被检查；候选仍受片段保护、锁轨和应用版本校验。
+- `agent.turn` 记录耗时、上下文大小，以及模型供应方实际返回的用量。供应方省略用量时，事件也省略该字段。
 
-## 2. 进程与状态所有权
+## 3. 提交与恢复
 
-| 组件 | 独占状态/能力 | 不得拥有 |
-| --- | --- | --- |
-| `agent-worker` | `AgentSession`、模型队列、压缩、Pi 事件订阅 | 项目审批、任务完成状态、直接媒体执行 |
-| `video-daemon` | Project/Revision/Plan/Approval/Job/SQLite/outbox | LLM 进程内队列、任意模型配置 |
-| `VideoToolBroker` | schema + 领域语义校验、受限 IPC、审计 | 通用路径、shell、任意 URL、approve/apply |
-| 桌面/Android | 用户意图、计划 diff、审批、任务视图 | 原始 Pi RPC、Worker 进程、数据库私有路径 |
-| FFmpeg/Video Worker | 已接受 lease、临时产物、真实阶段事件 | Pi transcript、审批、直接修改项目 Revision |
-
-每个项目一个逻辑 session；每次用户提交一个 `runId`。SessionManager 保存对话树和压缩上下文，**不是任务数据库**：其 JSONL 没有领域事务/fsync 保证，打开文件也不会恢复 Promise、工具执行或外部生成任务。Plan、Approval、Job、Artifact、Event 必须在 SQLite 事务中保存。
-
-## 3. 封闭的 Pi 配置
-
-`CreateAgentSessionOptions` 使用宿主拥有的 `cwd/agentDir/modelRuntime/settingsManager/sessionManager/resourceLoader`。`cwd` 是宿主空工作目录，不是素材项目根目录，也不是权限边界。
-
-ResourceLoader 固定返回：
-
-- 无项目扩展、技能、prompt template、theme、context file、MCP 或 append-system 资源；
-- system prompt 只来自签名应用内的 `VIDEO_PLANNER_PROMPT`；
-- `noTools: "all"`，仅显式装配视频 `customTools`；
-- SettingsManager 使用宿主配置，重试和压缩参数固定；禁止素材目录提供 provider、API key 命令插值或模型配置。
-
-启动 conformance test 同时断言 `getActiveToolNames()`、`getCallableToolNames()`、`getAllTools()`，确保 `read/write/edit/bash/powershell/codemode/tool_search/mcp__*` 不可达。项目内放置恶意 `.pi/extensions`、`mcp.json`、`AGENTS.md` 的测试必须证明它们不会加载。
-
-Pi 扩展与进程同权限，project trust 不是沙箱。真正的文件系统/网络限制来自独立进程、OS 用户/挂载、代理 egress 和 daemon IPC，而不是 prompt。
+- 方案、候选和本轮提交回执在同一 SQLite 事务写入。工作进程在收到回执前后退出，重启后可按 `runId` 恢复已保存结果。
+- 未提交的中断请求可从对话点击「按当前工程重试」。重试使用当前工程和已保存指令，启动新一轮规划；范围失效时需要重新选择。正在运行的模型请求无需持久化私有推理记录。
+- 桌面真实模型评测使用两个独立的合成素材项目，分别检查裁剪、静音渲染，以及局部候选对手动字幕和保护的保留。构建后可运行 `AVE_EVAL_ACCOUNT_DIR=<已登录的 AVE 账号目录> node bench/planner/desktop-quality.mjs <AVE 运行文件> <结果 JSON> [模型 ID]`。脚本使用桌面授权，只向模型发送合成测试项目的规划上下文。运行时故障、长上下文和候选版本检查使用本地确定性回归。
 
 ## 4. 视频工具表面
 
@@ -45,7 +26,7 @@ FilmCraft 是候选确定性执行后端，**不是新的 Agent 控制面**。�
 
 | 工具 | 输入摘要 | 结果与边界 |
 | --- | --- | --- |
-| `get_project_snapshot` | `projectId` | 紧凑镜头、当前 Revision、后端能力；assets（≤64，带 contentHash 与最新 analysisState）、plans（≤32）、jobs（≤64）、approval/pendingApproval 计数，不下发整份时间线 |
+| `get_project_snapshot` | `projectId` | 紧凑镜头、当前 Revision、后端能力；assets（≤64，带 contentHash 与最新 analysisState）、plans（≤32）、jobs（≤64）、approval/pendingApproval 计数；共享工程有当前绑定的时间线和保护范围 |
 | `get_asset_metadata` | `assetId + contentHash` | 流表（含 averageRate）+ 输出时长/帧数（读 CAS 内 probe/index），有界元数据 |
 | `get_contact_sheet` | `assetId + contentHash`，可指定视频流、观察模式、范围与帧数 | 默认返回流信息。概览或逐帧追看时，模型收到 JPEG 和原片时间清单，每次最多 8 帧。[视频观察工具](18-agent-video-observation-tools.md) |
 | `get_audio_context` | 资产、区间、转写配置 ID | 音频元数据/已存在转写；云转写需用户另行批准 |

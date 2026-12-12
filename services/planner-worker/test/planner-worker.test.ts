@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { PiPlannerLoop } from "../src/planner-loop.js";
 import {
   ALLOWED_PLANNER_TOOLS,
-  NativePlannerLoop,
   OpenAiCompatibleProvider,
   PLANNER_OPENAI_TOOLS,
   enforceContextBudget,
@@ -89,7 +89,7 @@ describe("Native AVE planner-worker core", () => {
     const provider: PlannerProvider = {
       complete: async () => ({ content: "unused", toolCalls: [] }),
     };
-    const loop = new NativePlannerLoop({
+    const loop = new PiPlannerLoop({
       projectId: "proj-1",
       runId: "run-1",
       sessionId: "sess-1",
@@ -125,7 +125,7 @@ describe("Native AVE planner-worker core", () => {
     }
   });
 
-  it("runs snapshot bootstrap, rejects forbidden calls, handles steer/followUp, and terminates on submit_edit_plan", async () => {
+  it("runs snapshot bootstrap, rejects forbidden calls, handles steer/followUp, and skips tools after submit_edit_plan", async () => {
     const events: string[] = [];
     const seenToolCalls: string[] = [];
     const seenUserContents: string[] = [];
@@ -204,12 +204,13 @@ describe("Native AVE planner-worker core", () => {
                 maxCostMicros: "0",
               }),
             },
+            { id: "after-submit", name: "get_project_snapshot", argumentsJson: '{"projectId":"proj-1"}' },
           ],
         };
       },
     };
 
-    const loop = new NativePlannerLoop({
+    const loop = new PiPlannerLoop({
       projectId: "proj-1",
       runId: "run-1",
       sessionId: "sess-1",
@@ -238,11 +239,26 @@ describe("Native AVE planner-worker core", () => {
     expect(seenToolCalls).toContain("get_project_snapshot");
     expect(seenToolCalls).toContain("get_asset_metadata");
     expect(seenToolCalls).toContain("submit_edit_plan");
+    expect(seenToolCalls.at(-1)).toBe("submit_edit_plan");
     expect(seenToolCalls).not.toContain("bash");
     expect(events).toContain("agent.tool_rejected");
     expect(events).toContain("agent.plan_submitted");
     expect(seenUserContents[0]).toContain("[Operator steer]: Keep original audio");
     expect(seenUserContents[2]).toContain("[Operator follow-up]: Please submit now");
+  });
+
+  it("enforces AVE's turn budget inside the Pi loop", async () => {
+    const complete = vi.fn(async () => ({
+      content: null,
+      toolCalls: [{ id: "read", name: "get_project_snapshot", argumentsJson: '{"projectId":"p"}' }],
+    }));
+    const outcome = await new PiPlannerLoop({
+      projectId: "p", runId: "run", sessionId: "session",
+      promptSignature: videoPlannerPromptSignature(), provider: { complete },
+      callTool: async () => ({}), onEvent: () => {}, maxTurns: 1,
+    }).execute("Inspect");
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(outcome).toMatchObject({ status: "failed", error: { code: "RESOURCE_EXHAUSTED" } });
   });
 
   it("supports aborting an active run cleanly", async () => {
@@ -260,7 +276,7 @@ describe("Native AVE planner-worker core", () => {
           );
         }),
     };
-    const loop = new NativePlannerLoop({
+    const loop = new PiPlannerLoop({
       projectId: "proj-1",
       runId: "run-2",
       sessionId: "sess-2",
@@ -373,7 +389,7 @@ it("keeps complete parallel tool groups across the 32-message boundary", async (
   const draft = { schemaVersion: "video.edit-plan/v1", projectId: "p", baseTimelineRevision: "0",
     baseAssetManifestHash: "a".repeat(64), intent: "trim", trimOperations: [], transformOperations: [], audioOperations: [],
     transitionOperations: [], subtitleOperations: [], generationRequests: [], qaRequirements: [], maxCostMicros: "0", externalDestinations: [] };
-  const outcome = await new NativePlannerLoop({
+  const outcome = await new PiPlannerLoop({
     projectId: "p", runId: "r", sessionId: "s", promptSignature: videoPlannerPromptSignature(),
     provider: { async complete(messages) {
       expect(messages.length).toBeLessThanOrEqual(32);
@@ -408,7 +424,7 @@ it("distinguishes explicit progress, legacy tool preambles, and quiet final repl
       { role: "assistant", content: "可以。", reasoning_content: "private" },
     ]) mock.mockResolvedValueOnce(Response.json({ choices: [{ message }] }));
     const messages: unknown[] = [];
-    const create = () => new NativePlannerLoop({
+    const create = () => new PiPlannerLoop({
       projectId: "project", runId: "run", sessionId: "session", promptSignature: videoPlannerPromptSignature(),
       provider: new OpenAiCompatibleProvider({ baseUrl: "https://provider.invalid/v1", model: "fixture" }),
       callTool: async () => ({}),
@@ -421,4 +437,59 @@ it("distinguishes explicit progress, legacy tool preambles, and quiet final repl
     expect(messages).toEqual([]);
     expect(JSON.parse(String(mock.mock.calls[1][1]?.body)).messages.at(-1)).toEqual({ role: "assistant", content: "先核对素材。", phase: "commentary" });
   } finally { mock.mockRestore(); }
+});
+
+it("keeps the active constraints, current snapshot and complete calls across 20 model rounds", async () => {
+  let round = 0;
+  let version = 1;
+  const original = "只处理选区，不改变手动字幕。";
+  const extra = "把原声保持完整，禁止静音。";
+  const earliest = "这是二十轮之前留存的项目说明。";
+  const usage = { inputTokens: 100, outputTokens: 30, cachedInputTokens: 10 };
+  const turns: unknown[] = [];
+  const snapshots: number[] = [];
+  const loop = new PiPlannerLoop({
+    projectId: "project", runId: "run", sessionId: "session",
+    promptSignature: videoPlannerPromptSignature(), maxTurns: 20, maxMessages: 8, maxToolResultChars: 300,
+    history: Array.from({ length: 20 }, (_, index) => ({ prompt: index === 0 ? earliest : `请求 ${index}`, reply: "成果记录" })),
+    provider: {
+      async complete(messages) {
+        round++;
+        const pin = messages[1]!.content!;
+        expect(pin).toContain(original);
+        expect(pin).toContain(earliest);
+        if (round > 2) {
+          expect(pin).toContain(extra);
+          expect(pin).toContain('"baseVersion":2');
+          expect(pin).not.toContain('"baseVersion":1');
+          expect(pin).toContain('"protectedClips":["subtitle"]');
+        }
+        expect(messages.length).toBeLessThanOrEqual(8);
+        const callIds = new Set(messages.flatMap((m) => m.role === "assistant" ? (m.tool_calls ?? []).map((call) => call.id) : []));
+        for (const result of messages.filter((m) => m.role === "tool")) {
+          expect(callIds.has(result.tool_call_id)).toBe(true);
+          expect(JSON.parse(result.content)).toMatchObject({ truncated: true });
+        }
+        if (round === 2) {
+          version = 2;
+          loop.steer(extra, "steer-2");
+        }
+        return round === 20
+          ? { content: "已检查约束。", toolCalls: [], usage }
+          : { content: null, toolCalls: [{ id: "read-" + round, name: "get_plan", argumentsJson: '{"planId":"plan"}' }], usage };
+      },
+    },
+    callTool: async ({ tool }) => {
+      if (tool === "get_project_snapshot") {
+        snapshots.push(version);
+        return { editing: { baseVersion: version, protectedClips: ["subtitle"] } };
+      }
+      return { details: "长结果".repeat(2_000) };
+    },
+    onEvent(event) { if (event.type === "agent.turn") turns.push(event.payload); },
+  });
+  expect(await loop.execute(original)).toMatchObject({ status: "settled", summary: "已检查约束。" });
+  expect(snapshots).toEqual([1, 2]);
+  expect(turns).toHaveLength(20);
+  expect(turns.at(-1)).toMatchObject({ usage, turn: 20 });
 });

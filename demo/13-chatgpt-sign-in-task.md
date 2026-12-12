@@ -4,7 +4,7 @@
 
 已接入桌面设置、账号会话、Responses 规划器和项目云模型策略。自动化已用模拟 OAuth 授权及模型响应验证，真实 FFmpeg 成片为 50 帧、2 秒，音轨解码后静音。三端安装包使用原生构建流程，实际构建结果见对应运行记录。[原生安装包构建](../.github/workflows/native-installers.yml)
 
-添加人物时，可在素材栏或原编辑请求下点「添加人物素材…」，导入本机的透明背景 PNG。缺少图片时，可复制人物描述，在 ChatGPT 网页生成并下载 PNG，再回到原对话导入。点击「打开 ChatGPT」只打开首页。导入后点击继续，AVE 沿用原请求的规划模型及视频时段。OpenAI 将托管生图列为第三方开源应用使用 ChatGPT 套餐时不支持的工具。[ChatGPT 套餐授权限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+规划器可以读取已导入项目的静态图片信息，并提交带透明 PNG 的人物叠加方案。OpenAI 将托管生图列为第三方开源应用使用 ChatGPT 套餐时不支持的工具。[ChatGPT 套餐授权限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
 
 ## 一、交付目标
 

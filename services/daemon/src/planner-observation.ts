@@ -97,7 +97,7 @@ export function observationFrameLimit(
   if (!isLoopbackPlanner(url) || policy?.location === "cloud") {
     if (url.protocol !== "https:" || !store.projects.cloudModelsAllowed(projectId) ||
         policy?.location !== "cloud" || policy.framePreviewDestination !== url.origin)
-      editorFailure("PERMISSION_DENIED", "本次没有发送画面。请打开「模型与授权」→「项目 AI 模型」，在当前云模型的「视频预览帧」下核对接收地址并点击「允许发送预览帧」，然后重新发送问题。");
+      editorFailure("PERMISSION_DENIED", "本次没有发送画面。请先在项目模型策略中授权当前模型向指定 HTTPS 地址接收预览帧，再重新发送问题。");
   }
   const limit = policy?.maxFrames === undefined ? VIDEO_OBSERVATION_MAX_FRAMES :
     Math.min(Number(policy.maxFrames), VIDEO_OBSERVATION_MAX_FRAMES);

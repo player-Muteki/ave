@@ -1,9 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  NativePlannerLoop,
-  videoPlannerPromptSignature,
-  type VideoToolCall,
-} from "../src/index.js";
+import { PiPlannerLoop } from "../src/planner-loop.js";
+import { type VideoToolCall, videoPlannerPromptSignature } from "../src/index.js";
 import { ChatGptResponses, completedOutput } from "../src/chatgpt-responses.js";
 
 function stream(events: unknown[]) {
@@ -48,7 +45,7 @@ it("exposes scoped pixel edits on the ChatGPT wire and dispatches the validated 
     .mockResolvedValueOnce(completion("submit_edit_plan"));
   vi.stubGlobal("fetch", mock);
   const calls: VideoToolCall[] = [];
-  const result = await new NativePlannerLoop({
+  const result = await new PiPlannerLoop({
     projectId: draft.projectId, runId: "run", sessionId: "session", promptSignature: videoPlannerPromptSignature(),
     provider: new ChatGptResponses("fixture-token", "fixture-model", 30000),
     callTool: async call => {
@@ -176,9 +173,9 @@ it.each([
 ] as const)("preserves a safe provider diagnosis in the failed planning run (%#)", async (event, code, detail) => {
   const fetch = vi.fn().mockResolvedValue(stream([event]));
   vi.stubGlobal("fetch", fetch);
-  const result = await new NativePlannerLoop({
+  const result = await new PiPlannerLoop({
     projectId: "p", runId: "r", sessionId: "s", promptSignature: videoPlannerPromptSignature(),
-    provider: new ChatGptResponses("private", "fixture", 30000), callTool: async () => ({}), onEvent: () => {},
+    provider: new ChatGptResponses("private", "fixture", 30000, { maxRetries: 0 }), callTool: async () => ({}), onEvent: () => {},
   }).execute("检查画面");
   expect(result).toMatchObject({ status: "failed", error: { code, sanitizedDetail: expect.stringContaining(detail) } });
   expect(JSON.stringify(result)).not.toContain("private");
@@ -196,7 +193,7 @@ it("distinguishes malformed SSE, a network failure, request timeout and cancella
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     }));
   vi.stubGlobal("fetch", fetch);
-  const provider = new ChatGptResponses("private", "fixture", 25);
+  const provider = new ChatGptResponses("private", "fixture", 25, { maxRetries: 0 });
   const request = (signal = new AbortController().signal) => provider.complete([], [], signal);
   await expect(request()).rejects.toMatchObject({ code: "UPSTREAM_UNAVAILABLE", message: expect.stringContaining("无法连接") });
   await expect(request()).rejects.toMatchObject({ code: "UPSTREAM_UNAVAILABLE", message: expect.stringContaining("超时") });
@@ -210,7 +207,7 @@ it("keeps a refused parallel tool batch atomic and rejects completed call ids on
     .mockResolvedValueOnce(batch(call, call))
     .mockResolvedValueOnce(batch(call))
     .mockResolvedValueOnce(batch(call)));
-  const provider = new ChatGptResponses("private", "fixture", 30000);
+  const provider = new ChatGptResponses("private", "fixture", 30000, { maxRetries: 0 });
   const request = () => provider.complete([], [], new AbortController().signal);
   await expect(request()).rejects.toMatchObject({ code: "SCHEMA_UNSUPPORTED" });
   await expect(request()).resolves.toMatchObject({ toolCalls: [{ id: "first" }] });
@@ -222,7 +219,7 @@ it("keeps quota details private and does not retransmit an image on a transient 
     .mockResolvedValueOnce(Response.json({ error: { code: "insufficient_quota", message: "private" } }, { status: 429 }))
     .mockResolvedValueOnce(new Response("private", { status: 503 }));
   vi.stubGlobal("fetch", fetch);
-  const provider = new ChatGptResponses("private", "fixture", 30000);
+  const provider = new ChatGptResponses("private", "fixture", 30000, { maxRetries: 0 });
   const signal = new AbortController().signal;
   await expect(provider.complete([], [], signal)).rejects.toMatchObject({
     code: "RESOURCE_EXHAUSTED", retryable: false, message: expect.stringContaining("HTTP 429"),
@@ -330,7 +327,7 @@ it("continues after a completed commentary-only response, preserving phase and o
     );
   vi.stubGlobal("fetch", mock);
   const publicMessages: unknown[] = [];
-  const outcome = await new NativePlannerLoop({
+  const outcome = await new PiPlannerLoop({
     projectId: "project",
     runId: "run",
     sessionId: "session",
@@ -373,4 +370,19 @@ it("retries transient HTTP 429/503 responses and supports custom baseUrl", async
   expect(mock).toHaveBeenCalledTimes(3);
   expect(mock.mock.calls[0][0]).toBe("https://custom-gateway.example/v1/responses");
   expect(res.content).toBe("重试后成功。");
+});
+
+it("retries an interrupted upstream before tool dispatch and reports real Responses usage", async () => {
+  const mock = vi.fn()
+    .mockResolvedValueOnce(stream([{ type: "response.function_call_arguments.delta", delta: "{}" }]))
+    .mockResolvedValueOnce(stream([{ type: "response.completed", response: {
+      output: [{ type: "message", content: [{ type: "output_text", text: "完成" }] }],
+      usage: { input_tokens: 100, output_tokens: 25, input_tokens_details: { cached_tokens: 45 } },
+    } }]));
+  vi.stubGlobal("fetch", mock);
+  const provider = new ChatGptResponses("test", "fixture", 30000, { retryBaseMs: 1 });
+  expect(await provider.complete([], [], new AbortController().signal)).toMatchObject({
+    content: "完成", toolCalls: [], usage: { inputTokens: 100, outputTokens: 25, cachedInputTokens: 45 },
+  });
+  expect(mock).toHaveBeenCalledTimes(2);
 });

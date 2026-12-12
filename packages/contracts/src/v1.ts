@@ -1537,9 +1537,14 @@ export const startPlanningRunRpc = {
   input: StartPlanningRunInputSchema,
   output: PlanningRunStatusSchema,
 };
+export const SteerPlanningRunWithEditingInputSchema = SteerPlanningRunInputSchema.extend({
+  editing: PlanningEditingContextSchema.optional(),
+});
+export type SteerPlanningRunWithEditingInput = z.infer<typeof SteerPlanningRunWithEditingInputSchema>;
+
 export const steerPlanningRunRpc = {
   name: "video.v1.steer_planning_run",
-  input: SteerPlanningRunInputSchema,
+  input: SteerPlanningRunWithEditingInputSchema,
   output: PlanningRunStatusSchema,
 };
 export const followUpPlanningRunRpc = {
