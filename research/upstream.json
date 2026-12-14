@@ -1,31 +1,82 @@
 {
-  "schemaVersion": 1,
-  "note": "Historical upstream research archive. Native AVE (ADR 012 R0-R5) builds and runs independently without restoring these reference checkouts.",
+  "schemaVersion": 2,
   "references": [
     {
       "path": "pi",
       "url": "https://github.com/earendil-works/pi.git",
-      "commit": "fcc33744b072b9bb5529fa4ff8b151f9fa578e14",
-      "versionAtResearch": "1.5.2",
-      "licenseAtResearch": "MIT",
-      "status": "archived-design-reference"
+      "tag": "v1.10.0",
+      "commit": "23b38e60d3506a7fefc2b31db65e680f4d7a8350",
+      "source": "release"
     },
     {
       "path": "paseo",
       "url": "https://github.com/getpaseo/paseo.git",
-      "commit": "c626bf37071491981fc8e11c3e2f4df093381d37",
-      "versionAtResearch": "0.17.4",
-      "licenseAtResearch": "Apache-2.0",
-      "status": "archived-design-reference"
+      "tag": "v0.21.3",
+      "commit": "78ce8ef31e010c3aaa8045b946b644d2a57e6db1",
+      "source": "release"
     },
     {
       "path": "filmcraft",
       "url": "https://github.com/storytold/filmcraft.git",
-      "commit": "7b8e522d63f2e2c1617dea4939feb48e769d6f2f",
-      "versionAtResearch": "0.20.1",
-      "licenseAtResearch": "MIT OR Apache-2.0",
-      "status": "archived-design-reference",
-      "integration": "removed from native critical path per ADR 012; optional future DeterministicBackend adapter only"
+      "tag": "v0.21.1",
+      "commit": "b2853f13f27f3bafdaf96666f9c5f121bf98f7df",
+      "source": "release"
+    },
+    {
+      "path": "references/orca-upstream",
+      "url": "https://github.com/stablyai/orca.git",
+      "tag": "v1.4.309",
+      "commit": "6c21a7f1b26fa222553c9dbaffd73342982b6369",
+      "source": "release"
+    },
+    {
+      "path": "references/opencode-upstream",
+      "url": "https://github.com/anomalyco/opencode.git",
+      "tag": "v2.5.1",
+      "commit": "d98c6c183c72d0f9aa66108721b2a27c04936df2",
+      "source": "release"
+    },
+    {
+      "path": "references/codex-upstream",
+      "url": "https://github.com/openai/codex.git",
+      "tag": "rust-v0.177.4",
+      "commit": "50c90d2e9294930c2a5ee77eb106498f1e2a096e",
+      "source": "release"
+    },
+    {
+      "path": "references/claude-code-upstream",
+      "url": "https://github.com/anthropics/claude-code.git",
+      "tag": "v2.1.346",
+      "commit": "893f3ddb7d81e4f69d56404760e73ce9845cf182",
+      "source": "release"
+    },
+    {
+      "path": "references/sam2-upstream",
+      "url": "https://github.com/facebookresearch/sam2.git",
+      "tag": null,
+      "commit": "2b90b9f5ceec907a1c18123530e92e794ad901a4",
+      "source": "untagged-head"
+    },
+    {
+      "path": "references/sam3-upstream",
+      "url": "https://github.com/facebookresearch/sam3.git",
+      "tag": null,
+      "commit": "e5c4f025d249bee7882e25251e6c331f3830d101",
+      "source": "untagged-head"
+    },
+    {
+      "path": "references/ffmpeg-upstream",
+      "url": "https://github.com/FFmpeg/FFmpeg.git",
+      "tag": "n9.1",
+      "commit": "74e4393595cf2b5857f0da925c4e0dd74ea306e5",
+      "source": "release"
+    },
+    {
+      "path": "references/pyscenedetect-upstream",
+      "url": "https://github.com/Breakthrough/PySceneDetect.git",
+      "tag": "v0.7.4",
+      "commit": "714943f0d2bc736d46b478086ec77f7f582827cf",
+      "source": "release"
     }
   ]
 }

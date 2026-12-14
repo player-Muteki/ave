@@ -4,6 +4,14 @@
     "rootDir": "src",
     "outDir": "dist"
   },
-  "references": [{ "path": "../contracts" }],
-  "include": ["src/**/*.ts"]
+  "references": [
+    {
+      "path": "../../packages/contracts"
+    }
+  ],
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "src/**/*.cjs"
+  ]
 }

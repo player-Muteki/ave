@@ -1,83 +1,105 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 900" role="img" aria-labelledby="title desc">
-  <title id="title">Agentic Video Editor 总体架构（原生版）</title>
-  <desc id="desc">桌面与 Android 客户端通过受控 WebSocket/二进制协议（packages/protocol + packages/client-sdk）连接原生 AVE daemon。daemon 独占 SQLite WAL 五个 Repository、CAS 与任务调度；独立 Planner Worker 通过封闭 17 工具循环提议 EditPlan；Media Worker（FFmpeg + Python 内核）执行媒体处理与 QA。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 940" role="img" aria-labelledby="title desc">
+  <title id="title">AVE — Agentic Video Editor 核心架构（v2）</title>
+  <desc id="desc">桌面端（审片前端 + FilmCraft 精剪）与手机端（仅审片界面，支持局域网直连或零信任 E2EE 中继）连接本地 AVE Daemon。Daemon 内嵌 Pi 1.10 完整 SDK 与内置四工具，通过极简扩展工具层驱动 FilmCraft、Pixelweave（WIP 适配）、顶配视觉/音频模型与 FFmpeg 四引擎协同，并执行原片只读保护、工程单写者锁、多轮视觉自审与审批交付。</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0 0L10 5L0 10Z" fill="currentColor"/>
     </marker>
   </defs>
   <g font-family="system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Noto Sans CJK SC, sans-serif" fill="currentColor">
-    <text x="40" y="48" font-size="28" font-weight="700">本地优先的原生 Agentic Video Editor</text>
-    <text x="40" y="76" font-size="14" opacity="0.68">单一领域事实源 · 无 Paseo/Pi/FilmCraft 宿主耦合 · 原片不可变 · 审批不可绕过</text>
+    <text x="40" y="46" font-size="28" font-weight="700">AVE — Agentic Video Editor 核心架构（v2）</text>
+    <text x="40" y="74" font-size="13.5" opacity="0.68">本地优先 · 极致成片效果 · Pi 1.10 完整 SDK · FilmCraft 精剪复用 · Pixelweave 适配 (WIP) · 加密远程</text>
 
-    <rect x="40" y="108" width="440" height="174" rx="14" fill="var(--surface)" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.35"/>
-    <text x="64" y="140" font-size="20" font-weight="700">桌面端 · apps/desktop + apps/web</text>
-    <text x="64" y="171" font-size="14">Electron 安全壳（sandbox + contextIsolation）</text>
-    <text x="64" y="197" font-size="14">React 工作台 / 时间线裁剪 / 审批队列</text>
-    <text x="64" y="223" font-size="14">对象编辑工作流 / 成片校验下载与播放</text>
-    <text x="64" y="257" font-size="12" opacity="0.65">仅调用 @ave/client-sdk · 不直接访问 SQLite/CAS</text>
+    <!-- 桌面端 -->
+    <rect x="40" y="104" width="440" height="176" rx="14" fill="var(--surface)" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.35"/>
+    <text x="64" y="136" font-size="19" font-weight="700">桌面端 · Electron + React + FilmCraft</text>
+    <text x="64" y="166" font-size="13">审片前端：对话流 / 流式工具轴 / 对比监看 / 时间线 Diff</text>
+    <text x="64" y="191" font-size="13">精剪界面：直接复用 FilmCraft（WASM 内嵌或原生桥接）</text>
+    <text x="64" y="216" font-size="13">快捷键秒切审片与精剪 · 离开自动暂停并同步工程</text>
+    <text x="64" y="250" font-size="12" opacity="0.65">凭据托管于系统安全库 · 仅经客户端协议连 Daemon</text>
 
-    <rect x="520" y="108" width="440" height="174" rx="14" fill="var(--surface)" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.35"/>
-    <text x="544" y="140" font-size="20" font-weight="700">移动端 · apps/mobile (Expo Android)</text>
-    <text x="544" y="171" font-size="14">设备配对 / 预览 / 计划审批 / 取消与校验下载</text>
-    <text x="544" y="197" font-size="14">snapshot + events(afterSeq) 断线补拉恢复</text>
-    <text x="544" y="223" font-size="14">viewer 只读 · operator 显式审批 · 设备吊销即断</text>
-    <text x="544" y="257" font-size="12" opacity="0.65">不含桌面时间线/掩码精修 · services/relay 可选远期扩展</text>
+    <!-- 手机端 -->
+    <rect x="520" y="104" width="440" height="176" rx="14" fill="var(--surface)" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.35"/>
+    <text x="544" y="136" font-size="19" font-weight="700">手机端 · React Native (Expo)</text>
+    <text x="544" y="166" font-size="13">仅保留移动端审片界面：单列流 + 语音口述指令/纠偏</text>
+    <text x="544" y="191" font-size="13">多机统一项目列表 · 带上下文的锁屏推送提醒</text>
+    <text x="544" y="216" font-size="13">代理预览与 Diff · 审批/喊停 · 补传素材 · 校验下载</text>
+    <text x="544" y="250" font-size="12" opacity="0.65">局域网直连 / 零信任 E2EE 中继（参考 Paseo &amp; Orca）</text>
 
-    <path d="M260 282V322" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
-    <path d="M740 282V322" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
-    <text x="278" y="306" font-size="12" opacity="0.7">@ave/client-sdk · WS 信封与分块帧</text>
-    <text x="604" y="306" font-size="12" opacity="0.7">直连认证设备通道（v1）</text>
+    <!-- 客户端 -> Daemon 连接线 -->
+    <path d="M260 280V322" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M740 280V322" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="274" y="306" font-size="12" opacity="0.7">本地 WS / 二进制分块 · 推送刷新</text>
+    <text x="536" y="306" font-size="12" opacity="0.7">LAN 直连或 Noise E2EE 密文中继</text>
 
-    <rect x="120" y="328" width="760" height="280" rx="16" fill="var(--surface)" fill-opacity="0.035" stroke="currentColor" stroke-width="1.5"/>
-    <text x="148" y="362" font-size="21" font-weight="700">AVE 模块化单体 daemon · services/daemon</text>
-    <text x="852" y="360" text-anchor="end" font-size="12" opacity="0.65">63 个注册 RPC · 服务端主体鉴权与 Revision 冲突检测</text>
+    <!-- AVE Daemon 主框 -->
+    <rect x="40" y="326" width="920" height="256" rx="16" fill="var(--surface)" fill-opacity="0.035" stroke="currentColor" stroke-width="1.5"/>
+    <text x="66" y="360" font-size="20" font-weight="700">本地核心服务 · AVE Daemon (Node.js 22 + TypeScript)</text>
+    <text x="934" y="358" text-anchor="end" font-size="12" opacity="0.65">单一事实源 · .fcproj 单写者锁 · 事件推送</text>
 
-    <rect x="148" y="388" width="328" height="80" rx="10" fill="none" stroke="currentColor" stroke-opacity="0.28"/>
-    <text x="168" y="417" font-size="16" font-weight="650">AvePlannerController + ToolBroker</text>
-    <text x="168" y="443" font-size="13" opacity="0.72">封闭 17 工具 · Run 事件入库 · agent_settled ≠ 完成</text>
+    <!-- Daemon 左内框：Pi 1.10 -->
+    <rect x="66" y="384" width="424" height="172" rx="10" fill="none" stroke="currentColor" stroke-opacity="0.28"/>
+    <text x="86" y="414" font-size="16" font-weight="700">Pi 1.10 完整 SDK 运行时</text>
+    <text x="86" y="442" font-size="13">• 完整复用 @earendil-works/pi-coding-agent</text>
+    <text x="86" y="466" font-size="13">• 内置 4 工具：read / bash / edit / write + 会话分支</text>
+    <text x="86" y="490" font-size="13">• LLM：复用 Pi login（ChatGPT Responses SSE 等）</text>
+    <text x="86" y="514" font-size="13">• Extension 钩子：原片只读 / 禁手改 .fcproj / 导出审批</text>
+    <text x="86" y="542" font-size="12" opacity="0.65">复杂剪辑套路放进 Pi Skills 按需加载</text>
 
-    <rect x="500" y="388" width="352" height="80" rx="10" fill="none" stroke="currentColor" stroke-opacity="0.28"/>
-    <text x="520" y="417" font-size="16" font-weight="650">单库单事务协调器 · 5 Repositories</text>
-    <text x="520" y="443" font-size="13" opacity="0.72">Project/Plan/Job+Outbox/ObjectEdit/Device+Grant</text>
+    <!-- Daemon 右内框：领域与远程服务 -->
+    <rect x="510" y="384" width="424" height="172" rx="10" fill="none" stroke="currentColor" stroke-opacity="0.28"/>
+    <text x="530" y="414" font-size="16" font-weight="700">项目、任务、存储与远程服务</text>
+    <text x="530" y="442" font-size="13">• 独占 .fcproj 工程版本与单写者协调锁</text>
+    <text x="530" y="466" font-size="13">• 审批门禁 · 后台任务队列 · 崩溃与断线恢复</text>
+    <text x="530" y="490" font-size="13">• SQLite (WAL) 记录 + 本地内容哈希素材库 (CAS)</text>
+    <text x="530" y="514" font-size="13">• 断线 afterSeq 事件补推 · 弱网分块流控</text>
+    <text x="530" y="542" font-size="12" opacity="0.65">viewer / operator / owner 权限 · 设备吊销即断</text>
 
-    <rect x="148" y="490" width="328" height="88" rx="10" fill="none" stroke="currentColor" stroke-opacity="0.28"/>
-    <text x="168" y="519" font-size="16" font-weight="650">ContentAddressedStore + UploadManager</text>
-    <text x="168" y="545" font-size="13" opacity="0.72">SHA-256 内容寻址 · 分块校验 · 独立 AVE_HOME</text>
-    <text x="168" y="565" font-size="12" opacity="0.62">严格隔离旧 legacy 目录 · 禁止共享数据库或 CAS</text>
+    <!-- Daemon -> 工具层 -->
+    <path d="M500 582V604" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <rect x="90" y="608" width="820" height="44" rx="10" fill="var(--surface)" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.32"/>
+    <text x="500" y="635" text-anchor="middle" font-size="13" font-weight="600">Pi 极简扩展工具层：media_inspect · filmcraft_inspect · filmcraft_run · pixelweave · vision_gen</text>
 
-    <rect x="500" y="490" width="352" height="88" rx="10" fill="none" stroke="currentColor" stroke-opacity="0.28"/>
-    <text x="520" y="519" font-size="16" font-weight="650">AveJobSupervisor</text>
-    <text x="520" y="545" font-size="13" opacity="0.72">队列 / 取消 / 暂停 / 重试 / 重启中断恢复</text>
-    <text x="520" y="565" font-size="12" opacity="0.62">所有写操作绑定 requestId + expectedRevision 幂等</text>
+    <!-- 工具层 -> 底层四引擎 -->
+    <path d="M149 652V692" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M383 652V692" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M617 652V692" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M851 652V692" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
 
-    <path d="M312 608V654" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
-    <path d="M500 608V654" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
-    <path d="M688 608V654" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <!-- 引擎 1: FilmCraft -->
+    <rect x="40" y="696" width="218" height="144" rx="12" fill="var(--surface)" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.35"/>
+    <text x="56" y="726" font-size="16" font-weight="700">FilmCraft (Rust)</text>
+    <text x="56" y="753" font-size="12.5">非编时间线 / 线性光调色</text>
+    <text x="56" y="776" font-size="12.5">650+ 统一命令与原子 Undo</text>
+    <text x="56" y="799" font-size="12.5">filmcraft-cli / 原生桥接</text>
+    <text x="56" y="824" font-size="11.5" opacity="0.65">与精剪界面共用 .fcproj</text>
 
-    <rect x="40" y="660" width="280" height="132" rx="12" fill="var(--surface)" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.35"/>
-    <text x="60" y="690" font-size="17" font-weight="700">Native Planner Worker</text>
-    <text x="60" y="718" font-size="13">独立子进程 · JSONL stdio IPC</text>
-    <text x="60" y="742" font-size="13">单 strict JSON Schema Provider</text>
-    <text x="60" y="770" font-size="12" opacity="0.65">无 SQLite / 无 CAS / 无 shell / 无审批权</text>
+    <!-- 引擎 2: Pixelweave -->
+    <rect x="274" y="696" width="218" height="144" rx="12" fill="var(--surface)" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.35"/>
+    <text x="290" y="726" font-size="16" font-weight="700">Pixelweave (WIP)</text>
+    <text x="290" y="753" font-size="12.5">../pixelweave 独立适配层</text>
+    <text x="290" y="776" font-size="12.5">局部高清观察与坐标参照</text>
+    <text x="290" y="799" font-size="12.5">图片转矢量 / 像素级绘制</text>
+    <text x="290" y="824" font-size="11.5" opacity="0.65">多模型保护合成与帧校验</text>
 
-    <rect x="360" y="660" width="280" height="132" rx="12" fill="var(--surface)" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.35"/>
-    <text x="380" y="690" font-size="17" font-weight="700">FFmpeg 确定性后端</text>
-    <text x="380" y="718" font-size="13">probe / index / 裁切拼接 / QA</text>
-    <text x="380" y="742" font-size="13">shell:false 参数数组 + staging 提交</text>
-    <text x="380" y="770" font-size="12" opacity="0.65">保留可选 DeterministicBackend 扩展点</text>
+    <!-- 引擎 3: 顶配视觉/音频模型 -->
+    <rect x="508" y="696" width="218" height="144" rx="12" fill="var(--surface)" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.35"/>
+    <text x="524" y="726" font-size="16" font-weight="700">顶配视觉/音频模型</text>
+    <text x="524" y="753" font-size="12.5">可插拔 GPU / 云端 Worker</text>
+    <text x="524" y="776" font-size="12.5">SAM 2/3 分割与对象跟踪</text>
+    <text x="524" y="799" font-size="12.5">关键帧视频编辑与重打光</text>
+    <text x="524" y="824" font-size="11.5" opacity="0.65">词级 ASR / 人声增强分离</text>
 
-    <rect x="680" y="660" width="280" height="132" rx="12" fill="var(--surface)" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.35"/>
-    <text x="700" y="690" font-size="17" font-weight="700">Python Media Worker</text>
-    <text x="700" y="718" font-size="13">services/media-worker (python3 -I -B)</text>
-    <text x="700" y="742" font-size="13">SamplingMap / SAM2 / VACE / 受控合成</text>
-    <text x="700" y="770" font-size="12" opacity="0.65">未配置 GPU 权重时诚实返回未就绪</text>
+    <!-- 引擎 4: FFmpeg / ffprobe -->
+    <rect x="742" y="696" width="218" height="144" rx="12" fill="var(--surface)" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.35"/>
+    <text x="758" y="726" font-size="16" font-weight="700">FFmpeg / ffprobe</text>
+    <text x="758" y="753" font-size="12.5">全格式探测与精确帧索引</text>
+    <text x="758" y="776" font-size="12.5">轻量代理转码与音频母带</text>
+    <text x="758" y="799" font-size="12.5">导出后独立全流解码复查</text>
+    <text x="758" y="824" font-size="11.5" opacity="0.65">守住音画同步与零坏帧</text>
 
-    <rect x="180" y="822" width="640" height="50" rx="10" fill="none" stroke="currentColor" stroke-dasharray="6 5" stroke-opacity="0.38"/>
-    <text x="500" y="852" text-anchor="middle" font-size="14">不可变 Asset + 有理数 EditGraph + 哈希绑定 Approval + 可校验 ExportManifest</text>
-
-    <text x="324" y="638" font-size="11" opacity="0.62">JSONL IPC</text>
-    <text x="514" y="638" font-size="11" opacity="0.62">argv 执行</text>
-    <text x="702" y="638" font-size="11" opacity="0.62">CAS BlobRef</text>
+    <!-- 底部核心闭环 -->
+    <rect x="80" y="866" width="840" height="48" rx="10" fill="none" stroke="currentColor" stroke-dasharray="6 5" stroke-opacity="0.38"/>
+    <text x="500" y="895" text-anchor="middle" font-size="13.5">核心闭环：定位目标帧区间 → Agent 自主构思多帧策略 → 渲染回看 → 多轮挑刺精修 → 审批交付</text>
   </g>
 </svg>

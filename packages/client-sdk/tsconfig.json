@@ -2,12 +2,19 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "rootDir": "src",
-    "outDir": "dist",
-    "lib": ["ES2023", "DOM"]
+    "outDir": "dist"
   },
   "references": [
-    { "path": "../contracts" },
-    { "path": "../protocol" }
+    {
+      "path": "../../packages/contracts"
+    },
+    {
+      "path": "../../packages/protocol"
+    }
   ],
-  "include": ["src/**/*.ts"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "src/**/*.cjs"
+  ]
 }

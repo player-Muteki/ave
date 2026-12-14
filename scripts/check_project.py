@@ -22,12 +22,8 @@ def fail(errors: list[str], message: str) -> None:
 
 
 def markdown_files() -> list[Path]:
-    files = [ROOT / name for name in (
-        "README.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "ROADMAP.md",
-        "demo.md", "findings.md", "task_plan.md", "progress.md",
-    )]
-    files.extend((ROOT / "demo").glob("**/*.md"))
-    files.extend((ROOT / "docs").glob("**/*.md"))
+    files = [ROOT / name for name in ("README.md", "AGENTS.md", "RUNNING.md")]
+    files.extend((ROOT / "services/daemon/skills").glob("*/SKILL.md"))
     return sorted({path for path in files if path.exists()})
 
 
@@ -96,20 +92,10 @@ def check_team(errors: list[str]) -> None:
 
 
 def check_division_contents(errors: list[str]) -> None:
-    """Every member and every workstream in team.json must appear in DIVISION.svg.
+    """Check team names and milestone totals against the published snapshot.
 
-    This used to regenerate the graphic and compare it byte for byte, which tied
-    `check_project` to HEAD: the SVG embeds the head tree hash and the counters, so
-    *any* commit made it stale and every feature commit had to carry a
-    three-line `chore(stats): refresh division`. Half of the last 104 commits were
-    exactly that. The graphic is a dated snapshot (it says so in its own label) and
-    `.github/workflows/stats-refresh.yml` regenerates it on a schedule, so what is
-    checked here is the part that would be a real defect: the graphic was produced
-    from this team.json — same members, same workstreams — rather than hand-edited
-    or forgotten when the roster changed.
-
-    `scripts/update_division.py --check` still exists and still fails on any
-    difference; the stats workflow runs it right after generating.
+    The stats workflow verifies the full generated file when it refreshes
+    commit and line counts. Feature commits can reuse the previous snapshot.
     """
     path = ROOT / "DIVISION.svg"
     team = ROOT / "research" / "team.json"
@@ -139,6 +125,8 @@ def check_division_contents(errors: list[str]) -> None:
 
 def main() -> int:
     errors: list[str] = []
+    if not (ROOT / "README.md").exists():
+        fail(errors, "缺少核心文档 README.md")
     for document in markdown_files():
         check_markdown(document, errors)
     for name in ("ARCHITECTURE.svg", "DIVISION.svg"):
@@ -148,41 +136,33 @@ def main() -> int:
         else:
             fail(errors, f"缺少 {name}")
     check_team(errors)
-    # `packages/contracts/src/v1.schema.json` is generated from the zod contract.
-    # The generator refuses to be a no-op when the bundle is stale, and CI runs it
-    # that way — so running it here too keeps a field that was added to `v1.ts`
-    # without regenerating the bundle from passing every local gate.
-    node = shutil.which("node")
-    schema_generator = ROOT / "packages" / "contracts" / "scripts" / "generate-schema.mjs"
-    if node and schema_generator.exists():
-        res = subprocess.run(
-            [node, str(schema_generator)],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if res.returncode:
-            fail(errors, res.stderr.strip() or res.stdout.strip())
-    for gate_name in ("check_native_rpc_surface.py", "check_native_boundaries.py"):
-        gate_script = ROOT / "scripts" / gate_name
-        if gate_script.exists():
+    # Compare against source even when an old dist/ exists. All three checks
+    # are required locally and in CI, including when a script was removed.
+    gates = [
+        ("node", ROOT / "packages/contracts/scripts/generate-schema.mjs"),
+        (sys.executable, ROOT / "scripts/check_native_rpc_surface.py"),
+        (sys.executable, ROOT / "scripts/check_native_boundaries.py"),
+    ]
+    for binary, script in gates:
+        if not shutil.which(binary) or not script.is_file():
+            fail(errors, f"缺少校验依赖 {binary} 或 {script.relative_to(ROOT)}")
+            continue
+        try:
             res = subprocess.run(
-                [sys.executable, str(gate_script)],
-                cwd=ROOT,
-                check=False,
-                capture_output=True,
-                text=True,
+                [binary, str(script)], cwd=ROOT, check=False, capture_output=True, text=True, timeout=150,
             )
-            if res.returncode:
-                fail(errors, res.stdout.strip() or res.stderr.strip())
+        except (OSError, subprocess.TimeoutExpired) as error:
+            fail(errors, f"{script.name} 未完成 {error}")
+            continue
+        if res.returncode:
+            fail(errors, res.stderr.strip() or res.stdout.strip() or f"{script.name} 退出码 {res.returncode}")
     check_division_contents(errors)
     if errors:
         print("项目校验失败：", file=sys.stderr)
         for error in errors:
             print(f"- {error}", file=sys.stderr)
         return 1
-    print(f"项目校验通过：{len(markdown_files())} 份 Markdown、2 份 SVG、团队数据与链接一致")
+    print(f"项目校验通过：{len(markdown_files())} 份 Markdown、2 份 SVG、团队数据、链接、V2 协议与架构边界一致")
     return 0
 
 

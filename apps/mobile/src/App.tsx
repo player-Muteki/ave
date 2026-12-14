@@ -1,166 +1,149 @@
-import React, { useState } from "react";
-import type { ApprovalRequest, JobSnapshot, ProjectSnapshot } from "@ave/contracts";
-import {
-  MOBILE_SUPERVISOR_CAPABILITIES,
-  MobileSupervisorSession,
-  parsePairingUri,
-} from "./supervisor-model.js";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ActivityIndicator, AppState, BackHandler, KeyboardAvoidingView, Platform, StatusBar, Text, View } from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { getRandomBytes } from "expo-crypto";
+import { clearLastNotificationResponse, useLastNotificationResponse } from "expo-notifications";
+import type { Socket } from "@ave/client-sdk";
+import { Fleet } from "./fleet.js";
+import { secrets } from "./secrets.js";
+import { destination } from "./notifications.js";
+import { clearMedia } from "./media.js";
+import { Button, type Run, type Transfer } from "./controls.js";
+import { ReviewScreen } from "./review.js";
+import { Workstations } from "./workstations.js";
+import { theme, ui } from "./theme.js";
 
-function nextReqId(prefix: string): string {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+interface Progress { name: string; percent?: number }
+
+function Inbox() {
+  const [fleet] = useState(() => new Fleet({
+    socket: url => new WebSocket(url) as unknown as Socket, random: n => getRandomBytes(n),
+  }, secrets, () => {}));
+  const rows = useSyncExternalStore(fleet.subscribe, fleet.get);
+  const [loading, setLoading] = useState(true);
+  const [key, select] = useState<string>();
+  const [problem, setProblem] = useState("");
+  const [progress, report] = useState<Progress>();
+  const task = useRef<AbortController | null>(null);
+  const active = rows.find(h => h.key === key);
+  const response = useLastNotificationResponse();
+  const lastHosts = useRef<string[]>([]);
+  const run: Run = useCallback(action => {
+    setProblem("");
+    void Promise.resolve().then(action).catch(error => {
+      setProblem(error instanceof Error ? error.message : "操作失败，请重试");
+    });
+  }, []);
+  const cancel = useCallback(() => {
+    task.current?.abort(); task.current = null;
+    report(undefined);
+  }, []);
+  const transfer: Transfer = useCallback((name, action) => {
+    if (task.current) { setProblem("正在传输，请先等待或取消"); return; }
+    const controller = new AbortController();
+    task.current = controller;
+    report({ name });
+    run(async () => {
+      let last = -1;
+      try {
+        await action({
+          signal: controller.signal,
+          progress(sent, total) {
+            const percent = Math.floor(sent * 100 / Math.max(total, 1));
+            if (task.current === controller && percent !== last) {
+              last = percent;
+              report({ name, percent });
+            }
+          },
+        });
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
+      } finally {
+        if (task.current === controller) { report(undefined); task.current = null; }
+      }
+    });
+  }, [run]);
+  const leave = useCallback(() => {
+    cancel();
+    if (key && fleet.get().some(host => host.key === key)) fleet.session(key).library.select(undefined);
+    select(undefined); setProblem("");
+  }, [key, fleet, cancel]);
+  const open = useCallback((host: string, id: string) => {
+    leave();
+    fleet.session(host).library.select(id);
+    select(host);
+  }, [fleet, leave]);
+
+  useEffect(() => {
+    run(async () => {
+      try { clearMedia(); } catch { setProblem("无法清理上次的预览缓存"); }
+      try { await fleet.restore(); } finally { setLoading(false); }
+    });
+    const listener = AppState.addEventListener("change", value => {
+      if (value === "active") fleet.resume();
+    });
+    return () => { listener.remove(); cancel(); void fleet.stop().catch(() => {}); };
+  }, [fleet, run, cancel]);
+  useEffect(() => {
+    const keys = rows.map(row => row.key);
+    for (const removed of lastHosts.current) {
+      if (keys.includes(removed)) continue;
+      if (key === removed) cancel();
+      try { clearMedia(removed); } catch { setProblem("无法清理预览缓存"); }
+    }
+    lastHosts.current = keys;
+    if (key && !active) { select(undefined); setProblem("已与工作站断开配对"); }
+  }, [rows, key, active, cancel]);
+  useEffect(() => {
+    if (!response || loading) return;
+    clearLastNotificationResponse();
+    const target = destination(response);
+    if (target && fleet.get().some(h => h.key === target.key)) open(target.key, target.project);
+  }, [response, loading, fleet, open]);
+  useEffect(() => {
+    const listener = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!key) return false;
+      leave(); return true;
+    });
+    return () => listener.remove();
+  }, [key, leave]);
+  const p = active?.library.project;
+  const error = problem || active?.problem || active?.library.error;
+  return <SafeAreaView style={ui.page}>
+    <StatusBar barStyle="light-content"/>
+    <KeyboardAvoidingView style={ui.grow} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      {active && <View style={ui.bar}>
+        <Button kind="link" onPress={leave}>项目</Button>
+        <View style={ui.grow}>
+          <Text numberOfLines={1} style={ui.heading}>{p?.name || "同步中…"}</Text>
+          <Text numberOfLines={1} style={ui.small}>{active.name}
+            {p ? " · " + p.branches.find(b => b.id === p.activeBranch)?.name + " · v" + p.version : ""}</Text>
+        </View>
+        <Text style={ui.small}>{active.role === "operator" ? "可操作" : "只读"}</Text>
+      </View>}
+      {!!error && <View accessibilityRole="alert" style={[ui.feedback, ui.row]}>
+        <Text style={[ui.error, ui.grow]}>{error}</Text>
+        <Button kind="link" onPress={() => {
+          if (problem) setProblem("");
+          else if (active?.connected) fleet.session(active.key).library.refresh();
+          else fleet.resume();
+        }}>{problem ? "关闭" : "重试"}</Button>
+      </View>}
+      {progress && <View style={[ui.feedback, ui.row]} accessibilityLiveRegion="polite">
+        <ActivityIndicator color={theme.accent}/>
+        <Text style={[ui.grow, ui.text]}>{progress.name}
+          {progress.percent === undefined ? "…" : " · " + progress.percent + "%"}</Text>
+        <Button kind="link" onPress={cancel}>取消</Button>
+      </View>}
+      {!active ? <Workstations loading={loading} hosts={rows} fleet={fleet} run={run} open={open}/>
+        : !p ? <View style={ui.center}>{!error && <ActivityIndicator color={theme.accent}/>}</View>
+        : <ReviewScreen key={active.key + p.id + p.activeBranch} p={p} session={fleet.session(active.key)} state={active.library}
+          operator={active.role === "operator"} online={active.connected} busy={!!progress}
+          run={run} transfer={transfer}/>}
+    </KeyboardAvoidingView>
+  </SafeAreaView>;
 }
 
-/**
- * Mobile remote supervisor UI for Expo Android:
- * - Paired device connection (local LAN/direct auth in v1; relay optional later)
- * - Project monitor, pending approval decisions, job cancel, and verified download
- * - Desktop-only timeline editing and mask refinement remain excluded by design
- */
-export function App() {
-  const [pairingUri, setPairingUri] = useState("");
-  const [wsUrl, setWsUrl] = useState("ws://127.0.0.1:4789/ws");
-  const [deviceId, setDeviceId] = useState("");
-  const [credential, setCredential] = useState("");
-  const [session, setSession] = useState<MobileSupervisorSession | null>(null);
-  const [status, setStatus] = useState("未连接桌面 daemon");
-  const [projects, setProjects] = useState<Array<{ projectId: string; title: string; revision: string }>>([]);
-  const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
-  const [lastDownload, setLastDownload] = useState<string>("");
-
-  const handleConnect = async () => {
-    try {
-      const trimmedUri = pairingUri.trim();
-      const connected = trimmedUri
-        ? await (() => {
-            const parsed = parsePairingUri(trimmedUri);
-            return MobileSupervisorSession.pairAndConnect({
-              url: parsed.url,
-              invitation: { invitationId: parsed.invitationId, token: parsed.token },
-            });
-          })()
-        : await MobileSupervisorSession.pairAndConnect({
-            url: wsUrl,
-            device: { deviceId, credential },
-          });
-      setSession(connected);
-      if (connected.credential) {
-        setDeviceId(connected.credential.deviceId);
-        setCredential(connected.credential.credential);
-      }
-      const list = await connected.listProjects();
-      setProjects(list.projects);
-      setStatus(`已配对连接 (${connected.principal.role})`);
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
-    }
-  };
-
-  const handleSelectProject = async (projectId: string) => {
-    if (!session) return;
-    const { snapshot: snap } = await session.openProject(projectId, () => {
-      void session.client.getProject(projectId).then(setSnapshot);
-    });
-    setSnapshot(snap);
-  };
-
-  const handleApprove = async (approval: ApprovalRequest, decision: "approve" | "reject") => {
-    if (!session || !snapshot) return;
-    if (decision === "approve") {
-      await session.approve(approval.approvalId, snapshot.revision, nextReqId("mob-app"));
-    } else {
-      await session.reject(approval.approvalId, snapshot.revision, nextReqId("mob-rej"));
-    }
-    setSnapshot(await session.client.getProject(snapshot.projectId));
-  };
-
-  const handleCancelJob = async (job: JobSnapshot) => {
-    if (!session || !snapshot) return;
-    await session.cancelJob(snapshot.projectId, job.jobId, nextReqId("mob-cancel"));
-    setSnapshot(await session.client.getProject(snapshot.projectId));
-  };
-
-  const handleDownload = async (job: JobSnapshot) => {
-    if (!session || !snapshot) return;
-    const art =
-      job.artifacts.find((a) => a.kind === "export") ??
-      job.artifacts.find((a) => a.kind === "candidate");
-    if (!art) return;
-    const { bytes, sha256 } = await session.downloadVerifiedArtifact(
-      snapshot.projectId,
-      art.artifactId,
-      art.revision,
-    );
-    setLastDownload(`${art.artifactId} · ${bytes.byteLength}B · ${sha256.slice(0, 12)}`);
-  };
-
-  return (
-    <div style={{ padding: 16, fontFamily: "sans-serif", maxWidth: 640, margin: "0 auto" }}>
-      <h2>AVE Android 远程监督端</h2>
-      <p style={{ fontSize: 12, color: "#64748b" }}>
-        模式：{MOBILE_SUPERVISOR_CAPABILITIES.timelineEditing ? "编辑" : "纯监督（预览/审批/取消/校验下载）"} · {status}
-      </p>
-
-      {!session ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <input
-            value={pairingUri}
-            onChange={(e) => setPairingUri(e.target.value)}
-            placeholder="一次性配对链接 (ave-pair://v1?ws=...&inv=...&tok=...)"
-          />
-          <input value={wsUrl} onChange={(e) => setWsUrl(e.target.value)} placeholder="已配对 Daemon WS URL" />
-          <input value={deviceId} onChange={(e) => setDeviceId(e.target.value)} placeholder="已配对 Device ID" />
-          <input value={credential} onChange={(e) => setCredential(e.target.value)} placeholder="已配对 Credential" type="password" />
-          <button onClick={() => void handleConnect()}>配对并连接</button>
-        </div>
-      ) : (
-        <div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-            {projects.map((p) => (
-              <button key={p.projectId} onClick={() => void handleSelectProject(p.projectId)}>
-                {p.title} (rev {p.revision})
-              </button>
-            ))}
-          </div>
-
-          {snapshot && (
-            <div>
-              <h3>待审批 ({snapshot.approvals.length})</h3>
-              {snapshot.approvals.map((a) => (
-                <div key={a.approvalId} style={{ padding: 8, borderBottom: "1px solid #e2e8f0" }}>
-                  <div>
-                    <strong>{a.purpose}</strong> · {a.status} · {a.diffSummary.summary}
-                  </div>
-                  {a.status === "pending" && session.principal.role !== "viewer" && (
-                    <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
-                      <button onClick={() => void handleApprove(a, "approve")}>批准</button>
-                      <button onClick={() => void handleApprove(a, "reject")}>驳回</button>
-                    </div>
-                  )}
-                </div>
-              ))}
-
-              <h3>任务列表 ({snapshot.jobs.length})</h3>
-              {snapshot.jobs.map((j) => (
-                <div key={j.jobId} style={{ padding: 8, borderBottom: "1px solid #e2e8f0" }}>
-                  <div>
-                    <strong>{j.kind}</strong> · {j.state}
-                  </div>
-                  <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
-                    {session.principal.role !== "viewer" &&
-                      (j.state === "rendering_preview" || j.state === "rendering_final" || j.state === "analyzing") && (
-                        <button onClick={() => void handleCancelJob(j)}>取消任务</button>
-                      )}
-                    {(j.state === "awaiting_review" || j.state === "awaiting_delivery_approval" || j.state === "completed") && (
-                      <button onClick={() => void handleDownload(j)}>校验下载成片</button>
-                    )}
-                  </div>
-                </div>
-              ))}
-              {lastDownload && <p style={{ fontSize: 12 }}>最近校验下载：{lastDownload}</p>}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
+export default function App() {
+  return <SafeAreaProvider><Inbox/></SafeAreaProvider>;
 }

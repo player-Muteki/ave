@@ -1,0 +1,57 @@
+dialog {
+  width: min(460px, 100% - 32px); max-width: none; max-height: min(85vh, 760px); margin: auto; padding: 0;
+  background: var(--raised); border: 1px solid var(--strong-stroke); border-radius: 12px; color: var(--ink); box-shadow: var(--shadow);
+  overflow: hidden;
+}
+dialog[open] { display: flex; flex-direction: column }
+dialog.wide { width: min(570px, 100% - 32px) }
+dialog::backdrop { background: var(--mask) }
+dialog header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--stroke); padding: 12px 14px 12px 22px }
+dialog h2 { font-size: 16px }
+.modal-body { min-height: 0; overflow: auto; padding: 20px 22px }
+.form, .form label { display: grid; gap: 16px }
+.form label { gap: 7px; min-width: 0; font-size: 13px }
+.form :is(input, select, textarea) { width: 100%; min-height: 37px; font-size: 14px }
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px }
+.form textarea { resize: vertical }
+.export-settings { font-size: 13px }
+.export-settings summary { width: fit-content; padding: 4px 0 }
+.export-settings .fields, .export-settings > label { margin-top: 10px }
+.export-settings p { margin-top: 4px }
+dialog p, .approval p, figcaption { color: var(--muted); font-size: 13px; line-height: 1.75; overflow-wrap: anywhere }
+dialog p.error, .error, dialog p svg { color: var(--bad) }
+dialog p svg { height: 16px; vertical-align: text-bottom }
+.form footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px }
+.setting, .task { padding: 17px 0 }
+.setting + .setting, .task + .task { border-top: 1px solid var(--stroke) }
+.setting:last-child, .task:last-child { padding-bottom: 0 }
+.setting p { margin: 6px 0 11px }
+.setting > select { max-width: 100%; width: 100% }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-block: 8px; font-size: 13px }
+.setting-row span { min-width: 0; overflow-wrap: anywhere }
+.setting-row small { display: block }
+.toggle { display: flex; gap: 8px; cursor: pointer }
+.toggle input { width: 16px; height: 16px; margin: 3px 0 }
+.setting figure { text-align: center; margin-top: 18px }
+.setting figure img { max-width: 100%; height: auto }
+.setting figcaption { font-size: 12px }
+.setting > .actions { gap: 9px }
+.task p { margin: 5px 0 }
+.quality { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.quality summary { padding: 5px 0 }
+.quality[open] { flex-basis: 100% }
+.task .actions { flex-wrap: wrap; gap: 8px }
+.approval { padding: 12px 15px; background: color-mix(in srgb, var(--warn) 6%, var(--raised)); border-radius: 7px; border: 1px solid var(--stroke); margin-top: 10px; overflow-y: auto }
+.approval strong { color: var(--warn); font-size: 13px }
+.approval p { margin: 3px 0 10px; color: var(--ink) }
+.approval .actions { gap: 10px; justify-content: flex-end }
+.chat > .approval { margin: 9px var(--pad) 5px; max-height: 35% }
+.toast { display: flex; gap: 11px; align-items: center; position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+  max-width: min(580px, 90vw); z-index: 3; padding: 5px 6px 5px 17px; border-radius: 8px; font-size: 13px;
+  background: var(--raised); box-shadow: var(--shadow); border: 1px solid var(--strong-stroke) }
+.banner { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 7px var(--pad); color: var(--warn); background: var(--monitor); font-size: 13px }
+.transfer { color: var(--ink); border-bottom: 1px solid var(--stroke); padding-block: 2px }
+.transfer progress { height: 6px; width: 160px; accent-color: var(--accent) }
+dialog .transfer { position: sticky; top: 0; z-index: 1; padding-inline: 8px }
+dialog .transfer progress { flex: 1 1 120px; min-width: 38px }
+dialog .transfer code { white-space: nowrap }

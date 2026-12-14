@@ -18,23 +18,19 @@ import json
 import subprocess
 import sys
 from datetime import datetime, timezone
-from difflib import SequenceMatcher
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parents[1]
 TEAM_FILE = ROOT / "research" / "team.json"
 OUTPUT_FILE = ROOT / "DIVISION.svg"
-OVERLAY = "downstream/paseo/"
+EXCLUDED_ROOTS = (".tools/", "downstream/", "filmcraft/", "paseo/", "pi/", "references/", "research/sources/", "vendor/")
 SOURCE_SUFFIXES = {
     ".c", ".cc", ".cpp", ".cs", ".css", ".cxx", ".go", ".h", ".hpp",
     ".java", ".js", ".jsx", ".mjs", ".cjs", ".kt", ".kts", ".lua", ".php", ".py", ".rb",
     ".rs", ".scss", ".sh", ".sql", ".swift", ".ts", ".tsx",
 }
-EXCLUDED_PARTS = {
-    ".git", "build", "coverage", "dist", "node_modules", "out", "paseo",
-    "pi", "research/sources", "vendor",
-}
+EXCLUDED_PARTS = {".git", "build", "coverage", "dist", "generated", "node_modules", "out", "target"}
 STATUS_LABELS = {
     "planned": "未开始",
     "in_progress": "进行中",
@@ -44,7 +40,7 @@ STATUS_LABELS = {
 STATUS_MARKS = {"planned": "○", "in_progress": "◐", "blocked": "!", "done": "●"}
 
 
-def run_git(repo: Path, *args: str, check: bool = True) -> str:
+def run_git(repo: Path, *args: str) -> str:
     result = subprocess.run(
         ["git", "-C", str(repo), *args],
         check=False,
@@ -52,7 +48,7 @@ def run_git(repo: Path, *args: str, check: bool = True) -> str:
         stderr=subprocess.PIPE,
         text=True,
     )
-    if check and result.returncode:
+    if result.returncode:
         raise RuntimeError(result.stderr.strip() or "git command failed")
     return result.stdout
 
@@ -96,13 +92,11 @@ def matches(author: str, email: str, member: dict) -> bool:
 
 
 def is_source(path: str) -> bool:
-    normalized = path.replace("\\", "/").removeprefix(OVERLAY)
+    normalized = path.replace("\\", "/")
     candidate = Path(normalized)
-    if any(part in EXCLUDED_PARTS for part in candidate.parts):
+    if normalized.startswith(EXCLUDED_ROOTS) or EXCLUDED_PARTS.intersection(candidate.parts):
         return False
-    if any(part in normalized for part in ("package-lock.json", "pnpm-lock.yaml", ".min.", "/generated/")):
-        return False
-    return candidate.suffix.lower() in SOURCE_SUFFIXES
+    return ".min." not in candidate.name and candidate.suffix.lower() in SOURCE_SUFFIXES
 
 
 def is_code_line(path: str, line: str) -> bool:
@@ -119,115 +113,45 @@ def is_code_line(path: str, line: str) -> bool:
     return not stripped.startswith(("//", "/*", "*", "*/", "#"))
 
 
-def overlay_delta(repo: Path, revision: str, tracked: list[str]) -> dict[str, set[int]]:
-    """For files inherited from Paseo, allow only changed/new output line numbers."""
-    overlay = [path for path in tracked if path.startswith(OVERLAY)]
-    if not overlay:
-        return {}
-    refs = json.loads(run_git(repo, "show", f"{revision}:research/upstream.json"))["references"]
-    pin = next(ref["commit"] for ref in refs if ref["path"] == "paseo")
-    upstream = repo / "paseo"
-    if not (upstream / ".git").exists():
-        raise RuntimeError("统计 downstream 需要锁定的 paseo 参考库：请先运行 scripts/bootstrap_references.py --restore")
-    base_files = set(run_git(upstream, "ls-tree", "-r", "--name-only", pin).splitlines())
-    delta = {}
-    for path in overlay:
-        relative = path.removeprefix(OVERLAY)
-        if relative not in base_files:  # New product file: ordinary root blame applies.
-            continue
-        before = run_git(upstream, "show", f"{pin}:{relative}").splitlines()
-        after = run_git(repo, "show", f"{revision}:{path}").splitlines()
-        matcher = SequenceMatcher(None, [s.strip() for s in before], [s.strip() for s in after], autojunk=False)
-        delta[path] = {n for op, _, _, start, end in matcher.get_opcodes() if op != "equal"
-                       for n in range(start + 1, end + 1)}
-    return delta
-
-
-def repo_snapshot(repo: Path, revision: str, members: list[dict]) -> tuple[dict, dict]:
-    commits = {member["id"]: 0 for member in members}
-    lines = {member["id"]: 0 for member in members}
-    for record in run_git(repo, "log", "--no-merges", "--format=%an%x00%ae%x00%s", revision).splitlines():
-        fields = record.split("\x00")
-        if len(fields) < 3 or fields[2].startswith("chore(stats):"):
-            continue
-        for member in members:
-            if matches(fields[0], fields[1], member):
-                commits[member["id"]] += 1
-                break
-
-    tracked = [
-        path for path in run_git(repo, "ls-tree", "-r", "--name-only", revision).splitlines()
-        if is_source(path)
-    ]
-    delta = overlay_delta(repo, revision, tracked)
-    for path in tracked:
-        eligible = delta.get(path)
-        line_number = 0
-        blame = run_git(repo, "blame", "--line-porcelain", "-w", revision, "--", path)
-        author = ""
-        email = ""
-        for raw in blame.splitlines():
-            if raw.startswith("author "):
-                author = raw[7:]
-            elif raw.startswith("author-mail "):
-                email = raw[12:].strip("<>")
-            elif raw.startswith("\t"):
-                line_number += 1
-                if (eligible is not None and line_number not in eligible) or not is_code_line(path, raw[1:]):
-                    continue
-                for member in members:
-                    if matches(author, email, member):
-                        lines[member["id"]] += 1
-                        break
-    return commits, lines
-
-
-def gitlink_repos(repo: Path) -> list[tuple[Path, str, str]]:
-    """Return initialized gitlinks as (path, name, HEAD) for tracked product forks."""
-    links: list[tuple[Path, str, str]] = []
-    for line in run_git(repo, "ls-files", "--stage").splitlines():
-        metadata, _, path = line.partition("\t")
-        parts = metadata.split()
-        if len(parts) < 2 or parts[0] != "160000" or not path.startswith("vendor/"):
-            continue
-        checkout = repo / path
-        if not (checkout / ".git").exists():
-            continue
-        actual = run_git(checkout, "rev-parse", "HEAD").strip()
-        if actual == parts[1]:
-            links.append((checkout, Path(path).name, actual))
-    return links
-
-
 def collect_git_metrics(repo: Path, members: list[dict]) -> tuple[dict, dict, str, str]:
     commits = {member["id"]: 0 for member in members}
     lines = {member["id"]: 0 for member in members}
     if not has_head(repo):
         return commits, lines, "unborn", "尚无提交"
 
-    # Anchor stats to the checked-out tree, not to a log-order-dependent head
-    # commit: on a PR merge ref the tree is identical but the tip commit (and
-    # its timestamp) is a merge commit, which would otherwise skew the snapshot.
     revision = run_git(repo, "rev-parse", "HEAD").strip()
     tree = source_tree_hash(repo, revision)
-    history = run_git(repo, "log", "--no-merges", "--format=%H%x00%ct%x00%s", revision).splitlines()
-    non_stats = [line for line in history if not line.split("\x00", 2)[2].startswith("chore(stats):")]
-    epochs = [int(line.split("\x00", 2)[1]) for line in non_stats]
-    if not epochs:
-        epochs = [int(run_git(repo, "show", "-s", "--format=%ct", revision).strip())]
-    revision_parts = [tree[:12]]
-    for snapshot_repo, name, snapshot_head in [(repo, None, revision), *[
-        (path, name, sha) for path, name, sha in gitlink_repos(repo)
-    ]]:
-        snapshot_commits, snapshot_lines = repo_snapshot(snapshot_repo, snapshot_head, members)
+    # Keep the snapshot stable across merge commits and counter refreshes.
+    epoch = None
+    history = run_git(repo, "log", "--no-merges", "--format=%an%x00%ae%x00%ct%x00%s", revision)
+    for record in history.splitlines():
+        author, email, date, subject = record.split("\x00", 3)
+        if subject.startswith("chore(stats):"):
+            continue
+        epoch = int(date) if epoch is None else max(epoch, int(date))
         for member in members:
-            commits[member["id"]] += snapshot_commits[member["id"]]
-            lines[member["id"]] += snapshot_lines[member["id"]]
-        if name is not None:
-            revision_parts.append(f"{name}@{snapshot_head[:12]}")
-            epochs.append(int(run_git(snapshot_repo, "show", "-s", "--format=%ct", snapshot_head).strip()))
-    timestamp = datetime.fromtimestamp(max(epochs), tz=timezone.utc).isoformat()
-    return commits, lines, " · ".join(revision_parts), timestamp
+            if matches(author, email, member):
+                commits[member["id"]] += 1
+                break
+
+    for path in run_git(repo, "ls-tree", "-r", "-z", "--name-only", revision).split("\x00"):
+        if not is_source(path):
+            continue
+        author = email = ""
+        blame = run_git(repo, "blame", "--line-porcelain", "-w", revision, "--", path)
+        for raw in blame.splitlines():
+            if raw.startswith("author "):
+                author = raw[7:]
+            elif raw.startswith("author-mail "):
+                email = raw[12:].strip("<>")
+            elif raw.startswith("\t") and is_code_line(path, raw[1:]):
+                for member in members:
+                    if matches(author, email, member):
+                        lines[member["id"]] += 1
+                        break
+    if epoch is None:
+        epoch = int(run_git(repo, "show", "-s", "--format=%ct", revision).strip())
+    return commits, lines, tree[:12], datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat()
 
 
 def member_progress(member_id: str, workstreams: list[dict]) -> tuple[int, str, list[dict]]:

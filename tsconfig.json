@@ -1,16 +1,29 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/contracts" },
-    { "path": "packages/domain" },
-    { "path": "packages/protocol" },
-    { "path": "packages/client-sdk" },
-    { "path": "storage/cas" },
-    { "path": "storage/sqlite" },
-    { "path": "services/planner-worker" },
-    { "path": "services/daemon" },
-    { "path": "apps/web" },
-    { "path": "apps/desktop" },
-    { "path": "apps/mobile" }
+    {
+      "path": "packages/contracts"
+    },
+    {
+      "path": "packages/protocol"
+    },
+    {
+      "path": "packages/client-sdk"
+    },
+    {
+      "path": "storage/cas"
+    },
+    {
+      "path": "services/daemon"
+    },
+    {
+      "path": "apps/web"
+    },
+    {
+      "path": "apps/desktop"
+    },
+    {
+      "path": "apps/mobile"
+    }
   ]
 }

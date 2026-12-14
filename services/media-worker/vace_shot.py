@@ -68,7 +68,7 @@ def _encode_prompts(model, offload, prompt, negative_prompt):
     tokenizer = AutoTokenizer.from_pretrained(model / "tokenizer", local_files_only=True)
     encoder = UMT5EncoderModel.from_pretrained(
         model / "text_encoder", torch_dtype=torch.bfloat16, use_safetensors=True, device_map="auto",
-        max_memory={0: "4GiB", "cpu": "2GiB"}, offload_folder=str(offload), local_files_only=True,
+        max_memory={0: "3584MiB", "cpu": "1GiB"}, offload_folder=str(offload), local_files_only=True,
     )
     text = WanVACEPipeline(tokenizer, encoder, None, None)
     pos, neg = text.encode_prompt(prompt, negative_prompt=negative_prompt, device=torch.device("cuda"),
@@ -76,43 +76,128 @@ def _encode_prompts(model, offload, prompt, negative_prompt):
     return pos.cpu(), neg.cpu()
 
 
+def windows(count, capacity):
+    """Yield (first conditioning index, first new index, exclusive end)."""
+    if count <= 0 or capacity < 2:
+        raise ValueError("invalid temporal capacity")
+    overlap = min(4, max(1, capacity // 4))
+    start = 0
+    while start < count:
+        first = max(0, start - overlap)
+        end = min(count, first + capacity)
+        yield first, start, end
+        start = end
+
+
+def align_controls(video, masks, period):
+    if not video or len(video) != len(masks) or period <= 0:
+        raise ValueError("one mask is required for every input frame")
+    pad = (1 - len(video)) % period
+    return video + [video[-1]] * pad, masks + [masks[-1]] * pad
+
+
+def configure_offload(pipe, device, budget):
+    if budget < 7 * 1024 ** 3:
+        from accelerate import dispatch_model
+
+        # Bound the FP32 decoder's feature maps as well as the denoiser.
+        # Keep a 48px blend overlap and align every boundary to the VAE grid.
+        pipe.vae.enable_tiling(tile_sample_min_height=160, tile_sample_min_width=160,
+                               tile_sample_stride_height=112, tile_sample_stride_width=112)
+
+        # Keep the main denoiser blocks on device. Only condition blocks
+        # stream one at a time from CPU, avoiding a second full copy in RAM.
+        model = pipe.transformer
+        placement = {name: device for name, _ in model.named_children()}
+        placement.update({name: device for name, _ in model.named_parameters(recurse=False)})
+        placement["vace_blocks"] = "cpu"
+        dispatch_model(model, device_map=placement, main_device=device,
+                       preload_module_classes=["WanVACETransformerBlock"])
+        pipe.vae.to(device)
+    else:
+        pipe.vae.enable_tiling()
+        pipe.enable_model_cpu_offload()
+
+
+class VaceSession:
+    """One prompt and one lazy pipeline per job, shared by all temporal windows."""
+
+    def __init__(self, model, scratch, *, prompt, negative_prompt, steps, seed, budget=None):
+        self.budget = budget
+        self.model, self.scratch = model, scratch
+        self.prompt, self.negative_prompt = prompt, negative_prompt
+        self.steps, self.seed = steps, seed
+        self.pipe = None
+        self.text_seconds = 0
+
+    def _load(self):
+        import torch
+        from diffusers import AutoencoderKLWan, WanVACEPipeline
+
+        if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
+            raise RuntimeError("VACE requires a BF16-capable CUDA device")
+        if self.budget is None:
+            if __package__:
+                from .memory_budget import configure_cuda
+            else:
+                from memory_budget import configure_cuda
+            self.budget = configure_cuda(torch.cuda, "generate")
+        torch.cuda.reset_peak_memory_stats()
+        start = time.perf_counter()
+        with TemporaryDirectory(dir=self.scratch) as offload:
+            self.pos, self.neg = _encode_prompts(self.model, offload, self.prompt, self.negative_prompt)
+            gc.collect()
+            torch.cuda.empty_cache()
+        self.text_seconds = time.perf_counter() - start
+        vae = AutoencoderKLWan.from_pretrained(self.model / "vae", torch_dtype=torch.float32,
+                                              use_safetensors=True, local_files_only=True)
+        self.pipe = WanVACEPipeline.from_pretrained(
+            self.model, text_encoder=None, tokenizer=None, vae=vae,
+            torch_dtype=torch.bfloat16, use_safetensors=True, local_files_only=True)
+        configure_offload(self.pipe, torch.device("cuda"), self.budget)
+
+    def render(self, controls, masks, progress=None):
+        """Pad only the model's latent time axis. Return the requested interval."""
+        import torch
+
+        original = len(controls)
+        if any(image.mode != "RGB" or image.size != (832, 480) for image in [*controls, *masks]):
+            raise ValueError("the 480p shot profile requires 832x480 RGB inputs")
+
+        def after_step(pipe, i, _time, _values):
+            progress(i + 1, pipe.num_timesteps)
+            return {}
+
+        with torch.inference_mode():
+            if self.pipe is None:
+                self._load()
+            controls, masks = align_controls(controls, masks, self.pipe.vae_scale_factor_temporal)
+            frames = self.pipe(
+                video=controls, mask=masks, width=832, height=480, num_frames=len(controls),
+                prompt_embeds=self.pos.cuda(), negative_prompt_embeds=self.neg.cuda(),
+                num_inference_steps=self.steps, guidance_scale=5.0,
+                generator=torch.Generator("cpu").manual_seed(self.seed), output_type="pil",
+                callback_on_step_end=after_step if progress else None,
+            ).frames[0]
+        if len(frames) != len(controls):
+            raise ValueError("incomplete VACE shot")
+        return frames[:original]
+
+
 def generate_shot(model, scratch, controls, masks, *, prompt, negative_prompt, steps, seed):
-    """Run the validated 9-frame 480p profile with a local Diffusers snapshot."""
+    """Single-shot diagnostic entry, with measured runtime for the offline checks."""
     import diffusers
     import torch
     import transformers
-    from diffusers import AutoencoderKLWan, WanVACEPipeline
 
-    if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
-        raise RuntimeError("the E08 profile requires a BF16-capable CUDA device")
-    if len(controls) != 9 or len(masks) != 9:
-        raise ValueError("the 480p shot profile requires nine frames and nine masks")
-    if any(image.mode != "RGB" or image.size != (832, 480) for image in [*controls, *masks]):
-        raise ValueError("the 480p shot profile requires 832x480 RGB inputs")
-    torch.cuda.reset_peak_memory_stats()
+    session = VaceSession(model, scratch, prompt=prompt, negative_prompt=negative_prompt, steps=steps, seed=seed)
     start = time.perf_counter()
-    with torch.inference_mode():
-        with TemporaryDirectory(dir=scratch) as offload:
-            pos, neg = _encode_prompts(model, offload, prompt, negative_prompt)
-            gc.collect()
-            torch.cuda.empty_cache()
-        encoded = time.perf_counter()
-        vae = AutoencoderKLWan.from_pretrained(model / "vae", torch_dtype=torch.float32,
-                                               use_safetensors=True, local_files_only=True)
-        pipe = WanVACEPipeline.from_pretrained(model, text_encoder=None, tokenizer=None, vae=vae,
-                                               torch_dtype=torch.bfloat16, use_safetensors=True,
-                                               local_files_only=True)
-        pipe.vae.enable_tiling()
-        pipe.enable_model_cpu_offload()
-        frames = pipe(video=controls, mask=masks, width=832, height=480, num_frames=9,
-                      prompt_embeds=pos.cuda(), negative_prompt_embeds=neg.cuda(),
-                      num_inference_steps=steps, guidance_scale=5.0,
-                      generator=torch.Generator("cpu").manual_seed(seed), output_type="pil").frames[0]
-    if len(frames) != 9:
-        raise ValueError("incomplete VACE shot")
-    return frames, {"gpu": torch.cuda.get_device_name(), "torch": torch.__version__,
-                    "cuda": torch.version.cuda, "diffusers": diffusers.__version__,
-                    "transformers": transformers.__version__, "textSeconds": encoded - start,
-                    "generationSeconds": time.perf_counter() - encoded,
-                    "peakAllocatedBytes": torch.cuda.max_memory_allocated(),
-                    "peakReservedBytes": torch.cuda.max_memory_reserved()}
+    frames = session.render(controls, masks)
+    return frames, {
+        "gpu": torch.cuda.get_device_name(), "torch": torch.__version__,
+        "cuda": torch.version.cuda, "diffusers": diffusers.__version__,
+        "transformers": transformers.__version__, "textSeconds": session.text_seconds,
+        "generationSeconds": time.perf_counter() - start - session.text_seconds,
+        "peakAllocatedBytes": torch.cuda.max_memory_allocated(),
+        "peakReservedBytes": torch.cuda.max_memory_reserved(),
+    }

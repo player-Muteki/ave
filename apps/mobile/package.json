@@ -1,26 +1,38 @@
 {
   "name": "@ave/mobile",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "ave-source": "./src/index.ts",
-      "default": "./dist/index.js"
-    }
+  "main": "./index.js",
+  "scripts": {
+    "build": "tsc -b",
+    "start": "expo start",
+    "export": "expo export --platform all"
   },
   "dependencies": {
     "@ave/client-sdk": "*",
+    "@ave/protocol": "*",
     "@ave/contracts": "*",
-    "react": "^19.0.0"
+    "@noble/hashes": "2.5.0",
+    "expo": "58.1.3",
+    "expo-constants": "58.0.16",
+    "expo-task-manager": "58.0.15",
+    "expo-build-properties": "58.0.12",
+    "react-native-safe-area-context": "5.11.1",
+    "expo-system-ui": "58.0.7",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "expo-camera": "58.0.15",
+    "expo-audio": "58.0.12",
+    "expo-video": "58.0.14",
+    "expo-crypto": "58.0.9",
+    "expo-file-system": "58.0.18",
+    "expo-image-picker": "58.0.10",
+    "expo-notifications": "58.1.11",
+    "expo-secure-store": "58.0.4",
+    "expo-media-library": "58.0.15"
   },
   "devDependencies": {
-    "@types/react": "^19.0.0"
-  },
-  "scripts": {
-    "build": "tsc -p tsconfig.json"
+    "@types/react": "19.3.3"
   }
 }

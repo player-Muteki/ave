@@ -1,7 +1,8 @@
-export * from "./v1.js";
-export { compilePixelProgram, PIXEL_FUNCTION_ARITIES } from "./pixel-program.js";
-export * from "./bytes.js";
 export * from "./errors.js";
-export * from "./editing-rpc.js";
-export * from "./editing-clock.js";
-export * from "./manual-editor-bridge.js";
+export * from "./project.js";
+export * from "./documents.js";
+export * from "./activity.js";
+export * from "./worker.js";
+export * from "./chat.js";
+export * from "./review.js";
+export * from "./rpc.js";

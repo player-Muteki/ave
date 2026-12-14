@@ -1,10 +1,6 @@
 name: stats-refresh
 
-# DIVISION.svg is a snapshot of counters — commits, effective lines, milestone
-# completion — and it used to be refreshed by hand after *every* feature commit.
-# Over the last 104 commits that made half the history a three-line SVG bump,
-# which is why it is a scheduled job now: the same regeneration, once a day (or on
-# demand), and no feature branch ever has to carry the counters with it.
+# Publish the generated team snapshot separately from feature commits.
 
 on:
   schedule:
@@ -28,10 +24,16 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.2.4
+        with:
+          node-version: "22.22.2"
+      - name: Install contract and TypeScript validators
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Regenerate the division graphic
         run: python3 scripts/update_division.py
       - name: Verify the graphic and the documentation still agree
         run: |
+          python3 scripts/update_division.py --check
           python3 scripts/test_update_division.py
           python3 scripts/check_project.py
       - name: Commit only the counters

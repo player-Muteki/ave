@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, link, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -19,6 +19,84 @@ afterEach(async () => {
 });
 
 describe("@ave/cas", () => {
+  it.skipIf(process.platform === "win32")("refuses symbolic links even when the target has the correct bytes", async () => {
+    const dir = await makeTempDir();
+    const cas = new ContentAddressedStore(path.join(dir, "cas"));
+    await cas.initialize();
+    const bytes = Buffer.from("same");
+    const ref = await cas.putBytes(bytes, "text/plain");
+    const file = path.join(dir, "outside.txt");
+    await writeFile(file, bytes, { mode: 0o400 });
+    expect(await cas.verifyBlob(ref)).toBe(true);
+    await rm(cas.pathFor(ref));
+    await symlink(file, cas.pathFor(ref));
+    expect(await cas.has(ref)).toBe(false);
+    expect(await cas.verifyBlob(ref)).toBe(false);
+    await expect(cas.verifyDerivative(ref)).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+    await expect(cas.readBytes(ref)).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+    await expect(cas.readChunk(ref, 0n, 2n)).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+    await expect(cas.putBytes(bytes, "text/plain")).rejects.toThrow();
+  });
+
+  it("enforces the same sealed object and byte-count checks on whole and ranged reads", async () => {
+    const dir = await makeTempDir();
+    const cas = new ContentAddressedStore(path.join(dir, "cas"));
+    await cas.initialize();
+    const empty = await cas.putBytes(Buffer.alloc(0), "text/plain");
+    expect(await cas.readBytes(empty)).toEqual(Buffer.alloc(0));
+    await expect(cas.readChunk(empty, 0n, 1n)).rejects.toMatchObject({ code: "RANGE_NOT_SATISFIABLE" });
+    const ref = await cas.putBytes(Buffer.from("two lines"), "text/plain");
+    await expect(cas.readBytes({ ...ref, bytes: "1" })).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+    await expect(cas.readBytes({ ...ref, bytes: "0" })).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+    expect((await cas.readBytes(ref)).toString()).toBe("two lines");
+    await chmod(cas.pathFor(ref), 0o600);
+    await expect(cas.readBytes(ref)).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+    await expect(cas.readChunk(ref, 1n, 1n)).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+  });
+
+  it("refuses an upload aliased to any existing file, even when it is writable", async () => {
+    const dir = await makeTempDir();
+    const cas = new ContentAddressedStore(path.join(dir, "cas"));
+    await cas.initialize();
+    const original = path.join(dir, "original");
+    const bytes = Buffer.from("original");
+    await writeFile(original, bytes);
+    await link(original, cas.temporaryUploadPath("up"));
+    await expect(cas.writeUploadChunk("up", 0n, Buffer.from("override"))).rejects.toThrow();
+    expect(await readFile(original)).toEqual(bytes);
+    await expect(cas.commitUpload("up", sha256Bytes(bytes), String(bytes.length), "text/plain")).rejects.toThrow();
+    await expect(cas.writeUploadChunk("bad", -1n, bytes)).rejects.toThrow();
+  });
+
+  it("detects a same-size mutation before handing out any partial data", async () => {
+    const dir = await makeTempDir();
+    const cas = new ContentAddressedStore(path.join(dir, "cas"));
+    await cas.initialize();
+    const ref = await cas.putBytes(Buffer.from("original"), "text/plain");
+    const file = cas.pathFor(ref);
+    expect((await cas.readChunk(ref, 0n, 3n)).toString()).toBe("ori");
+    await chmod(file, 0o600);
+    await writeFile(file, "oriented");
+    await chmod(file, 0o400);
+    await expect(cas.readChunk(ref, 0n, 3n)).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+  });
+
+  it("never quarantines a linked object even if the same digest was also produced by a render", async () => {
+    const dir = await makeTempDir();
+    const cas = new ContentAddressedStore(path.join(dir, "cas"));
+    await cas.initialize();
+    const ref = await cas.putBytes(Buffer.from("derived"), "text/plain");
+    const file = cas.pathFor(ref);
+    const alias = path.join(dir, "original.mov");
+    await link(file, alias);
+    await chmod(file, 0o600);
+    await writeFile(file, "changed");
+    await chmod(file, 0o400);
+    await expect(cas.verifyDerivative(ref)).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+    expect((await stat(file)).ino).toBe((await stat(alias)).ino);
+    expect(await readFile(alias, "utf8")).toBe("changed");
+  });
+
   it("commits chunked uploads, verifies hashes, and reads bounded ranges", async () => {
     const dir = await makeTempDir();
     const cas = new ContentAddressedStore(path.join(dir, "cas"));
@@ -58,11 +136,17 @@ describe("@ave/cas", () => {
     ).rejects.toThrow(/byte count/i);
 
     const ref = await cas.putBytes(data, "text/plain");
+    const file = cas.pathFor(ref);
+    const first = await stat(file);
+    expect(first.mode & 0o222).toBe(0);
     const ref2 = await cas.putBytes(data, "text/plain");
     expect(ref2).toEqual(ref);
+    expect((await stat(file)).ino).toEqual(first.ino);
 
-    // Tamper blob directly on disk and assert verifyBlob & readBytes fail
-    await writeFile(cas.pathFor(ref), Buffer.from("corrupted-bytes"));
+    // Simulate external loss of integrity, including bypass of the read-only bit.
+    await chmod(file, 0o600);
+    await writeFile(file, Buffer.from("corrupted-bytes"));
+    await expect(cas.putBytes(data, "text/plain")).rejects.toThrow(/integrity/i);
     expect(await cas.verifyBlob(ref)).toBe(false);
     await expect(cas.readBytes(ref)).rejects.toThrow(/integrity/i);
   });

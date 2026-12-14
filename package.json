@@ -1,7 +1,11 @@
 {
   "name": "ave-monorepo",
   "private": true,
+  "version": "2.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "workspaces": [
     "packages/*",
     "storage/*",
@@ -9,22 +13,29 @@
     "apps/*"
   ],
   "scripts": {
-    "test": "vitest run",
+    "references": "python3 scripts/bootstrap_references.py --restore",
+    "engines": "python3 scripts/prepare_engines.py",
     "typecheck": "tsc -b",
-    "generate:schema": "node packages/contracts/scripts/generate-schema.mjs",
-    "check:boundaries": "python3 scripts/check_native_boundaries.py"
-  },
-  "dependencies": {
-    "ws": "^8.18.0",
-    "zod": "^4.4.3"
+    "build": "npm run typecheck && npm run build -w @ave/web",
+    "start": "npm run build && electron apps/desktop",
+    "daemon": "node --conditions=ave-source --import tsx services/daemon/src/cli.ts",
+    "mobile": "npm run start -w @ave/mobile",
+    "test": "vitest run",
+    "test:desktop": "node scripts/desktop-smoke.mjs",
+    "package": "npm run build && python3 scripts/package_desktop.py",
+    "generate:schema": "node packages/contracts/scripts/generate-schema.mjs --write",
+    "check:boundaries": "python3 scripts/check_native_boundaries.py",
+    "check": "npm run build && python3 scripts/check_project.py && npm test"
   },
   "devDependencies": {
-    "@types/node": "^22.15.0",
-    "@types/ws": "^8.18.1",
-    "esbuild": "^0.25.12",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "@types/node": "22.19.0",
+    "@types/ws": "8.18.2",
+    "esbuild": "0.28.2",
     "playwright-core": "1.58.2",
-    "tsx": "^4.19.0",
-    "typescript": "^5.9.3",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3",
     "vitest": "4.1.6"
   }
 }

@@ -1,93 +1,45 @@
 import { readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
-  ERROR_CODES,
-  JobStateSchema,
-  ObjectEditStateSchema,
-  VideoToolCallSchema,
-  decodeChunkMetadata,
-  decodeFramedChunk,
-  encodeFramedChunk,
+  operations, permitted, isMethod, RangeSchema, TargetSchema, type Method, type Role,
 } from "../src/index.js";
-import * as contracts from "../src/v1.js";
+import access from "../../../conformance/v2/access.json";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const R0_DIR = path.resolve(__dirname, "../../../conformance/r0-baseline");
-
-interface FixtureCase {
-  name: string;
-  schema: string;
-  valid: boolean;
-  value: unknown;
-}
-
-describe("@ave/contracts R0 conformance", () => {
-  const fixtures = JSON.parse(
-    readFileSync(path.join(R0_DIR, "fixtures.json"), "utf8"),
-  ) as FixtureCase[];
-  const spec = JSON.parse(
-    readFileSync(path.join(R0_DIR, "baseline-spec.json"), "utf8"),
-  ) as {
-    objectEditFsm: { states: string[] };
-    jobStates: string[];
-    errorCodes: string[];
-    plannerTools: { allowed: string[] };
-  };
-
-  it("validates all 196 frozen R0 wire fixtures", () => {
-    expect(fixtures).toHaveLength(196);
-    for (const fixture of fixtures) {
-      const schema = (contracts as Record<string, unknown>)[`${fixture.schema}Schema`];
-      expect(schema, `Missing schema ${fixture.schema}Schema`).toBeDefined();
-      const parsed = (schema as { safeParse: (v: unknown) => { success: boolean } }).safeParse(
-        fixture.value,
-      );
-      expect(parsed.success, `Fixture "${fixture.name}" (${fixture.schema})`).toBe(fixture.valid);
+describe("AVE v2 method contract", () => {
+  const names = [...access.viewer, ...access.operator, ...access.pairedOnly, ...access.owner].sort();
+  it("keeps the authorization baseline disjoint and exact", () => {
+    expect(names).toEqual(Object.keys(operations).sort());
+    expect(["constructor", "__proto__", "toString", "video.v1.import_asset"].some(isMethod)).toBe(false);
+    for (const role of ["viewer", "operator", "owner"] as Role[]) {
+      const allowed = new Set([
+        ...access.viewer, ...(role !== "viewer" ? access.operator : []),
+        ...(role !== "owner" ? access.pairedOnly : access.owner),
+      ]);
+      for (const name of names) expect(permitted(role, name as Method), role + " " + name).toBe(allowed.has(name));
     }
   });
 
-  it("matches R0 baseline enums and planner tool surface", () => {
-    expect(ObjectEditStateSchema.options).toEqual(spec.objectEditFsm.states);
-    expect(JobStateSchema.options).toEqual(spec.jobStates);
-    expect([...ERROR_CODES]).toEqual(spec.errorCodes);
-
-    const toolNames = VideoToolCallSchema.options
-      .map((opt) => (opt as { shape: { tool: { value: string } } }).shape.tool.value)
-      .sort();
-    expect(toolNames).toEqual([...spec.plannerTools.allowed].sort());
-  });
-
-  it("round-trips framed binary chunks and rejects malformed frames", () => {
-    const payload = new Uint8Array([1, 2, 3, 4, 5]);
-    const frame = encodeFramedChunk({ offset: "0", bytesLength: "5", protocolVersion: "1" }, payload);
-    const decoded = decodeFramedChunk(frame);
-    expect(Array.from(decoded.payload)).toEqual([1, 2, 3, 4, 5]);
-    expect(decodeChunkMetadata(frame)).toEqual({
-      offset: "0",
-      bytesLength: "5",
-      protocolVersion: "1",
-    });
-
-    expect(() => decodeFramedChunk(new Uint8Array([0]))).toThrow();
-    expect(() => decodeFramedChunk(new Uint8Array([0, 50, 1, 2]))).toThrow();
-    expect(() =>
-      encodeFramedChunk({ big: "x".repeat(70_000) }, new Uint8Array()),
-    ).toThrow(RangeError);
-  });
-
-  it("binds optional frame preview grants to canonical HTTPS origins of cloud planning policies", () => {
-    const policy = { provider: "chatgpt", modelId: "vision", stages: ["planning"], location: "cloud", enabled: true };
-    const parse = (extra: object) => contracts.ModelPolicySchema.safeParse({ ...policy, ...extra }).success;
-    expect(parse({})).toBe(true);
-    expect(parse({ framePreviewDestination: "https://api.openai.com" })).toBe(true);
-    expect(parse({ framePreviewDestination: "https://other.example" })).toBe(false);
-    expect(parse({ provider: "custom", framePreviewDestination: "https://vision.example:8443" })).toBe(true);
-    for (const origin of ["http://vision.example", "https://vision.example/v1", "https://user@vision.example",
-      "https://vision.example?a=b", "https://vision.example#x", "https://vision.example/", "https://"]) {
-      expect(parse({ provider: "custom", framePreviewDestination: origin })).toBe(false);
+  it("publishes resolvable, addressable request and result schemas including anonymous inline objects", () => {
+    const bundle = JSON.parse(readFileSync(new URL("../src/v2.schema.json", import.meta.url), "utf8"));
+    expect(Object.keys(bundle["x-ave-methods"]).sort()).toEqual(names);
+    const ids = new Set(Object.values(bundle.$defs).map((schema: any) => schema.$id));
+    for (const name of names) {
+      const meta = bundle["x-ave-methods"][name];
+      expect(ids.has(meta.input)).toBe(true);
+      expect(ids.has(meta.output)).toBe(true);
+      expect(meta.roles).toEqual(["viewer", "operator", "owner"].filter(r => permitted(r as Role, name as Method)));
     }
-    expect(parse({ location: "local", framePreviewDestination: "https://api.openai.com" })).toBe(false);
+    for (const [, ref] of JSON.stringify(bundle).matchAll(/"\$ref":"([^"]+)"/g)) {
+      if (!ref.startsWith("#")) expect(ids.has(ref), ref).toBe(true);
+    }
+  });
+
+  it("rejects unsafe numeric ranges and body metadata before dispatch", () => {
+    for (const frames of [{ start: 1, end: 1 }, { start: 4, end: 0 }, { start: 0, end: 2 ** 53 }])
+      expect(RangeSchema.safeParse(frames).success).toBe(false);
+    expect(operations["project.list"].input.safeParse({ owner: true }).success).toBe(false);
+    expect(operations["device.invite"].input.safeParse({ role: "owner" }).success).toBe(false);
+    expect(TargetSchema.safeParse({ kind: "path", path: "/tmp" }).success).toBe(false);
+    expect(operations["job.approve"].input.safeParse({ job: crypto.randomUUID(), allow: true }).success).toBe(false);
   });
 });

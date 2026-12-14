@@ -1,14 +1,21 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "allowJs": true,
-    "checkJs": true,
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "dist",
+    "allowJs": true
   },
   "references": [
-    { "path": "../../packages/contracts" },
-    { "path": "../../packages/protocol" }
+    {
+      "path": "../../packages/client-sdk"
+    },
+    {
+      "path": "../../packages/contracts"
+    }
   ],
-  "include": ["src/**/*.ts", "src/**/*.cjs"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "src/**/*.cjs"
+  ]
 }

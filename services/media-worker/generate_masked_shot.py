@@ -1,50 +1,71 @@
-"""Generate one nine-frame VACE candidate in the daemon's private job directory."""
-import json
+"""Temporal inpainting with local Wan VACE. The Daemon verifies the returned RGB raster."""
 import os
 from pathlib import Path
-import sys
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from protected_composite import composite_rgb24
-from vace_model import verify_model
-from vace_shot import VaceCanvas, generate_shot
+if __package__:
+    from .memory_budget import check_cuda, vace_capacity
+    from .vace_model import verify_model
+    from .vace_shot import VaceCanvas, VaceSession, windows
+else:
+    from memory_budget import check_cuda, vace_capacity
+    from vace_model import verify_model
+    from vace_shot import VaceCanvas, VaceSession, windows
 
 
-def main():
-    request = json.loads(Path("request.json").read_text())
-    model_env = os.environ.get("AVE_VACE_MODEL") or os.environ["VIDEO_EDITOR_VACE_MODEL"]
-    model = Path(model_env)
-    revision = verify_model(model)
-    width, height = request["width"], request["height"]
-    source = np.memmap("source.rgb", np.uint8, "r", shape=(9, height, width, 3))
+def generate_windows(source, labels, refs, output, capacity, session, progress):
+    height, width = source.shape[1:3]
     canvas = VaceCanvas((width, height), (832, 480))
-    controls, masks, labels = [], [], []
-    for i, frame in enumerate(source):
-        label = np.memmap(f"{i}.raw", np.uint8, "r", shape=(height, width))
-        control, mask, _ = canvas.condition(frame, label, label != 0)
-        controls.append(control)
-        masks.append(mask)
-        labels.append(label)
-    frames, stats = generate_shot(model, Path.cwd(), controls, masks, prompt=request["prompt"],
-                                  negative_prompt=request["negativePrompt"], seed=request["seed"], steps=20)
-    changed, protected = [], []
-    with open("composite.rgb", "wb") as output:
-        for frame, generated, label in zip(source, frames, labels, strict=True):
-            allowed = label != 0
-            result = composite_rgb24(frame, canvas.restore(generated), allowed, label)
-            delta = np.any(result != frame, axis=2)
-            if np.any(delta & ~allowed):
-                raise ValueError("candidate changes pixels outside the approved mask")
-            changed.append(int(delta.sum()))
-            protected.append(int((~allowed).sum()))
-            output.write(result.tobytes())
-    if not any(changed):
-        raise ValueError("model produced no visible change inside the selected region")
-    Path("report.json").write_text(json.dumps({"modelRevision": revision, "steps":20, "seed":request["seed"],
-        "changedPixels":changed, "protectedPixels":protected, **stats}))
+    inferred = 0
+    for first, start, end in windows(len(source), capacity):
+        pending = {i for i in range(start, end) if i not in refs and labels[i].any()}
+        if pending:
+            # The protected part of the previous output is already identical to
+            # the source. Reuse that exact image as context across windows.
+            controls, masks = [], []
+            for i in range(first, end):
+                rgb = source[i]
+                if i < start:
+                    rgb = output[i]
+                elif i in refs:
+                    rgb = np.where((labels[i] != 0)[..., None], refs[i], rgb)
+                allowed = (labels[i] != 0) & (i in pending)
+                control, mask, _ = canvas.condition(rgb, labels[i], allowed)
+                controls.append(control)
+                masks.append(mask)
+            generated = session.render(controls, masks, lambda k, n: progress(start, end, k, n))
+            inferred += len(pending)
+        for i in range(start, end):
+            output[i] = source[i]
+            patch = canvas.restore(generated[i - first]) if i in pending else refs.get(i)
+            if patch is not None:
+                np.copyto(output[i], patch, where=(labels[i] != 0)[..., None])
+    return inferred
 
 
-if __name__ == "__main__":
-    main()
+def generate(spec, source, budget):
+    import torch
+
+    model = Path(os.environ["AVE_VACE_MODEL"])
+    verify_model(model)
+    request = spec["request"]
+    width, height = spec["width"], spec["height"]
+    labels = np.memmap("mask.gray", np.uint8, "r", shape=source.shape[:3])
+    candidate = np.memmap("candidate.rgb", np.uint8, "w+", shape=source.shape)
+    refs = {entry["frame"] - request["range"]["start"]: np.memmap(
+        f"reference-{i}.rgb", np.uint8, "r", shape=(height, width, 3))
+        for i, entry in enumerate(request.get("references", []))}
+    capacity = vace_capacity(budget)
+    session = VaceSession(
+        model, Path.cwd(), prompt=request["prompt"],
+        negative_prompt="flicker, ghosting, jitter, inconsistent shadows, artifacts",
+        seed=request.get("seed", 0), steps=20, budget=budget)
+
+    def progress(start, end, step, total):
+        check_cuda(torch.cuda)
+        print("AVE1", start, end, step, total, flush=True)
+
+    count = generate_windows(source, labels, refs, candidate, capacity, session, progress)
+    candidate.flush()
+    print("AVE1 done", count, flush=True)

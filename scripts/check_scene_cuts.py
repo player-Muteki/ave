@@ -8,8 +8,10 @@ import sys
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
-REFERENCE = ROOT / "references/pyscenedetect-verified"
-PIN = "a696070d1a30d81b35ba9aff89de50eb80696f04"
+LOCK = json.loads((ROOT / "research/upstream.json").read_bytes())["references"]
+SOURCE = next(row for row in LOCK if row["path"] == "references/pyscenedetect-upstream")
+REFERENCE = ROOT / SOURCE["path"]
+PIN = SOURCE["commit"]
 
 
 def run(*args):
@@ -17,9 +19,9 @@ def run(*args):
 
 
 def check(root):
-    # `--no-lazy-fetch` needs git >= 2.36; on older git the flag is a usage error.
-    # The pinned HEAD commit is present in the checkout, so `rev-parse HEAD` reads
-    # it without any blob fetch; the clean-tree assertion below still guards drift.
+    assert run("git", "-C", REFERENCE, "remote", "get-url", "origin").decode().strip() == SOURCE["url"]
+    tag = "refs/tags/" + SOURCE["tag"] + "^{commit}"
+    assert run("git", "-C", REFERENCE, "rev-parse", tag).decode().strip() == PIN
     assert run("git", "-C", REFERENCE, "rev-parse", "HEAD").decode().strip() == PIN
     assert not run("git", "-C", REFERENCE, "status", "--porcelain")
     sys.dont_write_bytecode = True

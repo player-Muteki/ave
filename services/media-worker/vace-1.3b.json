@@ -1,6 +1,7 @@
 {
   "repository": "Wan-AI/Wan2.1-VACE-1.3B-Diffusers",
   "revision": "ec4d2cb062b548996b179d493fdd05340de702a1",
+  "modelscopeRevision": "4296e3c0f1ddd680d70a19cbc5195bdaf1cd955d",
   "files": {
     "model_index.json": {
       "bytes": 408,

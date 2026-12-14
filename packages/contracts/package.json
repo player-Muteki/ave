@@ -1,35 +1,23 @@
 {
   "name": "@ave/contracts",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -b"
+  },
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "ave-source": "./src/index.ts",
+      "react-native": "./src/index.ts",
       "default": "./dist/index.js"
     },
-    "./v1": {
-      "types": "./dist/v1.d.ts",
-      "ave-source": "./src/v1.ts",
-      "default": "./dist/v1.js"
-    },
-    "./bytes": {
-      "types": "./dist/bytes.d.ts",
-      "ave-source": "./src/bytes.ts",
-      "default": "./dist/bytes.js"
-    },
-    "./errors": {
-      "types": "./dist/errors.d.ts",
-      "ave-source": "./src/errors.ts",
-      "default": "./dist/errors.js"
-    },
-    "./schema": "./src/v1.schema.json"
+    "./schema": "./src/v2.schema.json"
   },
-  "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "generate:schema": "node scripts/generate-schema.mjs --write"
+  "dependencies": {
+    "zod": "4.6.7"
   }
 }

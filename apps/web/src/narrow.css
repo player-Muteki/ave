@@ -1,0 +1,61 @@
+@media (max-width: 1070px) {
+  :root { --sidebar: 192px; --pad: 14px }
+  .work { grid-template-columns: var(--sidebar) minmax(310px, .84fr) minmax(390px, 1.16fr) }
+  .topbar { gap: 8px; padding-inline: 12px }
+  .brand { margin-right: 4px }
+  .top-actions { gap: 2px }
+  .project-line { padding-right: 2px }
+  .branches { padding-left: 13px }
+  .branches::before { left: 7px }
+  .quick-settings { display: none }
+}
+@media (max-width: 935px) {
+  .pane-nav { display: flex; flex-shrink: 0; background: var(--rail); gap: 4px; padding: 2px 10px 6px; border-bottom: 1px solid var(--stroke) }
+  .pane-nav button { flex: 1; color: var(--muted) }
+  .pane-nav button[aria-pressed="true"] { background: var(--selected); color: var(--accent) }
+  .work, .compact .work { grid-template-columns: 1fr }
+  main[data-pane="projects"] .work .rail { display: flex }
+  main:not([data-pane="projects"]) .work .rail, main:not([data-pane="chat"]) .work .chat,
+  main:not([data-pane="review"]) .work .monitor, main[data-pane="projects"] .welcome { display: none }
+  .toggle-rail, .version, .top-actions button span { display: none }
+  .top-actions button:not(.icon) { padding-inline: 8px }
+  .brand-group, .top-actions { gap: 2px }
+  .screen { max-height: 44vh }
+  .stage.drawer { grid-template-columns: 1fr; position: relative }
+  .stage.drawer .chat { position: absolute; right: 0; top: 0; bottom: 0; width: min(420px, 100%); box-shadow: var(--shadow) }
+}
+@media (max-width: 780px) {
+  .topbar { grid-template-columns: 1fr auto; height: 55px; padding: 0 10px; gap: 5px }
+  .switch, .quick-settings, .compact .quick-settings { display: none }
+  .brand { font-size: 15px; gap: 3px }
+  .brand svg { width: 25px }
+  .top-actions .icon { width: 28px }
+  .top-actions .separator { margin: 0 1px }
+  .transfer progress { width: 20vw }
+  .transfer code { white-space: nowrap }
+  .editor-cover { padding: 18px }
+  .toast { width: max-content }
+  .modal-body { padding: 14px 16px }
+  dialog header { padding-left: 16px }
+  .fields { gap: 10px }
+  .setting .actions { flex-wrap: wrap }
+}
+@media (max-width: 520px) {
+  .topbar .breadcrumb { font-size: 12px; margin-left: 4px }
+  .top-actions .outline, .top-actions .primary { margin-left: 1px }
+  .top-actions .separator { display: none }
+  .pane-head { height: 48px }
+  .decide { padding-block: 10px }
+  .composer { margin-top: 7px }
+}
+@media (max-height: 700px) {
+  .topbar { height: 50px }
+  .pane-head { height: 45px }
+  .decide { padding-block: 9px }
+  .ruler { margin-bottom: 6px }
+  .change-title { min-height: 36px }
+  .screen { max-height: 34vh }
+  .screen-notice { gap: 7px }
+  .first-message { margin-top: 28px }
+  .first-message h2 { font-size: 16px }
+}

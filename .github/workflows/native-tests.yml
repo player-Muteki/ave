@@ -1,12 +1,4 @@
-name: native-tests
-
-# Regression gate for the native AVE workspace (packages/, services/, apps/,
-# storage/, conformance/). The documentation-only project-check workflow stays
-# fast; this one executes the real suites on every push/PR:
-#   - node: npm ci, tsc -b typecheck, schema sync check, full vitest run
-#   - python: pytest (division + media-worker), R0 baseline, rpc-surface,
-#     boundary check, docs/stats/pin gates
-#   - media: FFmpeg version matrix over the media-worker and R0 golden media
+name: AVE checks
 
 on:
   push:
@@ -17,120 +9,82 @@ permissions:
   contents: read
 
 jobs:
-  node-tests:
-    name: node - typecheck + schema + vitest
+  workstation:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.2.4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: "22.23.2"
+          node-version: "22.22.2"
           cache: npm
-          cache-dependency-path: package-lock.json
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.12"
-      - name: Install python worker runtime (system-wide, visible to python3 -I)
-        run: pip install -r services/media-worker/requirements.txt
-      - name: Install FFmpeg (media-backed e2e tests)
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Install locked workspace dependencies
-        run: npm ci --no-audit --no-fund
-      - name: Build web workbench bundle (web-workbench test asserts dist/)
-        run: npm run build --workspace=@ave/web
-      - name: Typecheck all workspaces (tsc -b)
-        run: npm run typecheck
-      - name: Check generated contract schema is in sync
-        run: npm run generate:schema
-      - name: Vitest - all workspaces
-        run: npx vitest run
-
-  python-checks:
-    name: python - pytest + R0 baseline + surface/boundary/docs gates
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.2.4
-        with:
-          node-version: "22.23.2"
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: "3.12"
-      - name: Install python test dependencies
-        run: pip install pytest numpy pillow jsonschema
-      - name: Install FFmpeg (media-worker tests + R0 golden media)
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Restore the pinned Paseo reference checkout (needed by update_division --check)
-        id: source
-        run: node -e "console.log('sha='+require('./research/upstream.json').references.find(r=>r.path==='paseo').commit)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          repository: getpaseo/paseo
-          ref: ${{ steps.source.outputs.sha }}
-          path: paseo
-          persist-credentials: false
-      - name: Install workspace dependencies (R0 verify runs the schema generator)
-        run: npm ci --no-audit --no-fund
-      - name: Division attribution regression test
-        run: python3 -m pytest scripts/test_update_division.py -q
-      - name: Media worker python tests
-        run: python3 -m pytest services/media-worker/tests -q
-      - name: Verify R0 frozen-behavior baseline
-        run: python3 conformance/r0-baseline/verify_r0_baseline.py
-      - name: Native RPC surface consistency
-        run: python3 scripts/check_native_rpc_surface.py
-      - name: Native boundary check (no Paseo/Pi/FilmCraft coupling)
-        run: npm run check:boundaries
-      - name: Docs, SVG, team data, stats and pin gates
-        run: python3 scripts/check_project.py
-
-  media-ffmpeg-matrix:
-    name: media checks (ffmpeg ${{ matrix.ffmpeg }} on ${{ matrix.runner }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Distro FFmpeg on the LTS runner (6.x line).
-          - { ffmpeg: "apt-6.x", runner: "ubuntu-24.04" }
-          # Distro FFmpeg on the latest runner (newer apt FFmpeg line).
-          - { ffmpeg: "apt-latest", runner: "ubuntu-latest" }
-          # Static FFmpeg 9 line (imageio-ffmpeg wheel) for ffmpeg, distro ffprobe.
-          - { ffmpeg: "static-9", runner: "ubuntu-24.04" }
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.2.4
-        with:
-          node-version: "22.23.2"
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: "3.12"
-      - name: Install python test dependencies
-        run: pip install pytest numpy pillow imageio-ffmpeg
-      - name: Install distro FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Put static FFmpeg 9 first on PATH (ffprobe stays distro)
-        if: matrix.ffmpeg == 'static-9'
+      - name: Install codec headers, display and pinned npm dependencies
         run: |
-          mkdir -p .tools/ff9
-          ln -sf "$(python3 -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" .tools/ff9/ffmpeg
-          echo "$PWD/.tools/ff9" >> "$GITHUB_PATH"
-      - name: Install workspace dependencies (R0 verify runs the schema generator)
-        run: npm ci --no-audit --no-fund
-      - name: Report FFmpeg version
-        run: ffmpeg -version | head -1 && ffprobe -version | head -1
-      - name: Media worker python tests
-        run: python3 -m pytest services/media-worker/tests -q
-      - name: Verify R0 golden media under this FFmpeg
-        run: python3 conformance/r0-baseline/verify_r0_baseline.py
+          sudo -n apt-get update
+          sudo -n apt-get install -y --no-install-recommends build-essential pkg-config nasm libx264-dev libx265-dev libvpx-dev libmp3lame-dev libdav1d-dev libopus-dev libbz2-dev liblzma-dev zlib1g-dev xvfb xauth jwm x11-utils dbus-daemon gnome-keyring libglib2.0-bin libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+          npm ci --no-audit --no-fund
+      - name: Check dependencies, source boundaries and RPC definitions
+        run: |
+          python3 scripts/check_project.py
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Prepare and verify pinned engines
+        run: |
+          npm run engines
+          python3 scripts/prepare_engines.py --verify
+      - name: Check media kernels in an isolated environment
+        run: |
+          python3 -m venv .tools/worker-test
+          .tools/worker-test/bin/python -m pip install 'services/media-worker[analysis,test]'
+          .tools/worker-test/bin/python -m pip check
+          .tools/worker-test/bin/python -I -c "from ave_media_worker import generate_masked_shot, shot_index, worker, vace_model; assert vace_model.Path(vace_model.__file__).with_name('vace-1.3b.json').is_file()"
+          .tools/worker-test/bin/python -m pytest -q services/media-worker/tests
+          python3 scripts/bootstrap_references.py --restore --only references/pyscenedetect-upstream
+          export PATH="$PWD/.tools/ffmpeg-9.1/bin:$PATH"
+          for kernel in media_timebase sampling_map protected_composite scene_cuts vace_canvas; do
+            .tools/worker-test/bin/python -B "scripts/check_${kernel}.py"
+          done
+      - name: Verify the encrypted relay
+        working-directory: services/relay
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked
+      - name: Build and test
+        run: |
+          npm run build
+          npm test
+          python3 -I -B scripts/check_keyring.py
+      - name: Exercise the real desktop and FilmCraft editors using disposable fixtures
+        env:
+          CHROME_DEVEL_SANDBOX: /opt/google/chrome/chrome-sandbox
+          AVE_SMOKE_CRASH: "1"
+        run: |
+          bash scripts/helpers/desktop-x11.sh
+          AVE_TEST_NATIVE=1 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" node_modules/.bin/vitest run services/daemon/test/native.test.ts
+
+  mobile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22.22.2"
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build -w @ave/mobile
+      - run: npm run export -w @ave/mobile -- --max-workers 2
+      - name: Generate native manifests with the installed SDK template
+        working-directory: apps/mobile
+        run: ../../node_modules/.bin/expo prebuild --platform all --no-install --template ../../node_modules/expo/template.tgz

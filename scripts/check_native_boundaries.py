@@ -1,101 +1,169 @@
 #!/usr/bin/env python3
-"""Enforce native AVE dependency and framework-removal boundaries."""
-
+"""Verify AVE dependency direction, Pi tool isolation and Electron sandbox settings."""
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path, PurePosixPath
+import posixpath
 import re
+import shutil
+import subprocess
 import sys
-from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NATIVE_ROOTS = ["packages", "storage", "services", "apps"]
-SCAN_SUFFIXES = {".ts", ".tsx", ".js", ".mjs", ".cjs", ".json", ".py"}
-IGNORE_PARTS = {"node_modules", "dist", "build", ".venv", "__pycache__"}
-
-FORBIDDEN_GLOBAL = [
-    ("@getpaseo/", "Paseo package reference"),
-    ("@earendil-works/pi-", "Pi agent package reference"),
-    ("downstream/paseo", "legacy downstream path reference"),
-    ("vendor/paseo", "legacy vendor path reference"),
-    ("filmcraft", "FilmCraft package/source reference"),
-]
-
-PLANNER_PI_FILES = {
-    "services/planner-worker/package.json",
-    "services/planner-worker/src/planner-loop.ts",
-}
-PLANNER_PI_PACKAGES = {"@earendil-works/pi-agent-core", "@earendil-works/pi-ai"}
-
-IMPORT_LINE_RE = re.compile(r"""(?:from\s+['"]|import\(['"]|require\(['"]|^\s*(?:import|from)\s+)([^'"]+)""")
+EXCLUDE = {"node_modules", "target", "dist", "out", "build", ".venv", "__pycache__", ".expo", "android", "ios"}
+REFERENCE = {"paseo", "pi", "filmcraft", "references", "vendor", "downstream"}
+SOURCES = {".ts", ".tsx", ".mjs", ".js", ".cjs", ".jsx", ".mts", ".cts"}
+CLIENT_LIBS = {"@ave/contracts", "@ave/client-sdk", "@ave/protocol"}
+PI = {"@earendil-works/pi-coding-agent", "@earendil-works/pi-ai"}
+EXTENSIONS = {"media_inspect", "filmcraft_inspect", "filmcraft_run", "pixelweave", "vision_gen"}
+STORAGE = {"sqlite", "sqlite3", "node:sqlite", "better-sqlite3", "@ave/sqlite", "@ave/cas", "node:sqlite/promises"}
 
 
-def iter_native_files():
-    for top in NATIVE_ROOTS:
-        base = ROOT / top
-        if not base.exists():
+def dependency(file: str, spec: str) -> str | None:
+    parts = PurePosixPath(file).parts
+    module = "/".join(parts[:2])
+    package = "/".join(spec.split("/")[:2 if spec.startswith("@") else 1])
+    client = parts[0] in {"apps", "packages"}
+    daemon = module == "services/daemon"
+    test = "test" in parts
+    if spec.startswith(("@getpaseo/", "file:", "link:", "git+", "https:", "http:", "/")):
+        return "unsupported external dependency or checkout"
+    if spec.startswith("@earendil-works/pi-"):
+        if package not in PI or not (daemon and (test or file.startswith("services/daemon/src/pi/")
+                                                or file == "services/daemon/package.json")):
+            return "Pi SDK imports belong to the daemon Pi adapter"
+    if spec.startswith("."):
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(file), spec))
+        if target.split("/")[0] in REFERENCE | {"..", ".tools"}:
+            return "runtime may not import a reference checkout"
+        if not test and not target.startswith(module + "/"):
+            return "cross-workspace relative dependency"
+        if not test and parts[2:3] == ("src",) and not target.startswith(module + "/src/"):
+            return "production code escaped its source tree"
+    if test:
+        return None
+    if spec == "<dynamic>" and parts[2:3] == ("src",):
+        return "computed module specifier"
+    if package in STORAGE and not (daemon or parts[0] == "storage"):
+        return "storage access outside the daemon"
+    if file == "services/daemon/src/pi/tools.ts" and package in STORAGE:
+        return "tools must request storage through Studio"
+    if client and package.startswith("@ave/") and package not in CLIENT_LIBS:
+        return "client must use the public SDK and contract"
+    if package == "@napi-rs/keyring" and not daemon:
+        return "only the daemon owns model credentials"
+    if client and module != "apps/desktop" and parts[2:3] == ("src",):
+        if spec.startswith("node:") or package in {"fs", "child_process", "path", "process", "net", "electron"}:
+            return "portable clients cannot rely on a privileged runtime"
+    if not spec.startswith(".") and ("filmcraft" in package.lower() or "pixelweave" in package.lower()):
+        return "engine code must stay behind its adapter"
+    return None
+
+
+def unreachable_sources(imports: dict[str, list[str]], entries: set[str]) -> list[str]:
+    """Walk the production graph, including re-exports, without using stale dist files."""
+    extensions = {".js": (".ts", ".tsx"), ".mjs": (".mts",), ".cjs": (".cts",)}
+    pending = list(entries)
+    seen = set()
+    while pending:
+        name = pending.pop()
+        if name in seen:
             continue
-        for path in sorted(base.rglob("*")):
-            if not path.is_file():
+        seen.add(name)
+        for spec in imports.get(name, []):
+            if not spec.startswith("."):
                 continue
-            if any(part in IGNORE_PARTS for part in path.parts):
-                continue
-            if path.suffix in SCAN_SUFFIXES:
-                yield top, path
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(name), spec))
+            # NodeNext emits .js specifiers for imports of TypeScript source.
+            stem, suffix = posixpath.splitext(target)
+            for ext in (*extensions.get(suffix, ()), suffix):
+                path = stem + ext
+                if path in imports:
+                    pending.append(path)
+                    break
+    return sorted(name for name in imports if name not in seen and name.split("/")[2:3] == ["src"]
+                  and not name.endswith((".d.ts", ".d.mts", ".d.cts")))
 
 
-def main() -> int:
-    errors: list[str] = []
-    scanned = 0
+def sources():
+    yield ROOT / "package.json"
+    for folder in ("packages", "apps", "storage", "services"):
+        for base, dirs, files in os.walk(ROOT / folder, followlinks=False):
+            dirs[:] = sorted(set(dirs) - EXCLUDE)
+            for filename in sorted(files):
+                item = Path(base) / filename
+                if item.suffix in SOURCES | {".py", ".rs", ".json", ".toml"}:
+                    yield item
 
-    root_pkg = ROOT / "package.json"
-    if root_pkg.exists():
-        text = root_pkg.read_text(encoding="utf-8")
-        for needle, label in FORBIDDEN_GLOBAL:
+
+def check() -> list[str]:
+    errors = []
+    names = []
+    # Electron loads preload by path. esbuild has a separate FilmCraft frame.
+    entries = {"apps/desktop/src/main.ts", "apps/desktop/src/preload.cjs", "apps/mobile/index.js",
+               "apps/web/src/index.tsx", "apps/web/src/cut-frame.ts", "services/daemon/src/cli.ts"}
+    for item in sources():
+        name = item.relative_to(ROOT).as_posix()
+        if item.is_symlink():
+            errors.append(f"{name}: source symlink")
+            continue
+        text = item.read_text(encoding="utf8")
+        for needle in ("@getpaseo/", "downstream/paseo", "vendor/paseo"):
             if needle in text:
-                errors.append(f"package.json: forbidden {label} ({needle})")
-
-    for top, path in iter_native_files():
-        scanned += 1
-        rel = path.relative_to(ROOT).as_posix()
-        text = path.read_text(encoding="utf-8", errors="ignore")
-
-        for needle, label in FORBIDDEN_GLOBAL:
-            if needle in text:
-                if needle == "@earendil-works/pi-" and rel in PLANNER_PI_FILES:
-                    referenced = set(re.findall(r"@earendil-works/pi-[\w-]+", text))
-                    if referenced <= PLANNER_PI_PACKAGES:
-                        continue
-                if needle == "filmcraft":
-                    if re.search(
-                        r"""(?:from\s+['"][^'"]*filmcraft|import\s+['"][^'"]*filmcraft|require\(['"][^'"]*filmcraft|"filmcraft"\s*:)""",
-                        text,
-                        re.I,
-                    ):
-                        errors.append(f"{rel}: forbidden FilmCraft import/dependency")
-                    continue
-                errors.append(f"{rel}: forbidden {label} ({needle})")
-
-        if top == "apps":
-            for m in IMPORT_LINE_RE.finditer(text):
-                spec = m.group(1)
-                if spec in {"@ave/sqlite", "@ave/cas", "node:sqlite"} or spec.startswith("@ave/service"):
-                    errors.append(f"{rel}: UI layer must not import storage/service ({spec})")
-
-        if rel.startswith("services/planner-worker/"):
-            for m in IMPORT_LINE_RE.finditer(text):
-                spec = m.group(1)
-                if spec in {"@ave/sqlite", "@ave/cas", "node:sqlite"}:
-                    errors.append(f"{rel}: planner-worker must not import storage ({spec})")
-
-    if errors:
-        print("Native boundary check FAILED:", file=sys.stderr)
-        for err in errors:
-            print(f"  - {err}", file=sys.stderr)
-        return 1
-
-    print(f"Native boundary check PASS: {scanned} files scanned; Pi Core is scoped to the planner worker")
-    return 0
+                errors.append(f"{name}: legacy checkout {needle}")
+        if item.name == "package.json":
+            pkg = json.loads(text)
+            exports = pkg.get("exports")
+            main = exports.get(".") if isinstance(exports, dict) else None
+            entry = main.get("ave-source") if isinstance(main, dict) else None
+            if entry:
+                entries.add(posixpath.normpath(posixpath.join(posixpath.dirname(name), entry)))
+            for key in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+                for spec, version in pkg.get(key, {}).items():
+                    issue = dependency(name, spec)
+                    if issue or version.startswith(("file:", "link:", "git+", "https:", "http:")):
+                        errors.append(f"{name}: {spec} {issue or 'unlocked reference'}")
+                    if spec in PI and version != "1.10.0":
+                        errors.append(f"{name}: unsupported Pi version {version}")
+        if item.suffix in SOURCES:
+            names.append(name)
+    node = shutil.which("node")
+    if not node:
+        return [*errors, "Node.js is required for the TypeScript boundary check"]
+    result = subprocess.run([node, "scripts/helpers/imports.mjs"], cwd=ROOT, input=json.dumps(names),
+                            text=True, capture_output=True, timeout=120, check=False)
+    if result.returncode:
+        return [*errors, result.stderr.strip()]
+    imports = json.loads(result.stdout)
+    errors.extend(f"{name}: missing production entry" for name in sorted(entries - imports.keys()))
+    errors.extend(f"{name}: unreachable from production entries" for name in unreachable_sources(imports, entries))
+    for name, specs in imports.items():
+        for spec in specs:
+            if issue := dependency(name, spec):
+                errors.append(f"{name}: {spec} {issue}")
+    pkg = json.loads((ROOT / "services/daemon/package.json").read_text())
+    if not PI.issubset(pkg["dependencies"]):
+        errors.append("Missing Pi SDK dependency")
+    pi = ROOT / "services/daemon/src/pi"
+    tools = (pi / "tools.ts").read_text()
+    extensions = re.findall(r'pi\.registerTool\(\{\s*name:\s*"(\w+)"', tools)
+    if sorted(extensions) != sorted(EXTENSIONS) or 'pi.on("tool_call"' not in tools:
+        errors.append("Pi extension list or tool_call policy drift")
+    scratch = (pi / "scratch.ts").read_text()
+    for tool in ("Read", "Bash", "Write", "Edit"):
+        if f"create{tool}ToolDefinition(" not in scratch:
+            errors.append(f"Missing Pi {tool} tool")
+    desktop = (ROOT / "apps/desktop/src/main.ts").read_text()
+    for field, value in {"sandbox": "true", "contextIsolation": "true", "nodeIntegration": "false"}.items():
+        if set(re.findall(rf"\b{field}:\s*(\w+)", desktop)) != {value}:
+            errors.append(f"Insecure Electron setting {field}")
+    return errors
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    issues = check()
+    if issues:
+        sys.exit("\n".join(issues))
+    print("AVE module boundaries, Electron isolation and Pi tool scope verified")

@@ -1,0 +1,84 @@
+.monitor { background: var(--monitor); container-type: inline-size }
+.monitor .pane-head { gap: 12px }
+.monitor .segment { padding: 2px; border-radius: 6px }
+.mini button { padding: 2px 11px; min-height: 26px; font-size: 12px }
+.mini button[aria-pressed="true"] { background: var(--selected); color: var(--accent) }
+.asset-select, .format { font-size: 12px; color: var(--muted) }
+.asset-select { max-width: 25%; background: transparent; padding: 3px; border-color: transparent }
+.format { white-space: nowrap; font-variant-numeric: tabular-nums }
+.screen {
+  position: relative; display: grid; place-items: center; background: var(--picture); color: var(--picture-text);
+  overflow: hidden; margin: 0 var(--pad); aspect-ratio: 16/9; max-height: max(130px, 100dvh - 485px);
+  width: calc(100% - var(--pad) * 2); border-radius: 4px; flex-shrink: 0;
+}
+.screen:fullscreen { margin: 0; width: 100%; height: 100%; max-height: none }
+.screen video, .screen img, .screen .source-picture, .screen-notice, .screen .sound {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--picture);
+}
+.screen .sound, .screen-notice { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; font-size: 13px; text-align: center; padding: 14px }
+.screen-notice { background: color-mix(in srgb, var(--picture) 90%, transparent) }
+.screen-notice > svg { opacity: .65; stroke-width: 1.45 }
+.screen-notice button { background: var(--raised); border-color: var(--strong-stroke) }
+.screen .mark {
+  position: absolute; top: 12px; font-size: 12px; background: var(--mask); color: var(--picture-text);
+  padding: 3px 7px; border-radius: 3px; pointer-events: none; max-width: 68%;
+}
+.original { left: 12px }
+.edited { right: 12px }
+.screen .mark.local { top: auto; bottom: 12px; right: 12px; font-variant-numeric: tabular-nums }
+.divider {
+  position: absolute; pointer-events: none; z-index: 1; width: 2px; top: 0; bottom: 0;
+  background: #fff; transform: translateX(-1px); box-shadow: 0 0 5px #0006;
+}
+.divider svg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 5px 2px;
+  width: 26px; height: 34px; border-radius: 7px; box-shadow: 0 1px 5px #0005; color: #16202e; background: white }
+.split-control, .ruler input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0 }
+.split-control { cursor: ew-resize !important }
+.screen:has(.split-control:focus-visible), .ruler:has(input:focus-visible) { outline: 2px solid var(--accent) }
+.transport { margin: 7px var(--pad); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center }
+.transport .icon { color: var(--ink) }
+.transport .actions { gap: 2px }
+.transport .right .icon { color: var(--muted) }
+.transport strong { color: var(--accent); font-weight: 400 }
+.transport code { white-space: nowrap }
+.transport em { font-style: normal; color: var(--muted) }
+.ruler { margin: 1px var(--pad) 14px; height: 48px; position: relative; flex-shrink: 0; overflow: hidden }
+.ticks { position: relative; height: 24px; border-bottom: 1px solid var(--stroke); background: repeating-linear-gradient(90deg, var(--strong-stroke) 0 1px, transparent 1px calc(100% / 48)) left bottom / 100% 5px no-repeat }
+.ticks span { position: absolute; top: 1px; color: var(--muted); font: 12px/1.2 var(--mono) }
+.spans { position: absolute; top: 29px; height: 16px; width: 100%; background: var(--stroke); border-radius: 2px; overflow: hidden }
+.spans i, .spans b { position: absolute; min-width: 1px }
+.spans i { inset-block: 0; background: color-mix(in srgb, var(--accent), var(--base) 50%); box-shadow: inset -1px 0 var(--monitor) }
+.spans b { height: 3px; bottom: 0; background: var(--accent) }
+.ruler .rendered { position: absolute; top: 25px; height: 2px; min-width: 1px; background: var(--ok) }
+.needle { position: absolute; inset-block: 15px 0; width: 2px; background: var(--ink); pointer-events: none }
+.needle::after { content: ""; position: absolute; top: 0; border: 5px solid transparent; border-top: 6px solid var(--ink); left: -4px }
+.change-title { display: flex; gap: 10px; align-items: center; min-height: 48px; border-top: 1px solid var(--stroke); padding-inline: var(--pad) }
+.change-title span { color: var(--muted); font-size: 12px }
+.change-title [data-verdict] { color: var(--warn) }
+.change-title [data-verdict="pass"] { color: var(--ok) }
+.diff-list { padding: 0 calc(var(--pad) - 8px) 10px }
+.diff-list .muted { font-size: 13px; margin: 8px }
+.diff-row { width: 100%; display: grid; text-align: left; gap: 12px; min-height: 42px; padding-inline: 8px;
+  border-bottom: 1px solid var(--stroke); grid-template-columns: auto 1fr minmax(24px, 15%) auto; font-weight: 400 }
+.track-label, .operation { color: var(--muted); font-size: 12px }
+.operation.add { color: var(--ok) }
+.operation.remove { color: var(--bad) }
+.operation.modify { color: var(--accent) }
+.diff-row code { color: var(--muted) }
+.decide { display: flex; padding: 14px var(--pad); gap: 8px; border-top: 1px solid var(--stroke) }
+.decide button:not(.primary) { border-color: var(--stroke) }
+@container (max-width: 550px) {
+  .format, .change-title span:nth-child(n+5):not(:last-child) { display: none }
+  .transport em, .track-label { display: none }
+  .diff-row { grid-template-columns: auto 1fr auto; gap: 7px }
+  .asset-select { max-width: 42% }
+}
+@container (max-width: 420px) {
+  .decide { gap: 4px }
+  .decide button { padding-inline: 7px }
+  .diff-row { grid-template-columns: auto 1fr; row-gap: 0; padding: 6px 8px }
+  .diff-row code { grid-column: 2 }
+  .transport .icon { width: 30px }
+  .change-title { gap: 5px }
+  .change-title span:nth-child(n+4) { display: none }
+}

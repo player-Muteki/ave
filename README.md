@@ -1,62 +1,139 @@
-# ave — Agentic Video Editor（原生独立版）
+# AVE — Agentic Video Editor 核心架构
 
-本地优先、跨平台的 Agent 视频编辑工作台：模块化单体 AVE daemon + 独立原生 Planner Worker + FFmpeg/Python Media Worker + Electron/React 桌面工作台 + Expo Android 远程监督端。
+> 本文件是 AVE 大重构的核心技术文档，定位为**以最终成片效果为第一目标**的新一代架构设计。  
+> 仓库现存图例与协作规则见 [`ARCHITECTURE.svg`](ARCHITECTURE.svg)、[`DIVISION.svg`](DIVISION.svg)、[`AGENTS.md`](AGENTS.md)。
 
-AVE 按照 [ADR 012](docs/adr/0012-native-ave-architecture.md) 使用独立桌面、daemon 和工作进程。规划工作进程内嵌 Pi 1.5.2 Agent Core，沿用 AVE 的工具授权和模型配置。
+## 1. 这是个什么软件
 
-## 目录结构
+AVE 是一个**本地优先、追求极致成片效果的 AI 视频编辑工作台**：
+- 素材和工程都在本地，原片只读保护，怎么剪都不会改坏原素材；
+- 在**审片界面**用自然语言驱动 AI 看懂视频、构思剪辑方案、反复回看自检并打磨细节，每次改动可预览、可对比、可撤销；
+- 想亲手细调时，一键切进 **FilmCraft 精剪界面**操作同一份工程，改完保存继续让 AI 接手；
+- 渲染与重型视觉任务跑在后台，手机端可随时远程看进度、看预览、点审批、下成片。
+
+核心理念一句话：**用确定性引擎守住像素级精度与时间线控制，用顶配视觉/音频模型拉满真实感，用多轮“渲染→回看→挑刺→精修”把成片打磨到最好。**
+
+---
+
+## 2. 整体架构图
 
 ```text
-apps/
-  desktop/             Electron 主进程与 preload（sandbox + contextIsolation + nodeIntegration:false）
-  web/                 React 桌面编辑工作台 UI
-  mobile/              Expo Android 远程监督端（配对/预览/审批/取消/校验下载）
-packages/
-  contracts/           AVE wire schema（63 个 R0 RPC 与可选工作区扩展）、分块字节帧与错误码
-  domain/              有理数时间模型、EditGraph、审批哈希、对象编辑六态状态机与主体授权
-  protocol/            WebSocket 消息信封与二进制帧编解码
-  client-sdk/          类型化 AVE Client SDK、重连、afterSeq 事件补拉与 get_mutation_result 对账
-services/
-  daemon/              唯一项目事实源、授权中间件、任务调度、FFmpeg 确定性后端与方法注册表
-  planner-worker/      AVE 规划 Worker（Pi Agent Core、JSONL stdio IPC、strict JSON Schema、受控工具）
-  media-worker/        Python 媒体内核（SamplingMap、镜头/人像检测、SAM2/VACE 掩码与保护合成）
-  relay/               可选远期 E2EE 密文转发边界说明（首版直连不依赖）
-storage/
-  sqlite/              单 SQLite WAL 数据库 + 事务协调器 + 5 Repositories + 旧版只读迁移工具
-  cas/                 SHA-256 内容寻址存储与分块上传暂存
-conformance/
-  r0-baseline/         冻结的 196 条契约 fixtures、基线规格与 4 个黄金媒体样本生成器
+  ┌─────────────────────────────────────────┐        ┌──────────────────────────┐
+  │            桌面客户端 (Electron)         │        │       手机端 (Expo)       │
+  │  ┌─────────────────┐ ┌───────────────┐  │        │  看进度 · 看预览 · 点审批  │
+  │  │  审片前端(React) │ │ 精剪(FilmCraft)│  │        │  中途喊停 · 下载成片      │
+  │  │  聊天/预览/对比  │ │ WASM内嵌或原生 │  │        └────────────┬─────────────┘
+  │  └────────┬────────┘ └───────┬───────┘  │                     │ 局域网直连 /
+  └───────────┼──────────────────┼──────────┘                     │ 跨网加密中继
+              └────────┬─────────┘                                │ (参考 Paseo/Orca)
+                       ▼                                          ▼
+  ┌────────────────────────────────────────────────────────────────────────────┐
+  │                 本地核心服务 AVE Daemon (Node.js 22 + TypeScript)            │
+  │                                                                            │
+  │   ┌───────────────────────────┐      ┌──────────────────────────────────┐  │
+  │   │   Pi 1.10 完整 SDK 运行时  │      │      项目 / 工程 / 任务 / 权限     │  │
+  │   │  • 内置 4 工具:            │◄────►│  • 管唯一工程文件 (.fcproj) 锁    │  │
+  │   │    read / bash / edit/write│      │  • 原片只读保护 + 导出前审批拦截  │  │
+  │   │  • LLM: Pi login 扩展      │      │  • 后台任务队列 + 断线重连补推    │  │
+  │   │    (ChatGPT Responses SSE) │      │  • SQLite (记录) + 本地哈希素材库 │  │
+  │   └─────────────┬─────────────┘      └────────────────┬─────────────────┘  │
+  └─────────────────┼─────────────────────────────────────┼────────────────────┘
+                    │ Pi Extension (极简高杠杆工具 + Skills)│ 调用执行引擎
+                    ▼                                     ▼
+  ┌──────────────────────────────────┐    ┌────────────────────────────────────┐
+  │          AVE 极简适配工具         │    │            底层四引擎协同           │
+  │  • media_inspect (看片/听片)      │◄──►│  • FilmCraft (非编时间线/线性色调)  │
+  │  • filmcraft_inspect / _run      │    │  • Pixelweave (WIP 观察/矢量/融合)  │
+  │  • pixelweave (WIP 适配层)       │    │  • 顶配视觉/音频模型 (分割/生成/ASR) │
+  │  • vision_gen (顶配模型插槽)      │    │  • FFmpeg / ffprobe (探测/代理/QA)  │
+  └──────────────────────────────────┘    └────────────────────────────────────┘
 ```
 
-## 快速构建与验证
+---
 
-构建需要 Node.js 22.19+（内置 `node:sqlite`）、Python 3.11+（`pytest`、`numpy`、`Pillow`）、`ffmpeg` 和 `ffprobe`。
+## 3. 核心剪辑范式：多帧协同 + 多轮视觉自审
 
-浏览器端到端测试使用 Chromium。安装依赖后可运行 `npx playwright-core install chromium`，或将 `AVE_TEST_CHROMIUM` 指向已有的 Chromium 可执行文件。
+视频不是单张图片，定位修改目标时往往是**一整段连续帧区间**。AVE 不把剪辑流程写死成某一种算法，而是给 Agent 一套开放的修剪范式，让它按镜头内容自主构思方案：
 
-```bash
-npm install --offline --no-audit --no-fund --legacy-peer-deps
-node apps/web/scripts/build.mjs
-npm run typecheck
-npm test
-pytest services/media-worker/tests
-python3 scripts/check_native_boundaries.py
-python3 scripts/check_native_rpc_surface.py
-python3 conformance/r0-baseline/verify_r0_baseline.py
-python3 scripts/check_project.py
-```
+1. **全透视理解素材**：先分层看画面（粗看拼图 → 窄区间逐帧精看）、听声音（词级语音转写、静音停顿、音乐节拍）和找镜头切点，锁定需要修改的时间区间与画面对象。
+2. **Agent 自主构思多帧策略**（不设死约束，按画面类型选最优解）：
+   - **图形 / 标注 / 动效 / 录屏 / 风格化镜头**：挑出关键帧与首尾端点帧定锚，结合 `../pixelweave` 与 Pi 脚本能力（路径/参数插值或逐帧矢量绘制）生成整段丝滑帧序列；
+   - **实拍照片级修改**（如给运动主体加道具、去路人、局部重绘）：用顶配分割跟踪模型（如 SAM 2/3）锁住目标掩码与遮挡关系 → 精修首尾端点帧与关键姿态帧至照片级 → 交由顶配关键帧视频编辑/重打光模型连贯补全中间所有帧 → 经 Pixelweave **原像素回贴保护区**（保证眼睛、人脸、无关背景一像素不糊）→ 回到 FilmCraft 统一调色与胶片颗粒，消除“贴片感”。
+3. **导演级多轮自审闭环（Render → Watch → Critique → Refine）**：
+   - 不省轮次：每剪完一段或改完一个镜头，立刻局部渲染成画面/短片，让多模态模型（或独立审片挑刺角色）逐项复查——节奏拖不拖、接缝闪不闪、光影影子和原片搭不搭、字幕挡没挡脸、声音有没有突兀断切；
+   - 挑出毛病自动打回精修，直到过关再交给用户审阅。
 
-### 旧版项目迁移（只读导出 → 隔离导入）
+---
 
-严禁旧版与原生版共享同一数据库或 CAS 目录。迁移旧版 `video-editor` 项目使用只读清单工具：
+## 4. 核心技术设计
 
-```bash
-node scripts/migrate_legacy_project.mjs export --legacy-dir /path/to/legacy --out ./migration.json
-node scripts/migrate_legacy_project.mjs import --manifest ./migration.json --legacy-cas /path/to/legacy/cas --target-home ~/.ave
-```
+### 4.1 Agent 运行时：完整复用 Pi 1.10 SDK
+- 直接接入 `@earendil-works/pi-coding-agent`（v1.10），不再自造 Agent 循环。
+- 原生保留 Pi 自带四个基础工具：**`read`、`bash`、`edit`、`write`**——Agent 写关键帧插值脚本、改字幕文案、批量处理分析数据都能直接动手。
+- 复用 Pi 的树状会话（`SessionManager`），支持从同一个工程节点分叉出多条剪辑尝试，方便 A/B 审片对比。
+- 安全边界用 Pi 的 `ExtensionAPI`（`tool_call` 拦截钩子）守门，不靠提示词：
+  1. **原片只读**：拦截对原始素材目录的任何写/删操作；
+  2. **工程单写者锁**：禁止直接手改 `.fcproj` 原文件，修改工程统一走 FilmCraft 工具；
+  3. **高危动作审批**：最终导出与高危越界操作挂起，等待桌面或手机端点击确认。
 
-## 文档入口
+### 4.2 模型接入：复用 Pi `login` 扩展（ChatGPT 套餐）
+- 复用 Pi `/login` 认证体系与 `@earendil-works/pi-ai` 的 **ChatGPT 套餐 Responses SSE** 通道，桌面浏览器登录即可使用（无头环境支持设备码登录）。
+- 桌面端凭据存入操作系统安全存储（macOS 钥匙串 / Windows DPAPI / Linux Keyring），凭据只留在本地后台，不暴露给前端页面和手机端。
+- 同时通过 Pi 模型管理无缝兼容 API Key（OpenAI / Claude / Gemini 等顶配多模态模型）与本地模型，按任务挑最强的用。
 
-- [架构图 SVG](ARCHITECTURE.svg) · [团队分工与实时统计 SVG](DIVISION.svg)
-- [ADR 012：原生 AVE 架构](docs/adr/0012-native-ave-architecture.md) · [R0–R5 迁移计划](demo/11-native-migration-plan.md)
-- [设计总览](demo.md) · [前端设计系统](DESIGN.md) · [项目文件夹与多聊天工作台](demo/16-conversation-workspace.md) · [AI Agent 工作台改进任务书](demo/14-ai-agent-workbench-task.md) · [双模式前端改造任务书](demo/15-dual-workspace-frontend-task.md) · [路线图](ROADMAP.md) · [调研证据](findings.md) · [执行记录](progress.md)
+### 4.3 极简工具集设计（用更少的工具干更多的活）
+原则是**暴露极少数高杠杆工具，复杂剪辑套路交给 Pi Skills 按需加载**，既省上下文又不阉割底层能力：
+
+| 来源 | 工具 | 一句话职责 |
+| --- | --- | --- |
+| **Pi 原生（4 个）** | `read` / `bash` / `edit` / `write` | 读文案、改脚本、写关键帧插值生成代码、处理文本与字幕（受钩子保护） |
+| **原片感知** | `media_inspect` | 查素材信息/镜头切点、分层抽帧看画面（粗看拼图 + 逐帧精看）、音频静音/节拍与顶配词级语音转写（ASR） |
+| **FilmCraft 适配** | `filmcraft_inspect` | 读当前 `.fcproj` 轨道/选区/锁定/Diff、按需查 FilmCraft 命令说明、渲染当前时间线指定帧/小段供 Agent 自检 |
+| | `filmcraft_run` | 原子批量执行 FilmCraft 全部 650+ 剪辑/B-Roll/转场/调色/混音/字幕/序列回填/导出命令（整批进一次 Undo，导出触发审批） |
+| **Pixelweave 适配** | `pixelweave`（WIP，可按需拆 2 个） | 对接 `../pixelweave`：高清局部观察（带坐标参照/Diff）、图片转矢量、像素级矢量绘制、多模型输出精准融合与保护区零误伤校验、批量帧回渲 |
+| **顶配模型插槽** | `vision_gen` | 按需调动最强外部视觉/音频模型（SAM 2/3 分割跟踪、图像/关键帧视频编辑、重打光阴影融合、人声增强与伴奏分离），产出经 Pixelweave 融合校验后塞回时间线 |
+
+> **关于 `../pixelweave` 的当前状态**：`../pixelweave` 仍在快速演进中，文档不提前写死它的内部参数和实现方式。AVE 通过独立适配层解耦，并与之对齐长期协同方向——让它成为面向 Agent 的**像素级观察、矢量创作、多模型保护合成与时序校验内核**，具体接口待其稳定后敲定。
+
+### 4.4 精剪界面：直接复用 FilmCraft
+- 直接复用纯 Rust 开源非编软件 **FilmCraft**：自带专业多轨时间线、32-bit 线性光 GPU 调色合成、精确整数时基（不掉帧不漂移），且 UI 操作与命令行共用同一套命令引擎和撤销栈。
+- **日常一体化嵌入**：将 `filmcraft-web`（WASM 版）嵌进桌面主窗口作为「精剪」视图，经 `window.filmcraft` 与审片页双向同步 `.fcproj` 工程、播放头与选区，切走自动暂停并保存。
+- **重活交给本机原生**：大素材探测、后台代理渲染、高码率最终编码由本地 `filmcraft-cli` 和 FFmpeg 执行；重度 4K 多轨需要系统硬件加速时，支持桥接原生 FilmCraft 桌面窗口协同编辑。
+
+### 4.5 审片前端：融合主流 AI 桌面工作台体验
+沿用“对话 + 实时预览”的核心形态，吸收 **OpenCode Desktop、Codex、Claude Code Desktop、Paseo、Orca** 的长处：
+- **左栏（参考 Paseo / Codex）**：按项目工作文件夹管理多条并行剪辑会话分支，清晰标注每条线程和后台任务的真实状态；
+- **中间（参考 Claude Code Desktop / OpenCode）**：干净的对话流 + 可展开的工具轨迹（显示耗时、看过的关键帧、自审修改轮次与命令摘要），支持切换「只出方案 / 直接动手」模式及中途插话纠偏；
+- **右栏（参考 Codex Review / Orca 分屏）**：视频监看器（支持原片/成片滑动对比）+ 结构化**时间线改动摘要（Diff）**，底部一键「采纳」「进 FilmCraft 精剪」「回炉重修」或「批准导出」；
+- **高效联动**：全量由后台事件实时推送刷新（无轮询），快捷键秒切审片/精剪，精剪模式下右侧可随时拉出聊天侧栏边剪边聊。
+
+### 4.6 远程控制与手机端：参考 Paseo / Orca
+- **安全连通（参考 Paseo）**：同局域网直连本机 Daemon；跨网时电脑主动向无状态中继建出站连接（无需公网 IP），手机扫码完成**端到端加密配对**（Noise 协议 + ChaCha20 加密），中继只搬运密文、看不到任何素材和对话。
+- **多端同步与状态推送（参考 Orca & Paseo）**：一台手机可统一连接多台电脑/渲染主机，断网重连按事件序号补齐漏掉的进度；精确区分「运行中 / 等待输入 / 已完成」，锁屏推送直接附带项目名和 AI 停在等什么的一句话摘要；支持桌面按项目过滤通知，设备可随时一键吊销。
+- **电脑端 vs 手机端差异（手机只保留审片界面）**：
+
+| 维度 | 电脑端（主工作站 + Daemon 宿主） | 手机端（随身审片与指挥台） |
+| --- | --- | --- |
+| **界面形态** | **审片 + FilmCraft 精剪双模式**，多栏分屏并排（项目树 / 对话 / 监看对比 / 多轨时间线） | **仅保留单列移动端审片流**：多机统一项目列表 → 对话流 + 代理视频预览 + 精简时间线 Diff 卡片 |
+| **核心交互** | 快捷键秒切审片与精剪、手调多轨/调色/关键帧、拖拽大素材 | **语音指令模式（学 Paseo）**走路直接口述修改与纠偏、一键采纳/驳回/审批/喊停、锁屏通知直达待审页 |
+| **素材与成片** | 原片导入、4K 播放、重型渲染与最终导出 | 弱网流控看压缩代理预览与原片切换对比、**随手拍/相册补传素材**、校验下载成片进手机相册 |
+| **权限与管理** | 本机 `owner` 全权限（托管 Daemon、配对/踢设备、管模型与登录凭据） | `operator` 发指令/语音纠偏/审批/取消/补传/下载；`viewer` 只读审片；绝不开放凭据与设备管理 |
+
+---
+
+## 5. 补充技术栈选型
+
+| 模块 | 推荐技术栈 | 选型原因 |
+| --- | --- | --- |
+| **桌面外壳** | Electron（沙箱 + 系统安全凭据库） | 与 Node 22 / Pi SDK 同运行时，自带跨平台钥匙串加密，方便托管 FilmCraft WASM |
+| **审片前端** | React 19 + TypeScript + Vite / esbuild | 交互与长列表生态成熟，统一 CSS 变量管浅/深双主题 |
+| **本地后台 (Daemon)** | Node.js 22+ + TypeScript | 直接内嵌 Pi 1.10 SDK，内置 `node:sqlite`，WS 推送与子进程管理成熟 |
+| **精剪引擎** | Rust（FilmCraft WASM + CLI / 原生桥接） | 现成专业非编内核，AI 与人工共享同一 `.fcproj` 工程和撤销体系 |
+| **视觉观察与融合内核** | `../pixelweave`（WIP，独立适配层） | 承接局部高清观察、矢量绘制、多模型保护区合成与帧序列校验 |
+| **顶配视觉/音频模型** | 独立可插拔 Worker（本地 GPU / 云端 API） | 挂载 SAM 2/3、顶配图像/视频编辑与重打光、ASR 转写、人声增强分离 |
+|               |                               |                                        |
+| **媒体底座与 QA** | FFmpeg / ffprobe（随包锁版本） | 全格式探测、代理转码、音频母带处理、导出后独立全流解码复查 |
+| **本地存储** | SQLite (WAL) + 本地内容哈希库 (CAS) | 单机零配置、崩溃可恢复，原片按内容哈希只读保护 |
+| **跨端协议** | Zod 契约 + WebSocket（JSON + 二进制分块） | 一份契约管全端，媒体预览与成片分块传输带哈希校验 |
+| **手机端** | React Native (Expo) | 一套代码覆盖 Android / iOS，共享客户端 SDK 与端到端加密 |
+| **跨网中继（可选）** | 轻量无状态 WebSocket 转发（Elixir / Go / Rust） | 仅转发加密帧，易自托管，无隐私风险 |

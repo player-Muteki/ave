@@ -1,0 +1,93 @@
+.topbar {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  padding: 0 16px 0 19px; height: 62px; flex-shrink: 0; align-items: center;
+  background: var(--rail); border-bottom: 1px solid var(--stroke); gap: 16px;
+}
+.brand { font-size: 18px; font-weight: 650; display: flex; align-items: center; gap: 7px; letter-spacing: .02em; margin-right: 14px }
+.brand svg { color: var(--accent) }
+.breadcrumb { margin-left: 7px; font-size: 13px; font-weight: 500 }
+.version { color: var(--muted); margin-left: 5px }
+.separator { height: 16px; width: 1px; background: var(--stroke); margin: 0 4px }
+.top-actions .primary, .top-actions .outline { margin-left: 5px }
+.quick-settings, .pane-nav { display: none }
+.compact .quick-settings { display: inline-flex }
+.work, .stage { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0,1fr) }
+.work { grid-template-columns: var(--sidebar) minmax(335px,.82fr) minmax(420px, 1.18fr) }
+.compact .work { grid-template-columns: minmax(335px,.8fr) minmax(420px, 1.2fr) }
+.compact .rail { display: none }
+.pane-head { display: flex; gap: 9px; height: 56px; align-items: center; flex-shrink: 0; padding: 0 var(--pad) }
+.pane-head > svg { color: var(--muted) }
+.rail { background: var(--rail); border-right: 1px solid var(--stroke) }
+.rail .pane-head { padding-right: 12px }
+.rail .pane-head h2 { font-weight: 500; font-size: 13px; color: var(--muted) }
+.rail-list { padding: 0 9px 12px }
+.rail-list > button { color: var(--muted) }
+.project-line { display: flex; gap: 2px; align-items: center; padding-right: 6px }
+.project-name { flex: 1; justify-content: flex-start; min-width: 0; gap: 9px; min-height: 36px }
+.project-name svg { color: var(--muted); width: 17px; height: 17px }
+.project-name[aria-current="true"] svg { color: var(--accent) }
+.project-group { margin-bottom: 5px }
+.project-group.selected { margin-bottom: 14px }
+.project-line .icon { width: 26px; height: 26px; min-height: 26px }
+.project-line .icon svg { width: 14px }
+.branches { display: flex; flex-direction: column; position: relative; padding-left: 18px; margin-top: 3px }
+.branches::before { content: ""; position: absolute; top: 1px; bottom: 17px; left: 11px; border-left: 1px solid var(--stroke) }
+.branches button { justify-content: flex-start; padding-inline: 8px; gap: 7px; font-weight: 400 }
+.branches button svg { width: 14px }
+.branches button[aria-current="true"] { background: var(--selected); color: var(--accent); font-weight: 500 }
+.rail-bottom { display: grid; padding: 9px; border-top: 1px solid var(--stroke) }
+.rail-bottom button { min-height: 40px; gap: 10px; text-align: left }
+.rail-bottom button svg { color: var(--muted) }
+.welcome, .native-info, .editor-cover, .drop-layer { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 12px }
+.welcome { grid-column: span 2; padding: 30px; text-align: center }
+.welcome p, .native-info p { color: var(--muted); line-height: 1.8 }
+.welcome > svg { color: var(--muted); stroke-width: 1.4; margin-bottom: 6px }
+.welcome button { margin-top: 12px; padding: 8px 15px }
+.chat { background: var(--base); border-right: 1px solid var(--stroke) }
+.chat .pane-head { border-bottom: 1px solid var(--stroke) }
+.chat-feed { padding: 10px var(--pad) 18px; overflow-anchor: auto }
+.first-message { max-width: 325px; margin: clamp(36px, 17vh, 170px) auto 0; padding: 12px }
+.first-message svg { color: var(--accent); margin-bottom: 8px }
+.first-message h2 { font-size: 19px; font-weight: 500 }
+.first-message p { color: var(--muted); line-height: 1.85; margin-top: 9px }
+.older { color: var(--accent); display: flex; margin: 0 auto }
+.message { padding: 16px 0 }
+.message header { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; font-size: 13px }
+.message header time { margin-left: 3px }
+.message header svg { color: var(--accent) }
+.message.user header svg { color: var(--muted) }
+.message .prose { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.85 }
+.message + .message { border-top: 1px solid var(--stroke) }
+.trace { border-left: 1px solid var(--strong-stroke); margin-left: 7px; padding-left: 10px }
+.trace summary { display: flex; align-items: center; gap: 8px; padding: 7px 4px 7px 6px; font-size: 13px; color: var(--muted); border-radius: 4px }
+.trace summary > svg { width: 14px }
+.trace[open] .expand { transform: rotate(180deg) }
+.trace-content { padding: 5px 8px 13px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere }
+.trace img { width: 100%; max-height: 280px; object-fit: contain; background: var(--picture); border-radius: 3px }
+.trace dl > div { display: grid; grid-template-columns: 2.5em 1fr; gap: 8px; padding-block: 5px }
+.trace dt { color: var(--ink) }
+.evidence summary { color: var(--ink) }
+.evidence summary > svg:first-child { color: var(--accent) }
+.frame-links { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 6px }
+.frame-links button { padding: 1px 4px; min-height: 24px; color: var(--accent); font: 12px var(--mono) }
+.composer { margin: 10px var(--pad) var(--pad); background: var(--raised); border: 1px solid var(--strong-stroke); border-radius: 12px; padding: 10px }
+.composer:focus-within { border-color: var(--accent) }
+.composer > p { color: var(--muted); font-size: 12px; padding: 0 5px 7px }
+.composer textarea { background: transparent; font-size: 14px; resize: none; line-height: 1.75; padding: 3px 5px; width: 100%; outline: none; display: block; border: none }
+::placeholder { color: var(--muted); opacity: 1 }
+.compose-controls { display: flex; gap: 3px; align-items: center; padding-left: 4px; margin-top: 10px }
+.compose-controls > svg { color: var(--muted); flex-shrink: 0 }
+.compose-controls select { font-size: 12px; width: auto; background: transparent; padding: 4px 2px; border-color: transparent }
+.compose-controls select:hover { background: var(--hover) }
+.compose-controls .model { max-width: 40%; color: var(--muted) }
+.compose-controls .setup { color: var(--accent); padding-inline: 5px; font-size: 12px; min-height: 30px }
+.compose-controls .send { flex-shrink: 0; min-width: 32px; min-height: 32px; padding: 4px 7px; border-radius: 8px }
+.compose-controls .send svg { stroke-width: 2.4 }
+.stage { grid-template-columns: minmax(0, 1fr) }
+.stage.drawer { grid-template-columns: minmax(0, 1fr) clamp(330px, 29vw, 480px) }
+.stage .chat { border-left: 1px solid var(--stroke); border-right: 0 }
+.editor { position: relative; min-height: 0; min-width: 0; background: var(--rail) }
+.editor iframe { width: 100%; height: 100%; border: none; display: block }
+.editor-cover, .native-info { position: absolute; inset: 0; background: var(--rail); text-align: center; padding: 25px }
+.native-info h2 { font-size: 18px }
+.drop-layer { position: fixed; inset: 10px; border: 2px dashed var(--accent); background: var(--mask); color: var(--picture-text); font-size: 20px; pointer-events: none; z-index: 5 }

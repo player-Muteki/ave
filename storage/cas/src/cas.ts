@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { copyFile, link, lstat, open, readdir, rename, rm, stat, type FileHandle } from "node:fs/promises";
+import { ensureDirectory, fingerprint, integrityFailure, regularFile, sealFile, syncDirectory } from "./files.js";
 import path from "node:path";
-import { editorFailure, type BlobRef } from "@ave/contracts";
+import { EditorError, editorFailure, type BlobRef } from "@ave/contracts";
 
 export function sha256Json(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -12,15 +13,24 @@ export function sha256Bytes(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-export async function sha256File(filePath: string): Promise<string> {
+async function digestOf(handle: FileHandle): Promise<string> {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+  for await (const chunk of handle.createReadStream({ start: 0, autoClose: false })) hash.update(chunk);
   return hash.digest("hex");
 }
+
+export async function sha256File(filePath: string): Promise<string> {
+  const handle = await regularFile(filePath);
+  try { return await digestOf(handle); }
+  finally { await handle.close(); }
+}
+
+const uploadName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export class ContentAddressedStore {
   private readonly objects: string;
   private readonly temporary: string;
+  private readonly verified = new Map<string, string>();
 
   constructor(root: string) {
     this.objects = path.join(root, "objects");
@@ -28,13 +38,8 @@ export class ContentAddressedStore {
   }
 
   async initialize(): Promise<void> {
-    await mkdir(this.objects, { recursive: true, mode: 0o700 });
-    await mkdir(this.temporary, { recursive: true, mode: 0o700 });
-  }
-
-  async sizeOf(sha256: string): Promise<bigint> {
-    const info = await stat(this.pathFor({ sha256 }));
-    return BigInt(info.size);
+    await ensureDirectory(this.objects);
+    await ensureDirectory(this.temporary);
   }
 
   pathFor(ref: Pick<BlobRef, "sha256">): string {
@@ -45,20 +50,24 @@ export class ContentAddressedStore {
   }
 
   temporaryUploadPath(uploadId: string): string {
-    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(uploadId)) {
+    if (!uploadName.test(uploadId)) {
       editorFailure("INVALID_ARGUMENT", "Invalid upload identifier");
     }
     return path.join(this.temporary, `${uploadId}.upload`);
   }
 
   async writeUploadChunk(uploadId: string, offset: bigint, bytes: Uint8Array): Promise<void> {
-    const handle = await open(this.temporaryUploadPath(uploadId), "r+").catch(
+    if (offset < 0n || !bytes.length || offset + BigInt(bytes.length) > BigInt(Number.MAX_SAFE_INTEGER))
+      editorFailure("RANGE_NOT_SATISFIABLE", "Invalid upload range");
+    const handle = await regularFile(this.temporaryUploadPath(uploadId), true).catch(
       async (error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT" || offset !== 0n) throw error;
         return open(this.temporaryUploadPath(uploadId), "wx", 0o600);
       },
     );
     try {
+      if ((await handle.stat({ bigint: true })).size < offset)
+        editorFailure("RANGE_NOT_SATISFIABLE", "Missing preceding upload bytes");
       let written = 0;
       while (written < bytes.byteLength) {
         const result = await handle.write(
@@ -73,6 +82,7 @@ export class ContentAddressedStore {
         written += result.bytesWritten;
       }
       await handle.sync();
+      if (offset === 0n) await syncDirectory(this.temporary);
     } finally {
       await handle.close();
     }
@@ -85,24 +95,19 @@ export class ContentAddressedStore {
     mediaType: string,
   ): Promise<BlobRef> {
     const temporary = this.temporaryUploadPath(uploadId);
-    const info = await stat(temporary).catch(() => null);
-    if (!info?.isFile() || info.size.toString() !== expectedSize) {
+    const info = await lstat(temporary).catch(() => null);
+    if (!info?.isFile() || info.nlink !== 1 || info.size.toString() !== expectedSize) {
       editorFailure(
         "ARTIFACT_HASH_MISMATCH",
         "The uploaded byte count does not match the declaration",
       );
     }
-    const sha256 = await sha256File(temporary);
-    if (sha256 !== expectedSha256) {
-      editorFailure(
-        "ARTIFACT_HASH_MISMATCH",
-        "The uploaded content hash does not match the declaration",
-      );
-    }
-    const ref: BlobRef = { sha256, bytes: expectedSize, mediaType };
+    const ref: BlobRef = { sha256: expectedSha256, bytes: expectedSize, mediaType };
     const staging = path.join(this.temporary, `${randomUUID()}.part`);
     try {
-      await copyFile(temporary, staging, constants.COPYFILE_FICLONE);
+      await copyFile(temporary, staging, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
+      if ((await lstat(staging)).size.toString() !== expectedSize || await sha256File(staging) !== expectedSha256)
+        editorFailure("ARTIFACT_HASH_MISMATCH", "The uploaded content hash does not match the declaration");
       await this.commitTemporary(staging, ref);
     } finally {
       await rm(staging, { force: true });
@@ -111,15 +116,67 @@ export class ContentAddressedStore {
   }
 
   async has(ref: BlobRef): Promise<boolean> {
-    const info = await stat(this.pathFor(ref)).catch(() => null);
+    const info = await lstat(this.pathFor(ref)).catch(() => null);
     return info?.isFile() === true && info.size.toString() === ref.bytes;
   }
 
-  async verifyBlob(ref: BlobRef): Promise<boolean> {
-    const blobPath = this.pathFor(ref);
-    const info = await stat(blobPath).catch(() => null);
-    if (!info?.isFile() || info.size.toString() !== ref.bytes) return false;
-    return (await sha256File(blobPath)) === ref.sha256;
+  /** Hash on first use and after any inode or metadata change. Opening and
+   * reading the same handle avoids a second name lookup on range reads. */
+  private async verifiedHandle(ref: BlobRef, linked?: string) {
+    const handle = await regularFile(this.pathFor(ref));
+    try {
+      const info = await handle.stat({ bigint: true });
+      if (info.size.toString() !== ref.bytes || (info.mode & 0o222n) !== 0n) integrityFailure();
+      if (linked) {
+        const alias = await lstat(linked, { bigint: true });
+        if (!alias.isFile() || alias.dev !== info.dev || alias.ino !== info.ino) integrityFailure();
+      }
+      const stamp = fingerprint(info);
+      if (this.verified.get(ref.sha256) !== stamp) {
+        if (await digestOf(handle) !== ref.sha256 || fingerprint(await handle.stat({ bigint: true })) !== stamp)
+          integrityFailure();
+        if (this.verified.size >= 4096) this.verified.delete(this.verified.keys().next().value!);
+        this.verified.set(ref.sha256, stamp);
+      }
+      return { handle, stamp };
+    } catch (e) {
+      await handle.close();
+      throw e;
+    }
+  }
+
+  async verifyBlob(ref: BlobRef, linked?: string): Promise<boolean> {
+    try {
+      const { handle } = await this.verifiedHandle(ref, linked);
+      await handle.close();
+      return true;
+    } catch { return false; }
+  }
+
+  /** Only for recomputable job output. Leave originals, aliases and files
+   * with transient I/O failures alone. A damaged object would otherwise
+   * block publishing a deterministic re-render under the same hash. */
+  async verifyDerivative(ref: BlobRef): Promise<boolean> {
+    const file = this.pathFor(ref);
+    try {
+      const before = await lstat(file, { bigint: true });
+      try {
+        const { handle } = await this.verifiedHandle(ref);
+        await handle.close();
+        return true;
+      } catch (error) {
+        if (!(error instanceof EditorError) || error.code !== "ARTIFACT_HASH_MISMATCH") throw error;
+        const after = await lstat(file, { bigint: true });
+        if (!after.isFile() || after.nlink !== 1n || fingerprint(after) !== fingerprint(before)) throw error;
+        await rename(file, path.join(this.temporary, ref.sha256 + "." + randomUUID() + ".part"));
+        this.verified.delete(ref.sha256);
+        await syncDirectory(path.dirname(file));
+        return false;
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
+    }
   }
 
   async importFile(source: string, mediaType: string): Promise<BlobRef> {
@@ -137,9 +194,8 @@ export class ContentAddressedStore {
           const data = chunk as Buffer;
           digest.update(data);
           bytes += BigInt(data.byteLength);
-          await output.write(data);
+          await output.writeFile(data);
         }
-        await output.sync();
       } finally {
         await output.close();
       }
@@ -153,25 +209,15 @@ export class ContentAddressedStore {
   }
 
   async writeJson(value: unknown): Promise<BlobRef> {
-    return this.writeBytes(Buffer.from(`${JSON.stringify(value, null, 2)}\n`), "application/json");
-  }
-
-  async readJson<T = unknown>(ref: BlobRef): Promise<T> {
-    const bytes = await this.readBytes(ref);
-    return JSON.parse(bytes.toString("utf8")) as T;
+    return this.putBytes(Buffer.from(`${JSON.stringify(value, null, 2)}\n`), "application/json");
   }
 
   async putBytes(bytes: Uint8Array, mediaType: string): Promise<BlobRef> {
-    return this.writeBytes(bytes, mediaType);
-  }
-
-  async writeBytes(bytes: Uint8Array, mediaType: string): Promise<BlobRef> {
     const temporary = path.join(this.temporary, `${randomUUID()}.part`);
     try {
       const output = await open(temporary, "wx", 0o600);
       try {
-        await output.write(bytes);
-        await output.sync();
+        await output.writeFile(bytes);
       } finally {
         await output.close();
       }
@@ -189,27 +235,21 @@ export class ContentAddressedStore {
   }
 
   async readBytes(ref: BlobRef): Promise<Buffer> {
-    const bytes = await readFile(this.pathFor(ref));
-    if (
-      bytes.byteLength.toString() !== ref.bytes ||
-      sha256Bytes(bytes) !== ref.sha256
-    ) {
-      editorFailure("ARTIFACT_HASH_MISMATCH", "Stored content failed its integrity check");
-    }
-    return bytes;
+    // A replaced or unsealed object must fail before allocating a buffer.
+    // Empty objects are valid here but do not contain a satisfiable byte range.
+    return this.readVerified(ref, 0n, BigInt(ref.bytes));
   }
 
   async readChunk(ref: BlobRef, offset: bigint, length: bigint): Promise<Buffer> {
-    return this.readRange(ref, offset, length);
-  }
-
-  async readRange(ref: BlobRef, offset: bigint, length: bigint): Promise<Buffer> {
     const size = BigInt(ref.bytes);
     if (offset < 0n || length <= 0n || offset >= size) {
       editorFailure("RANGE_NOT_SATISFIABLE", "The requested byte range is outside the asset");
     }
-    const actualLength = length > size - offset ? size - offset : length;
-    const handle = await open(this.pathFor(ref), "r");
+    return this.readVerified(ref, offset, length > size - offset ? size - offset : length);
+  }
+
+  private async readVerified(ref: BlobRef, offset: bigint, actualLength: bigint) {
+    const { handle, stamp } = await this.verifiedHandle(ref);
     try {
       const bytes = Buffer.alloc(Number(actualLength));
       let filled = 0;
@@ -224,6 +264,7 @@ export class ContentAddressedStore {
         }
         filled += bytesRead;
       }
+      if (fingerprint(await handle.stat({ bigint: true })) !== stamp) integrityFailure();
       return bytes;
     } finally {
       await handle.close();
@@ -231,11 +272,7 @@ export class ContentAddressedStore {
   }
 
   async removeTemporaryUpload(uploadId: string): Promise<void> {
-    return this.removeTemporary(uploadId);
-  }
-
-  async removeTemporary(uploadId: string): Promise<void> {
-    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(uploadId)) return;
+    if (!uploadName.test(uploadId)) return;
     await rm(path.join(this.temporary, `${uploadId}.upload`), { force: true });
   }
 
@@ -297,11 +334,19 @@ export class ContentAddressedStore {
 
   private async commitTemporary(temporary: string, ref: BlobRef): Promise<void> {
     const destination = this.pathFor(ref);
-    await mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
+    await ensureDirectory(path.dirname(destination));
+    // link(2) is an atomic create-if-absent. rename would replace the inode
+    // already held by readers or linked into FilmCraft's media directory.
+    await sealFile(temporary);
     try {
-      await rename(temporary, destination);
+      await link(temporary, destination);
+      await syncDirectory(path.dirname(destination));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (!(await lstat(destination)).isFile() || !(await this.verifyBlob(ref))) {
+        editorFailure("ARTIFACT_HASH_MISMATCH", "Existing content failed its integrity check");
+      }
+    } finally {
       await rm(temporary, { force: true });
     }
   }

@@ -1,9 +1,6 @@
 from fractions import Fraction
 import hashlib
 import json
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
@@ -46,61 +43,24 @@ def test_sample_shot_cfr_exact_mapping():
     assert smap.source_to_samples() == tuple((i,) for i in range(9))
 
 
-def test_sample_index_shot_and_cli(tmp_path: Path):
+@pytest.mark.parametrize("start", [0, 1])
+def test_sample_index_preserves_selected_timestamps_and_rate(start):
     raw, idx_hash, src_hash = _build_index_bytes()
     smap = sample_index_shot(
-        raw,
-        index_sha256=idx_hash,
-        source_sha256=src_hash,
-        stream_uid="v-0",
-        first=1,
-        stop=10,
-        rate=Fraction(25, 1),
+        raw, index_sha256=idx_hash, source_sha256=src_hash, stream_uid="v-0",
+        first=start, stop=start + 9, rate=Fraction(25, 1),
     )
-    assert len(smap.sample_to_source) == 9
+    assert smap.sample_rate == Fraction(25, 1)
+    assert smap.sample_to_source == tuple(range(9))
+    assert smap.source_to_samples() == tuple((i,) for i in range(9))
+    assert smap.source_frames == tuple(FrameSpan(i * 512, 512) for i in range(start, start + 9))
 
-    index_file = tmp_path / "index.json"
-    index_file.write_bytes(raw)
-    cli = Path(__file__).resolve().parents[1] / "daemon_cli.py"
 
-    sup = subprocess.run(
-        [sys.executable, "-I", "-B", str(cli), "support"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    sup_json = json.loads(sup.stdout)
-    assert sup_json["numpy"] is True
-
-    out = subprocess.run(
-        [
-            sys.executable,
-            "-I",
-            "-B",
-            str(cli),
-            "sampling-map",
-            "--index",
-            str(index_file),
-            "--index-sha256",
-            idx_hash,
-            "--source-sha256",
-            src_hash,
-            "--stream-uid",
-            "v-0",
-            "--first",
-            "0",
-            "--stop",
-            "9",
-            "--rate",
-            "25/1",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    doc = json.loads(out.stdout)
-    assert doc["sample_rate"] == "25/1"
-    assert doc["sample_to_source"] == list(range(9))
+def test_sample_index_rejects_wrong_document_even_with_matching_hash():
+    raw = b"{}"
+    with pytest.raises(ValueError, match="wrong index version or source digest"):
+        sample_index_shot(raw, index_sha256=hashlib.sha256(raw).hexdigest(),
+                          source_sha256="a" * 64, stream_uid="v-0", first=0, stop=9, rate=Fraction(25))
 
 
 def test_sample_index_rejects_digest_mismatch():

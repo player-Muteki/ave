@@ -4,8 +4,7 @@
 /filmcraft/
 /.filmcraft-incomplete-backup/
 /references/
-# Runnable local checkout; the publishable source delta lives in downstream/paseo/.
-/vendor/paseo/
+/vendor/
 # Local tooling binaries (e.g. a newer static FFmpeg for the media tests).
 /.tools/
 
@@ -17,6 +16,8 @@
 # Python.
 __pycache__/
 *.py[cod]
+*.egg-info/
+.pytest_cache/
 .venv/
 
 # JavaScript and application build outputs.
@@ -26,15 +27,31 @@ build/
 out/
 coverage/
 *.tsbuildinfo
+/services/relay/target/
+.expo/
+/apps/mobile/android/
+/apps/mobile/ios/
 
 # Native installers, media, caches and secrets.
 *.AppImage
+*.deb
+*.zip
+*.msi
+*.aab
+*.ipa
 *.apk
 *.dmg
 *.exe
 *.mp4
 *.mov
 *.mkv
+*.fcproj
+*.safetensors
+*.pt
+*.pth
+*.onnx
+*.sqlite*
+*.jsonl
 *.env
 .env.*
 !.env.example

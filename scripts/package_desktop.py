@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Build a host-native AVE package from compiled workspaces and the pinned engines."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from desktop_libs import linux_av, mac_av, windows_av
+import prepare_engines as engines
+from prepare_engines import AV, MACHINE, OS, ROOT, SUFFIX, digest, require, run
+
+VERSION = json.loads((ROOT / "package.json").read_bytes())["version"]
+MODULES = ["packages/contracts", "packages/protocol", "packages/client-sdk", "storage/cas"]
+PROGRAMS = ["apps/desktop", "services/daemon"]
+WORKER = ["__init__.py", "worker.py", "memory_budget.py", "visual.py", "sam2_shot.py", "generate_masked_shot.py",
+          "vace_model.py", "vace_shot.py", "vace-1.3b.json", "pyproject.toml"]
+
+
+def audit(app: Path) -> None:
+    banned = {".key", ".pem", ".jsonl", ".mov", ".mp4", ".mkv", ".fcproj", ".safetensors", ".pth",
+              ".pt", ".onnx", ".sqlite", ".sqlite-wal", ".sqlite-shm", ".db", ".db-wal", ".db-shm"}
+    for path in app.rglob("*"):
+        if path.is_symlink() and (not path.resolve(strict=True).is_relative_to(app) or os.readlink(path).startswith("/")):
+            raise ValueError(f"External resource link in package: {path}")
+        if (path.suffix.lower() in banned or path.name.lower().startswith(".env")
+                or path.name in {".git", ".npmrc", ".venv", "auth.json", "credentials.json", "__pycache__"}):
+            raise ValueError(f"Private artifact in package: {path}")
+
+
+def copy(source: Path, dest: Path) -> None:
+    if source.is_symlink():
+        raise ValueError(f"Refusing indirect file {source}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, dest)
+
+
+def compiled(workspace: Path, target: Path) -> None:
+    # Never publish stale output files left by a deleted or renamed module.
+    for source in (workspace / "src").rglob("*"):
+        if source.suffix not in (".ts", ".tsx", ".cjs") or source.name.endswith(".d.ts"):
+            continue
+        output = source.relative_to(workspace / "src").with_suffix(".cjs" if source.suffix == ".cjs" else ".js")
+        copy(workspace / "dist" / output, target / output)
+
+
+def install(app: Path, offline: bool) -> None:
+    # No workspace links escape the staging area. The CLI and Electron run from
+    # their normal paths so Pi skills and media adapters resolve the same way.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        for file in ["package.json", "package-lock.json",
+                     *(w + "/package.json" for w in MODULES + PROGRAMS + ["apps/web", "apps/mobile"])]:
+            copy(ROOT / file, work / file)
+        run(require("npm"), "ci", "--omit=dev", "--ignore-scripts", "--no-bin-links", "--no-audit", "--no-fund",
+            "--workspace=@ave/desktop", "--workspace=@ave/daemon",
+            "--offline" if offline else "--prefer-offline", cwd=work, timeout=900)
+        # Remove npm's @ave junctions before copy, including absolute Windows links.
+        shutil.rmtree(work / "node_modules/@ave")
+        shutil.copytree(work / "node_modules", app / "node_modules", symlinks=True)
+        for workspace in MODULES + PROGRAMS:
+            package = json.loads((ROOT / workspace / "package.json").read_bytes())
+            dest = app / "node_modules" / package["name"] if workspace in MODULES else app / workspace
+            copy(ROOT / workspace / "package.json", dest / "package.json")
+            compiled(ROOT / workspace, dest / "dist")
+            nested = work / workspace / "node_modules"
+            if nested.is_dir():
+                shutil.copytree(nested, dest / "node_modules", symlinks=True)
+    copy(ROOT / "packages/contracts/src/v2.schema.json", app / "node_modules/@ave/contracts/src/v2.schema.json")
+    for name in ("index.html", "cut.html", "app.css", "app.js", "app.js.LEGAL.txt", "cut.js"):
+        copy(ROOT / "apps/web/dist" / name, app / "apps/web/dist" / name)
+    for file in (ROOT / "apps/web/assets/fonts").iterdir():
+        if file.suffix in (".ttf", ".txt"):
+            copy(file, app / "apps/web/dist/fonts" / file.name)
+    for skill in ("story-cut", "shot-review"):
+        path = Path("services/daemon/skills") / skill / "SKILL.md"
+        copy(ROOT / path, app / path)
+    for name in WORKER:
+        copy(ROOT / "services/media-worker" / name, app / "services/media-worker" / name)
+    (app / "package.json").write_text(json.dumps({
+        "name": "ave", "productName": "AVE", "version": VERSION, "type": "module", "main": "apps/desktop/dist/main.js"
+    }, indent=2) + "\n", encoding="utf8")
+
+
+def add_engines(tools: Path, dest: Path) -> None:
+    dest.mkdir()
+    # Extract verified assets into a clean tree. Ignore all other .tools contents.
+    for name in [engines.WEB, *engines.archives(OS, MACHINE)]:
+        copy(engines.artifact(name, tools, True), dest / name)
+    for web in (True, False):
+        engines.unpack_filmcraft(dest, False, web)
+    for name in [engines.WEB, *engines.archives(OS, MACHINE)]:
+        (dest / name).unlink()
+    engines.guard(dest, False)
+    source, target = tools / f"ffmpeg-{AV}", dest / f"ffmpeg-{AV}"
+    engines.verify_av(source)
+    reference = next(r for r in json.loads(engines.REFERENCE_FILE.read_bytes())["references"]
+                     if r["path"] == "references/ffmpeg-upstream")
+    for tool in ("ffmpeg", "ffprobe"):
+        binary = Path("bin") / (tool + SUFFIX)
+        version = run(source / binary, "-version", output=True).splitlines()[0]
+        if "-ave-" + reference["commit"][:12] not in version:
+            raise ValueError("Rebuild the locked FFmpeg source using scripts/prepare_engines.py before packaging")
+        copy(source / binary, target / binary)
+    for name in ("COPYING.GPLv2", "COPYING.GPLv3", "LICENSE.md"):
+        copy(source / name, target / name)
+    for name in ("libx264.copyright", "libx265.copyright", "libmp3lame.copyright",
+                 "libnuma.copyright", "libstdc++.copyright"):
+        if (source / name).is_file():
+            copy(source / name, target / "licenses" / name)
+    {"linux": linux_av, "macos": mac_av, "windows": windows_av}[OS](target)
+    engines.verify_av(target)
+    copy(ROOT / "research/engines.json", dest / "engines.json")
+    (target / "source.json").write_text(json.dumps(reference, indent=2) + "\n", encoding="utf8")
+
+
+def shell(target: Path, offline: bool) -> Path:
+    electron = engines.electron(offline=offline)
+    if OS == "macos":
+        bundle = target / "AVE.app"
+        run(require("ditto"), electron / "Electron.app", bundle)
+        info = bundle / "Contents/Info.plist"
+        plist = plistlib.loads(info.read_bytes())
+        plist.update(CFBundleName="AVE", CFBundleDisplayName="AVE", CFBundleIdentifier="studio.ave.desktop",
+                     CFBundleShortVersionString=VERSION, CFBundleVersion=VERSION)
+        info.write_bytes(plistlib.dumps(plist))
+        resources = bundle / "Contents/Resources"
+        for name in ("LICENSE", "LICENSES.chromium.html"):
+            if (electron / name).is_file():
+                copy(electron / name, resources / name)
+    else:
+        shutil.copytree(electron, target)
+        (target / ("electron" + SUFFIX)).rename(target / ("ave" if OS == "linux" else "AVE.exe"))
+        resources = target / "resources"
+    (resources / "default_app.asar").unlink(missing_ok=True)
+    return resources / "app"
+
+
+def glibc_minimum(symbols: str) -> str | None:
+    versions = re.findall(r"\bGLIBC_(\d+\.\d+(?:\.\d+)?)\b", symbols)
+    return max(versions, key=lambda v: tuple(map(int, v.split("."))), default=None)
+
+
+def debian(tree: Path, target: Path, dest: Path) -> Path:
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}[MACHINE]
+    control = tree / "DEBIAN"
+    control.mkdir(mode=0o755)
+    binaries = []
+    for path in target.rglob("*"):
+        if path.is_symlink():
+            continue
+        path.chmod(0o755 if path.is_dir() or path.stat().st_mode & 0o111 else 0o644)
+        if path.is_file():
+            with path.open("rb") as f:
+                if f.read(4) == b"\x7fELF":
+                    binaries.append(path)
+    # dpkg owns the helper as root. No unsandboxed Electron fallback.
+    (target / "chrome-sandbox").chmod(0o4755)
+    glibc = glibc_minimum(run(require("readelf"), "--version-info", *binaries, output=True))
+    if not glibc:
+        raise ValueError("Unrecognized Linux binaries")
+    (control / "control").write_text(
+        f"Package: ave\nVersion: {VERSION}\nArchitecture: {arch}\nSection: video\nPriority: optional\n"
+        "Maintainer: AVE Developers\n"
+        f"Depends: libc6 (>= {glibc}), libgtk-3-0 | libgtk-3-0t64, libasound2 | libasound2t64, "
+        "libnss3, libgbm1, libxss1, libx11-6, libxkbcommon0, libdrm2, libxrandr2, libxdamage1, "
+        "libxcomposite1, libxfixes3, libxcb1, libxext6, libdbus-1-3, libsecret-1-0, libstdc++6, libgcc-s1\n"
+        "Description: AVE local video editing and review workstation\n")
+    desktop = tree / "usr/share/applications"
+    desktop.mkdir(parents=True)
+    (desktop / "ave.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=AVE\nComment=Video editing and review\n"
+        "Comment[zh_CN]=剪辑和审片工作台\nExec=/opt/ave/ave\nIcon=ave\nTerminal=false\n"
+        "Categories=AudioVideo;Video;AudioVideoEditing;\n", encoding="utf-8")
+    copy(ROOT / "apps/desktop/assets/ave.svg", tree / "usr/share/icons/hicolor/scalable/apps/ave.svg")
+    result = dest / f"ave_{VERSION}_{arch}.deb"
+    run(require("dpkg-deb"), "--root-owner-group", "-Zxz", "-z3", "--build", tree, result, timeout=1800)
+    return result
+
+
+def package(offline: bool) -> Path:
+    dist = ROOT / "dist/release"
+    dist.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dist) as temp:
+        tmp = Path(temp)
+        tree = tmp / "staging"
+        target = tree / "opt/ave" if OS == "linux" else tree / "AVE"
+        app = shell(target, offline)
+        install(app, offline)
+        add_engines(Path(os.environ.get("AVE_ENGINE_DIR", ROOT / ".tools")).resolve(), app / ".tools")
+        audit(app)
+        base = f"AVE-{VERSION}-{OS}-{MACHINE}"
+        if OS == "linux":
+            result = debian(tree, target, tmp)
+        elif OS == "macos":
+            result = tmp / (base + ".dmg")
+            run(require("codesign"), "--force", "--deep", "--sign", "-", target / "AVE.app", timeout=600)
+            run(require("codesign"), "--verify", "--deep", "--strict", target / "AVE.app", timeout=300)
+            (target / "Applications").symlink_to("/Applications")
+            run(require("hdiutil"), "create", "-volname", "AVE", "-srcfolder", target,
+                "-format", "UDZO", result, timeout=1800)
+        else:
+            result = Path(shutil.make_archive(str(tmp / base), "zip", root_dir=tree, base_dir="AVE"))
+        final = dist / result.name
+        checksum = digest(result)
+        result.replace(final)
+        final.with_name(final.name + ".sha256").write_text(checksum + "  " + final.name + "\n", encoding="ascii")
+        return final
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offline", action="store_true", help="use cached npm packages and the local Electron runtime or archive")
+    try:
+        print(package(parser.parse_args().offline))
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

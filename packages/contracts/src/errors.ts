@@ -1,31 +1,27 @@
-export const ERROR_CODES = [
-  "APPROVAL_CONSUMED",
-  "APPROVAL_EXPIRED",
-  "ARTIFACT_HASH_MISMATCH",
-  "ASSET_NOT_FOUND",
-  "CANCELLED",
-  "CAPABILITY_UNAVAILABLE",
-  "IDEMPOTENCY_CONFLICT",
-  "INTERNAL",
-  "INVALID_ARGUMENT",
-  "NEEDS_RECONCILIATION",
-  "NOT_FOUND",
-  "PERMISSION_DENIED",
-  "PLAN_SEMANTIC_INVALID",
-  "PROJECT_NOT_FOUND",
-  "QA_FAILED",
-  "RANGE_NOT_SATISFIABLE",
-  "RESOURCE_EXHAUSTED",
-  "REVISION_CONFLICT",
-  "SCHEMA_UNSUPPORTED",
-  "UNAUTHENTICATED",
-  "UPSTREAM_UNAVAILABLE",
-  "WORKER_BUSY",
-  "WORKER_FAILED",
-  "WORKFLOW_STATE",
-] as const;
-
-export type AveErrorCode = (typeof ERROR_CODES)[number];
+type AveErrorCode =
+  | "APPROVAL_CONSUMED"
+  | "APPROVAL_EXPIRED"
+  | "ARTIFACT_HASH_MISMATCH"
+  | "ASSET_NOT_FOUND"
+  | "CANCELLED"
+  | "CAPABILITY_UNAVAILABLE"
+  | "IDEMPOTENCY_CONFLICT"
+  | "INTERNAL"
+  | "INVALID_ARGUMENT"
+  | "NEEDS_RECONCILIATION"
+  | "NOT_FOUND"
+  | "PERMISSION_DENIED"
+  | "PROJECT_NOT_FOUND"
+  | "QA_FAILED"
+  | "RANGE_NOT_SATISFIABLE"
+  | "RESOURCE_EXHAUSTED"
+  | "REVISION_CONFLICT"
+  | "SCHEMA_UNSUPPORTED"
+  | "UNAUTHENTICATED"
+  | "UPSTREAM_UNAVAILABLE"
+  | "WORKER_BUSY"
+  | "WORKER_FAILED"
+  | "WORKFLOW_STATE";
 
 export class EditorError extends Error {
   constructor(
@@ -39,7 +35,7 @@ export class EditorError extends Error {
 }
 
 export function editorFailure(
-  code: AveErrorCode | (string & {}),
+  code: AveErrorCode,
   sanitizedDetail: string,
   retryable = false,
 ): never {

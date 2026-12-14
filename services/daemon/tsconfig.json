@@ -5,12 +5,19 @@
     "outDir": "dist"
   },
   "references": [
-    { "path": "../../packages/contracts" },
-    { "path": "../../packages/domain" },
-    { "path": "../../packages/protocol" },
-    { "path": "../../storage/cas" },
-    { "path": "../../storage/sqlite" },
-    { "path": "../planner-worker" }
+    {
+      "path": "../../packages/contracts"
+    },
+    {
+      "path": "../../packages/protocol"
+    },
+    {
+      "path": "../../storage/cas"
+    }
   ],
-  "include": ["src/**/*.ts"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "src/**/*.cjs"
+  ]
 }
