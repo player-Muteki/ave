@@ -1,6 +1,7 @@
 import ast
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
@@ -60,6 +61,24 @@ class PackageTests(unittest.TestCase):
             (root / "dist/preload.cjs").unlink()
             with self.assertRaises(FileNotFoundError):
                 package.compiled(root, root / "app")
+
+    @unittest.skipUnless(package.OS == "linux" and all(shutil.which(cmd) for cmd in ("dpkg-deb", "readelf", "true")),
+                         "requires Debian packaging tools")
+    def test_deb_declares_native_window_libraries_loaded_at_runtime(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            tree = root / "staging"
+            target = tree / "opt/ave"
+            target.mkdir(parents=True)
+            # Use a small system ELF so the real glibc scan and dpkg build can run offline.
+            shutil.copy2(package.require("true"), target / "ave")
+            (target / "chrome-sandbox").touch()
+            deb = package.debian(tree, target, root)
+            depends = package.run(package.require("dpkg-deb"), "-f", deb, "Depends", output=True)
+            libraries = set(depends.split(", "))
+            for name in ("libx11-xcb1", "libxcursor1", "libxi6", "libxkbcommon-x11-0", "libvulkan1", "libegl1"):
+                self.assertIn(name, libraries)
+            self.assertTrue(any("vulkan-icd" in group and "libgl1-mesa-dri" in group for group in libraries))
 
     def test_glibc_requirement_is_based_on_symbols_and_numeric_versions(self):
         self.assertEqual(package.glibc_minimum("GLIBC_2.9 GLIBC_2.38 GLIBC_2.34 GLIBCXX_3.4.32"), "2.38")

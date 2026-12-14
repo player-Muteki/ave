@@ -26,7 +26,10 @@ jobs:
       - name: Install codec headers, display and pinned npm dependencies
         run: |
           sudo -n apt-get update
-          sudo -n apt-get install -y --no-install-recommends build-essential pkg-config nasm libx264-dev libx265-dev libvpx-dev libmp3lame-dev libdav1d-dev libopus-dev libbz2-dev liblzma-dev zlib1g-dev apparmor xvfb xauth jwm x11-utils dbus-daemon gnome-keyring libglib2.0-bin libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+          sudo -n apt-get install -y --no-install-recommends \
+            build-essential pkg-config nasm libx264-dev libx265-dev libvpx-dev libmp3lame-dev libdav1d-dev libopus-dev libbz2-dev liblzma-dev zlib1g-dev \
+            apparmor xvfb xauth jwm x11-utils dbus-daemon gnome-keyring libglib2.0-bin libgtk-3-0t64 libnss3 libasound2t64 libgbm1 \
+            libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers libegl1 libegl-mesa0 libgl1-mesa-dri
           npm ci --no-audit --no-fund
       - name: Check dependencies, source boundaries and RPC definitions
         run: |
@@ -60,12 +63,12 @@ jobs:
           npm run build
           npm test
           python3 -I -B scripts/check_keyring.py
-      - name: Exercise the real desktop and FilmCraft editors using disposable fixtures
+      - name: Exercise native FilmCraft under X11
+        run: AVE_TEST_NATIVE=1 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" node_modules/.bin/vitest run services/daemon/test/native.test.ts
+      - name: Exercise Electron and embedded FilmCraft using disposable fixtures
         env:
           AVE_SMOKE_CRASH: "1"
-        run: |
-          bash scripts/helpers/desktop-x11.sh
-          AVE_TEST_NATIVE=1 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" node_modules/.bin/vitest run services/daemon/test/native.test.ts
+        run: bash scripts/helpers/desktop-x11.sh
 
   mobile:
     runs-on: ubuntu-24.04

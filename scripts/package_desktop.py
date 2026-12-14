@@ -166,11 +166,15 @@ def debian(tree: Path, target: Path, dest: Path) -> Path:
     glibc = glibc_minimum(run(require("readelf"), "--version-info", *binaries, output=True))
     if not glibc:
         raise ValueError("Unrecognized Linux binaries")
+    # FilmCraft loads X11 input and the graphics backend at runtime. These
+    # libraries are invisible to the ELF dependency scan.
     (control / "control").write_text(
         f"Package: ave\nVersion: {VERSION}\nArchitecture: {arch}\nSection: video\nPriority: optional\n"
         "Maintainer: AVE Developers\n"
         f"Depends: libc6 (>= {glibc}), libgtk-3-0 | libgtk-3-0t64, libasound2 | libasound2t64, "
         "libnss3, libgbm1, libxss1, libx11-6, libxkbcommon0, libdrm2, libxrandr2, libxdamage1, "
+        "libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0, libvulkan1, libegl1, "
+        "mesa-vulkan-drivers | vulkan-icd | libgl1-mesa-dri, "
         "libxcomposite1, libxfixes3, libxcb1, libxext6, libdbus-1-3, libsecret-1-0, libstdc++6, libgcc-s1\n"
         "Description: AVE local video editing and review workstation\n")
     desktop = tree / "usr/share/applications"

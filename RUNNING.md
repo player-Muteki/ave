@@ -6,6 +6,8 @@
 
 使用 Node.js 22.19 或更高版本、npm、Git、Python 3.12、curl 和本机编译工具。Linux 需要支持 Landlock 的内核。FFmpeg 要用到 NASM、pkg-config、x264、x265、VPX、MP3 LAME、dav1d、Opus、zlib、bzip2 和 LZMA 开发包。Ubuntu 软件包名见 [CI](.github/workflows/native-tests.yml)。
 
+Linux 原生 FilmCraft 会在启动窗口时加载 X11 输入库和图形驱动。从源码运行时，请一并安装 `libx11-xcb1`、`libxcursor1`、`libxi6`、`libxkbcommon-x11-0`、`libvulkan1` 和 `libegl1`，并确保 Vulkan 或 EGL 有可用的驱动。无独立显卡的 Ubuntu 测试机可使用 `mesa-vulkan-drivers` 和 `libgl1-mesa-dri`。用包管理器安装生成的 `.deb` 时会解析这些运行依赖。
+
 ```sh
 npm ci --no-audit --no-fund
 npm run references
@@ -117,4 +119,11 @@ npm run export -w @ave/mobile -- --max-workers 2
 npm run package
 ```
 
-Linux 可以用 `bash scripts/helpers/desktop-x11.sh` 在 Xvfb 和 JWM 下跑窗口测试，用 `python3 -I -B scripts/check_keyring.py` 在隔离的 Secret Service 下测试凭据生命周期。默认单元测试不会自动下载模型。真实设备、GPU、在线账号、推送及发行签名需单独验收。桌面包产物在 `dist/release/`，各平台构建和校验见[安装包流程](.github/workflows/native-installers.yml)。
+Linux 可在独立的 Xvfb 显示下分别验收原生 FilmCraft 和内嵌精剪。第二条命令还使用 JWM 测试窗口最小化和恢复。
+
+```sh
+AVE_TEST_NATIVE=1 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" node_modules/.bin/vitest run services/daemon/test/native.test.ts
+AVE_SMOKE_CRASH=1 bash scripts/helpers/desktop-x11.sh
+```
+
+用 `python3 -I -B scripts/check_keyring.py` 可在隔离的 Secret Service 下测试凭据生命周期。默认单元测试不会自动下载模型。真实设备、GPU、在线账号、推送及发行签名需单独验收。桌面包产物在 `dist/release/`，各平台构建和校验见[安装包流程](.github/workflows/native-installers.yml)。
