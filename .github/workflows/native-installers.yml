@@ -69,7 +69,7 @@ jobs:
       - name: Verify the packaged Linux workstation outside the checkout
         if: runner.os == 'Linux'
         env:
-          CHROME_DEVEL_SANDBOX: /opt/google/chrome/chrome-sandbox
+          AVE_SMOKE_SANDBOX: /opt/google/chrome/chrome-sandbox
         run: |
           (cd dist/release && sha256sum -c *.sha256)
           dpkg-deb --extract dist/release/*.deb "$RUNNER_TEMP/ave"

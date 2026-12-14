@@ -62,7 +62,7 @@ jobs:
           python3 -I -B scripts/check_keyring.py
       - name: Exercise the real desktop and FilmCraft editors using disposable fixtures
         env:
-          CHROME_DEVEL_SANDBOX: /opt/google/chrome/chrome-sandbox
+          AVE_SMOKE_SANDBOX: /opt/google/chrome/chrome-sandbox
           AVE_SMOKE_CRASH: "1"
         run: |
           bash scripts/helpers/desktop-x11.sh

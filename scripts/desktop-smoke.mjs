@@ -103,6 +103,13 @@ try {
     secrets: Object.keys(window.ave).some(k => /token|credential|access|password/i.test(k)),
   }));
   assert.deepEqual(security, { node: false, secrets: false });
+  if (process.platform === "linux") {
+    const pid = await (await app.browserWindow(page)).evaluate(w => w.webContents.getOSProcessId());
+    const status = await readFile(`/proc/${pid}/status`, "utf8");
+    assert.match(status, /^NoNewPrivs:\s+1$/m, "Renderer can acquire new privileges");
+    assert.match(status, /^Seccomp:\s+2$/m, "Renderer has no seccomp filter");
+    console.log("Renderer privilege and seccomp restrictions verified");
+  }
   await resize(1440, 900);
   await select("从一条时间线开始");
   await shot("00-start");
