@@ -9,15 +9,12 @@ config=$(mktemp)
 printf '%s\n' '<JWM><Desktops width="1" height="1"/><FocusModel>click</FocusModel></JWM>' > "$config"
 jwm -f "$config" &
 wm=$!
-backup=
+profile=
 cleanup() {
   kill "$wm" 2>/dev/null || true
   wait "$wm" || true
   rm -f "$config"
-  if [[ -n $backup ]]; then
-    if [[ -f $backup/chrome-sandbox ]]; then mv -fT "$backup/chrome-sandbox" "$helper"; fi
-    rmdir "$backup"
-  fi
+  if [[ -n $profile ]]; then sudo -n apparmor_parser --skip-cache --remove <<< "$profile"; fi
 }
 trap cleanup EXIT
 for attempt in {1..50}; do
@@ -26,25 +23,25 @@ for attempt in {1..50}; do
 done
 kill -0 "$wm"
 xprop -root _NET_SUPPORTING_WM_CHECK | grep 'window id'
-if [[ -n ${AVE_SMOKE_SANDBOX:-} ]]; then
-  # Chromium prefers the adjacent helper over CHROME_DEVEL_SANDBOX. An npm
-  # install or an unprivileged deb extraction cannot give that file root ownership.
-  runtime=${AVE_SMOKE_EXECUTABLE:-$(node -p 'require("electron")')}
-  helper=$(dirname "$runtime")/chrome-sandbox
-  if [[ ! -O $helper || -L $helper || ! -x $helper || $AVE_SMOKE_SANDBOX != /* ||
-        $(stat -Lc '%u:%a' "$AVE_SMOKE_SANDBOX") != 0:4755 ]]; then
-    echo "Expected a disposable runtime and a root-owned mode 4755 system sandbox" >&2
+if [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]; then
+  runtime=${AVE_SMOKE_EXECUTABLE:-"$GITHUB_WORKSPACE/node_modules/electron/dist/electron"}
+  if [[ $runtime != "$GITHUB_WORKSPACE/node_modules/electron/dist/electron" && $runtime != "$RUNNER_TEMP/ave/opt/ave/ave" ]] ||
+     [[ ! $runtime =~ ^/[a-zA-Z0-9_./-]+$ || ! -x $runtime || $(realpath -e "$runtime") != "$runtime" ]]; then
+    echo "Unexpected CI runtime path" >&2
     exit 1
   fi
-  api=$("$helper" --get-api)
-  if [[ ! $api =~ ^[0-9]+$ || $api != "$("$AVE_SMOKE_SANDBOX" --get-api)" ]]; then
-    echo "Incompatible Chromium sandbox API" >&2
-    exit 1
+  # Ubuntu 24.04 restricts unprivileged user namespaces. Allow Chromium to
+  # create its sandbox for just this executable on the disposable hosted VM.
+  restriction=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+  if [[ -r $restriction && $(<"$restriction") == 1 ]]; then
+    definition="abi <abi/4.0>,
+profile ave-smoke-$$ \"$runtime\" flags=(unconfined) {
+  userns,
+}"
+    sudo -n apparmor_parser --skip-cache --add <<< "$definition"
+    profile=$definition
+    echo "Allowed Chromium user namespaces for the test executable"
   fi
-  backup=$(mktemp -d "$helper.XXXXXXXX")
-  mv "$helper" "$backup/"
-  ln -s "$AVE_SMOKE_SANDBOX" "$helper"
-  echo "Using the system Chromium sandbox (API $api)"
   # Surface early loader and sandbox failures before Playwright captures stderr.
   if [[ -z ${AVE_SMOKE_EXECUTABLE:-} ]]; then timeout 15 "$runtime" --version; fi
 fi

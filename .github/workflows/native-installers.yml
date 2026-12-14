@@ -34,7 +34,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo -n apt-get update
-          sudo -n apt-get install -y --no-install-recommends build-essential pkg-config nasm libx264-dev libx265-dev libvpx-dev libmp3lame-dev libdav1d-dev libopus-dev libbz2-dev liblzma-dev zlib1g-dev xvfb xauth jwm x11-utils libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+          sudo -n apt-get install -y --no-install-recommends build-essential pkg-config nasm libx264-dev libx265-dev libvpx-dev libmp3lame-dev libdav1d-dev libopus-dev libbz2-dev liblzma-dev zlib1g-dev apparmor xvfb xauth jwm x11-utils libgtk-3-0t64 libnss3 libasound2t64 libgbm1
       - name: macOS codecs
         if: runner.os == 'macOS'
         run: brew install pkg-config nasm x264 x265 opus libvpx lame dav1d xz
@@ -68,8 +68,6 @@ jobs:
           python scripts/package_desktop.py
       - name: Verify the packaged Linux workstation outside the checkout
         if: runner.os == 'Linux'
-        env:
-          AVE_SMOKE_SANDBOX: /opt/google/chrome/chrome-sandbox
         run: |
           (cd dist/release && sha256sum -c *.sha256)
           dpkg-deb --extract dist/release/*.deb "$RUNNER_TEMP/ave"
