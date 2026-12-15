@@ -21,13 +21,12 @@ export function expoChannel(root: string): PushChannel {
     },
     async read(id) {
       const data = await new AsyncEntry(service, id).getPassword();
-      if (data) return SubscriptionSchema.parse(JSON.parse(data));
+      if (data) return SubscriptionSchema.safeParse(JSON.parse(data)).data;
     },
-    async deliver({ to, platform }, data, signal) {
+    async deliver({ to }, data, signal) {
       const response = await fetch("https://exp.host/--/api/v2/push/send", {
         method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ to, contentAvailable: true, data: { ave: data }, ttl: 900,
-          priority: platform === "ios" ? "normal" : "high" }),
+        body: JSON.stringify({ to, data: { ave: data }, ttl: 900, priority: "high" }),
         redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
       });
       if (!response.ok) throw new Error("通知服务不可用");

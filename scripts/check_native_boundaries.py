@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-EXCLUDE = {"node_modules", "target", "dist", "out", "build", ".venv", "__pycache__", ".expo", "android", "ios"}
+EXCLUDE = {"node_modules", "target", "dist", "out", "build", ".venv", "__pycache__", ".expo", "android"}
 REFERENCE = {"paseo", "pi", "filmcraft", "references", "vendor", "downstream"}
 SOURCES = {".ts", ".tsx", ".mjs", ".js", ".cjs", ".jsx", ".mts", ".cts"}
 CLIENT_LIBS = {"@ave/contracts", "@ave/client-sdk", "@ave/protocol"}

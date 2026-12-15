@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, AppState, BackHandler, KeyboardAvoidingView, Platform, StatusBar, Text, View } from "react-native";
+import { ActivityIndicator, AppState, BackHandler, StatusBar, Text, View } from "react-native";
 import { ChevronLeft } from "lucide-react-native";
 import { IconButton } from "./surface.js";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -113,7 +113,7 @@ function Inbox() {
   const error = problem || active?.problem || active?.library.error;
   return <SafeAreaView style={ui.page}>
     <StatusBar barStyle="light-content"/>
-    <KeyboardAvoidingView style={ui.grow} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <View style={ui.grow}>
       {active && <View style={ui.bar}>
         <IconButton icon={ChevronLeft} label="返回项目列表" onPress={leave}/>
         <View style={ui.grow}>
@@ -144,7 +144,7 @@ function Inbox() {
         : <ReviewScreen key={active.key + p.id + p.activeBranch} p={p} session={fleet.session(active.key)} state={active.library}
           operator={active.role === "operator"} online={active.connected} busy={!!progress}
           run={run} transfer={transfer}/>}
-    </KeyboardAvoidingView>
+    </View>
   </SafeAreaView>;
 }
 

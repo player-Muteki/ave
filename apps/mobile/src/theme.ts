@@ -1,4 +1,4 @@
-import { StyleSheet, Platform } from "react-native";
+import { StyleSheet } from "react-native";
 
 export const theme = {
   background: "#121315", panel: "#1d1f22", raised: "#292c30", line: "#34373b", ink: "#f5f6f8",
@@ -27,7 +27,7 @@ export const ui = StyleSheet.create({
   heading: { fontSize: 16, fontWeight: "600", color: c.ink, lineHeight: 23 },
   text: { fontSize: 16, color: c.ink, lineHeight: 25 },
   small: { fontSize: 13, color: c.secondary, lineHeight: 20 },
-  mono: { fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontSize: 12, color: c.secondary, lineHeight: 18 },
+  mono: { fontFamily: "monospace", fontSize: 12, color: c.secondary, lineHeight: 18 },
   button: { minHeight: 48, minWidth: 48, maxWidth: "100%", paddingHorizontal: 16, paddingVertical: 8, backgroundColor: c.raised,
     borderRadius: 24, justifyContent: "center", alignItems: "center", flexDirection: "row", gap: 9 },
   primary: { backgroundColor: c.ink },

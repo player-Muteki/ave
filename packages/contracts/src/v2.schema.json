@@ -2971,10 +2971,7 @@
         },
         "platform": {
           "type": "string",
-          "enum": [
-            "android",
-            "ios"
-          ]
+          "const": "android"
         },
         "key": {
           "$ref": "urn:ave:v2:Hash"

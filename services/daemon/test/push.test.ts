@@ -17,7 +17,7 @@ it("routes only authorized project notices and removes a revoked device's secret
   const phone = s.devices.authenticate({ type: "auth", token: randomBytes(32).toString("hex"), afterSeq: 0,
     pair: { ticket: invite.ticket, name: "掌上" } });
   const call = dispatcher(s, { invite: vi.fn(), revoke: vi.fn(), phones: () => 1 });
-  const sub = { to: "ExpoPushToken[offline-test-only]", platform: "ios", key: randomBytes(32).toString("hex") };
+  const sub = { to: "ExpoPushToken[offline-test-only]", platform: "android", key: randomBytes(32).toString("hex") };
   await expect(call(phone, "notification.subscribe", { ...sub, device: "other" }, new Uint8Array()))
     .rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
   await call(phone, "notification.subscribe", sub, new Uint8Array());

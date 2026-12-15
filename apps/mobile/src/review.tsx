@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject, type ReactNode } from "react";
-import { FlatList, Image, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { FlatList, Image, Keyboard, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { ArrowDown, ChevronDown, ChevronRight, Clapperboard, Play, Terminal } from "lucide-react-native";
 import { IconButton } from "./surface.js";
 import { useEventListener } from "expo";
@@ -28,7 +28,7 @@ interface Props {
 const kinds = { add: "新增", remove: "移除", modify: "修改", track: "轨道", sequence: "序列" };
 const roles = { user: "你", assistant: "AVE", tool: "工具", review: "自审", notice: "工作站" };
 const size = (bytes: string) => (Number(bytes) / 1024 / 1024).toFixed(1) + " MB";
-const seekTime = (seconds: number) => seekSeconds(seconds, Platform.OS === "android" ? 1000 : 1_000_000);
+const seekTime = (seconds: number) => seekSeconds(seconds, 1000);
 const clamp = (p: Project, frame: number) => Math.max(0, Math.min(frame, p.timeline.frames - 1));
 
 function Monitor({ p, state, session, operator, online, busy, run, transfer, seek, onScreen }: Props & {

@@ -18,7 +18,7 @@ export const DeviceSchema = z.strictObject({
 export type Device = z.infer<typeof DeviceSchema>;
 export const SubscriptionSchema = z.strictObject({
   to: z.string().max(280).regex(/^(?:Expo|Exponent)PushToken\[[a-zA-Z0-9_-]{8,240}\]$/),
-  platform: z.enum(["android", "ios"]), key: HashSchema,
+  platform: z.literal("android"), key: HashSchema,
 });
 export type Subscription = z.infer<typeof SubscriptionSchema>;
 const endpoint = z.string().max(512).regex(/^wss?:\/\/(?:[\w.-]+|\[[0-9a-f:]+\])(?::[0-9]{1,5})?\/(?:ave|join\/[0-9a-f]{64})$/i);

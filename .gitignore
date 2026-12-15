@@ -30,7 +30,6 @@ coverage/
 /services/relay/target/
 .expo/
 /apps/mobile/android/
-/apps/mobile/ios/
 
 # Native installers, media, caches and secrets.
 *.AppImage
@@ -38,7 +37,6 @@ coverage/
 *.zip
 *.msi
 *.aab
-*.ipa
 *.apk
 *.dmg
 *.exe

@@ -100,11 +100,11 @@ GPU 处理需要兼容的 CUDA、PyTorch 和显存余量。SAM 还要有锁定�
 ## 手机审片与中继
 
 1. 桌面「手机与设备」里允许局域网连接，默认 TCP 4318。可通过 `AVE_PORT` 指定端口，`AVE_HOST_NAME` 区分多台工作站。请只对可信网络开放局域网监听。
-2. 在手机使用由 [Expo 项目](apps/mobile/app.config.ts) 构建的客户端。开发时在 `apps/mobile` 运行 `npx expo run:android` 或在装有 Xcode 的 Mac 上运行 `npx expo run:ios`。在根目录运行 `npm run mobile` 可单独启动 Metro。
+2. 在安卓手机上安装由 [Expo 项目](apps/mobile/app.config.ts) 构建的客户端。开发时在 `apps/mobile` 运行 `npx expo run:android`。在根目录运行 `npm run mobile` 可单独启动 Metro。
 3. 选择 `viewer` 只读审片或 `operator` 指挥与审批，扫码或粘贴一次性配对码。有效期两分钟，生成新码后旧码失效。可在桌面吊销设备。无头主机可在交互终端运行 `npm run daemon -- serve --lan --pair operator`。不要把配对码放入日志。
 4. 选择项目后按需加载代理与自审拼图。「原片代理」保留可变帧率视频的时间戳。照片使用静态 JPEG，切回成片时保留当前播放头。纯音频时间线可切换到对应音频片段。手机语音转写使用本机工作站的转写能力。断线重连时补齐事件。重新下载时会检查本地已有分片并续传，保存成片前校验整个文件的哈希。
 5. 拍摄或从相册补传时请留在该项目页。网络中断或工作站重启后，当前上传会自动重连，从工作站确认的偏移量继续，并重新计算已发送部分的哈希。最后的回执丢失时，工作站按设备、上传编号和文件哈希确认同一次提交。未完成上传从最后一块起保留 24 小时，回执从提交起保留 24 小时。离开项目页或点取消会停止等待，吊销设备后工作站会清理它的未完成上传与回执。
-6. 锁屏提醒需在构建前配置 `AVE_EAS_PROJECT_ID` 及对应平台的推送服务，Android 可用 `AVE_ANDROID_GOOGLE_SERVICES` 指向外部配置文件。在手机开启提醒，并在桌面按项目控制通知。推送载荷由设备解密，锁屏可以显示项目名和等待事项。
+6. 锁屏提醒需在构建前配置 `AVE_EAS_PROJECT_ID` 及 Android 推送服务，可用 `AVE_ANDROID_GOOGLE_SERVICES` 指向外部配置文件。在手机开启提醒，并在桌面按项目控制通知。推送载荷由设备解密，锁屏可以显示项目名和等待事项。
 
 跨网可部署 [Rust 中继](services/relay/Cargo.toml)。用 `cargo run --locked --release --manifest-path services/relay/Cargo.toml` 启动，默认监听 `127.0.0.1:4319`，可用 `AVE_RELAY_LISTEN` 修改。反向代理提供有效 TLS 并转发 WebSocket Upgrade，保留 `/host/`、`/join/` 路径，避免记录连接地址。桌面或无头工作站启动前设置 `AVE_RELAY=wss://relay.example.org`，地址中不要带路径、查询或凭据。工作站主动建立出站连接，通信双方通过 Noise 加密，中继转发密文。
 

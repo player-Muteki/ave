@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Check, X, type LucideIcon } from "lucide-react-native";
 import { theme, ui } from "./theme.js";
@@ -37,8 +37,7 @@ export function BottomSheet({ title, close, children, locked = false }: {
   const insets = useSafeAreaInsets();
   return <Modal transparent visible animationType="fade" statusBarTranslucent
     onRequestClose={() => { if (!locked) close(); }}>
-    <KeyboardAvoidingView style={[styles.overlay, { paddingTop: insets.top + 12 }]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <View style={[styles.overlay, { paddingTop: insets.top + 12 }]}>
       <Pressable accessible={false} disabled={locked} style={StyleSheet.absoluteFill} onPress={close}/>
       <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
         <View style={styles.header}>
@@ -47,7 +46,7 @@ export function BottomSheet({ title, close, children, locked = false }: {
         </View>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>{children}</ScrollView>
       </View>
-    </KeyboardAvoidingView>
+    </View>
   </Modal>;
 }
 

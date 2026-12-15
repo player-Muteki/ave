@@ -52,20 +52,18 @@ export function Composer({ session, p, turn, run, transfer, busy, visible }: {
     active.current = false;
     clearTimeout(timer.current);
     setRecording(false);
-    try {
-      await recorder.stop();
-      const uri = recorder.uri;
-      if (!uri) throw new Error("没有录到声音");
-      if (!keep || !alive.current) {
-        const f = new File(uri);
-        if (f.exists) f.delete();
-        return;
-      }
-      transfer("语音转写", async flow => {
-        const words = await speech(session, p, uri, flow);
-        if (alive.current) change(value => value ? value + " " + words : words);
-      });
-    } finally { await setAudioModeAsync({ allowsRecording: false }); }
+    await recorder.stop();
+    const uri = recorder.uri;
+    if (!uri) throw new Error("没有录到声音");
+    if (!keep || !alive.current) {
+      const f = new File(uri);
+      if (f.exists) f.delete();
+      return;
+    }
+    transfer("语音转写", async flow => {
+      const words = await speech(session, p, uri, flow);
+      if (alive.current) change(value => value ? value + " " + words : words);
+    });
   }
   useEffect(() => {
     alive.current = true;
@@ -82,15 +80,13 @@ export function Composer({ session, p, turn, run, transfer, busy, visible }: {
     if (recording) return stop(true);
     if (!(await requestRecordingPermissionsAsync()).granted) throw new Error("请在系统设置允许使用麦克风");
     if (!alive.current) return;
-    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-    try {
-      await recorder.prepareToRecordAsync();
-      if (!alive.current) throw new Error("录音已取消");
-      recorder.record();
-      active.current = true;
-      setRecording(true);
-      timer.current = setTimeout(() => run(() => stop(true)), 120_000);
-    } catch (error) { await setAudioModeAsync({ allowsRecording: false }); throw error; }
+    await setAudioModeAsync({ playsInSilentMode: true });
+    await recorder.prepareToRecordAsync();
+    if (!alive.current) throw new Error("录音已取消");
+    recorder.record();
+    active.current = true;
+    setRecording(true);
+    timer.current = setTimeout(() => run(() => stop(true)), 120_000);
   }
   function handle(fn: () => Promise<unknown>) {
     setPending(true);

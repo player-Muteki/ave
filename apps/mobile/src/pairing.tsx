@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { ScanLine } from "lucide-react-native";
 import Svg, { Circle, Defs, G, LinearGradient, Path, Rect, Stop } from "react-native-svg";
@@ -64,7 +64,7 @@ export function Welcome({ pair }: { pair(method: Method): void }) {
 
 export function Pair({ fleet, close, method }: { fleet: Fleet; close(): void; method: Method }) {
   const [code, setCode] = useState("");
-  const [name, setName] = useState<string>(Platform.OS === "ios" ? "iPhone" : "Android");
+  const [name, setName] = useState("Android");
   const [error, setError] = useState("");
   const [camera, request] = useCameraPermissions();
   const [scan, setScan] = useState(method === "scan");

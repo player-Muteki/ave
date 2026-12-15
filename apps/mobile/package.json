@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -b",
     "start": "expo start",
-    "export": "expo export --platform all"
+    "export": "expo export --platform android"
   },
   "dependencies": {
     "@ave/client-sdk": "*",
