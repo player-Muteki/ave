@@ -11,8 +11,7 @@ const MIME: Record<string, string> = {
 };
 const common = "default-src 'none'; connect-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; " +
   "style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'none'; base-uri 'none'; ";
-const studio = common + "script-src 'self'; frame-src ave://cut; frame-ancestors 'none'";
-const editor = common + "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-ancestors ave://studio";
+const studio = common + "script-src 'self'; frame-src 'none'; frame-ancestors 'none'";
 
 export function loginDestination(raw: string) {
   try {
@@ -27,24 +26,19 @@ export function route(url: string) {
   const file = u.pathname.slice(1);
   if (u.host === "studio" && /^(?:index\.html|app\.(?:js|css)|fonts\/[\w-]+\.ttf)$/.test(file))
     return { root: "web", file, policy: studio };
-  if (u.host === "cut") {
-    if (/^cut\.(?:html|js|css)$/.test(file)) return { root: "web", file, policy: editor };
-    if (/^(?:filmcraft_web\.js|filmcraft_web_bg\.wasm|favicon\.png|audio-worklet\.js|snippets\/[\w-]+\/inline\d+\.js)$/.test(file))
-      return { root: "engine", file, policy: editor };
-  }
   return null;
 }
 
 const failure = (status: number) => new Response(null, { status });
 export async function handle(
-  request: Request, web: string, engine: string, client: () => Connection,
+  request: Request, web: string, client: () => Connection,
 ) {
   if (!["GET", "HEAD"].includes(request.method)) return failure(405);
   try {
     if (request.url.startsWith("ave://studio/media/")) return await serveMedia(request, client());
     const path = route(request.url);
     if (!path) return failure(404);
-    const bytes = await readFile(join(path.root === "engine" ? engine : web, path.file));
+    const bytes = await readFile(join(web, path.file));
     return new Response(request.method === "HEAD" ? null : bytes, {
       headers: {
         "Content-Type": MIME[extname(path.file)], "Content-Length": String(bytes.length),

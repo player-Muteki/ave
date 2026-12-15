@@ -11,7 +11,7 @@
     "upload.begin", "upload.chunk", "upload.abort", "upload.finish"
   ],
   "owner": [
-    "workstation.activity", "project.create", "project.notify", "project.run", "project.navigate", "branch.fork", "branch.switch",
+    "workstation.activity", "project.create", "project.rename", "project.archive", "project.notify", "project.run", "project.navigate", "branch.fork", "branch.switch", "branch.archive",
     "cut.enter", "cut.current", "cut.save", "cut.discard", "job.export", "job.document", "device.invite", "device.list", "device.revoke",
     "worker.list", "model.catalog", "model.prefer", "model.login", "model.cancel", "model.logout"
   ]

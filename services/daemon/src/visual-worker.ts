@@ -77,7 +77,7 @@ export async function visual(
   const source = join(dir, "source.rgb");
   await run(binaries.ffmpeg, [
     "-nostdin", "-v", "error", "-xerror", ...mediaInput, "-i", cas.pathFor(asset.editSource ?? asset.source),
-    "-map", "0:V:0", "-vf", "trim=start_frame=" + start + ":end_frame=" + end + ",format=rgb24",
+    "-map", "0:V:0", "-vf", "trim=start_frame=" + start + ":end_frame=" + end, "-pix_fmt", "rgb24",
     "-fps_mode", "passthrough", "-threads", "2", "-f", "rawvideo", source,
   ], { signal, timeout: 3600_000 });
   await checkOutput(source, pixels * 3);

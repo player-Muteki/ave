@@ -1,0 +1,24 @@
+.pane-nav > button.account-trigger {
+  height: 36px; min-height: 36px; gap: 7px; font-weight: 400; color: var(--muted);
+}
+.account-photo {
+  --size: 19px; flex: none; display: block; width: var(--size); height: var(--size);
+  border-radius: 50%; object-fit: cover; background-size: 1244.44% auto; background-position: 6.31% 56.67%;
+}
+.account-trigger svg:last-child, #account-menu kbd, #account-menu svg.lucide-chevron-right { margin-left: auto; color: var(--muted) }
+.pane-nav:has(#account-menu:popover-open) .account-trigger { color: var(--ink); background: var(--hover) }
+#account-menu {
+  position: fixed; inset: auto; margin: 0; padding: 6px; border-radius: 17px; border: 1px solid var(--stroke);
+  box-shadow: var(--shadow); color: var(--ink); background: var(--base); overflow-y: auto;
+}
+#account-menu button {
+  width: 100%; justify-content: flex-start; min-height: 30px; padding: 4px 10px; gap: 9px;
+  border-radius: 10px; font-size: var(--reading-size); text-align: left;
+}
+#account-menu .account-identity { padding: 6px; font-weight: 400; gap: 6px; line-height: 1.35 }
+#account-menu .account-photo { --size: 21px }
+#account-menu kbd, #account-menu small { font: 400 12px/1.4 var(--sans); color: var(--muted); display: block }
+#account-menu svg { width: 15px; height: 15px; stroke-width: 1.8 }
+#account-menu hr { margin: 5px 8px; border: 0; border-top: 1px solid var(--hairline) }
+.account-edit { display: flex; align-items: center; gap: 12px }
+.account-edit .account-photo { --size: 56px }

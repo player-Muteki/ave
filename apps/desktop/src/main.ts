@@ -1,6 +1,8 @@
 import { app, BrowserWindow, Menu, Notification, dialog, ipcMain, protocol, session, shell } from "electron";
+import { randomUUID } from "node:crypto";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { mkdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
@@ -8,7 +10,7 @@ import {
 } from "@ave/contracts";
 import { Host } from "./host.js";
 import { entry, handle, loginDestination } from "./protocol.js";
-import { Files, filmExtension, saveCut } from "./files.js";
+import { Files, filmExtension } from "./files.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../..");
@@ -88,16 +90,110 @@ function installActions() {
   bind("status", () => host.status);
   bind("lan", enabled => host.setLan(enabled));
   bind("call", (method: string, params: unknown) => {
-    if (!isMethod(method) || /^(upload\.|download\.|voice\.|notification\.|cut\.save$|project\.run$)/.test(method))
+    if (!isMethod(method) || /^(upload\.|download\.|voice\.|notification\.|cut\.|project\.run$)/.test(method))
       editorFailure("PERMISSION_DENIED", "请使用桌面专用的素材或工程操作");
     if (method === "model.login") return host.login(operations[method].input.parse(params));
     const data = operations[method].input.parse(params);
     return host.connection().call(method, data);
   });
+  // Paths stay in the main process. Only files chosen in the native picker can be attached.
+  const folders = new Map<string, string>();
+  const pending = new Map<string, { project: string; path: string }>();
+  const sourceFile = (project: string) => join(profile, "sources-" + IdSchema.parse(project) + ".json");
+  async function source(project: string) {
+    try {
+      const options = JSON.parse(await readFile(sourceFile(project), "utf8"));
+      const paths: string[] = options.folders;
+      if (paths.length <= 1) return paths[0];
+      const { response } = await dialog.showMessageBox(main, {
+        message: "选择源文件夹", buttons: [...paths.map(path => basename(path)), "其他位置"],
+      });
+      return paths[response];
+    } catch { return undefined; }
+  }
+  bind("local-profile", async () => {
+    try {
+      const saved = JSON.parse(await readFile(join(profile, "local-profile.json"), "utf8"));
+      return { name: String(saved.name).slice(0,48),
+        photo: /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(saved.photo) ? saved.photo : undefined };
+    } catch { return { name: basename(homedir()) }; }
+  });
+  const known = new Map<string, string>();
+  bind("get-sources", async project => {
+    const names: Record<string,string> = {};
+    try {
+      const options = JSON.parse(await readFile(sourceFile(project), "utf8"));
+      for (const path of options.folders) {
+        const token = known.get(path) ?? randomUUID();
+        known.set(path, token);
+        folders.set(token, path);
+        names[token] = basename(path);
+      }
+      return { folders: Object.keys(names), names, memory: options.memory };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      return { folders: [], names, memory: "default" };
+    }
+  });
+  const workspace = new Map<string, { project: string; path: string }>();
+  bind("workspace-videos", async project => {
+    const { folders: roots } = await JSON.parse(await readFile(sourceFile(project), "utf8").catch(e => {
+      if (e.code !== "ENOENT") throw e;
+      return '{"folders":[]}';
+    }));
+    const result: { token: string; name: string }[] = [];
+    for (const [key, value] of workspace) if (value.project === project) workspace.delete(key);
+    for (const root of roots as string[]) {
+      const entries = await readdir(root, {withFileTypes:true}).catch(() => []);
+      for (const entry of entries) {
+        if (!entry.isFile() || !/\.(mp4|mov|mkv|m4v|webm|avi|mpg|mpeg|mts|mxf)$/i.test(entry.name)) continue;
+        const token = randomUUID();
+        workspace.set(token,{project,path:join(root,entry.name)});
+        result.push({token,name:entry.name});
+      }
+    }
+    return result;
+  });
+  bind("choose-source", async () => {
+    const [path] = (await dialog.showOpenDialog(main, { properties: ["openDirectory"] })).filePaths;
+    if (!path) return null;
+    const token = randomUUID();
+    folders.set(token, path);
+    return { token, name: basename(path) };
+  });
+  bind("set-sources", async (project, tokens: string[], memory) => {
+    for (const [key,value] of workspace) if (value.project === project) workspace.delete(key);
+    const paths = [...new Set(tokens.map(token => folders.get(token) ??
+      editorFailure("INVALID_ARGUMENT", "请重新选择文件夹")))];
+    await writeFile(sourceFile(project), JSON.stringify({ folders: paths, memory: memory === "project" ? "project" : "default" }),
+      { mode: 0o600 });
+    tokens.forEach(token => { if (known.get(folders.get(token)!) !== token) folders.delete(token); });
+  });
+  bind("select-media", async (project, audio) => {
+    IdSchema.parse(project);
+    const { filePaths } = await dialog.showOpenDialog(main, {
+      title: audio ? "添加语音" : "添加素材", defaultPath: await source(project), properties: ["openFile", "multiSelections"],
+      filters: audio ? [{ name: "音频", extensions: ["wav","m4a","aac","mp3","flac","ogg","opus"] }] : [],
+    });
+    return filePaths.map(path => {
+      const token = randomUUID();
+      pending.set(token, { project, path });
+      return { token, name: basename(path) };
+    });
+  });
+  bind("attach", async (ref, token) => {
+    const project = VersionRefSchema.parse(ref);
+    const file = pending.get(token) ?? workspace.get(token);
+    if (!file || file.project !== project.project) editorFailure("INVALID_ARGUMENT", "请重新选择素材");
+    const result = await files.import(host.connection(), project, [file.path]);
+    pending.delete(token);
+    workspace.delete(token);
+    return result;
+  });
   bind("import", async (ref, dropped?: string[]) => {
     const project = VersionRefSchema.parse(ref);
     const paths = dropped ?? (await dialog.showOpenDialog(main, {
-      title: "导入原始素材", properties: ["openFile", "multiSelections"],
+      title: "导入原始素材", defaultPath: await source(project.project), properties: ["openFile", "multiSelections"],
     })).filePaths;
     return files.import(host.connection(), project, paths);
   });
@@ -114,7 +210,6 @@ function installActions() {
     });
     return !canceled && !!filePath && files.save(client, job, filePath, part);
   });
-  bind("save-cut", (params, bytes) => saveCut(host.connection(), params, bytes));
   bind("cancel", () => files.cancel());
   bind("minimize", () => main.minimize());
   bind("close", () => { void finish(); });
@@ -122,14 +217,17 @@ function installActions() {
 
 async function run() {
   const web = join(root, "apps/web/dist");
-  const engine = join(process.env.AVE_ENGINE_DIR ?? join(root, ".tools"), "filmcraft-web-0.21.1");
-  protocol.handle("ave", request => handle(request, web, engine, () => host.connection()));
+  protocol.handle("ave", request => handle(request, web, () => host.connection()));
   session.defaultSession.setPermissionRequestHandler((_web, _permission, decide) => decide(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
   session.defaultSession.on("will-download", event => event.preventDefault());
   installActions();
   Menu.setApplicationMenu(process.platform === "darwin" ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }]) : null);
   main = new BrowserWindow({
+    ...(process.platform === "darwin" ? {
+      titleBarStyle: "hiddenInset" as const,
+      trafficLightPosition: { x: 16, y: 13 },
+    } : {}),
     width: 1440, height: 900, minWidth: 370, minHeight: 560, title: "AVE", show: false, backgroundColor: "#191d24",
     webPreferences: {
       preload: join(here, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true,
@@ -138,9 +236,7 @@ async function run() {
   });
   main.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   main.webContents.on("will-navigate", event => event.preventDefault());
-  main.webContents.on("will-frame-navigate", event => {
-    if (event.isMainFrame || !/^ave:\/\/cut\/cut\.html(?:\?.*)?$/.test(event.url)) event.preventDefault();
-  });
+  main.webContents.on("will-frame-navigate", event => event.preventDefault());
   let lastRecovery = 0;
   main.webContents.on("render-process-gone", async (_event, { reason }) => {
     loaded = false;

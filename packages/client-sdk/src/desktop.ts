@@ -19,8 +19,14 @@ export interface Desktop {
   lan(enabled: boolean): Promise<void>;
   call<M extends DesktopMethod>(method: M, params: Params<M>): Promise<Result<M>>;
   media(target: Target): string;
+  localProfile(): Promise<{ name: string; photo?: string }>;
+  getSources(project: string): Promise<{ folders: string[]; names: Record<string,string>; memory: string }>;
+  workspaceVideos(project: string): Promise<{ token: string; name: string }[]>;
+  chooseSource(): Promise<{ token: string; name: string } | null>;
+  setSources(project: string, folders: string[], memory: string): Promise<void>;
+  selectMedia(project: string, audio: boolean): Promise<{ token: string; name: string }[]>;
+  attach(ref: Version, token: string): Promise<Project | null>;
   importFiles(ref: Version, dropped?: boolean): Promise<Project | null>;
-  saveCut(params: Omit<Params<"cut.save">, "document">, document?: Uint8Array): Promise<Project>;
   saveFilm(job: string, part?: "captions"): Promise<boolean>;
   cancelTransfer(): Promise<void>;
   onEvent: Listen<StudioEvent>;

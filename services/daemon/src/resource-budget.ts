@@ -63,7 +63,10 @@ if (process.platform === "linux") {
   }
 }
 const system = {
-  available: freemem, group: () => groupHeadroom(groups),
+  // On macOS freemem excludes reclaimable pages. Use the process budget
+  // reported by libuv while keeping the same reserve and worker limits.
+  available: process.platform === "darwin" ? () => process.availableMemory() : freemem,
+  group: () => groupHeadroom(groups),
   stalled: () => pressureFiles.some(file => memoryStalled(readKernel(file))),
 };
 const groupReserve = 384 * 1024 ** 2;

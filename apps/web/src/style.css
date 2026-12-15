@@ -4,45 +4,51 @@
 
 :root {
   color-scheme: dark;
-  --rail: #191d24;
-  --base: #21262f;
-  --monitor: #1c2028;
-  --raised: #292f39;
-  --hover: #343c49;
-  --stroke: #364250;
-  --strong-stroke: #546176;
-  --ink: #f1f4fa;
-  --muted: #adb8cb;
-  --accent: #a5c9ff;
-  --accent-ink: #122a4a;
-  --selected: #2c405b;
+  --rail: #191919;
+  --base: #232323;
+  --monitor: #1e1e1e;
+  --raised: #2d2d2d;
+  --hover: #393939;
+  --stroke: #414141;
+  --strong-stroke: #646464;
+  --ink: #f5f5f5;
+  --muted: #bbbbbb;
+  --accent: #eeeeee;
+  --accent-ink: #171717;
+  --selected: #414141;
   --ok: #85dabe;
   --warn: #ffce8a;
   --bad: #ffaaa9;
-  --picture: #101216;
-  --picture-text: #e3e8f0;
-  --mask: rgb(8 11 16 / .62);
+  --picture: #111111;
+  --picture-text: #e8e8e8;
+  --mask: rgb(10 10 10 / .62);
   --shadow: 0 12px 38px #0004;
   --radius: 6px;
   --pad: clamp(14px, 1.42vw, 25px);
-  --sidebar: clamp(208px, 16.5vw, 270px);
+  --sidebar: clamp(256px, 23.2vw, 310px);
+  --thread-width: 736px;
+  --nav-row: 31px;
+  --reading-size: 14px;
+  --reading-line: 1.6;
+  --hairline: color-mix(in srgb, var(--stroke) 68%, var(--base));
   --mono: "JetBrains Mono", ui-monospace, monospace;
-  --sans: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", Inter, "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --rail: #f0f2f6;
+  --rail: #f5f5f5;
   --base: #fff;
-  --monitor: #f7f8fb;
+  --monitor: #fafafa;
   --raised: #fff;
-  --hover: #e7ebf2;
-  --stroke: #d6dce6;
-  --strong-stroke: #a4afbf;
-  --ink: #1d2532;
-  --muted: #546175;
-  --accent: #235da5;
-  --accent-ink: #fff;
-  --selected: #dbe9fa;
+  --hover: #eeeeee;
+  --stroke: #e4e4e4;
+  --strong-stroke: #aaaaaa;
+  --ink: #202020;
+  --muted: #666666;
+  --accent: #333333;
+  --accent-ink: var(--ink);
+  --primary-fill: var(--selected);
+  --selected: #f5f5f5;
   --ok: #0b6b4f;
   --warn: #88520e;
   --bad: #ae3336;
@@ -50,6 +56,7 @@
 * { box-sizing: border-box; scrollbar-color: var(--strong-stroke) transparent; scrollbar-width: thin }
 html, body, #root, main { height: 100%; width: 100%; margin: 0; overflow: hidden }
 body, input, button, select, textarea { font: 400 14px/1.55 var(--sans); color: var(--ink) }
+::selection { background: var(--stroke); color: var(--ink) }
 body { background: var(--base); -webkit-font-smoothing: antialiased }
 main { display: flex; flex-direction: column }
 button, select, input, textarea { outline-offset: 3px; border-radius: var(--radius); border: 1px solid transparent }
@@ -71,8 +78,8 @@ button:enabled:active { background: var(--selected); color: var(--accent) }
 button:disabled, select:disabled { opacity: .48; cursor: default }
 button.icon { padding: 0; width: 32px; height: 32px; min-height: 32px; flex-shrink: 0; color: var(--muted) }
 button.icon[aria-pressed="true"] { color: var(--accent); background: var(--selected) }
-button.primary { background: var(--accent); color: var(--accent-ink); font-weight: 600 }
-button.primary:enabled:hover { background: color-mix(in srgb, var(--accent), var(--ink) 16%); color: var(--accent-ink) }
+button.primary { background: var(--primary-fill, var(--accent)); color: var(--accent-ink); font-weight: 600 }
+button.primary:enabled:hover { background: color-mix(in srgb, var(--primary-fill, var(--accent)), var(--accent-ink) 10%); color: var(--accent-ink) }
 button.outline { border-color: var(--strong-stroke) }
 button.danger, .error, .failed, button.stop { color: var(--bad) }
 h1, h2, h3, p, figure, dl, dd { margin: 0 }
@@ -90,10 +97,8 @@ code { font-family: var(--mono); font-variant-numeric: tabular-nums }
 .scroll { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; min-height: 0; flex: 1 }
 .scroll:focus-visible { outline-offset: -2px }
 .status { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; white-space: nowrap; color: var(--muted); font-weight: 400 }
-.status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor }
 .status.waiting { color: var(--warn) }
 .status.failed { color: var(--bad) }
-.status.succeeded i { color: var(--ok) }
 .status.running { color: var(--accent) }
 .segment { display: inline-flex; align-items: center; padding: 3px; border-radius: 8px; background: var(--rail); border: 1px solid var(--stroke); gap: 2px }
 .segment button { border-radius: 5px; padding: 3px 14px; min-height: 28px; color: var(--muted); font-weight: 500 }

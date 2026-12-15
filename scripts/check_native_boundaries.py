@@ -101,9 +101,12 @@ def sources():
 def check() -> list[str]:
     errors = []
     names = []
-    # Electron loads preload by path. esbuild has a separate FilmCraft frame.
+    # Electron loads preload by path. The studio has one web entry.
     entries = {"apps/desktop/src/main.ts", "apps/desktop/src/preload.cjs", "apps/mobile/index.js",
-               "apps/web/src/index.tsx", "apps/web/src/cut-frame.ts", "services/daemon/src/cli.ts"}
+               "apps/web/src/index.tsx", "services/daemon/src/cli.ts"}
+    for removed in ("cut-frame.ts", "cut-view.tsx", "cut.html", "editor.ts"):
+        if (ROOT / "apps/web/src" / removed).exists():
+            errors.append(f"Embedded editor must not ship: {removed}")
     for item in sources():
         name = item.relative_to(ROOT).as_posix()
         if item.is_symlink():

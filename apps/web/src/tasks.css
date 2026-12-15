@@ -1,0 +1,38 @@
+main[data-pane="tasks"] .work > :not(.task-page) { display: none }
+.task-page { container-type: inline-size; background: var(--base) }
+.task-page > header, .task-page > nav { display: flex; align-items: center; padding-inline: var(--pad); border-bottom: 1px solid var(--stroke); flex-shrink: 0 }
+.task-page > header { height: 56px; gap: 14px }
+.workspace[data-expanded=false] .task-page > header { padding-left: 54px }
+.task-page h2 { font-size: 17px; flex: none }
+.task-page select { max-width: 50%; padding: 5px 9px; border-radius: 9px; font-size: 13px }
+.task-page > nav { gap: 22px; overflow-x: auto }
+.task-page > nav button { padding: 0; height: 44px; color: var(--muted); border-radius: 0; border: 0 }
+.task-page > nav button[aria-pressed=true] { color: var(--ink); box-shadow: inset 0 -2px currentColor }
+.task-page > nav span { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums }
+.task-list { padding: 4px var(--pad) 20px }
+.task-row { position: relative; isolation: isolate; padding: 14px 0 18px 28px; border-bottom: 1px solid var(--stroke) }
+.task-line, .task-meta, .task-step, .task-progress { display: flex; align-items: center; gap: 9px }
+.task-line { margin-left: -28px; gap: 5px }
+.task-line > svg { flex: none; margin-right: 5px; color: var(--muted) }
+.task-line .task-open { min-width: 0; padding: 0; border: 0; font-size: 14px; font-weight: 550; flex: 1; justify-content: flex-start }
+.task-open::after { content: ""; position: absolute; inset: 0; cursor: pointer }
+.task-row:has(.task-open:hover), .task-row:has(.task-open:focus-visible) { background: var(--selected) }
+.task-line .task-open:enabled:hover { background: transparent }
+.task-row :is(button:not(.task-open), summary) { position: relative; z-index: 1 }
+.task-line .status { color: var(--muted) }
+.task-meta, .task-row > p, .task-empty { font-size: 13px; color: var(--muted) }
+.task-meta time { font-size: 12px }
+.task-step, .task-row > p { margin: 12px 0 0; font-size: 13px; overflow-wrap: anywhere }
+.task-step { flex-wrap: wrap; gap: 10px }
+.task-progress { flex: 1; min-width: 100px; max-width: 340px; font-size: 12px; font-variant-numeric: tabular-nums }
+.task-progress progress { flex: 1; min-width: 0; height: 6px; appearance: none; border: none; accent-color: var(--ink) }
+.task-progress progress::-webkit-progress-bar { background: var(--stroke); border-radius: 5px }
+.task-progress progress::-webkit-progress-value { background: var(--ink); border-radius: 5px }
+.task-row .task { padding: 0 }
+.task-empty { display: grid; justify-items: center; gap: 10px; padding-block: 18vh }
+@container (max-width: 480px) {
+  .task-page > nav { justify-content: space-between; gap: 8px }
+  .task-page > nav button { gap: 3px; font-size: 12px }
+  .task-line button.icon { width: 24px }
+  .task-line .status { font-size: 11px }
+}

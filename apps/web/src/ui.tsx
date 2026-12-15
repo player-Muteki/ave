@@ -10,7 +10,7 @@ export function IconButton({ icon: Icon, label, ...props }: { icon: LucideIcon; 
 }
 
 export function StatusLabel({ value }: { value?: JobStatus | null }) {
-  return value ? <span className={"status " + value}><i aria-hidden />{statusText[value]}</span> : null;
+  return value ? <span className={"status " + value}>{statusText[value]}</span> : null;
 }
 
 export function activity(row?: ProjectRow, branch?: string) {

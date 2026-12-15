@@ -47,6 +47,9 @@ export class Store {
         CREATE TABLE IF NOT EXISTS projects (
           id TEXT PRIMARY KEY, updated INTEGER NOT NULL, doc TEXT NOT NULL
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS archived_projects (
+          id TEXT PRIMARY KEY REFERENCES projects(id)
+        ) STRICT;
         CREATE TABLE IF NOT EXISTS revisions (
           id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects(id),
           created INTEGER NOT NULL, doc TEXT NOT NULL
@@ -151,7 +154,7 @@ export class Store {
   }
 
   listProjects(offset = 0, limit = 100) {
-    const rows = this.db.prepare("SELECT doc FROM projects ORDER BY updated DESC, id LIMIT ? OFFSET ?")
+    const rows = this.db.prepare("SELECT doc FROM projects WHERE id NOT IN (SELECT id FROM archived_projects) ORDER BY updated DESC, id LIMIT ? OFFSET ?")
       .all(limit, offset) as Row[];
     const latest = this.db.prepare("SELECT status FROM turns WHERE project=? AND branch=? ORDER BY rowid DESC LIMIT 1");
     const counts = this.db.prepare(`
@@ -171,7 +174,7 @@ export class Store {
   }
 
   workspace(id: string, version?: number): Workspace {
-    const row = this.db.prepare("SELECT doc FROM projects WHERE id=?").get(id) as Row | undefined;
+    const row = this.db.prepare("SELECT doc FROM projects WHERE id=? AND id NOT IN (SELECT id FROM archived_projects)").get(id) as Row | undefined;
     if (!row) editorFailure("PROJECT_NOT_FOUND", "工程不存在");
     const data = JSON.parse(row.doc) as Workspace;
     if (version !== undefined && data.version !== version) editorFailure("REVISION_CONFLICT", "工程已更新，请先同步最新版本");
@@ -207,9 +210,28 @@ export class Store {
     });
   }
 
-  metadata(id: string, version: number, update: Pick<Partial<Workspace>, "cursor" | "notify">) {
+  assertIdleBranch(project: string, branch: string) {
+    if (this.db.prepare("SELECT 1 FROM jobs WHERE project=? AND json_extract(doc,'$.branch')=? AND status IN ('running','queued','waiting')").get(project, branch) ||
+        this.db.prepare("SELECT 1 FROM turns WHERE project=? AND branch=? AND status IN ('running','queued','waiting')").get(project, branch))
+      editorFailure("WORKER_BUSY", "请先结束对话中的任务和审批");
+  }
+
+  archive(id: string, version: number) {
     return this.transaction(() => {
       const w = this.workspace(id, version);
+      if (this.db.prepare("SELECT 1 FROM jobs WHERE project=? AND status IN ('running','queued','waiting')").get(id) ||
+          this.db.prepare("SELECT 1 FROM turns WHERE project=? AND status IN ('running','queued','waiting')").get(id))
+        editorFailure("WORKER_BUSY", "请先结束项目中的任务和审批");
+      this.db.prepare("INSERT INTO archived_projects VALUES(?)").run(id);
+      this.record({ kind: "project", project: id, ref: active(w).head, branch: w.activeBranch });
+      return null;
+    });
+  }
+
+  metadata(id: string, version: number, update: Pick<Partial<Workspace>, "cursor" | "notify" | "name">) {
+    return this.transaction(() => {
+      const w = this.workspace(id, version);
+      if (update.name) w.name = update.name;
       if (update.notify !== undefined) w.notify = update.notify;
       if (update.cursor) w.cursor = update.cursor;
       this.db.prepare("UPDATE projects SET doc=? WHERE id=?").run(JSON.stringify(w), id);

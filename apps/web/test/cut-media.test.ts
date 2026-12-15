@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { Checkout } from "@ave/contracts";
-import { checkoutFile, readRange } from "../src/cut-media.js";
+import { checkoutFile, readRange } from "./legacy-range.js";
 
 const size = 12 * 1024 ** 3 + 13;
 const media = {

@@ -34,6 +34,20 @@
       "input": "urn:ave:v2:CreateProject",
       "output": "urn:ave:v2:Project"
     },
+    "project.rename": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v2:project.rename.input",
+      "output": "urn:ave:v2:Project"
+    },
+    "project.archive": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v2:VersionRef",
+      "output": "urn:ave:v2:project.archive.output"
+    },
     "project.notify": {
       "roles": [
         "owner"
@@ -60,6 +74,13 @@
         "owner"
       ],
       "input": "urn:ave:v2:branch.fork.input",
+      "output": "urn:ave:v2:Project"
+    },
+    "branch.archive": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v2:branch.archive.input",
       "output": "urn:ave:v2:Project"
     },
     "branch.switch": {
@@ -2032,6 +2053,11 @@
       "$id": "urn:ave:v2:ModelCatalog",
       "type": "object",
       "properties": {
+        "codexRemaining": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
         "models": {
           "type": "array",
           "items": {
@@ -2442,6 +2468,14 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 320
+        },
+        "thinking": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
         }
       },
       "required": [
@@ -3708,6 +3742,35 @@
         "$ref": "urn:ave:v2:ProjectRow"
       }
     },
+    "project.rename.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v2:project.rename.input",
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "urn:ave:v2:Id"
+        },
+        "version": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "name": {
+          "$ref": "urn:ave:v2:Name"
+        }
+      },
+      "required": [
+        "project",
+        "version",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "project.archive.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v2:project.archive.output",
+      "type": "null"
+    },
     "project.notify.input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:ave:v2:project.notify.input",
@@ -3805,12 +3868,39 @@
         },
         "from": {
           "$ref": "urn:ave:v2:Id"
+        },
+        "fresh": {
+          "type": "boolean"
         }
       },
       "required": [
         "project",
         "version",
         "name"
+      ],
+      "additionalProperties": false
+    },
+    "branch.archive.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v2:branch.archive.input",
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "urn:ave:v2:Id"
+        },
+        "version": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "branch": {
+          "$ref": "urn:ave:v2:Id"
+        }
+      },
+      "required": [
+        "project",
+        "version",
+        "branch"
       ],
       "additionalProperties": false
     },

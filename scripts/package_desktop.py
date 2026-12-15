@@ -74,7 +74,7 @@ def install(app: Path, offline: bool) -> None:
             if nested.is_dir():
                 shutil.copytree(nested, dest / "node_modules", symlinks=True)
     copy(ROOT / "packages/contracts/src/v2.schema.json", app / "node_modules/@ave/contracts/src/v2.schema.json")
-    for name in ("index.html", "cut.html", "app.css", "app.js", "app.js.LEGAL.txt", "cut.js"):
+    for name in ("index.html", "app.css", "app.js", "app.js.LEGAL.txt"):
         copy(ROOT / "apps/web/dist" / name, app / "apps/web/dist" / name)
     for file in (ROOT / "apps/web/assets/fonts").iterdir():
         if file.suffix in (".ttf", ".txt"):
@@ -92,11 +92,13 @@ def install(app: Path, offline: bool) -> None:
 def add_engines(tools: Path, dest: Path) -> None:
     dest.mkdir()
     # Extract verified assets into a clean tree. Ignore all other .tools contents.
-    for name in [engines.WEB, *engines.archives(OS, MACHINE)]:
+    archives = engines.archives(OS, MACHINE)
+    if OS == "macos":
+        archives = archives[:1]
+    for name in archives:
         copy(engines.artifact(name, tools, True), dest / name)
-    for web in (True, False):
-        engines.unpack_filmcraft(dest, False, web)
-    for name in [engines.WEB, *engines.archives(OS, MACHINE)]:
+    engines.unpack_filmcraft(dest, False, False, cli_only=True)
+    for name in archives:
         (dest / name).unlink()
     engines.guard(dest, False)
     source, target = tools / f"ffmpeg-{AV}", dest / f"ffmpeg-{AV}"
@@ -128,7 +130,9 @@ def shell(target: Path, offline: bool) -> Path:
         run(require("ditto"), electron / "Electron.app", bundle)
         info = bundle / "Contents/Info.plist"
         plist = plistlib.loads(info.read_bytes())
-        plist.update(CFBundleName="AVE", CFBundleDisplayName="AVE", CFBundleIdentifier="studio.ave.desktop",
+        binary = bundle / "Contents/MacOS/Electron"
+        binary.rename(binary.with_name("AVE"))
+        plist.update(CFBundleExecutable="AVE", CFBundleName="AVE", CFBundleDisplayName="AVE", CFBundleIdentifier="studio.ave.desktop",
                      CFBundleShortVersionString=VERSION, CFBundleVersion=VERSION)
         info.write_bytes(plistlib.dumps(plist))
         resources = bundle / "Contents/Resources"
@@ -205,6 +209,8 @@ def package(offline: bool) -> Path:
             result = debian(tree, target, tmp)
         elif OS == "macos":
             result = tmp / (base + ".dmg")
+            # Finder metadata copied from mounted app bundles prevents signing.
+            run(require("xattr"), "-cr", target / "AVE.app", timeout=300)
             run(require("codesign"), "--force", "--deep", "--sign", "-", target / "AVE.app", timeout=600)
             run(require("codesign"), "--verify", "--deep", "--strict", target / "AVE.app", timeout=300)
             (target / "Applications").symlink_to("/Applications")

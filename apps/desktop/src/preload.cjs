@@ -1,6 +1,9 @@
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 if (process.isMainFrame && location.href === "ave://studio/index.html") {
+  if (process.platform === "darwin") {
+    addEventListener("DOMContentLoaded", () => { document.documentElement.dataset.mac = "true"; }, { once: true });
+  }
   const invoke = async (channel, ...args) => {
     const reply = await ipcRenderer.invoke("ave:" + channel, ...args);
     if (reply.error) throw new Error(reply.error);
@@ -26,12 +29,18 @@ if (process.isMainFrame && location.href === "ave://studio/index.html") {
     lan: enabled => invoke("lan", enabled),
     call: (method, params) => invoke("call", method, params),
     media: target => "ave://studio/media/" + encodeURIComponent(JSON.stringify(target)),
+    localProfile: () => invoke("local-profile"),
+    getSources: project => invoke("get-sources", project),
+    workspaceVideos: project => invoke("workspace-videos", project),
+    chooseSource: () => invoke("choose-source"),
+    setSources: (project, folders, memory) => invoke("set-sources", project, folders, memory),
+    selectMedia: (project, audio) => invoke("select-media", project, audio),
+    attach: (ref, token) => invoke("attach", ref, token),
     importFiles: (ref, dropped) => {
       const paths = drop;
       drop = undefined;
       return invoke("import", ref, dropped ? paths ?? [] : undefined);
     },
-    saveCut: (params, bytes) => invoke("save-cut", params, bytes),
     saveFilm: (job, part) => invoke("save-film", job, part),
     cancelTransfer: () => invoke("cancel"),
     onEvent: listen("event"),

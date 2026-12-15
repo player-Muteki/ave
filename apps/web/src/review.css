@@ -1,0 +1,84 @@
+.review-browser { container: review / inline-size; background: var(--base); color: var(--ink) }
+.review-browser > header { min-height: 54px; flex: none; display: flex; align-items: center; gap: 3px; padding: 0 var(--pad); border-bottom: 1px solid var(--hairline) }
+.workspace[data-expanded=false] .review-browser > header { padding-left: 49px }
+.review-browser > header button { padding-inline: 6px; font-size: 14px; min-width: 0 }
+.review-browser > header button:first-child { font-size: 16px; flex: none }
+.review-browser .rv-import { margin-left: auto; flex: none; border: 1px solid var(--stroke); border-radius: 10px; padding: 4px 10px }
+.rv-library { width: min(100%, 1040px); margin: 0 auto; padding: clamp(18px,4cqw,44px) }
+.workspace[data-expanded=false] .rv-library:first-child { padding-top: 52px }
+.rv-library h2 { font-size: 21px; margin: 0 0 20px; font-weight: 600 }
+.rv-project { width: 100%; gap: 14px; min-height: 60px; padding: 0 12px; border-radius: 12px; font-size: 15px }
+.rv-project svg:first-child { width: 22px; height: 22px }
+.rv-project small { margin-left: auto }
+.review-browser small, .rv-project svg, .rv-hint { color: var(--muted); font-size: 12px; font-weight: 400 }
+.rv-grid { display: grid; gap: 22px 16px; grid-template-columns: repeat(auto-fill,minmax(min(100%,215px),1fr)) }
+.rv-card { display: grid; grid-template-columns: 1fr auto; gap: 8px; text-align: left; padding: 6px; min-width: 0; border-radius: 14px }
+.rv-card > div { position: relative; grid-column: 1/-1; aspect-ratio: 16/9; border-radius: 10px; overflow: hidden; background: var(--monitor) }
+.rv-card video { width: 100%; height: 100%; object-fit: cover }
+.rv-card time { position: absolute; bottom: 7px; right: 7px; font-size: 11px; background: var(--mask); color: var(--picture-text); border-radius: 5px; padding: 1px 6px }
+.rv-empty, .rv-hint { display: flex; gap: 10px; align-items: center; justify-content: center; padding: 32px 0; width: 100%; color: var(--muted) }
+.rv-layout { min-height: 0; flex: 1; display: grid; grid-template-columns: minmax(0,1fr) minmax(250px,27%); grid-template-rows: minmax(0,1fr) }
+.rv-player { min-height: 0; min-width: 0; display: flex; flex-direction: column; padding: 14px }
+.rv-stage { position: relative; flex: 1; min-height: 0; border-radius: 12px; background: var(--monitor); display: grid; place-items: center; container-type: size }
+.rv-stage [role=alert] { position: absolute; background: var(--base); padding: 12px; border-radius: 10px }
+.rv-image { position: relative; width: fit-content }
+.rv-image video { display: block; width: 100cqw; height: auto; max-height: 100cqh; object-fit: fill; border-radius: 6px }
+.rv-surface, .rv-effect, .rv-area { position: absolute }
+.rv-surface { inset: 0; cursor: crosshair; touch-action: none }
+.rv-area { pointer-events: none; color: var(--picture-text) }
+.rv-area[data-box=true] { outline: 2px solid currentColor; box-shadow: 0 0 0 3px var(--mask); border-radius: 4px }
+.rv-area :is(button,b) { position: absolute; left: -11px; top: -11px; display: grid; place-items: center; border: 1.5px solid var(--picture-text); border-radius: 50%; background: var(--picture); color: var(--picture-text); width: 23px; min-height: 23px; padding: 0; font-size: 12px; box-shadow: 0 1px 5px var(--mask) }
+.rv-area button { pointer-events: auto }
+.rv-frames { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-bottom: 8px }
+.rv-frames > div { position: relative; max-width: 100% }
+.rv-frames img { display: block; max-width: min(260px,100%); max-height: 180px; border-radius: 10px }
+.rv-frames .rv-area b { transform: scale(.8) }
+.rv-seek { position: relative; margin: 10px 8px 2px; height: 24px; flex: none }
+.rv-seek input { width: 100%; margin: 0; padding: 0; height: 24px; accent-color: var(--ink) }
+.rv-seek button { position: absolute; top: -1px; transform: translateX(-50%); padding: 0; width: 9px; height: 9px; min-height: 0; border: 1px solid var(--base); background: var(--ink); border-radius: 50% }
+.rv-tools { display: flex; align-items: center; flex-wrap: wrap }
+.rv-tools time { margin: 0 auto 0 6px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums }
+.rv-tools button:last-child { border: 1px solid var(--stroke); border-radius: 10px }
+.rv-layout aside { padding: 14px; border-left: 1px solid var(--hairline); gap: 12px }
+.rv-layout h3 { font-size: 15px; margin: 0 }
+.rv-layout h3 small { margin-left: 4px }
+.rv-note { display: flex; align-items: center; border-radius: 10px; padding-right: 4px }
+.rv-note[data-active=true], .rv-note:hover { background: var(--rail) }
+.rv-note button:first-child { display: block; text-align: left; min-width: 0; flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px }
+.rv-note small { display: block; margin-bottom: 3px; font-variant-numeric: tabular-nums }
+.rv-note button.icon { width: 26px }
+.rv-layout .primary { border-radius: 10px; background: CanvasText; color: Canvas; min-height: 36px }
+.rv-layout .primary:enabled:hover { background: var(--muted); color: var(--base) }
+.rv-layout dialog { border-radius: 17px; border-color: var(--stroke); width: min(380px,100% - 24px) }
+.rv-layout dialog::backdrop { background: color-mix(in srgb, var(--mask) 30%,transparent) }
+.rv-layout dialog header { border: none; padding: 10px 14px 0 18px }
+.rv-layout dialog h2 { font-size: 14px }
+.rv-layout .modal-body { padding: 12px 16px 16px }
+.rv-editor.form { gap: 10px }
+.rv-editor textarea { border-radius: 10px; padding: 10px; line-height: 1.6 }
+.rv-editor .segment button { flex: 1 }
+.rv-editor kbd { opacity: .65; font: inherit; font-size: 11px }
+.rv-summary { max-height: 35vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px }
+.rv-summary p { margin: 0 0 10px }
+@container review (min-width: 811px) {
+  .rv-layout dialog:has(.rv-editor) { margin-right: 12px; width: clamp(280px, 30cqw, 360px) }
+}
+@container review (max-width: 810px) {
+  .rv-layout dialog:has(.rv-editor) { margin-bottom: 12px }
+  .rv-layout { grid-template-columns: 100%; grid-template-rows: minmax(0, 60%) minmax(0,1fr) }
+  .rv-layout aside { border: 0; border-top: 1px solid var(--hairline); padding: 10px 14px; gap: 5px }
+  .rv-player { padding: 8px 12px }
+  .rv-hint { padding: 8px 0 }
+}
+@container review (max-width: 420px) {
+  .rv-tools button.icon { width: 25px }
+  .rv-tools time { font-size: 11px; margin-left: 2px }
+  .rv-tools button:last-child { padding-inline: 6px }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rv-library, .rv-layout { animation: slide-in 160ms ease-out }
+}
+.rv-project .truncate { margin-right: auto }
+.review-browser .rv-timeline { margin-left: auto }
+.review-browser .rv-timeline + input + .rv-import { margin-left: 8px }
+.rv-card .rv-file { display: grid; place-content: center; justify-items: center; gap: 10px; background: var(--rail); color: var(--muted) }

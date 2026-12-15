@@ -150,10 +150,25 @@ export class PiModels {
     return { available, automatic };
   }
 
+  private usage?: { value: number; expires: number };
+
+  // Only keep the numeric primary-window estimate, never transport headers.
+  observeQuota(headers: Record<string, string>) {
+    const raw = headers["x-codex-primary-used-percent"];
+    if (!raw?.trim()) return;
+    const used = Number(raw);
+    if (!Number.isFinite(used) || used < 0 || used > 100) return;
+    const reset = Number(headers["x-codex-primary-reset-at"]) * 1000;
+    const expires = Date.now() + 5 * 60_000;
+    this.usage = { value: Math.floor(100 - used), expires: reset ? Math.min(reset, expires) : expires };
+  }
+
   async catalog() {
     const runtime = await this.get();
     const { available, automatic } = await this.candidates(runtime);
     return ModelCatalogSchema.parse({
+      ...(this.usage && this.usage.expires > Date.now() && runtime.isUsingSubscription("openai-codex")
+        ? { codexRemaining: this.usage.value } : {}),
       automatic: automatic ? automatic.provider + "/" + automatic.id : null,
       models: available.map(m => ({
         id: m.provider + "/" + m.id, label: m.name, provider: m.provider, vision: m.input.includes("image"),
@@ -192,6 +207,7 @@ export class PiModels {
       const runtime = await this.get();
       if (method === "browser") await checkBrowserCallback();
       signal.throwIfAborted();
+      this.usage = undefined;
       await runtime.login("openai-codex", "oauth", {
         signal,
         prompt: async prompt => {
@@ -221,6 +237,7 @@ export class PiModels {
   cancelLogin() { this.loginController?.abort(); }
 
   async logout() {
+    this.usage = undefined;
     this.cancelLogin();
     await (await this.get()).logout("openai-codex");
     return this.catalog();

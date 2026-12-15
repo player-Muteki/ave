@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref, type ReactNode } from "react";
-import { Check, ChevronsLeftRight, Film, Import, Maximize, Pause, Play, RotateCcw, Scissors,
+import { ArrowLeft, ArrowUpFromLine, Check, ChevronsLeftRight, Film, Import, Maximize, Pause, Play, RotateCcw,
   StepBack, StepForward, Volume2, VolumeX, LoaderCircle, LockKeyhole, AudioLines, Clapperboard } from "lucide-react";
 import { isStill, terminal, type Asset, type Change, type Cursor, type Job, type Project } from "@ave/contracts";
 import { previewAt, previewFrame, seekSeconds, sourceAt, selfReviewText, timecode, toFrame, toSeconds, versionOf, type LibraryState } from "@ave/client-sdk";
@@ -71,9 +71,9 @@ function ScreenNotice({ children }: { children: ReactNode }) {
   return <div className="screen-notice">{children}</div>;
 }
 
-export function Monitor({ ref, p, state, run, importFiles, accept, revise, cut, tasks, busy }: {
+export function Monitor({ openExport, ref, p, state, run, importFiles, accept, revise, back, tasks, busy }: {
   ref: Ref<MonitorHandle>; p: Project; state: LibraryState; run: Run; busy: boolean;
-  importFiles(): void; accept(): void; revise(): void; cut(): void; tasks(): void;
+  openExport(): void; importFiles(): void; accept(): void; revise(): void; back(): void; tasks(): void;
 }) {
   const { frames, fps, tracks } = p.timeline;
   const { jobs, decision } = state;
@@ -225,6 +225,7 @@ export function Monitor({ ref, p, state, run, importFiles, accept, revise, cut, 
 
   return <section className="monitor column" aria-label="审片监看">
     <div className="pane-head">
+      <IconButton icon={ArrowLeft} label="返回项目列表" onClick={back}/>
       <div className="segment mini" role="group" aria-label="监看模式">
         {(Object.keys(modes) as Mode[]).map(m => <button key={m} aria-pressed={mode === m}
           disabled={m !== "program" && !p.assets.length} onClick={() => display(m)}>{modes[m]}</button>)}
@@ -238,6 +239,7 @@ export function Monitor({ ref, p, state, run, importFiles, accept, revise, cut, 
         <option value="">跟随时间线</option>
         {p.assets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select>}
+      <IconButton icon={ArrowUpFromLine} label="导出" disabled={busy || !p.timeline.frames} onClick={openExport}/>
       <span className="format">{p.timeline.width} × {p.timeline.height}  ·  {fpsLabel}</span>
     </div>
 
@@ -312,7 +314,6 @@ export function Monitor({ ref, p, state, run, importFiles, accept, revise, cut, 
     </div>
     <footer className="decide">
       <button onClick={revise} disabled={!frames || busy}><RotateCcw/>回炉重修</button><span className="grow"/>
-      <button onClick={cut} disabled={busy}><Scissors/>进精剪</button>
       <button className="primary" onClick={accept} disabled={!frames || busy || accepted}>
         <Check/>{accepted ? "已采纳" : "采纳此版"}
       </button>

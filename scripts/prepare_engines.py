@@ -129,8 +129,10 @@ def publish(staging: Path, dest: Path, verify: bool) -> None:
                 raise RuntimeError(f"Installed file differs from release: {expected}")
 
 
-def unpack_filmcraft(tools: Path, verify: bool, web: bool) -> None:
+def unpack_filmcraft(tools: Path, verify: bool, web: bool, *, cli_only: bool = False) -> None:
     names = [WEB] if web else archives(OS, MACHINE)
+    if cli_only and OS == "macos":
+        names = names[:1]
     packages = [artifact(name, tools, verify) for name in names]
     target = f"filmcraft-web-{FC}" if web else f"filmcraft-{FC}-{OS}-{MACHINE}"
     with tempfile.TemporaryDirectory(dir=tools) as tmp:
@@ -142,14 +144,14 @@ def unpack_filmcraft(tools: Path, verify: bool, web: bool) -> None:
             tree = root / "stage"
             binary = tree / "bin"
             binary.mkdir(parents=True)
-            for file in ("filmcraft-cli" + SUFFIX, "filmcraft" + SUFFIX) if OS == "windows" else ("filmcraft-cli",):
+            for file in ("filmcraft-cli" + SUFFIX, "filmcraft" + SUFFIX) if OS == "windows" and not cli_only else ("filmcraft-cli" + SUFFIX,):
                 shutil.copy2(find_one(root / "unpack", file), binary / file)
                 (binary / file).chmod(0o755)
             for pattern in ("LICENSE*", "NOTICE*", "OFL*", "*.dll"):
                 for item in (root / "unpack").rglob(pattern):
                     if item.is_file():
                         shutil.copy2(item, binary / item.name)
-            if OS == "macos":
+            if OS == "macos" and not cli_only:
                 image = require("hdiutil")
                 mount = root / "mounted"
                 run(image, "attach", "-readonly", "-nobrowse", "-mountpoint", mount, packages[1])
@@ -332,7 +334,7 @@ def main() -> None:
     ref = refs["references/ffmpeg-upstream"]
     if refs["filmcraft"]["tag"] != "v" + FC or ref["tag"] != "n" + AV:
         raise RuntimeError("Engine versions differ from upstream lock")
-    only = args.only or ["electron", "web", "filmcraft", "ffmpeg", "guard"]
+    only = args.only or ["electron", "filmcraft", "ffmpeg", "guard"]
     for part in dict.fromkeys(only):
         if part == "electron":
             electron(verify=args.verify)

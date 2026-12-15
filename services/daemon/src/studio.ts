@@ -323,17 +323,35 @@ export class Studio {
     });
   }
 
-  fork(id: string, version: number, name: string, from?: string) {
+  fork(id: string, version: number, name: string, from?: string, fresh = false) {
     return this.writers.run(id, async () => {
       this.cut.guard(id);
       const w = this.store.workspace(id, version);
       const origin = active(w);
       const revision = this.store.revision(from ?? origin.head, id);
       const branch = { id: randomUUID(), name: NameSchema.parse(name), head: revision.id, fork: origin.id };
-      await this.assistant.fork(id, origin.id, branch.id, revision.id);
+      if (!fresh) await this.assistant.fork(id, origin.id, branch.id, revision.id);
       w.branches.push(branch);
       w.activeBranch = branch.id;
       w.cursor = validCursor(origin.head === revision.id ? w.cursor : revision.cursor ?? w.cursor, revision.timeline);
+      return this.store.save(this.advance(w));
+    });
+  }
+
+  archiveBranch(id: string, version: number, target: string) {
+    return this.writers.run(id, async () => {
+      this.cut.guard(id);
+      const w = this.store.workspace(id, version);
+      const branch = w.branches.find(b => b.id === target) ?? editorFailure("NOT_FOUND", "对话不存在");
+      this.store.assertIdleBranch(id, target);
+      w.branches = w.branches.filter(b => b.id !== target);
+      if (!w.branches.length) w.branches.push({ id: randomUUID(), name: "主线", head: branch.head, fork: null });
+      for (const child of w.branches) if (child.fork === target) child.fork = branch.fork;
+      if (w.activeBranch === target) {
+        w.activeBranch = w.branches[0].id;
+        const head = this.store.revision(active(w).head, id);
+        w.cursor = validCursor(head.cursor ?? { frame: 0, selection: [] }, head.timeline);
+      }
       return this.store.save(this.advance(w));
     });
   }
@@ -353,6 +371,15 @@ export class Studio {
   latest() { return this.store.latest(); }
   activity() { return this.store.activity(); }
   listProjects(offset?: number) { return this.store.listProjects(offset); }
+  rename(id: string, version: number, name: string) {
+    return this.writers.run(id, async () => this.store.metadata(id, version, { name: NameSchema.parse(name) }));
+  }
+  archive(id: string, version: number) {
+    return this.writers.run(id, async () => {
+      this.cut.guard(id);
+      return this.store.archive(id, version);
+    });
+  }
   notifications(id: string, version: number, enabled: boolean) {
     return this.writers.run(id, async () => this.store.metadata(id, version, { notify: enabled }));
   }

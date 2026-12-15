@@ -55,3 +55,26 @@ dialog p svg { height: 16px; vertical-align: text-bottom }
 dialog .transfer { position: sticky; top: 0; z-index: 1; padding-inline: 8px }
 dialog .transfer progress { flex: 1 1 120px; min-width: 38px }
 dialog .transfer code { white-space: nowrap }
+
+dialog:has(.create-project) { width: min(504px, 100% - 24px); border-color: var(--stroke); border-radius: 18px; background: color-mix(in srgb, var(--base) 70%, var(--rail)) }
+dialog:has(.create-project) header { border: 0; padding: 11px 10px 12px 15px }
+dialog:has(.create-project) h2 { font-size: 18px; font-weight: 550 }
+.modal-body:has(.create-project) { padding: 6px 14px 14px }
+.create-project { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; font-weight: 500; font-size: 13px }
+.project-input, .source-folders { display: flex; align-items: center; background: var(--raised); border: 1px solid var(--stroke); border-radius: 12px }
+.project-input { margin-bottom: 5px }
+.project-input:focus-within { border-color: var(--strong-stroke) }
+.project-input > svg { flex: none; margin-inline: 11px }
+.project-input input { flex: 1; padding: 0 10px; height: 40px; background: transparent; border: 0; border-left: 1px solid var(--stroke); border-radius: 0; outline: none }
+.source-folders { min-height: 106px; padding: 12px; flex-direction: column; justify-content: center; gap: 4px }
+.source-folders .source-pick { color: var(--muted) }
+.source-folders .add-folder { min-height: 28px; padding: 2px 10px; border-radius: 20px; background: var(--selected) }
+.source-row { width: 100%; display: flex; align-items: center; gap: 7px }
+.source-row span { flex: 1 }
+.create-project footer { margin-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 6px }
+.create-project select { background: transparent; border-color: transparent; padding: 6px; font-size: 13px }
+.create-project button[type=submit] { border-radius: 24px; background: CanvasText; color: Canvas; padding: 7px 15px }
+.create-project button[type=submit]:disabled { opacity: .35 }
+
+.scheduled-row { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.scheduled-row small { display: block; color: var(--muted); margin-top: 4px }

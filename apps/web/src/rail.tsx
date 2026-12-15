@@ -1,49 +1,214 @@
-import { Bell, BellOff, Folder, FolderOpen, GitBranch, GitFork, ListChecks, Plus, Settings2 } from "lucide-react";
-import { activity, IconButton, StatusLabel, type Run } from "./ui.js";
-import { versionOf, type LibraryState, type Status } from "@ave/client-sdk";
+import { remember, sidebarRows } from "./recent.js";
+import { useEffect, useState } from "react";
+import { ChevronDown, Ellipsis, FolderX, Settings, Trash2, Folder, FolderOpen, Plus, SlidersHorizontal, SquarePen } from "lucide-react";
+import { CreateProject } from "./create-project.js";
+import { IconButton, Modal, type Run } from "./ui.js";
+import { versionOf, type LibraryState } from "@ave/client-sdk";
+import type { Project, ProjectRow } from "@ave/contracts";
 import { library } from "./library.js";
 
-export function Rail({ state, status, run, pick, create, fork, tasks, settings }: {
-  state: LibraryState; status: Status; run: Run; pick(id: string): void;
-  create(): void; fork(): void; tasks(): void; settings(): void;
-}) {
-  const p = state.project;
-  const branches = state.rows.flatMap(row => row.activity);
-  const count = branches.reduce((s, b) => s + b.queued + b.running + b.waiting, 0);
+type Thread = { id: string; name: string; updated?: number };
+type Row = ProjectRow & { threads?: Thread[]; standalone?: boolean };
 
-  return <nav className="rail column" aria-label="项目与分支">
-    <div className="pane-head"><h2>项目</h2><span className="grow"/><IconButton icon={Plus} label="新建项目" onClick={create}/></div>
-    <div className="rail-list scroll">
-      {state.rows.map(row => {
-        const selected = p?.id === row.id;
-        const Icon = selected ? FolderOpen : Folder;
-        return <div className={"project-group" + (selected ? " selected" : "")} key={row.id}>
-          <div className="project-line"><button className="project-name" title={row.name} aria-current={selected} onClick={() => pick(row.id)}>
-            <Icon/><span className="truncate">{row.name}</span></button>
-            {selected ? <IconButton icon={p.notify ? Bell : BellOff} label={p.notify ? "关闭项目通知" : "开启项目通知"}
-              onClick={() => run(() => window.ave.call("project.notify", { ...versionOf(p), enabled: !p.notify }))}/>
-              : <StatusLabel value={activity(row)}/>}
+type Options = { names?: Record<string, string>; folders: string[]; memory: string };
+type ProjectActions = {
+  createChat(id: string): Project | Promise<Project>;
+  options(id: string): Options | Promise<Options>;
+  save(id: string, name: string, options: Options): void | Promise<void>;
+  removeChat?(project: string, branch: string): void | Promise<Project | void>;
+  remove(id: string): void | Promise<void>;
+};
+
+const desktopActions: ProjectActions = {
+  async createChat(project) {
+    const p = await window.ave.call("project.get", { project });
+    return window.ave.call("branch.fork", { ...versionOf(p), name: "新聊天", fresh: true });
+  },
+  async removeChat(project, branch) {
+    const p = await window.ave.call("project.get", { project });
+    if (p.branches.length === 1 && sidebarRows(library.get().rows).some(r => r.id === project && r.standalone))
+      return desktopActions.remove(project);
+    const next = await window.ave.call("branch.archive", { ...versionOf(p), branch });
+    if (library.get().selected === project) library.adopt(next);
+    remember(next, "");
+    library.refresh();
+    return next;
+  },
+  options: id => window.ave.getSources(id),
+  async save(project, name, options) {
+    const p = await window.ave.call("project.get", { project });
+    if (name !== p.name) await window.ave.call("project.rename", { ...versionOf(p), name });
+    await window.ave.setSources(project, options.folders, options.memory);
+    library.refresh();
+  },
+  async remove(project) {
+    const p = await window.ave.call("project.get", { project });
+    await window.ave.call("project.archive", versionOf(p));
+    if (library.get().selected === project) {
+      const [next] = await window.ave.call("project.list", {});
+      if (next) library.select(next.id);
+      else {
+        const blank = await window.ave.call("project.create", { name: "新聊天" });
+        remember(blank);
+        library.adopt(blank);
+      }
+    }
+    library.refresh();
+  },
+};
+
+function ProjectButtons({ row, start, actions, run }: { run: Run; row: Row; start(): void; actions: ProjectActions }) {
+  const [dialog, show] = useState<"settings" | "delete" | "disconnect">();
+  const menu = "project-options-" + row.id;
+  const close = () => show(undefined);
+  const [options, setOptions] = useState<Options>({ folders: [], memory: "default" });
+  const [revision, reload] = useState(0);
+  useEffect(() => {
+    let active = true;
+    run(async () => {
+      const value = await actions.options(row.id);
+      if (active) setOptions(value);
+    });
+    return () => { active = false; };
+  }, [actions, row.id, revision, run]);
+  return <>
+    <IconButton data-stay label="项目菜单" icon={Ellipsis} popoverTarget={menu}
+      onClick={e => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const panel = document.getElementById(menu)!;
+        panel.style.left = Math.max(8, Math.min(rect.left, innerWidth - 210)) + "px";
+        panel.style.top = (rect.bottom + 138 < innerHeight ? rect.bottom + 3 : rect.top - 137) + "px";
+      }}/>
+    <IconButton label="在项目中新建聊天" icon={SquarePen} onClick={start}/>
+    <div id={menu} className="project-menu" popover="auto" onKeyDown={e => e.stopPropagation()}>
+      <button data-stay popoverTarget={menu} popoverTargetAction="hide" onClick={() => show("settings")}><Settings/>项目设置</button>
+      <hr/>
+      <button data-stay popoverTarget={menu} popoverTargetAction="hide" disabled={!options.folders.length}
+        onClick={() => show("disconnect")}><FolderX/>断开本地文件夹</button>
+      <button data-stay popoverTarget={menu} popoverTargetAction="hide" className="danger"
+        onClick={() => show("delete")}><Trash2/>删除项目</button>
+    </div>
+    {dialog && <div onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+      {dialog === "settings" ? <CreateProject initial={{ name: row.name, ...options }} close={close} submit={async data => {
+        await actions.save(row.id, String(data.get("name")).trim(), {
+          folders: data.getAll("folder").map(String), memory: String(data.get("memory")),
+        });
+        reload(v => v + 1); close();
+      }}/> : <Modal title={dialog === "delete" ? "删除项目" : "断开本地文件夹"} close={close}>
+        <div className="form">
+          <p>{dialog === "delete" ? "删除「" + row.name + "」及其中的所有对话？" : "断开「" + row.name + "」关联的本地文件夹？"}</p>
+          <footer><button data-focus onClick={close}>取消</button>
+            <button className="danger" onClick={() => {
+              close();
+              run(async () => {
+                if (dialog === "delete") await actions.remove(row.id);
+                else {
+                  await actions.save(row.id, row.name, { ...options, folders: [] });
+                  reload(v => v + 1);
+                }
+              });
+            }}>{dialog === "delete" ? "删除" : "断开"}</button>
+          </footer>
+        </div>
+      </Modal>}
+    </div>}
+  </>;
+}
+
+export function NewChat({ open, run }: { open(): void; run: Run }) {
+  const [creating, setCreating] = useState(false);
+  const preview = window.ave as typeof window.ave & { newChat?(): Project };
+  return <button disabled={creating} onClick={() => run(async () => {
+    setCreating(true);
+    try {
+      const next = preview.newChat?.() ?? await window.ave.call("project.create", { name: "新聊天" });
+      if (!preview.newChat) remember(next);
+      library.adopt(next);
+      open();
+      requestAnimationFrame(() => window.dispatchEvent(new Event("ave:focus")));
+    } finally { setCreating(false); }
+  })}><SquarePen/>新聊天</button>;
+}
+
+export function Rail({ state, run, open, create }: {
+  state: LibraryState; run: Run; open(): void; create(): void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [folders, setFolders] = useState<Record<string, boolean>>({});
+  const [filter, setFilter] = useState(false);
+  const [query, setQuery] = useState("");
+  const [loaded, setLoaded] = useState<Record<string, Thread[]>>({});
+  const actions = (window.ave as typeof window.ave & { projectActions?: ProjectActions }).projectActions ?? desktopActions;
+  const rows: Row[] = sidebarRows(state.rows, state.project);
+  const p = state.project;
+  const recent = rows.filter(r => r.standalone)
+    .flatMap(row => (row.threads ?? []).map(thread => ({ row, thread })))
+    .sort((a, b) => (b.thread.updated ?? 0) - (a.thread.updated ?? 0));
+
+  function select(row: Row, thread: Thread) {
+    run(async () => {
+      const project = p?.id === row.id ? p : await window.ave.call("project.get", { project: row.id });
+      const next = project.activeBranch === thread.id ? project :
+        await window.ave.call("branch.switch", { ...versionOf(project), branch: thread.id });
+      library.adopt(next);
+      open();
+    });
+  }
+  function conversation(row: Row, thread: Thread) {
+    return <div className="conversation-row" key={thread.id}>
+      <button className="conversation" title={thread.name}
+        aria-current={p?.id === row.id && p.activeBranch === thread.id} onClick={() => select(row, thread)}>
+        <span className="truncate">{thread.name}</span>
+      </button>
+      {actions.removeChat && <IconButton icon={Trash2} data-stay
+        label={"删除对话 " + thread.name} onClick={() => run(async () => {
+          const next = await actions.removeChat?.(row.id, thread.id);
+          if (next) setLoaded(old => ({ ...old, [row.id]: next.branches }));
+        })}/>}
+    </div>;
+  }
+  return <div className="rail scroll">
+    <div className="section-title">
+      <button data-stay aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>项目<ChevronDown/></button>
+      <IconButton icon={SlidersHorizontal} label="筛选项目" data-stay aria-pressed={filter}
+        onClick={() => { setFilter(!filter); setExpanded(true); setQuery(""); }}/>
+      <IconButton icon={Plus} label="新建项目" onClick={() => { setExpanded(true); setQuery(""); create(); }}/>
+    </div>
+    <div className="roll-list" hidden={!expanded} inert={!expanded}>
+      {filter && <input type="search" autoFocus aria-label="搜索项目" placeholder="搜索项目" value={query}
+        onChange={e => setQuery(e.target.value)}/>}
+      {rows.filter(r => !r.standalone && r.name.toLowerCase().includes(query.trim().toLowerCase())).map(row => {
+        const active = p?.id === row.id;
+        const shown = folders[row.id] ?? (active || !!row.threads);
+        const threads = active ? p.branches : row.threads ?? loaded[row.id] ?? [];
+        const Icon = shown ? FolderOpen : Folder;
+        return <div key={row.id} className="project-group">
+          <div className="project-heading">
+          <button data-stay className="project-name" aria-expanded={shown} title={row.name}
+            onClick={() => {
+              setFolders(old => ({ ...old, [row.id]: !shown }));
+              if (!shown && !active && !row.threads) run(async () => {
+                const project = await window.ave.call("project.get", { project: row.id });
+                setLoaded(old => ({ ...old, [row.id]: project.branches }));
+              });
+            }}>
+            <Icon/><span className="truncate">{row.name}</span>
+          </button>
+          <ProjectButtons row={row} actions={actions} run={run} start={() => run(async () => {
+            library.adopt(await actions.createChat(row.id));
+            setFolders(old => ({ ...old, [row.id]: true }));
+            open();
+            requestAnimationFrame(() => window.dispatchEvent(new Event("ave:focus")));
+          })}/>
           </div>
-          {selected && <div className="branches">
-            {p.branches.map(branch => <button key={branch.id} aria-current={branch.id === p.activeBranch}
-              onClick={() => branch.id !== p.activeBranch && run(() => window.ave.call("branch.switch", {
-                ...versionOf(p), branch: branch.id,
-              }))}>
-              <GitBranch/><span className="truncate">{branch.name}</span><span className="grow"/>
-              <StatusLabel value={activity(row, branch.id)}/>
-            </button>)}
-            <button className="subtle" onClick={fork}><GitFork/>新建分支</button>
-          </div>}
+          <div className="roll-list" hidden={!shown} inert={!shown}>
+            {threads.map(thread => conversation(row, thread))}
+          </div>
         </div>;
       })}
-      {!state.rows.length && state.loaded && <button onClick={create}><Plus/>新建第一个项目</button>}
-      {state.moreRows && <button onClick={() => run(() => library.more("rows"))}>更多项目</button>}
     </div>
-    <div className="rail-bottom">
-      <button aria-label="后台任务" onClick={tasks} disabled={!p}><ListChecks/>后台任务<span className="grow"/>{count > 0 && <strong>{count}</strong>}</button>
-      <button aria-label="工作站设置" aria-describedby="workstation-state" onClick={settings}><Settings2/>工作站设置<span className="grow"/>
-        <span id="workstation-state" className={"status " + (status.connected ? "succeeded" : "waiting")}><i/>{status.connected ? "已连接" : "离线"}</span>
-      </button>
-    </div>
-  </nav>;
+    <div className="section-title">最近</div>
+    {recent.map(({ row, thread }) => conversation(row, thread))}
+    {state.moreRows && <button data-stay onClick={() => run(() => library.more("rows"))}>加载更多</button>}
+  </div>;
 }

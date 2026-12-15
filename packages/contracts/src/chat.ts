@@ -7,12 +7,14 @@ export const ModelSchema = z.strictObject({
 });
 const modelId = z.string().min(1).max(320);
 export const ModelCatalogSchema = z.strictObject({
+  codexRemaining: z.number().min(0).max(100).optional(),
   models: z.array(ModelSchema), subscription: z.boolean(), preferred: modelId.nullable(), automatic: modelId.nullable(),
 });
 export const PromptSchema = z.strictObject({
   text: z.string().trim().min(1).max(64_000),
   mode: z.enum(["plan", "edit"]),
   model: modelId.optional(),
+  thinking: z.enum(["low", "medium", "high"]).optional(),
 });
 export type Prompt = z.infer<typeof PromptSchema>;
 export const TurnSchema = z.strictObject({

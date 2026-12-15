@@ -1,18 +1,47 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, Bot, ChevronDown, Clapperboard, CornerDownRight, FilePenLine, MessagesSquare,
-  Square, Terminal, UserRound } from "lucide-react";
+import { Activity, Aperture, ArrowUp, Bot, Check, Ellipsis, X, ChevronDown, Clapperboard, ShieldAlert, ShieldCheck, Plus,
+  Square, Terminal, Copy, Reply } from "lucide-react";
+import { ReviewFrames } from "./review.jsx";
 import { terminal, type ChatMessage, type Job, type Project, type Prompt, type Review, type Result } from "@ave/contracts";
-import { reviewEvidence, type LibraryState } from "@ave/client-sdk";
-import { StatusLabel, clock, type Run } from "./ui.js";
+import { versionOf, reviewEvidence, type LibraryState } from "@ave/client-sdk";
+import { IconButton, StatusLabel, clock, type Run } from "./ui.js";
+import { useComposerFiles } from "./composer-files.js";
+import { brand } from "./logos.js";
 import { library } from "./library.js";
+
+type Provider = { name: string; logo: string; remaining: number };
+const providers = (window.ave as typeof window.ave & { providers?: Record<string, Provider> }).providers;
+function ModelIcon({ provider, label }: { provider?: string; label?: string }) {
+  const info = brand(provider, label);
+  return info ? <span className="model-logo" aria-hidden="true" title={info.name}
+    style={{ maskImage: `url(${JSON.stringify(info.logo)})` }}/> : <Aperture/>;
+}
 
 function FrameLinks({ frames, jump }: { frames: number[]; jump?(frame: number): void }) {
   return <div className="frame-links">观察帧 {frames.map((frame, i) => jump
     ? <button key={i} onClick={() => jump(frame)}>#{frame}</button> : <code key={i}>#{frame}</code>)}</div>;
 }
 
-function Message({ item, state, jump }: { item: ChatMessage; state: LibraryState; jump?(frame: number): void }) {
+function MessageActions({ item, reply, run }: { item: ChatMessage; reply(text: string): void; run: Run }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return <div className="message-actions">
+    <IconButton label={copied ? "已复制" : "复制"} icon={copied ? Check : Copy} onClick={() => run(async () => {
+      await navigator.clipboard.writeText(item.text);
+      setCopied(true);
+    })}/>
+    <IconButton label="回复这条消息" icon={Reply} onClick={() => reply(item.text)}/>
+    <time>{clock(item.at)}</time>
+  </div>;
+}
+
+function Message({ item, state, jump, reply, run }: { reply(text: string): void; run: Run; item: ChatMessage; state: LibraryState; jump?(frame: number): void }) {
   const { text, kind, frames, tool, elapsedMs } = item;
+  if (kind === "tool" && item.status === "succeeded" && !frames?.length) return null;
   if (kind === "tool") return <details className="trace">
     <summary><Terminal/><span className="truncate">{tool}</span>
       {!!frames?.length && <span>{frames.length} 帧</span>}
@@ -33,10 +62,14 @@ function Message({ item, state, jump }: { item: ChatMessage; state: LibraryState
       </div>
     </details>;
   }
-  const who = kind === "user" ? "你" : kind === "assistant" ? "AVE" : "工作站";
-  return <article className={"message " + kind}>
-    <header>{kind === "user" ? <UserRound/> : <Bot/>}<strong>{who}</strong><time>{clock(item.at)}</time></header>
-    <div className="prose" dir="auto">{text}</div>
+  const split = kind === "user" && text.startsWith("> ") ? text.indexOf("\n\n") : -1;
+  return <article className={"message " + kind} aria-label={kind === "user" ? "你" : kind === "assistant" ? "AVE" : "工作站"}>
+    {kind !== "user" && kind !== "assistant" && <header><Bot/><strong>工作站</strong></header>}
+    {kind === "user" && <ReviewFrames item={item}/>}
+    <div className="prose" dir="auto">{split < 0 ? text : <>
+      <blockquote>{text.slice(0, split).replace(/^> /gm, "")}</blockquote>{text.slice(split + 2)}
+    </>}</div>
+    <MessageActions item={item} reply={reply} run={run}/>
   </article>;
 }
 
@@ -65,26 +98,77 @@ export function Approval({ job, stale, run }: { job: Job; stale: boolean; run: R
   </div>;
 }
 
-export function Chat({ p, state, run, send, settings, jump, catalog, model, setModel, busy, inCut }: {
-  p: Project; state: LibraryState; run: Run; busy: boolean; inCut: boolean;
-  send(prompt: Prompt): Promise<void>; settings(): void; jump?(frame: number): void;
+export function Chat({ p, state, run, send, settings, fork, jump, catalog, model, setModel, busy }: {
+  p: Project; state: LibraryState; run: Run; busy: boolean;
+  send(prompt: Prompt, source?: Project): Promise<void>; settings(): void; fork(): void; jump?(frame: number): void;
   catalog?: Result<"model.catalog">; model: string; setModel(id: string): void;
 }) {
   const models = catalog?.models ?? [];
   const preferred = catalog?.preferred;
-  const selected = models.find(m => m.id === (preferred ?? catalog?.automatic));
+  const selected = models.find(m => m.id === (model || preferred || catalog?.automatic));
+  const provider = brand(selected?.provider, selected?.label);
+  const sample = selected && providers?.[selected.provider];
+  const remaining = catalog?.subscription ? sample?.remaining ??
+    (selected?.provider === "openai-codex" ? catalog.codexRemaining : undefined) : undefined;
   const draftKey = "ave.draft." + p.activeBranch;
   const [draft, setDraft] = useState(() => sessionStorage.getItem(draftKey) ?? "");
-  const [mode, setMode] = useState<Prompt["mode"]>(inCut ? "plan" : "edit");
+  const replyKey = draftKey + ".reply";
+  const [quote, setQuote] = useState(() => sessionStorage.getItem(replyKey) ?? "");
+  function reply(text: string) {
+    const excerpt = text.length > 300 ? text.slice(0, 300) + "…" : text;
+    setQuote(excerpt);
+    if (excerpt) sessionStorage.setItem(replyKey, excerpt);
+    else sessionStorage.removeItem(replyKey);
+    field.current?.focus();
+  }
+  const modeKey = "ave.mode." + p.activeBranch;
+  const [mode, setMode] = useState<Prompt["mode"]>(() =>
+    sessionStorage.getItem(modeKey) === "plan" ? "plan" : "edit");
   const [sending, setSending] = useState(false);
   const feed = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
   const { turn, messages, more } = state.conversation;
   const running = !!turn && !terminal(turn.status);
-  const branch = p.branches.find(b => b.id === p.activeBranch)!;
+  const tabKey = (id: string) => "ave.tab.closed." + p.id + "." + id;
+  const tabs = p.branches.filter(b => b.id === p.activeBranch || (!sessionStorage.getItem(tabKey(b.id))));
+  const branchMenu = useRef<HTMLDivElement>(null);
+  function selectBranch(id: string, closeCurrent = false) {
+    branchMenu.current?.hidePopover();
+    if (id === p.activeBranch) return field.current?.focus();
+    run(async () => {
+      const next = await window.ave.call("branch.switch", { ...versionOf(p), branch: id });
+      if (closeCurrent) sessionStorage.setItem(tabKey(p.activeBranch), "1");
+      library.adopt(next);
+    });
+  }
+  const activeTab = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    sessionStorage.removeItem(tabKey(p.activeBranch));
+    const tab = activeTab.current;
+    if (!tab?.parentElement) return;
+    const reveal = () => tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(tab.parentElement);
+    return () => observer.disconnect();
+  }, [p.activeBranch]);
   const waiting = state.jobs.find(j => j.status === "waiting" && j.branch === p.activeBranch);
-  const canSubmit = draft.trim() && !sending && !busy;
+  const files = useComposerFiles(p, run, busy || sending || running);
+  const canSubmit = (draft.trim() || files.hasFiles) && !sending && !busy;
+  const permission = (running ? turn.mode : mode) === "edit";
+  const [menu, setMenu] = useState<"access" | "model" | "usage">();
+  const controls = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: Event) => { if (!controls.current?.contains(e.target as Node)) setMenu(undefined); };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("focusin", close);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("focusin", close);
+    };
+  }, [menu]);
   useLayoutEffect(() => {
     const node = feed.current;
     if (node && stick.current) node.scrollTop = node.scrollHeight;
@@ -104,33 +188,61 @@ export function Chat({ p, state, run, send, settings, jump, catalog, model, setM
     setSending(true);
     run(async () => {
       try {
-        if (running) await window.ave.call("chat.steer", { turn: turn.id, text: draft });
-        else await send({ text: draft, mode, model: model || undefined });
+        const text = files.text(quote ? "> " + quote.replaceAll("\n", "\n> ") + "\n\n" + draft : draft);
+        if (running) await window.ave.call("chat.steer", { turn: turn.id, text });
+        else await send({ text, mode, model: model || undefined, thinking: files.thinking }, await files.prepare?.());
+        files.clear();
+        reply("");
         stick.current = true;
         change("");
       } finally { setSending(false); field.current?.focus(); }
     });
   }
   return <section className="chat column" aria-label="剪辑对话">
-    <div className="pane-head"><MessagesSquare/><h2 className="truncate">{branch.name}</h2>
-      <span className="grow"/><StatusLabel value={turn?.status}/>
+    <div className="chat-tabs">
+      <nav aria-label="对话标签">
+        {tabs.map((branch, i) => {
+          const active = branch.id === p.activeBranch;
+          const neighbor = tabs[i + 1] ?? tabs[i - 1];
+          return <div className="chat-tab" key={branch.id} ref={active ? activeTab : undefined}>
+            <button className="tab-title" title={branch.name}
+              aria-current={active ? "page" : undefined} disabled={!active && busy}
+              onClick={() => selectBranch(branch.id)}>
+              {active && running && <Activity className="tab-activity" aria-label="处理中"/>}
+              <ModelIcon provider={selected?.provider} label={selected?.label}/>
+              <span className="truncate">{branch.name}</span>
+            </button>
+            {active && neighbor && <IconButton className="tab-close" icon={X} label={"关闭标签 " + branch.name}
+              disabled={busy} onClick={() => selectBranch(neighbor.id, true)}/>}
+          </div>;
+        })}
+      </nav>
+        <IconButton icon={Plus} label="新建分支" disabled={busy} onClick={fork}/>
+        <IconButton icon={Ellipsis} label="所有对话" popoverTarget="branch-list" aria-haspopup="true"/>
+        <div id="branch-list" ref={branchMenu} popover="auto">
+          {p.branches.map(b => <button key={b.id} disabled={busy} onClick={() => selectBranch(b.id)}>
+            <span className="truncate">{b.name}</span>{b.id === p.activeBranch && <Check aria-hidden/>}
+          </button>)}
+        </div>
     </div>
+    {turn && !running && turn.status !== "succeeded" && <StatusLabel value={turn.status}/>}
     <div className="chat-feed scroll" ref={feed} tabIndex={0} aria-label="对话记录"
       onScroll={e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.clientHeight - el.scrollTop < 64; }}>
       {more && <button className="older" onClick={() => run(() => library.more("chat"))}>加载较早的消息</button>}
       {!messages.length && <div className="first-message">
-        <CornerDownRight size={21}/>
-        <h2>{p.assets.length ? "这段素材想怎么剪？" : "先聊聊你的剪辑思路"}</h2>
-        <p>选择「只出方案」一起定节奏，或让 AVE 直接修改时间线。</p>
+        <h2><span aria-hidden="true">👋</span> {p.assets.length ? "这段素材想怎么剪？" : "Hi!今天有什么好想法吗？"}</h2>
       </div>}
-      {messages.map(item => <Message key={item.id} item={item} state={state} jump={jump}/>)}
+      {messages.map(item => <Message key={item.id} item={item} state={state} jump={jump} run={run} reply={reply}/>)}
       {turn?.error && <p role="alert" className="error">{turn.error}</p>}
       {state.moreReviews && <button onClick={() => run(() => library.more("reviews"))}>加载较早的回看帧</button>}
     </div>
     {waiting && <Approval job={waiting} stale={p.version !== waiting.version} run={run}/>}
     <form className="composer" onSubmit={e => { e.preventDefault(); submit(); }}>
-      {inCut && !running && <p>{mode === "plan" ? "会话可查看上次保存的版本。" : "发送时会保存精剪并返回审片。"}</p>}
-      <textarea id="chat-draft" aria-label={running ? "中途纠偏" : "剪辑指令"} rows={3} ref={field} maxLength={64000}
+      {quote && <div className="reply-preview"><Reply size={15}/><span className="truncate">{quote}</span>
+        <IconButton icon={X} label="取消回复" onClick={() => reply("")}/>
+      </div>}
+      {files.attachments}
+      <textarea id="chat-draft" aria-label={running ? "中途纠偏" : "剪辑指令"} rows={2} ref={field} maxLength={64000}
         value={draft} onChange={e => change(e.target.value)}
         placeholder={running ? "补充指令，纠正正在进行的剪辑…" : "写下你想改的地方…"}
         onKeyDown={e => {
@@ -138,22 +250,56 @@ export function Chat({ p, state, run, send, settings, jump, catalog, model, setM
             e.preventDefault(); submit();
           }
         }}/>
-      <div className="compose-controls">
-        <FilePenLine size={14} aria-hidden/>
-        <select aria-label="剪辑模式" value={running ? turn.mode : mode} disabled={running}
-          onChange={e => setMode(e.target.value as Prompt["mode"])}>
-          <option value="plan">只出方案</option><option value="edit">直接动手</option>
-        </select>
-        {models.length ? <select aria-label="模型" title={model || selected?.id} className="model" value={model} onChange={e => setModel(e.target.value)} disabled={running}>
-          <option value="">{preferred ? "默认" : "自动"} · {selected?.label ?? "不可用"}</option>
-          {model && !models.some(m => m.id === model) && <option value={model} disabled>所选模型不可用</option>}
-          {models.map(m => <option key={m.id} value={m.id}>{m.provider === "ave-local" ? "本机" : m.provider} · {m.label}{m.vision ? " · 视觉" : ""}</option>)}
-        </select> : <button className="setup" type="button" onClick={settings}>配置模型</button>}
+      <div className="compose-controls" ref={controls} onClick={e => {
+        if (!(e.target as Element).closest(".compose-menu, [aria-expanded]")) setMenu(undefined);
+      }} onKeyDown={e => {
+        if (menu && e.key === "Escape") {
+          controls.current?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus();
+          setMenu(undefined);
+        }
+      }}>
+        {files.picker}
+        <IconButton label="访问权限" title={permission ? "允许编辑" : "仅查看"} disabled={running}
+          icon={permission ? ShieldCheck : ShieldAlert} aria-expanded={menu === "access"}
+          onClick={() => setMenu(menu === "access" ? undefined : "access")}/>
+        {menu === "access" && <div className="compose-menu access">
+          {(["plan", "edit"] as const).map(value => <button type="button" key={value} aria-pressed={mode === value}
+            onClick={() => { setMode(value); sessionStorage.setItem(modeKey, value); setMenu(undefined); field.current?.focus(); }}>
+            {value === "edit" ? <><ShieldCheck/>允许编辑</> : <><ShieldAlert/>仅查看</>}
+            {mode === value && <Check/>}
+          </button>)}
+        </div>}
         <span className="grow"/>
+        <button className="model" type="button" aria-label="模型" disabled={running} aria-expanded={menu === "model"}
+          onClick={() => models.length ? setMenu(menu === "model" ? undefined : "model") : settings()}>
+          <ModelIcon provider={selected?.provider} label={selected?.label}/><span className="truncate">{selected?.label ?? "选择模型"}</span>
+          {files.strength && <span>{files.strength}</span>}<ChevronDown/>
+        </button>
+        {menu === "model" && <div className="compose-menu models">
+          {[{ id: "", label: "自动" }, ...models].map(m => <button type="button" key={m.id} aria-pressed={model === m.id}
+            onClick={() => { setModel(m.id); setMenu(undefined); field.current?.focus(); }}>
+            <ModelIcon label={m.label} provider={"provider" in m ? m.provider : catalog?.models.find(item => item.id === catalog.automatic)?.provider}/>
+            <span className="truncate">{m.label}</span>{model === m.id && <Check/>}
+          </button>)}
+          {files.extra}
+        </div>}
+        <button type="button" className="usage-toggle" aria-label="账户剩余用量" aria-expanded={menu === "usage"}
+          onClick={() => setMenu(menu === "usage" ? undefined : "usage")}>
+          <span style={{background: "conic-gradient(var(--muted) " + (remaining ?? 0) + "%, var(--stroke) 0)"}}/>
+        </button>
+        {menu === "usage" && <div className="compose-menu usage-panel">
+          <header><ModelIcon provider={selected?.provider} label={selected?.label}/>{provider?.name ?? selected?.label ?? "账户用量"}
+            {sample && <small>模拟</small>}</header>
+          {remaining !== undefined ? <>
+            <div>剩余用量<strong>{remaining}%</strong></div>
+            <progress aria-label="剩余用量" value={remaining} max={100}/>
+          </> : <span>{catalog?.subscription || selected ? "暂无用量数据" : "请先登录"}</span>}
+        </div>}
+        {!running && files.voice}
         {running && <button className="icon stop" type="button" title="停止剪辑" aria-label="停止剪辑"
           onClick={() => run(() => window.ave.call("chat.stop", { turn: turn.id }))}><Square size={13}/></button>}
-        <button disabled={!canSubmit} className="send primary" type="submit" aria-label={running ? "插话" : "发送"}>
-          {running ? "插话" : <ArrowUp/>}
+        <button disabled={!canSubmit} className="send primary" type="submit" title={running ? "插话" : undefined} aria-label={running ? "插话" : "发送"}>
+          <ArrowUp/>
         </button>
       </div>
     </form>

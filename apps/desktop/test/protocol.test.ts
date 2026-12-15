@@ -45,7 +45,9 @@ describe("desktop media streams", () => {
   });
   it("does not serve arbitrary files or open arbitrary login URLs", () => {
     expect(route("ave://studio/index.html")?.file).toBe("index.html");
-    expect(route("ave://cut/filmcraft_web_bg.wasm?v=1")?.file).toBe("filmcraft_web_bg.wasm");
+    expect(route("ave://studio/index.html")?.policy).toContain("frame-src 'none'");
+    for (const path of ["cut.html", "cut.js", "filmcraft_web_bg.wasm?v=1", "filmcraft_web.js"])
+      expect(route("ave://cut/" + path)).toBeNull();
     for (const invalid of ["ave://studio/.env", "ave://cut/..%2F.secrets.js", "ave://studio/app.js.map",
       "ave://studio/preload.cjs", "ave://studio:234/index.html", "ave://cut/node_modules/ws/index.js",
       "ave://x/index.html", "file:///etc/passwd"]) expect(route(invalid)).toBe(null);

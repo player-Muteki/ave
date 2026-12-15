@@ -13,6 +13,7 @@
     "apps/*"
   ],
   "scripts": {
+    "dev": "npm --prefix apps/web/preview run dev",
     "references": "python3 scripts/bootstrap_references.py --restore",
     "engines": "python3 scripts/prepare_engines.py",
     "typecheck": "tsc -b",

@@ -57,3 +57,18 @@ it("isolates branch edits and serializes competing writers at the revision bound
   expect(a.revision).toBe(initial.revision);
   expect((await s.switchBranch(a.id, a.version, b.activeBranch)).revision).toBe(edited.revision);
 });
+
+it("archives a chat without removing the last project revision or allowing stale changes", async () => {
+  const s = await studio();
+  const p = await s.createProject({ name: "批注" });
+  const fork = await s.fork(p.id, p.version, "视频", undefined, true);
+  await expect(s.archiveBranch(p.id, p.version, fork.activeBranch)).rejects.toMatchObject({ code: "REVISION_CONFLICT" });
+  const main = await s.archiveBranch(p.id, fork.version, fork.activeBranch);
+  expect(main.activeBranch).toBe(p.activeBranch);
+  expect(main.branches).toHaveLength(1);
+  const fresh = await s.archiveBranch(p.id, main.version, main.activeBranch);
+  expect(fresh.branches).toHaveLength(1);
+  expect(fresh.activeBranch).not.toBe(main.activeBranch);
+  expect(fresh.revision).toBe(p.revision);
+  await expect(s.switchBranch(p.id, fresh.version, fork.activeBranch)).rejects.toMatchObject({ code: "NOT_FOUND" });
+});

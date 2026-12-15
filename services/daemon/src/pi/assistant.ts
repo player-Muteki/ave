@@ -162,7 +162,15 @@ export class Assistant {
       const sessionManager = SessionManager.continueRecent(cwd, dir);
       const { session } = await createAgentSession({
         cwd, agentDir, ...models, sessionManager, resourceLoader, settingsManager, tools: activeTools,
+        thinkingLevel: input.thinking,
       });
+      if (models.model.provider === "openai-codex") {
+        const previous = session.agent.onResponse;
+        session.agent.onResponse = async (response, model) => {
+          if (model.provider === "openai-codex") this.models.observeQuota(response.headers);
+          await previous?.(response, model);
+        };
+      }
       run.session = session;
       await session.bindExtensions({});
       if (session.getActiveToolNames().sort().join() !== [...activeTools].sort().join())
