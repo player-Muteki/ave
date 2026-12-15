@@ -1,38 +1,17 @@
-import { memo, useCallback, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Image, Pressable, StyleSheet, Text, TextInput, View, type ListRenderItemInfo } from "react-native";
-import { Ellipsis, Film, Monitor, Plus, Search, X } from "lucide-react-native";
-import type { ProjectRow } from "@ave/contracts";
-import { Button, Status, type Run } from "./controls.js";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Alert, BackHandler, FlatList, Keyboard, Modal, Pressable, StyleSheet, Text, TextInput, View, type ListRenderItemInfo } from "react-native";
+import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, Ellipsis, Film, ListFilter, Monitor, ScanLine, Search, Timer, X } from "lucide-react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { statusText } from "@ave/client-sdk";
+import { Button, type Run } from "./controls.js";
 import type { Fleet, HostRow } from "./fleet.js";
-import { overview } from "./home.js";
+import { groups, projects, type Filter, type Item, type Row } from "./home.js";
 import { register } from "./notifications.js";
 import { Pair, Welcome } from "./pairing.js";
-import { BottomSheet, IconButton } from "./surface.js";
+import { BottomSheet, IconButton, MenuItem } from "./surface.js";
 import { theme, ui } from "./theme.js";
 
-type Row = { host: HostRow; key: string; project?: ProjectRow; more?: boolean };
 type OpenProject = (key: string, id: string) => void;
-const filters = ["全部", "待处理", "进行中"] as const;
-type Filter = typeof filters[number];
-
-function projects(host: HostRow, query: string, filter: Filter): Row[] {
-  const matches = host.library.rows.filter(project => {
-    if (!project.name.toLowerCase().includes(query) && !host.name.toLowerCase().includes(query)) return false;
-    const { value } = overview(project);
-    if (filter === "待处理") return value === "waiting";
-    if (filter === "进行中") return value === "running" || value === "queued";
-    return true;
-  });
-  const priority = (p: ProjectRow) => Number(overview(p).value === "waiting");
-  matches.sort((a, b) => priority(b) - priority(a) || b.updatedAt - a.updatedAt);
-  if (!matches.length && !host.library.moreRows && (query || filter !== "全部")) return [];
-  return [
-    { host, key: host.key },
-    ...matches.map(project => ({ host, project, key: host.key + project.id })),
-    ...(host.library.moreRows ? [{ host, key: host.key + "-more", more: true }] : []),
-  ];
-}
-
 function Station({ host, fleet, run }: { host: HostRow; fleet: Fleet; run: Run }) {
   const [show, toggle] = useState(false);
   const [updating, update] = useState(false);
@@ -76,27 +55,33 @@ function Station({ host, fleet, run }: { host: HostRow; fleet: Fleet; run: Run }
   </>;
 }
 
-const ProjectItem = memo(function ProjectItem({ project, hostKey, open }: {
-  project: ProjectRow; hostKey: string; open: OpenProject;
-}) {
-  const status = overview(project);
+const ProjectItem = memo(function ProjectItem({ project, host, status, open }: Item & { open: OpenProject }) {
   const date = new Date(project.updatedAt);
   const when = date.toDateString() === new Date().toDateString()
     ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
     : date.toLocaleDateString([], { month: "short", day: "numeric" });
+  const { value, detail } = status;
+  const color = value === "waiting" ? theme.warn : value === "running" || value === "queued" ? theme.accent
+    : value === "failed" ? theme.danger : value === "succeeded" ? theme.ok : theme.secondary;
+  const Icon = value === "waiting" || value === "failed" ? CircleAlert : value === "running" || value === "queued"
+    ? Timer : value === "succeeded" ? CircleCheck : Film;
+  const label = detail || (value && statusText[value]);
   return <Pressable accessibilityRole="button" style={({ pressed }) => [styles.project, pressed && styles.pressed]}
-    onPress={() => open(hostKey, project.id)}>
-    <Film size={19} color={theme.secondary} strokeWidth={1.6}/>
+    onPress={() => { Keyboard.dismiss(); open(host.key, project.id); }}>
+    <View style={[styles.mark, { backgroundColor: color + "14" }]}>
+      <Icon size={19} color={color} strokeWidth={1.7}/>
+    </View>
     <View style={ui.grow}>
-      <Text style={ui.text} numberOfLines={1}>{project.name}</Text>
       <View style={ui.row}>
-        <Text style={ui.small}>v{project.version}</Text>
-        {status.detail ? <Text style={[ui.small, ui.grow, status.value === "waiting" && ui.warning]} numberOfLines={1}>
-          {status.detail}
-        </Text> : <Status value={status.value}/>}
+        <Text style={[ui.heading, ui.grow]} numberOfLines={1}>{project.name}</Text>
+        <Text style={ui.small}>{when}</Text>
+      </View>
+      <View style={styles.meta}>
+        <Text numberOfLines={1} style={[ui.small, styles.hostName]}>{host.name} · v{project.version}</Text>
+        {!host.connected ? <Text style={ui.warning}>重连中</Text> : !!label &&
+          <Text numberOfLines={1} style={[ui.small, styles.detail, { color }]}>{label}</Text>}
       </View>
     </View>
-    <Text style={ui.small}>{when}</Text>
   </Pressable>;
 });
 
@@ -104,55 +89,109 @@ export function Workstations({ hosts, fleet, run, open, loading }: {
   hosts: HostRow[]; fleet: Fleet; run: Run; open: OpenProject; loading: boolean;
 }) {
   const [pairing, pair] = useState<"scan" | "code">();
+  const [menu, setMenu] = useState<"hosts" | "filter">();
   const [query, search] = useState("");
-  const [filter, select] = useState<Filter>("全部");
-  const rows = hosts.flatMap(host => projects(host, query.trim().toLowerCase(), filter));
-  const render = useCallback(({ item: { host, project, more } }: ListRenderItemInfo<Row>) => {
-    if (more) return <Button kind="link" onPress={() => run(() => fleet.session(host.key).library.more("rows"))}>加载更多项目</Button>;
-    if (!project) return <Station host={host} fleet={fleet} run={run}/>;
-    return <ProjectItem project={project} hostKey={host.key} open={open}/>;
+  const [searching, setSearching] = useState(false);
+  const [filter, select] = useState<Filter>("全部项目");
+  const endSearch = useCallback(() => {
+    search("");
+    setSearching(false);
+  }, []);
+  useEffect(() => {
+    if (!searching && filter === "全部项目") return;
+    const listener = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (searching) endSearch();
+      else select("全部项目");
+      return true;
+    });
+    return () => listener.remove();
+  }, [searching, filter, endSearch]);
+  const rows = useMemo(() => projects(hosts, query, filter), [hosts, query, filter]);
+  const render = useCallback(({ item }: ListRenderItemInfo<Row>) => {
+    if ("heading" in item) return <Text accessibilityRole="header" style={styles.group}>{item.heading}</Text>;
+    if ("more" in item) return <Button kind="link" onPress={() => run(() => fleet.session(item.more.key).library.more("rows"))}>
+      {"加载更多 · " + item.more.name}
+    </Button>;
+    return <ProjectItem project={item.project} host={item.host} status={item.status} open={open}/>;
   }, [fleet, run, open]);
+  const online = hosts.filter(h => h.connected).length;
+  const problem = hosts.find(h => h.library.error || h.problem);
+  const syncing = hosts.some(h => !h.library.loaded && !h.problem && !h.library.error);
+  if (loading && !hosts.length) return <View style={ui.center}><ActivityIndicator color={theme.accent}/></View>;
   return <>
-    <View style={styles.brand}>
-      <Image source={require("./assets/ave.png")} style={styles.logo} accessible={false}/>
-      <Text style={[ui.heading, ui.grow]}>AVE</Text>
-      {hosts.length > 0 && <IconButton icon={Plus} label="配对工作站" onPress={() => pair("scan")}/>}
-    </View>
-    {loading && !hosts.length ? <View style={ui.center}><ActivityIndicator color={theme.accent}/></View>
-      : !hosts.length ? <Welcome pair={pair}/> : <>
-        <View style={styles.search}>
-          <Search size={18} color={theme.secondary}/>
-          <TextInput accessibilityLabel="搜索项目或工作站" style={[ui.grow, ui.text, styles.searchInput]} placeholder="搜索项目或工作站"
-            autoCorrect={false} placeholderTextColor={theme.secondary} value={query} onChangeText={search}/>
-          {!!query && <IconButton label="清空搜索" icon={X} onPress={() => search("")}/>}
+    {!hosts.length ? <Welcome pair={pair}/> : <>
+      <View style={styles.header}>
+        {searching ? <>
+          <Search size={20} color={theme.secondary}/>
+          <TextInput autoFocus accessibilityLabel="搜索项目或工作站" style={[ui.grow, ui.text, styles.searchInput]}
+            placeholder={filter === "全部项目" ? "搜索项目或电脑" : "在「" + filter + "」中搜索"} autoCorrect={false} placeholderTextColor={theme.secondary} value={query} onChangeText={search}/>
+          <IconButton label="结束搜索" icon={X} onPress={endSearch}/>
+        </> : <>
+          <Pressable accessibilityRole="button" accessibilityLabel="筛选项目" style={[ui.row, ui.grow, styles.filter]}
+            onPress={() => setMenu("filter")}>
+            <Text style={ui.title}>{filter}</Text>
+            <ChevronDown size={17} color={theme.secondary}/>
+          </Pressable>
+          <IconButton icon={Search} label="搜索项目" onPress={() => setSearching(true)}/>
+          <IconButton icon={ScanLine} label="连接新电脑" onPress={() => pair("scan")}/>
+        </>}
+      </View>
+      <FlatList data={rows} keyExtractor={row => row.key} renderItem={render}
+        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.list}
+        ListEmptyComponent={<View style={ui.center}>
+          {syncing ? <ActivityIndicator color={theme.accent}/> : <>
+            <Text style={ui.text}>{query ? "没有匹配的项目" : filter !== "全部项目" ? "这里暂时没有项目"
+              : problem ? "暂时无法获取项目" : "请先在电脑端创建项目"}</Text>
+            {(!!query || filter !== "全部项目") && <Button kind="link"
+              onPress={() => { endSearch(); select("全部项目"); }}>查看全部项目</Button>}
+          </>}
+        </View>}/>
+      <Pressable accessibilityRole="button" accessibilityLabel="管理工作站" style={styles.footer} onPress={() => setMenu("hosts")}>
+        <Monitor size={19} color={theme.secondary}/>
+        <Text style={[ui.text, ui.grow]}>工作站</Text>
+        <View style={[styles.dot, online === hosts.length && !problem && styles.connected]}/>
+        <Text style={ui.small}>{problem ? "查看连接" : online + " / " + hosts.length + " 在线"}</Text>
+        <ChevronRight size={17} color={theme.secondary}/>
+      </Pressable>
+    </>}
+    {menu === "filter" && <BottomSheet title="筛选项目" close={() => setMenu(undefined)}>
+      {(["全部项目", ...groups] as const).map(name => <MenuItem key={name} label={name} selected={name === filter}
+        icon={name === "待处理" ? CircleAlert : name === "进行中" ? Timer : ListFilter}
+        onPress={() => { select(name); setMenu(undefined); }}/>)}
+    </BottomSheet>}
+    {menu === "hosts" && <Modal visible onRequestClose={() => setMenu(undefined)}>
+      <SafeAreaView style={ui.page}>
+        <View style={styles.header}>
+          <Text style={[ui.title, ui.grow]}>工作站</Text>
+          <IconButton icon={X} label="关闭工作站" onPress={() => setMenu(undefined)}/>
         </View>
-        <View style={ui.sectionBar}>
-          {filters.map(name => <Pressable key={name} accessibilityRole="tab" accessibilityState={{ selected: filter === name }}
-            style={[ui.sectionButton, filter === name && ui.activeTab]} onPress={() => select(name)}>
-            <Text style={filter === name ? ui.heading : ui.small}>{name}</Text>
-          </Pressable>)}
-        </View>
-        <FlatList data={rows} keyExtractor={row => row.key} renderItem={render}
-          keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.list}
-          ListEmptyComponent={<View style={ui.center}>
-            <Text style={ui.small}>{query ? "已加载的项目中没有匹配结果" : "暂无" + filter + "的项目"}</Text>
-          </View>}/>
-      </>}
+        <FlatList data={hosts} keyExtractor={h => h.key} contentContainerStyle={styles.list}
+          renderItem={({ item }) => <Station host={item} fleet={fleet} run={run}/>}/>
+        <View style={ui.pad}><Button icon={ScanLine} kind="primary" onPress={() => {
+          setMenu(undefined); pair("scan");
+        }}>连接新电脑</Button></View>
+      </SafeAreaView>
+    </Modal>}
     {pairing && <Pair method={pairing} fleet={fleet} close={() => pair(undefined)}/>}
   </>;
 }
 
 const styles = StyleSheet.create({
-  brand: { flexDirection: "row", alignItems: "center", minHeight: 60, paddingLeft: 18, paddingRight: 8, gap: 8 },
-  logo: { width: 30, height: 30, borderRadius: 9 },
-  search: { flexDirection: "row", alignItems: "center", minHeight: 48, backgroundColor: theme.panel,
-    marginHorizontal: 16, marginVertical: 8, borderRadius: 15, paddingLeft: 14, gap: 9 },
-  searchInput: { minHeight: 48 },
-  list: { paddingHorizontal: 16, paddingBottom: 20, flexGrow: 1 },
-  host: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 52, marginTop: 10, paddingHorizontal: 5 },
+  header: { flexDirection: "row", alignItems: "center", minHeight: 64, paddingLeft: 21, paddingRight: 8, gap: 4 },
+  filter: { minHeight: 48 },
+  searchInput: { minHeight: 48, marginLeft: 6 },
+  list: { paddingHorizontal: 14, paddingBottom: 20, flexGrow: 1 },
+  host: { flexDirection: "row", alignItems: "center", gap: 9, minHeight: 56, paddingHorizontal: 6 },
+  footer: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 62, paddingHorizontal: 20,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: theme.warn },
   connected: { backgroundColor: theme.ok },
-  project: { minHeight: 68, flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 6,
-    paddingVertical: 10, borderRadius: 12 },
+  group: { marginLeft: 7, marginTop: 21, marginBottom: 5, fontSize: 13, lineHeight: 21, color: theme.secondary },
+  project: { minHeight: 73, flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 6,
+    paddingVertical: 12, borderRadius: 12 },
+  mark: { width: 38, height: 38, borderRadius: 13, alignItems: "center", justifyContent: "center" },
+  meta: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 3 },
+  hostName: { flexShrink: 1 },
+  detail: { maxWidth: "48%" },
   pressed: { backgroundColor: theme.panel },
 });

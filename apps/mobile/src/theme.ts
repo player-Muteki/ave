@@ -1,8 +1,8 @@
 import { StyleSheet } from "react-native";
 
 export const theme = {
-  background: "#121315", panel: "#1d1f22", raised: "#292c30", line: "#34373b", ink: "#f5f6f8",
-  secondary: "#a1a5ad", accent: "#a6caff", selected: "#25374e", contrast: "#11151a",
+  background: "#141516", panel: "#202224", raised: "#292c30", line: "#34373b", ink: "#f5f6f8",
+  secondary: "#a5a9af", accent: "#a9ceff", selected: "#25374e", contrast: "#11151a",
   ok: "#80d6af", warn: "#f4bf76", danger: "#ff9997", picture: "#08090b",
 };
 const c = theme;
@@ -15,14 +15,9 @@ export const ui = StyleSheet.create({
   wrap: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 7 },
   panel: { backgroundColor: c.panel, marginHorizontal: 14, marginVertical: 8, padding: 16, gap: 12, borderRadius: 18 },
   bar: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 4, minHeight: 58 },
-  sectionBar: { flexDirection: "row", gap: 16, alignItems: "center", paddingHorizontal: 16,
-    borderBottomColor: c.line, borderBottomWidth: StyleSheet.hairlineWidth },
-  sectionButton: { minHeight: 48, justifyContent: "center", alignItems: "center", minWidth: 44,
-    flexDirection: "row", gap: 6, borderBottomWidth: 2, borderBottomColor: "transparent" },
-  activeTab: { borderBottomColor: c.accent },
   monitor: { paddingHorizontal: 12, paddingTop: 6, gap: 2 },
-  composer: { marginHorizontal: 12, marginBottom: 10, padding: 5, backgroundColor: c.panel,
-    borderWidth: 1, borderColor: c.line, borderRadius: 24 },
+  composer: { marginHorizontal: 12, marginBottom: 10, padding: 4, backgroundColor: c.panel,
+    borderWidth: 1, borderColor: c.line, borderRadius: 21 },
   title: { fontSize: 22, fontWeight: "600", lineHeight: 30, color: c.ink },
   heading: { fontSize: 16, fontWeight: "600", color: c.ink, lineHeight: 23 },
   text: { fontSize: 16, color: c.ink, lineHeight: 25 },
@@ -33,7 +28,7 @@ export const ui = StyleSheet.create({
   primary: { backgroundColor: c.ink },
   link: { backgroundColor: "transparent", paddingHorizontal: 6 },
   selected: { backgroundColor: c.selected },
-  buttonText: { fontSize: 15, fontWeight: "500", color: c.ink, lineHeight: 22, textAlign: "center" },
+  buttonText: { flexShrink: 1, fontSize: 15, fontWeight: "500", color: c.ink, lineHeight: 22, textAlign: "center" },
   input: { fontSize: 16, lineHeight: 23, color: c.ink, backgroundColor: c.raised, borderRadius: 14,
     paddingHorizontal: 14, paddingVertical: 12, minHeight: 48, maxHeight: 130 },
   message: { paddingVertical: 12, paddingHorizontal: 18, gap: 6 },

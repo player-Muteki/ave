@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject, type ReactNode } from "react";
-import { FlatList, Image, Keyboard, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
-import { ArrowDown, ChevronDown, ChevronRight, Clapperboard, Play, Terminal } from "lucide-react-native";
+import { BackHandler, FlatList, Image, Keyboard, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock3, ListChecks, MessageSquarePlus, Play, Wrench, X } from "lucide-react-native";
 import { IconButton } from "./surface.js";
 import { useEventListener } from "expo";
 import { VideoView, useVideoPlayer } from "expo-video";
@@ -11,10 +11,14 @@ import { qualityDetails, reviewEvidence, seekSeconds, timecode, versionOf, selfR
 import { Sheet, type OpenSheet } from "./sheet.js";
 import { fetchMedia, saveDelivery } from "./media.js";
 import { programAt, targetAt, type TargetFrame } from "./monitor.js";
-import { Approval, Button, Composer, Status, type Run, type Session, type Transfer } from "./controls.js";
+import { Approval, Button, Composer, Status, type Drafts, type Run, type Session, type Transfer } from "./controls.js";
 import { theme, ui } from "./theme.js";
 
 interface Props {
+  host: string;
+  leave(): void;
+  drafts: Drafts;
+  draftKey: string;
   p: Project;
   state: LibraryState;
   session: Session;
@@ -31,9 +35,14 @@ const size = (bytes: string) => (Number(bytes) / 1024 / 1024).toFixed(1) + " MB"
 const seekTime = (seconds: number) => seekSeconds(seconds, 1000);
 const clamp = (p: Project, frame: number) => Math.max(0, Math.min(frame, p.timeline.frames - 1));
 
-function Monitor({ p, state, session, operator, online, busy, run, transfer, seek, onScreen }: Props & {
+interface Playback {
+  seek(frame: number): void;
+  pauseAtFrame(): number | undefined;
+}
+
+function Monitor({ p, state, session, operator, online, busy, run, transfer, playback, onScreen }: Props & {
   onScreen: boolean;
-  seek: RefObject<((frame: number) => void) | null>;
+  playback: RefObject<Playback | null>;
 }) {
   const [frame, setFrame] = useState(clamp(p, p.cursor.frame));
   const [source, setSource] = useState(false);
@@ -87,10 +96,17 @@ function Monitor({ p, state, session, operator, online, busy, run, transfer, see
       }
     });
   }
-  function switchView(original: boolean, jump?: number) {
+  function pauseAtFrame() {
     player.pause();
-    const position = jump !== undefined ? clamp(p, jump) : loaded && visible
-      ? programAt(p, player.currentTime, loaded.clip, loaded.range, loaded.still ? frame : undefined) : frame;
+    if (!loaded || !visible || failed || !onScreen) return;
+    if (loaded.still) return frame;
+    const position = programAt(p, player.currentTime, loaded.clip, loaded.range);
+    setFrame(position);
+    return position;
+  }
+  function switchView(original: boolean, jump?: number) {
+    const current = pauseAtFrame() ?? frame;
+    const position = jump !== undefined ? clamp(p, jump) : current;
     const next = targetAt(p, state.jobs, position, original);
     setFrame(position);
     setSource(original);
@@ -100,8 +116,8 @@ function Monitor({ p, state, session, operator, online, busy, run, transfer, see
     } else if (next?.job?.result && online && !busy) open(next);
   }
   useEffect(() => {
-    seek.current = position => switchView(false, position);
-    return () => { seek.current = null; };
+    playback.current = { seek: position => switchView(false, position), pauseAtFrame };
+    return () => { playback.current = null; };
   });
   function request(retry = false) {
     const asset = target?.asset;
@@ -114,8 +130,9 @@ function Monitor({ p, state, session, operator, online, busy, run, transfer, see
   }
   const { height } = useWindowDimensions();
   const none = !p.timeline.frames ? "时间线为空" : !target ? "这里没有可对齐的原片" : undefined;
+  const hasMedia = visible && !failed;
   return <View style={ui.monitor}>
-    <View style={[ui.frame, { maxHeight: Math.max(150, height * .36) }]}>
+    <View style={hasMedia ? [ui.frame, { maxHeight: Math.max(150, height * .36) }] : styles.unloaded}>
       {visible && !failed && loaded.imageUri ? <Image source={{ uri: loaded.imageUri }} resizeMode="contain"
         accessibilityLabel="原片照片" style={{ width: "100%", height: "100%" }} onError={() => setFailure(job?.id)}/>
         : visible && !failed ? <VideoView player={player} style={{ width: "100%", height: "100%" }}
@@ -127,12 +144,15 @@ function Monitor({ p, state, session, operator, online, busy, run, transfer, see
             {(failed ? "重试" : "加载") + (source ? "原片代理" : target?.range ? "局部预览" : "成片预览") + "  ·  " + size(job.result.blob.bytes)}
           </Button>
         </> : job ? <View style={ui.row}><Status value={job.status}/><Text style={ui.small}>{job.step}</Text></View>
-        : operator ? <Button icon={Clapperboard} disabled={busy || !online} onPress={() => request()}>{source ? "生成原片代理" : "渲染成片预览"}</Button>
+        : operator ? <>
+          <Text style={ui.small}>{source ? "电脑会生成适合手机播放的原片" : "这一版还没有预览"}</Text>
+          <Button icon={Clapperboard} disabled={busy || !online} onPress={() => request()}>{source ? "生成原片预览" : "生成成片预览"}</Button>
+        </>
         : <Text style={ui.small}>等待工作站生成预览</Text>}
     </View>
     <View style={ui.wrap}>
-      {(["成片", "原片代理"] as const).map(label => {
-        const original = label === "原片代理";
+      {(["成片", "原片"] as const).map(label => {
+        const original = label === "原片";
         const selected = source === original;
         const disabled = busy || !p.timeline.frames;
         return <Pressable key={label} accessibilityRole="button" disabled={disabled}
@@ -153,39 +173,62 @@ function Monitor({ p, state, session, operator, online, busy, run, transfer, see
   </View>;
 }
 
-function Decision({ state, p, session, operator, online, run }: Props) {
+function Decision({ state, p, session, operator, online, run, playback, onSent }: Props & {
+  playback: RefObject<Playback | null>; onSent(): void;
+}) {
   const [editing, edit] = useState(false);
+  const [frame, mark] = useState<number>();
   const [text, change] = useState("");
   const [pending, wait] = useState(false);
   const turn = state.conversation.turn;
+  const stamp = frame === undefined ? "" : timecode(frame, p.timeline.fps);
+  const prefix = stamp ? "[" + stamp + " · 第 " + frame + " 帧] " : "";
+  const feedback = prefix + text.trim();
   const decide = (choice: "accept" | "revise") => run(async () => {
     wait(true);
     try {
       const ref = versionOf(p);
-      await session.call("review.decide", { ...ref, choice, feedback: choice === "accept" ? "" : text.trim() });
-      if (choice === "revise" && text.trim()) {
-        if (turn && !terminal(turn.status)) await session.call("chat.steer", { turn: turn.id, text });
-        else await session.call("chat.ask", { ...ref, prompt: { text, mode: "edit" } });
+      await session.call("review.decide", { ...ref, choice, feedback: choice === "accept" ? "" : feedback });
+      if (choice === "revise") {
+        if (turn && !terminal(turn.status)) await session.call("chat.steer", { turn: turn.id, text: feedback });
+        else await session.call("chat.ask", { ...ref, prompt: { text: feedback, mode: "edit" } });
+        change(""); edit(false);
+        onSent();
       }
-      change(""); edit(false);
     } finally { wait(false); }
   });
-  if (!p.timeline.frames) return null;
-  const choice = state.decision?.choice;
+  if (!p.timeline.frames || !operator) return null;
+  const accepted = state.decision?.choice === "accept";
   return <View style={styles.decision}>
-    {editing && <TextInput style={ui.input} placeholder="哪里需要再改？" placeholderTextColor={theme.secondary}
-      multiline maxLength={16_000} value={text} onChangeText={change} accessibilityLabel="重修意见"/>}
-    {operator ? <View style={ui.wrap}>
-      <Button kind={choice === "accept" ? "selected" : "primary"}
-        disabled={!online || pending || choice === "accept"} onPress={() => decide("accept")}>
-        {choice === "accept" ? "已采纳" : "采纳此版"}
-      </Button>
-      {editing ? <>
-        <Button kind="selected" disabled={!online || pending || !text.trim()} onPress={() => decide("revise")}>发送意见</Button>
-        <Button kind="link" onPress={() => edit(false)}>取消</Button>
-      </> : <Button disabled={!online} onPress={() => edit(true)}>{choice === "revise" ? "补充重修意见" : "回炉重修"}</Button>}
-    </View> : choice && <Text style={ui.small}>{choice === "accept" ? "已采纳" : "已要求重修"}</Text>}
-    {state.decision?.feedback && <Text style={ui.text}>{state.decision.feedback}</Text>}
+    {editing ? <>
+      <View style={ui.row}>
+        {stamp ? <Pressable style={styles.pin} accessibilityRole="button" accessibilityLabel="移除时间码"
+          disabled={pending} onPress={() => mark(undefined)}>
+          <Clock3 size={15} color={theme.accent}/>
+          <Text style={ui.mono}>{stamp}</Text>
+          <X size={14} color={theme.secondary}/>
+        </Pressable> : <Text style={ui.small}>整片意见</Text>}
+        <View style={ui.grow}/>
+        <Button kind="link" disabled={pending} onPress={() => edit(false)}>{text.trim() ? "收起" : "取消"}</Button>
+      </View>
+      <View style={ui.row}>
+        <TextInput autoFocus style={[ui.input, ui.grow]} placeholder={stamp ? "想让 AVE 怎么改这里？" : "想让 AVE 怎么调整？"}
+          placeholderTextColor={theme.secondary} multiline editable={!pending} maxLength={16_000 - prefix.length}
+          value={text} onChangeText={change} accessibilityLabel="修改意见"/>
+        <IconButton icon={ArrowUp} label="发送修改意见" filled
+          disabled={!online || pending || !text.trim() || feedback.length > 16_000} onPress={() => decide("revise")}/>
+      </View>
+    </> : <View style={ui.wrap}>
+      <View style={ui.grow}>
+        <Button icon={MessageSquarePlus} disabled={pending || !online} onPress={() => {
+          const position = playback.current?.pauseAtFrame();
+          if (!text.trim()) mark(position);
+          edit(true);
+        }}>{text.trim() ? "继续写意见" : "提修改意见"}</Button>
+      </View>
+      <Button icon={Check} kind={accepted ? "selected" : "primary"}
+        disabled={pending || !online || accepted} onPress={() => decide("accept")}>{accepted ? "已采纳" : "采纳此版"}</Button>
+    </View>}
   </View>;
 }
 
@@ -243,6 +286,12 @@ function Task({ job, props }: { job: Job; props: Props }) {
   </View>;
 }
 
+const toolNames: Record<string, string> = {
+  media_inspect: "分析素材", filmcraft_inspect: "检查时间线", filmcraft_run: "执行剪辑",
+  vision_gen: "处理画面和声音", pixelweave: "检查画面细节",
+  read: "读取文件", write: "写入文件", edit: "修改文件", bash: "运行命令",
+};
+
 function Message({ message, children }: { message: ChatMessage; children?: ReactNode }) {
   const [expand, toggle] = useState(false);
   const tool = message.kind === "tool";
@@ -255,8 +304,8 @@ function Message({ message, children }: { message: ChatMessage; children?: React
   return <View style={[ui.message, tool && styles.tool, user && styles.bubble]}>
     {tool ? <Pressable style={styles.trace} accessibilityRole="button"
       accessibilityState={{ expanded: expand }} onPress={() => toggle(!expand)}>
-      <Terminal size={15} color={theme.secondary}/>
-      <Text style={[ui.small, ui.grow]} numberOfLines={1}>{message.tool || roles.tool}</Text>
+      <Wrench size={15} color={theme.secondary}/>
+      <Text style={[ui.small, ui.grow]} numberOfLines={1}>{toolNames[message.tool ?? ""] || "工具调用"}</Text>
       {detail}
       <Toggle size={16} color={theme.secondary}/>
     </Pressable> : (!user || message.status || message.elapsedMs !== undefined) && <View style={ui.wrap}>
@@ -264,6 +313,7 @@ function Message({ message, children }: { message: ChatMessage; children?: React
       {detail}
     </View>}
     {(!tool || expand) && <>
+      {tool && !!message.tool && <Text selectable style={ui.mono}>{message.tool}</Text>}
       {!!message.text && <Text selectable style={tool ? ui.small : ui.text}>{message.text}</Text>}
       {!!message.frames?.length && <Text style={ui.mono}>{"查看帧 " + message.frames.join(" · ")}</Text>}
       {children}
@@ -288,38 +338,55 @@ function Evidence({ review, children }: { review: Review; children?: ReactNode }
   </View>;
 }
 
-type Section = "改动" | "对话" | "任务";
-type Item = { key: string } & ({ message: ChatMessage } | { job: Job } | { change: Change } | { review: Review });
+type Section = "对话" | "审片" | "任务";
+type Item = { key: string } & ({ change: Change } | { review: Review });
 
 export function ReviewScreen(props: Props) {
-  const { state, session, p, operator, busy, run, transfer, online } = props;
+  const { state, session, p, operator, busy, run, transfer, online, leave, host } = props;
   const { conversation, jobs } = state;
   const waiting = jobs.filter(j => j.status === "waiting");
   const [section, select] = useState<Section>(waiting.length ? "任务" : "对话");
-  const seek = useRef<((frame: number) => void) | null>(null);
-  const list = useRef<FlatList<Item>>(null);
+  const [returnTo, setReturnTo] = useState<Section>("对话");
+  const playback = useRef<Playback | null>(null);
+  const chat = useRef<FlatList<ChatMessage>>(null);
+  const changes = useRef<FlatList<Item>>(null);
   const bottom = useRef(true);
-  const items: Item[] = section === "对话" ? conversation.messages.map(message => ({ message, key: message.id }))
-    : section === "任务" ? [...waiting, ...jobs.filter(j => j.status !== "waiting")].map(job => ({ job, key: job.id }))
-    : [...p.changes.map((change, i) => ({ change, key: "change-" + i })),
-       ...state.reviews.filter(r => r.revision === p.revision).map(review => ({ review, key: review.id }))];
-  const more = section === "任务" && state.moreJobs ? "jobs" : section === "改动" && state.moreReviews ? "reviews" : undefined;
-  const [monitor, showMonitor] = useState(!!p.timeline.frames && !waiting.length);
   const [atEnd, setAtEnd] = useState(true);
-  const height = useRef(0);
-  const [scrolled, setScrolled] = useState(false);
   const [sheet, setSheet] = useState<OpenSheet>();
-  const empty = {
-    对话: operator && online ? "发送第一条剪辑指令，或点下方加号补充素材。" : "还没有对话",
-    任务: "还没有后台任务",
-    改动: "此版本没有时间线改动",
-  };
-  function jump(frame: number) {
+  const [scrolled, setScrolled] = useState(false);
+  const height = useRef(0);
+  const items: Item[] = [
+    ...p.changes.map((change, i) => ({ change, key: "change-" + i })),
+    ...state.reviews.filter(r => r.revision === p.revision).map(review => ({ review, key: review.id })),
+  ];
+  const branch = p.branches.find(b => b.id === p.activeBranch)?.name;
+  const isChat = section === "对话";
+  const isReview = section === "审片";
+  const taskCount = waiting.length;
+  const subtitle = isChat ? [host, branch, "v" + p.version] : [p.name, "v" + p.version];
+  if (!operator) subtitle.push("只读");
+
+  function back() {
     Keyboard.dismiss();
-    showMonitor(true);
-    seek.current?.(frame);
-    top();
+    if (isChat) leave();
+    else select(isReview ? "对话" : returnTo);
   }
+  useEffect(() => {
+    const listener = BackHandler.addEventListener("hardwareBackPress", () => {
+      back();
+      return true;
+    });
+    return () => listener.remove();
+  }, [section, returnTo, leave]);
+
+  function review(frame?: number) {
+    Keyboard.dismiss();
+    select("审片");
+    if (frame !== undefined) playback.current?.seek(frame);
+    changes.current?.scrollToOffset({ offset: 0, animated: false });
+    setScrolled(false);
+  }
+
   function sheetButton(evidence?: ReviewEvidence) {
     if (!evidence) return;
     const { id, thumbnail } = evidence;
@@ -331,107 +398,129 @@ export function ReviewScreen(props: Props) {
       {"查看拼图 · " + Math.ceil(Number(thumbnail.bytes) / 1024) + " KB"}
     </Button>;
   }
+
   function latest() {
     bottom.current = true;
     setAtEnd(true);
-    list.current?.scrollToEnd({ animated: false });
+    chat.current?.scrollToEnd({ animated: false });
   }
-  function top() {
-    bottom.current = false;
-    setScrolled(false);
-    list.current?.scrollToOffset({ offset: 0, animated: false });
-  }
-  useEffect(() => {
-    if (section !== "对话") top();
-    else latest();
-  }, [section]);
+  const time = timecode(p.timeline.frames, p.timeline.fps).slice(0, -3).replace(/^00:/, "");
+  const reviewSummary = [p.timeline.frames ? time : "", p.changes.length ? p.changes.length + " 处改动" : "",
+    p.selfReview && selfReviewText[p.selfReview]].filter(Boolean).join("  ·  ");
+  const taskLabel = taskCount ? taskCount + " 项待审批" : "任务";
   return <>
-    <View style={ui.sectionBar}>
-      {(["对话", "改动", "任务"] as const).map(name => {
-        const selected = section === name;
-        return <Pressable key={name} accessibilityRole="tab" accessibilityState={{ selected }}
-          style={[ui.sectionButton, selected && ui.activeTab]}
-          onPress={() => {
-            Keyboard.dismiss();
-            if (selected) return name === "对话" ? latest() : top();
-            select(name);
-            if (name === "任务") showMonitor(false);
-            if (name === "改动") showMonitor(!!p.timeline.frames);
-          }}>
-          <Text style={selected ? ui.heading : ui.buttonText}>{name}</Text>
-          {name === "任务" && waiting.length > 0 && <Text style={ui.warning}
-            accessibilityLabel={waiting.length + " 项待审批"}>{waiting.length}</Text>}
-        </Pressable>;
-      })}
-      <View style={ui.grow}/>
-      <IconButton icon={Clapperboard} selected={monitor && !scrolled}
-        label={monitor && !scrolled ? "收起预览" : "查看预览"}
-        onPress={() => { Keyboard.dismiss(); showMonitor(!monitor || scrolled); top(); }}/>
+    <View style={ui.bar}>
+      <IconButton icon={ChevronLeft} label={isChat ? "返回项目列表" : "返回" + (isReview ? "对话" : returnTo)} onPress={back}/>
+      <View style={ui.grow}>
+        <Text accessibilityRole="header" numberOfLines={1} style={ui.heading}>{isChat ? p.name : section}</Text>
+        <Text numberOfLines={1} style={ui.small}>{subtitle.filter(Boolean).join(" · ")}</Text>
+      </View>
+      {section === "任务" && !!p.timeline.frames && <Button kind="link" icon={Clapperboard} onPress={() => review()}>审片</Button>}
+      {section !== "任务" && <Pressable style={styles.tasks} accessibilityRole="button" accessibilityLabel={taskLabel}
+        onPress={() => { Keyboard.dismiss(); setReturnTo(section); select("任务"); }}>
+        <ListChecks size={19} color={taskCount ? theme.warn : theme.secondary}/>
+        <Text style={taskCount ? ui.warning : ui.small}>{taskCount ? "待批 " + taskCount : "任务"}</Text>
+      </Pressable>}
     </View>
     {sheet && <Sheet value={sheet} close={() => setSheet(undefined)}
-      jump={sheet.evidence.revision === p.revision && !busy ? jump : undefined}/>}
-    <View style={ui.grow}>
-      <FlatList ref={list} data={items} keyExtractor={i => i.key} initialNumToRender={9}
+      jump={sheet.evidence.revision === p.revision && !busy ? review : undefined}/>}
+    <View style={isChat ? ui.grow : styles.hidden}>
+      <FlatList ref={chat} data={conversation.messages} keyExtractor={message => message.id}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={ui.grow}
-        removeClippedSubviews={false}
+        contentContainerStyle={styles.thread}
         onScroll={event => {
+          if (!isChat) return;
           const n = event.nativeEvent;
-          setScrolled(n.contentOffset.y >= Math.max(height.current - 8, 1));
           bottom.current = n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 56;
           setAtEnd(bottom.current);
         }}
-        onLayout={() => { if (section === "对话" && bottom.current) latest(); }}
-        onContentSizeChange={() => { if (section === "对话" && bottom.current) list.current?.scrollToEnd({ animated: false }); }}
-        ListHeaderComponent={<View>
-          <View style={!monitor && { display: "none" }} onLayout={e => { height.current = e.nativeEvent.layout.height; }}>
-            <Monitor {...props} key={p.revision} seek={seek} onScreen={monitor && !scrolled && !sheet}/>
-          </View>
-          {section === "改动" && <View style={ui.pad}>
-            {p.selfReview && <Text style={p.selfReview === "pass" ? ui.small : ui.warning}>
-              版本 {p.version} · {selfReviewText[p.selfReview]}
-            </Text>}
-            <Decision key={p.revision} {...props}/>
-            <Text style={ui.heading}>时间线改动 · {p.changes.length}</Text>
-          </View>}
-          {section === "对话" && conversation.more && <Button onPress={() => run(() => session.library.more("chat"))}>加载早前对话</Button>}
-        </View>}
-        renderItem={({ item }) => {
-          if ("job" in item) return <Task job={item.job} props={props}/>;
-          if ("message" in item) return <Message message={item.message}>
-            {sheetButton(reviewEvidence(item.message, state.reviews))}
-          </Message>;
-          if ("review" in item) return <Evidence review={item.review}>{sheetButton(item.review)}</Evidence>;
-          const { change } = item;
-          return <Pressable accessibilityRole="button" accessibilityHint="定位到成片对应位置" style={ui.message}
-            disabled={busy} onPress={() => jump(change.start)}>
-            <Text style={ui.text}>{kinds[change.type]} · {change.name}</Text>
-            <Text style={ui.mono}>{change.track}  {timecode(change.start, p.timeline.fps)} — {timecode(change.end, p.timeline.fps)}</Text>
-          </Pressable>;
-        }}
-        ListEmptyComponent={<View style={ui.pad}><Text style={ui.small}>
-          {empty[section]}
-        </Text></View>}
-        ListFooterComponent={more && <Button onPress={() => run(() => session.library.more(more))}>加载更多</Button>}/>
-      {section === "对话" && !atEnd && <View style={styles.latest}>
+        onLayout={() => { if (isChat && bottom.current) latest(); }}
+        onContentSizeChange={() => { if (isChat && bottom.current) latest(); }}
+        ListHeaderComponent={conversation.more ? <Button kind="link" onPress={() => run(() => session.library.more("chat"))}>
+          加载早前对话
+        </Button> : undefined}
+        renderItem={({ item }) => <Message message={item}>{sheetButton(reviewEvidence(item, state.reviews))}</Message>}
+        ListEmptyComponent={<View style={ui.center}>
+          <Text style={ui.heading}>{operator ? "想怎么剪这段视频？" : "还没有对话"}</Text>
+          {operator && <Text style={ui.small}>{p.timeline.frames ? "可以先让 AVE 看看哪些镜头适合做开场。" : "点下方加号，从相册添加素材或直接拍摄。"}</Text>}
+        </View>}/>
+      {!atEnd && <View style={styles.latest}>
         <IconButton icon={ArrowDown} label="回到最新消息" onPress={latest}/>
       </View>}
     </View>
-    {section === "对话" && conversation.turn && (!terminal(conversation.turn.status) || conversation.turn.error) && <View style={[ui.message, ui.row]}>
+    <View style={isReview ? ui.grow : styles.hidden}>
+      <FlatList ref={changes} data={items} keyExtractor={item => item.key} style={ui.grow}
+        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" removeClippedSubviews={false}
+        onScroll={event => setScrolled(event.nativeEvent.contentOffset.y >= Math.max(height.current - 8, 1))}
+        ListHeaderComponent={<View>
+          <View onLayout={e => { height.current = e.nativeEvent.layout.height; }}>
+            <Monitor {...props} key={p.revision} playback={playback} onScreen={isReview && !scrolled && !sheet}/>
+          </View>
+          <View style={styles.summary}>
+            <Text style={[ui.heading, ui.grow]}>剪辑改动 · {p.changes.length}</Text>
+            {p.selfReview && <Text style={p.selfReview === "pass" ? ui.small : ui.warning}>{selfReviewText[p.selfReview]}</Text>}
+          </View>
+          {!operator && state.decision && <Text style={[ui.small, styles.feedback]}>
+            {state.decision.choice === "accept" ? "已采纳此版" : "已提出修改意见"}
+          </Text>}
+          {!!state.decision?.feedback && <Text style={[ui.small, styles.feedback]}>{state.decision.feedback}</Text>}
+        </View>}
+        renderItem={({ item }) => {
+          if ("review" in item) return <Evidence review={item.review}>{sheetButton(item.review)}</Evidence>;
+          const { change } = item;
+          return <Pressable accessibilityRole="button" accessibilityHint="查看这个位置的画面" style={[ui.message, ui.row]}
+            disabled={busy} onPress={() => review(change.start)}>
+            <View style={ui.grow}>
+              <Text numberOfLines={2} style={ui.text}>{kinds[change.type]} · {change.name}</Text>
+              <Text style={ui.mono}>{change.track}  {timecode(change.start, p.timeline.fps)} – {timecode(change.end, p.timeline.fps)}</Text>
+            </View>
+            <ChevronRight size={17} color={theme.secondary}/>
+          </Pressable>;
+        }}
+        ListEmptyComponent={<Text style={[ui.small, styles.feedback]}>这一版还没有改动</Text>}
+        ListFooterComponent={state.moreReviews ? <Button onPress={() => run(() => session.library.more("reviews"))}>加载更多自审</Button> : undefined}/>
+      <Decision key={p.revision} {...props} playback={playback} onSent={() => { select("对话"); latest(); }}/>
+    </View>
+    {section === "任务" && <FlatList data={[...waiting, ...jobs.filter(j => j.status !== "waiting")]}
+      keyExtractor={job => job.id} renderItem={({ item }) => <Task job={item} props={props}/>}
+      ListEmptyComponent={<View style={ui.center}><Text style={ui.small}>还没有后台任务</Text></View>}
+      ListFooterComponent={state.moreJobs ? <Button onPress={() => run(() => session.library.more("jobs"))}>加载更多任务</Button> : undefined}/>}
+    {isChat && conversation.turn && (!terminal(conversation.turn.status) || conversation.turn.error) && <View style={[ui.message, ui.row]}>
       <Status value={conversation.turn.status}/>
-      <Text numberOfLines={1} style={[ui.small, ui.grow]}>{conversation.turn.error || (conversation.turn.mode === "plan" ? "方案" : "剪辑")}</Text>
+      <Text numberOfLines={1} style={[ui.small, ui.grow]}>{conversation.turn.error || (conversation.turn.mode === "plan" ? "拟定方案" : "剪辑")}</Text>
     </View>}
-    {operator && online && <Composer visible={section === "对话"} p={p} session={session} turn={conversation.turn} run={run} transfer={transfer} busy={busy}/>}
+    {isChat && (!!p.timeline.frames || items.length > 0) &&
+      <Pressable accessibilityRole="button" accessibilityLabel="审片与改动" onPress={() => review()}
+        style={({ pressed }) => [styles.review, pressed && ui.selected]}>
+        <Clapperboard size={18} color={theme.accent}/>
+        <Text style={styles.reviewTitle}>审片</Text>
+        <Text style={[ui.small, ui.grow]} numberOfLines={1}>{reviewSummary}</Text>
+        <ChevronRight size={17} color={theme.secondary}/>
+      </Pressable>}
+    {operator && <Composer visible={isChat} p={p} session={session} turn={conversation.turn} run={run}
+      transfer={transfer} busy={busy} drafts={props.drafts} draftKey={props.draftKey} online={online}/>}
   </>;
 }
 
 const styles = StyleSheet.create({
+  hidden: { display: "none" },
+  thread: { flexGrow: 1, paddingTop: 10, paddingBottom: 16 },
   bubble: { alignSelf: "flex-end", marginRight: 16, marginVertical: 10, maxWidth: "85%", backgroundColor: theme.raised,
     borderRadius: 19, borderBottomRightRadius: 6, paddingHorizontal: 15, paddingVertical: 10 },
   tool: { paddingVertical: 0 },
   trace: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 46 },
+  tasks: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, minHeight: 48 },
   latest: { position: "absolute", alignSelf: "center", bottom: 8, borderRadius: 24, backgroundColor: theme.raised },
   viewOption: { minHeight: 48, justifyContent: "center" },
   viewText: { color: theme.secondary, fontSize: 14, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 10, overflow: "hidden" },
   currentView: { color: theme.accent, backgroundColor: theme.selected },
-  decision: { gap: 8 },
+  review: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 48,
+    marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 12, borderRadius: 14 },
+  reviewTitle: { color: theme.accent, fontSize: 15, fontWeight: "500" },
+  unloaded: { backgroundColor: theme.panel, minHeight: 128, padding: 16, gap: 12, borderRadius: 16,
+    alignItems: "center", justifyContent: "center" },
+  summary: { flexDirection: "row", gap: 10, alignItems: "center", paddingHorizontal: 18, paddingTop: 22, paddingBottom: 6 },
+  feedback: { marginHorizontal: 18, marginVertical: 10 },
+  decision: { gap: 6, paddingHorizontal: 14, paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
+  pin: { flexDirection: "row", gap: 7, minHeight: 44, alignItems: "center" },
 });

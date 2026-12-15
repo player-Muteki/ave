@@ -10,6 +10,7 @@ import { theme, ui } from "./theme.js";
 import { mediaFromPhone, speech } from "./media.js";
 import type { Fleet } from "./fleet.js";
 
+export type Drafts = Map<string, Prompt>;
 export type Session = ReturnType<Fleet["session"]>;
 export type Run = (fn: () => Promise<unknown>) => void;
 export type Transfer = (name: string, fn: (flow: Flow) => Promise<void>) => void;
@@ -34,11 +35,18 @@ export function Status({ value }: { value: Job["status"] | null | undefined }) {
     value === "succeeded" ? theme.ok : value === "running" ? theme.accent : theme.secondary }]}>{statusText[value]}</Text>;
 }
 
-export function Composer({ session, p, turn, run, transfer, busy, visible }: {
+export function Composer({ session, p, turn, run, transfer, busy, visible, draftKey, drafts, online }: {
   session: Session; p: Project; turn: Turn | null; run: Run; transfer: Transfer; busy: boolean; visible: boolean;
+  draftKey: string; drafts: Drafts; online: boolean;
 }) {
-  const [text, change] = useState("");
-  const [mode, setMode] = useState<Prompt["mode"]>("edit");
+  const [draft, change] = useState<Prompt>(() => drafts.get(draftKey) ?? { text: "", mode: "edit" });
+  const { text, mode } = draft;
+  function update(value: string, nextMode = mode) {
+    const next = { text: value, mode: nextMode };
+    if (value) drafts.set(draftKey, next);
+    else drafts.delete(draftKey);
+    change(next);
+  }
   const [recording, setRecording] = useState(false);
   const [pending, setPending] = useState(false);
   const [menu, setMenu] = useState<"media" | "mode">();
@@ -62,7 +70,10 @@ export function Composer({ session, p, turn, run, transfer, busy, visible }: {
     }
     transfer("语音转写", async flow => {
       const words = await speech(session, p, uri, flow);
-      if (alive.current) change(value => value ? value + " " + words : words);
+      if (alive.current) {
+        const current = drafts.get(draftKey);
+        update([current?.text, words].filter(Boolean).join(" "), current?.mode ?? mode);
+      }
     });
   }
   useEffect(() => {
@@ -99,16 +110,17 @@ export function Composer({ session, p, turn, run, transfer, busy, visible }: {
     handle(async () => {
       if (running) await session.call("chat.steer", { turn: turn.id, text });
       else await session.call("chat.ask", { ...versionOf(p), prompt: { text, mode } });
-      change(""); Keyboard.dismiss();
+      if (drafts.get(draftKey) === draft) update("");
+      if (alive.current) Keyboard.dismiss();
     });
   }
   function add(capture: boolean) {
     setMenu(undefined);
     transfer("上传素材", flow => mediaFromPhone(session, p, capture, flow));
   }
-  const locked = busy || pending;
+  const locked = busy || pending || !online;
   function chooseMode(next: Prompt["mode"]) {
-    setMode(next);
+    update(text, next);
     setMenu(undefined);
   }
   function openMenu(next: "media" | "mode") {
@@ -121,16 +133,16 @@ export function Composer({ session, p, turn, run, transfer, busy, visible }: {
       <MenuItem icon={Images} label="从相册选择" disabled={locked} onPress={() => add(false)}/>
       <MenuItem icon={Camera} label="拍摄素材" disabled={locked} onPress={() => add(true)}/>
     </BottomSheet>}
-    {menu === "mode" && <BottomSheet title="剪辑模式" close={() => setMenu(undefined)}>
-      <MenuItem icon={WandSparkles} label="直接动手" selected={mode === "edit"} disabled={running} onPress={() => chooseMode("edit")}/>
+    {menu === "mode" && <BottomSheet title="选择剪辑方式" close={() => setMenu(undefined)}>
+      <MenuItem icon={WandSparkles} label="直接剪辑" selected={mode === "edit"} disabled={running} onPress={() => chooseMode("edit")}/>
       <MenuItem icon={ClipboardList} label="只出方案" selected={mode === "plan"} disabled={running} onPress={() => chooseMode("plan")}/>
     </BottomSheet>}
     {recording ? <View style={styles.record}>
       <Mic size={18} color={theme.danger}/>
       <Text accessibilityLiveRegion="polite" style={ui.text}>正在录音，结束后可修改文字</Text>
-    </View> : <TextInput multiline value={text} onChangeText={change} maxLength={64000} style={styles.prompt}
+    </View> : <TextInput multiline value={text} onChangeText={update} maxLength={64000} style={styles.prompt}
       editable={!pending} placeholderTextColor={theme.secondary} selectionColor={theme.accent}
-      placeholder={running ? "补充一句，调整剪辑方向…" : "想怎么剪？"} accessibilityLabel="剪辑指令"/>}
+      placeholder={!online ? "重连中，可以先写下想法" : running ? "补充要求或调整方向…" : "告诉 AVE 你想怎么剪…"} accessibilityLabel="剪辑指令"/>}
     <View style={styles.toolbar}>
       {recording ? <>
         <IconButton icon={X} label="取消录音" onPress={() => handle(() => stop(false))}/>
@@ -138,13 +150,13 @@ export function Composer({ session, p, turn, run, transfer, busy, visible }: {
         <IconButton filled icon={Check} label="结束录音并转写" disabled={locked} onPress={() => handle(voice)}/>
       </> : <>
         <IconButton icon={Plus} label="添加素材" disabled={locked} onPress={() => openMenu("media")}/>
-        {running ? <Pressable accessibilityRole="button" style={styles.mode}
+        {running ? <Pressable accessibilityRole="button" style={styles.mode} disabled={!online}
           onPress={() => run(() => session.call("chat.stop", { turn: turn.id }))}>
           <Square size={12} color={theme.danger} fill={theme.danger}/>
           <Text style={ui.error}>停止</Text>
         </Pressable> : <Pressable accessibilityRole="button" accessibilityHint="选择剪辑模式"
-          style={styles.mode} onPress={() => openMenu("mode")} disabled={pending}>
-          <Text style={ui.small}>{mode === "edit" ? "直接动手" : "只出方案"}</Text>
+          style={styles.mode} onPress={() => openMenu("mode")} disabled={busy || pending}>
+          <Text style={ui.small}>{mode === "edit" ? "直接剪辑" : "只出方案"}</Text>
           <ChevronDown size={15} color={theme.secondary}/>
         </Pressable>}
         <View style={ui.grow}/>
@@ -156,8 +168,8 @@ export function Composer({ session, p, turn, run, transfer, busy, visible }: {
 }
 
 const styles = StyleSheet.create({
-  prompt: { color: theme.ink, fontSize: 16, lineHeight: 23, paddingHorizontal: 13, paddingVertical: 10,
-    minHeight: 46, maxHeight: 116, textAlignVertical: "top" },
+  prompt: { color: theme.ink, fontSize: 16, lineHeight: 23, paddingHorizontal: 13, paddingVertical: 9,
+    minHeight: 44, maxHeight: 116, textAlignVertical: "top" },
   record: { flexDirection: "row", alignItems: "center", gap: 8, padding: 12 },
   toolbar: { flexDirection: "row", alignItems: "center", flexWrap: "wrap" },
   mode: { flexDirection: "row", gap: 5, minHeight: 48, alignItems: "center", paddingHorizontal: 4 },
