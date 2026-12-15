@@ -111,7 +111,7 @@ function Monitor({ p, state, session, operator, online, busy, run, transfer, see
     });
   }
   const none = !p.timeline.frames ? "时间线为空" : !target ? "这里没有可对齐的原片" : undefined;
-  return <View style={{ paddingHorizontal: 14, paddingTop: 10, gap: 6 }}>
+  return <View style={ui.monitor}>
     <View style={ui.frame}>
       {visible && !failed && loaded.imageUri ? <Image source={{ uri: loaded.imageUri }} resizeMode="contain"
         accessibilityLabel="原片照片" style={{ width: "100%", height: "100%" }} onError={() => setFailure(job?.id)}/>
@@ -127,7 +127,7 @@ function Monitor({ p, state, session, operator, online, busy, run, transfer, see
         : operator ? <Button disabled={busy || !online} onPress={() => request()}>{source ? "生成原片代理" : "渲染成片预览"}</Button>
         : <Text style={ui.small}>等待工作站生成预览</Text>}
     </View>
-    <View style={ui.row}>
+    <View style={ui.wrap}>
       <Button disabled={busy || !p.timeline.frames} onPress={() => switchView(false)} kind={!source ? "selected" : "link"}>成片</Button>
       <Button disabled={busy || !p.timeline.frames} onPress={() => switchView(true)} kind={source ? "selected" : "link"}>原片代理</Button>
       <View style={ui.grow}/>
@@ -317,17 +317,22 @@ export function ReviewScreen(props: Props) {
     }
   }, [section]);
   return <>
-    <View style={[ui.bar, { flexWrap: "wrap", gap: 4 }]}>
-      {(["改动", "对话", "任务"] as Section[]).map(name =>
-        <Button key={name} kind={section === name ? "selected" : "link"}
-          onPress={() => name === section ? top() : select(name)}>
-          {name === "任务" && waiting.length ? "待批 " + waiting.length : name}
-        </Button>)}
-      <View style={ui.grow}/>
-      <Button kind="link" onPress={() => {
-        showMonitor(!monitor || scrolled);
-        top();
-      }}>{monitor && !scrolled ? "收起预览" : "看预览"}</Button>
+    <View style={ui.sectionBar}>
+      {(["改动", "对话", "任务"] as Section[]).map(name => {
+        const selected = section === name;
+        return <Pressable key={name} accessibilityRole="tab" accessibilityState={{ selected }}
+          style={({ pressed }) => [ui.sectionButton, (selected || pressed) && ui.selected]}
+          onPress={() => selected ? top() : select(name)}>
+          <Text style={[ui.buttonText, ui.sectionLabel]}>
+            {name === "任务" && waiting.length ? `任务 · ${waiting.length} 待批` : name}
+          </Text>
+        </Pressable>;
+      })}
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: monitor && !scrolled }}
+        style={({ pressed }) => [ui.sectionButton, pressed && ui.selected]}
+        onPress={() => { showMonitor(!monitor || scrolled); top(); }}>
+        <Text style={[ui.small, ui.sectionLabel]}>{monitor && !scrolled ? "收起预览" : "看预览"}</Text>
+      </Pressable>
     </View>
     {sheet && <Sheet value={sheet} close={() => setSheet(undefined)}
       jump={sheet.evidence.revision === p.revision && !busy ? jump : undefined}/>}

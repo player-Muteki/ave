@@ -9,6 +9,7 @@ const googleServices = process.env.AVE_ANDROID_GOOGLE_SERVICES;
 const config: ExpoConfig = {
   name: "AVE", slug: "ave-review", version: "2.0.0", platforms: ["android", "ios"],
   userInterfaceStyle: "dark", backgroundColor: "#191d24", orientation: "default",
+  icon: "./assets/ave.png",
   ios: {
     bundleIdentifier: "studio.ave.review", supportsTablet: true,
     infoPlist: {

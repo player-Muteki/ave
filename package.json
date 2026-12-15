@@ -23,6 +23,7 @@
     "test": "vitest run",
     "test:desktop": "node scripts/desktop-smoke.mjs",
     "package": "npm run build && python3 scripts/package_desktop.py",
+    "package:android": "bash scripts/package_android.sh",
     "generate:schema": "node packages/contracts/scripts/generate-schema.mjs --write",
     "check:boundaries": "python3 scripts/check_native_boundaries.py",
     "check": "npm run build && python3 scripts/check_project.py && npm test"

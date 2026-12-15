@@ -106,7 +106,7 @@ export function Composer({ session, p, turn, run, transfer, busy }: {
     transfer("上传素材", flow => mediaFromPhone(session, p, capture, flow));
   }
   const locked = busy || pending;
-  return <View style={[ui.pad, { gap: 7, paddingVertical: 10, backgroundColor: theme.panel }]}>
+  return <View style={ui.composer}>
     {expanded && <View style={ui.wrap}>
       <Button kind={mode === "plan" ? "selected" : undefined} onPress={() => setMode("plan")} disabled={running}>只出方案</Button>
       <Button kind={mode === "edit" ? "selected" : undefined} onPress={() => setMode("edit")} disabled={running}>直接动手</Button>
@@ -117,14 +117,17 @@ export function Composer({ session, p, turn, run, transfer, busy }: {
       editable={!pending && !recording} placeholderTextColor={theme.secondary}
       placeholder={recording ? "正在录音，完成后可校对文字" : running ? "补充指令或纠偏…" : "写下你想改的地方…"}
       accessibilityLabel="剪辑指令"/>
-    <View style={ui.row}>
-      <Button kind="link" onPress={() => setExpanded(!expanded)}>{expanded ? "收起" : "选项"}</Button>
-      <Button disabled={locked} onPress={() => handle(voice)} kind={recording ? "selected" : undefined}>{recording ? "结束录音" : "语音"}</Button>
-      <View style={ui.grow}/>
-      {recording ? <Button kind="danger" onPress={() => handle(() => stop(false))}>取消</Button>
-        : running ? <Button kind="danger" onPress={() => run(() => session.call("chat.stop", { turn: turn.id }))}>停止</Button>
-          : <Text style={ui.small}>{mode === "edit" ? "直接动手" : "只出方案"}</Text>}
-      <Button kind="primary" disabled={!text.trim() || locked || recording} onPress={send}>{running ? "插话" : "发送"}</Button>
+    <View style={[ui.wrap, ui.composerActions]}>
+      <View style={ui.wrap}>
+        <Button kind="link" onPress={() => setExpanded(!expanded)}>{expanded ? "收起" : "选项"}</Button>
+        <Button disabled={locked} onPress={() => handle(voice)} kind={recording ? "selected" : undefined}>{recording ? "结束录音" : "语音"}</Button>
+      </View>
+      <View style={ui.wrap}>
+        {recording ? <Button kind="danger" onPress={() => handle(() => stop(false))}>取消</Button>
+          : running ? <Button kind="danger" onPress={() => run(() => session.call("chat.stop", { turn: turn.id }))}>停止</Button>
+            : <Text style={ui.small}>{mode === "edit" ? "直接动手" : "只出方案"}</Text>}
+        <Button kind="primary" disabled={!text.trim() || locked || recording} onPress={send}>{running ? "插话" : "发送"}</Button>
+      </View>
     </View>
   </View>;
 }

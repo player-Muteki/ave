@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import type { ProjectRow } from "@ave/contracts";
@@ -44,27 +44,29 @@ function Pair({ fleet, close }: { fleet: Fleet; close(): void }) {
         <Text style={[ui.title, ui.grow]}>配对工作站</Text>
         <Button kind="link" disabled={pending} onPress={close}>取消</Button>
       </View>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
-        <Text style={ui.text}>在电脑的设备设置中创建配对码。只扫描你信任的工作站。</Text>
-        <Text style={ui.small}>手机名称</Text>
-        <TextInput style={ui.input} accessibilityLabel="手机名称" editable={!pending}
-          value={name} onChangeText={setName} maxLength={100}/>
-        {scan ? <>
-          <CameraView style={{ width: "100%", aspectRatio: 1 }} facing="back"
-            barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-            onBarcodeScanned={result => { void connect(result.data); }}/>
-          <Button onPress={() => setScan(false)}>关闭相机</Button>
-        </> : <>
-          <Button kind="primary" disabled={pending} onPress={() => void start()}>扫描二维码</Button>
-          <Text style={ui.small}>或粘贴一次性配对码</Text>
-          <TextInput style={ui.input} accessibilityLabel="一次性配对码" secureTextEntry value={code}
-            autoCapitalize="none" autoCorrect={false} maxLength={8192} onChangeText={setCode} editable={!pending}/>
-          <Button disabled={!code.trim() || pending} onPress={() => void connect(code)}>
-            {pending ? "正在验证…" : "连接"}
-          </Button>
-        </>}
-        {!!error && <Text accessibilityRole="alert" style={ui.error}>{error}</Text>}
-      </ScrollView>
+      <KeyboardAvoidingView style={ui.grow} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
+          <Text style={ui.text}>在电脑端打开「手机与设备」，生成一次性配对码。</Text>
+          <Text style={ui.small}>手机名称</Text>
+          <TextInput style={ui.input} accessibilityLabel="手机名称" editable={!pending}
+            value={name} onChangeText={setName} maxLength={100}/>
+          {scan ? <>
+            <CameraView style={ui.camera} facing="back"
+              barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+              onBarcodeScanned={result => { void connect(result.data); }}/>
+            <Button onPress={() => setScan(false)}>关闭相机</Button>
+          </> : <>
+            <Button kind="primary" disabled={pending} onPress={() => void start()}>扫描二维码</Button>
+            <Text style={ui.small}>或粘贴一次性配对码</Text>
+            <TextInput style={ui.input} accessibilityLabel="一次性配对码" secureTextEntry value={code}
+              autoCapitalize="none" autoCorrect={false} maxLength={8192} onChangeText={setCode} editable={!pending}/>
+            <Button disabled={!code.trim() || pending} onPress={() => void connect(code)}>
+              {pending ? "正在验证…" : "连接"}
+            </Button>
+          </>}
+          {!!error && <Text accessibilityRole="alert" style={ui.error}>{error}</Text>}
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   </Modal>;
 }
@@ -84,7 +86,7 @@ function Station({ host, fleet, run }: { host: HostRow; fleet: Fleet; run: Run }
     ]);
   }
   return <View style={ui.panel}>
-    <Pressable style={ui.row} accessibilityRole="button" accessibilityState={{ expanded: show }}
+    <Pressable style={ui.row} hitSlop={8} accessibilityRole="button" accessibilityState={{ expanded: show }}
       onPress={() => toggle(!show)}>
       <View style={ui.grow}>
         <Text style={ui.heading}>{host.name}</Text>
@@ -120,13 +122,16 @@ export function Workstations({ hosts, fleet, run, open, loading }: {
   ]);
   return <>
     <View style={ui.bar}>
-      <Text style={[ui.title, ui.grow]}>AVE · 审片</Text>
+      <View style={[ui.row, ui.grow]}>
+        <Text style={ui.brand}>AVE</Text>
+        <Text style={ui.small}>审片</Text>
+      </View>
       {hosts.length > 0 && <Button kind="link" onPress={() => pair(true)}>配对工作站</Button>}
     </View>
     {loading && !hosts.length ? <View style={ui.center}><ActivityIndicator color={theme.accent}/></View>
       : !hosts.length ? <View style={ui.center}>
-        <Text style={ui.title}>连接你的剪辑工作站</Text>
-        <Text style={[ui.text, { textAlign: "center" }]}>扫描电脑上的二维码，接收审片任务和审批请求。</Text>
+        <Text accessibilityRole="header" style={[ui.title, ui.emptyTitle]}>连接剪辑工作站</Text>
+        <Text style={[ui.small, ui.emptyDescription]}>在电脑端打开「手机与设备」，用手机扫描配对码，随时查看预览和审批请求。</Text>
         <Button kind="primary" onPress={() => pair(true)}>配对工作站</Button>
       </View> : <FlatList data={rows} keyExtractor={row => row.key}
         renderItem={({ item: { host, project, more } }) => {

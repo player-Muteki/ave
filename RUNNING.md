@@ -110,6 +110,8 @@ GPU 处理需要兼容的 CUDA、PyTorch 和显存余量。SAM 还要有锁定�
 
 ## 验收与打包
 
+Android 本地试用包可在 macOS 或 Linux 上从仓库根目录构建。准备 JDK 17、Android SDK（预生成后的 Gradle 配置指定 SDK、构建工具和 NDK 版本），设置 `JAVA_HOME` 与 `ANDROID_HOME`，安装锁定的 npm 依赖后运行 `npm run package:android`。生成的 `dist/release/AVE-<版本>-android-preview.apk` 内含应用资源，可直接安装到手机或模拟器，无需启动 Metro。该包使用 Expo 模板的测试签名，供本地安装和联调。
+
 ```sh
 npm run check
 python3 -m unittest discover -s scripts -p 'test_*.py'
