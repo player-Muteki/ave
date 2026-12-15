@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ActivityIndicator, AppState, BackHandler, KeyboardAvoidingView, Platform, StatusBar, Text, View } from "react-native";
+import { ChevronLeft } from "lucide-react-native";
+import { IconButton } from "./surface.js";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { getRandomBytes } from "expo-crypto";
 import { clearLastNotificationResponse, useLastNotificationResponse } from "expo-notifications";
@@ -113,13 +115,15 @@ function Inbox() {
     <StatusBar barStyle="light-content"/>
     <KeyboardAvoidingView style={ui.grow} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       {active && <View style={ui.bar}>
-        <Button kind="link" onPress={leave}>项目</Button>
+        <IconButton icon={ChevronLeft} label="返回项目列表" onPress={leave}/>
         <View style={ui.grow}>
           <Text numberOfLines={1} style={ui.heading}>{p?.name || "同步中…"}</Text>
           <Text numberOfLines={1} style={ui.small}>{active.name}
-            {p ? " · " + p.branches.find(b => b.id === p.activeBranch)?.name + " · v" + p.version : ""}</Text>
+            {p && " · " + (p.branches.find(b => b.id === p.activeBranch)?.name ?? "当前分支") + " · v" + p.version}</Text>
         </View>
-        <Text style={ui.small}>{active.role === "operator" ? "可操作" : "只读"}</Text>
+        <Text style={active.connected ? ui.small : ui.warning}>
+          {active.connected ? active.role === "operator" ? "可操作" : "只读" : "连接中"}
+        </Text>
       </View>}
       {!!error && <View accessibilityRole="alert" style={[ui.feedback, ui.row]}>
         <Text style={[ui.error, ui.grow]}>{error}</Text>

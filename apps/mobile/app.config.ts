@@ -8,8 +8,8 @@ const projectId = process.env.AVE_EAS_PROJECT_ID;
 const googleServices = process.env.AVE_ANDROID_GOOGLE_SERVICES;
 const config: ExpoConfig = {
   name: "AVE", slug: "ave-review", version: "2.0.0", platforms: ["android", "ios"],
-  userInterfaceStyle: "dark", backgroundColor: "#191d24", orientation: "default",
-  icon: "./assets/ave.png",
+  userInterfaceStyle: "dark", backgroundColor: "#121315", orientation: "default",
+  icon: "./src/assets/ave.png",
   ios: {
     bundleIdentifier: "studio.ave.review", supportsTablet: true,
     infoPlist: {

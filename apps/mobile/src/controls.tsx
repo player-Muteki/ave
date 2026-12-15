@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { AppState, Pressable, Text, TextInput, View } from "react-native";
+import { AppState, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useAudioRecorder, RecordingPresets, setAudioModeAsync, requestRecordingPermissionsAsync } from "expo-audio";
 import { File } from "expo-file-system";
 import { terminal, type Job, type Project, type Turn, type Prompt } from "@ave/contracts";
 import { statusText, versionOf, type Flow } from "@ave/client-sdk";
+import { ArrowUp, Camera, Check, ChevronDown, ClipboardList, Images, Mic, Plus, Square, WandSparkles, X, type LucideIcon } from "lucide-react-native";
+import { BottomSheet, IconButton, MenuItem } from "./surface.js";
 import { theme, ui } from "./theme.js";
 import { mediaFromPhone, speech } from "./media.js";
 import type { Fleet } from "./fleet.js";
@@ -12,14 +14,17 @@ export type Session = ReturnType<Fleet["session"]>;
 export type Run = (fn: () => Promise<unknown>) => void;
 export type Transfer = (name: string, fn: (flow: Flow) => Promise<void>) => void;
 
-export function Button({ children, onPress, kind, disabled, hint }: {
-  children: string; onPress(): void; kind?: "primary" | "link" | "selected" | "danger"; disabled?: boolean; hint?: string;
+export function Button({ children, onPress, kind, disabled, hint, icon: Icon }: {
+  children: string; onPress(): void; kind?: "primary" | "link" | "selected" | "danger"; disabled?: boolean; hint?: string; icon?: LucideIcon;
 }) {
+  const color = kind === "primary" ? theme.contrast : kind === "danger" ? theme.danger
+    : kind === "link" || kind === "selected" ? theme.accent : theme.ink;
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled, selected: kind === "selected" }}
     accessibilityHint={hint} disabled={disabled} onPress={onPress} style={({ pressed }) => [
       ui.button, kind && kind !== "danger" && ui[kind], { opacity: disabled ? .48 : pressed ? .72 : 1 },
-    ]}><Text style={[ui.buttonText, { color: kind === "primary" ? theme.contrast :
-      kind === "danger" ? theme.danger : kind === "link" || kind === "selected" ? theme.accent : theme.ink }]}>{children}</Text>
+    ]}>
+    {Icon && <Icon size={19} color={color} strokeWidth={1.8}/>}
+    <Text style={[ui.buttonText, { color }]}>{children}</Text>
   </Pressable>;
 }
 
@@ -29,14 +34,14 @@ export function Status({ value }: { value: Job["status"] | null | undefined }) {
     value === "succeeded" ? theme.ok : value === "running" ? theme.accent : theme.secondary }]}>{statusText[value]}</Text>;
 }
 
-export function Composer({ session, p, turn, run, transfer, busy }: {
-  session: Session; p: Project; turn: Turn | null; run: Run; transfer: Transfer; busy: boolean;
+export function Composer({ session, p, turn, run, transfer, busy, visible }: {
+  session: Session; p: Project; turn: Turn | null; run: Run; transfer: Transfer; busy: boolean; visible: boolean;
 }) {
   const [text, change] = useState("");
   const [mode, setMode] = useState<Prompt["mode"]>("edit");
   const [recording, setRecording] = useState(false);
   const [pending, setPending] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [menu, setMenu] = useState<"media" | "mode">();
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const running = !!turn && !terminal(turn.status);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -98,39 +103,69 @@ export function Composer({ session, p, turn, run, transfer, busy }: {
     handle(async () => {
       if (running) await session.call("chat.steer", { turn: turn.id, text });
       else await session.call("chat.ask", { ...versionOf(p), prompt: { text, mode } });
-      change(""); setExpanded(false);
+      change(""); Keyboard.dismiss();
     });
   }
   function add(capture: boolean) {
-    setExpanded(false);
+    setMenu(undefined);
     transfer("上传素材", flow => mediaFromPhone(session, p, capture, flow));
   }
   const locked = busy || pending;
+  function chooseMode(next: Prompt["mode"]) {
+    setMode(next);
+    setMenu(undefined);
+  }
+  function openMenu(next: "media" | "mode") {
+    Keyboard.dismiss();
+    setMenu(next);
+  }
+  if (!visible && !recording) return null;
   return <View style={ui.composer}>
-    {expanded && <View style={ui.wrap}>
-      <Button kind={mode === "plan" ? "selected" : undefined} onPress={() => setMode("plan")} disabled={running}>只出方案</Button>
-      <Button kind={mode === "edit" ? "selected" : undefined} onPress={() => setMode("edit")} disabled={running}>直接动手</Button>
-      <Button disabled={locked || recording} onPress={() => add(false)}>相册</Button>
-      <Button disabled={locked || recording} onPress={() => add(true)}>拍摄</Button>
-    </View>}
-    <TextInput multiline value={text} onChangeText={change} maxLength={64000} style={ui.input}
-      editable={!pending && !recording} placeholderTextColor={theme.secondary}
-      placeholder={recording ? "正在录音，完成后可校对文字" : running ? "补充指令或纠偏…" : "写下你想改的地方…"}
-      accessibilityLabel="剪辑指令"/>
-    <View style={[ui.wrap, ui.composerActions]}>
-      <View style={ui.wrap}>
-        <Button kind="link" onPress={() => setExpanded(!expanded)}>{expanded ? "收起" : "选项"}</Button>
-        <Button disabled={locked} onPress={() => handle(voice)} kind={recording ? "selected" : undefined}>{recording ? "结束录音" : "语音"}</Button>
-      </View>
-      <View style={ui.wrap}>
-        {recording ? <Button kind="danger" onPress={() => handle(() => stop(false))}>取消</Button>
-          : running ? <Button kind="danger" onPress={() => run(() => session.call("chat.stop", { turn: turn.id }))}>停止</Button>
-            : <Text style={ui.small}>{mode === "edit" ? "直接动手" : "只出方案"}</Text>}
-        <Button kind="primary" disabled={!text.trim() || locked || recording} onPress={send}>{running ? "插话" : "发送"}</Button>
-      </View>
+    {menu === "media" && <BottomSheet title="添加素材" close={() => setMenu(undefined)}>
+      <MenuItem icon={Images} label="从相册选择" disabled={locked} onPress={() => add(false)}/>
+      <MenuItem icon={Camera} label="拍摄素材" disabled={locked} onPress={() => add(true)}/>
+    </BottomSheet>}
+    {menu === "mode" && <BottomSheet title="剪辑模式" close={() => setMenu(undefined)}>
+      <MenuItem icon={WandSparkles} label="直接动手" selected={mode === "edit"} disabled={running} onPress={() => chooseMode("edit")}/>
+      <MenuItem icon={ClipboardList} label="只出方案" selected={mode === "plan"} disabled={running} onPress={() => chooseMode("plan")}/>
+    </BottomSheet>}
+    {recording ? <View style={styles.record}>
+      <Mic size={18} color={theme.danger}/>
+      <Text accessibilityLiveRegion="polite" style={ui.text}>正在录音，结束后可修改文字</Text>
+    </View> : <TextInput multiline value={text} onChangeText={change} maxLength={64000} style={styles.prompt}
+      editable={!pending} placeholderTextColor={theme.secondary} selectionColor={theme.accent}
+      placeholder={running ? "补充一句，调整剪辑方向…" : "想怎么剪？"} accessibilityLabel="剪辑指令"/>}
+    <View style={styles.toolbar}>
+      {recording ? <>
+        <IconButton icon={X} label="取消录音" onPress={() => handle(() => stop(false))}/>
+        <View style={ui.grow}/>
+        <IconButton filled icon={Check} label="结束录音并转写" disabled={locked} onPress={() => handle(voice)}/>
+      </> : <>
+        <IconButton icon={Plus} label="添加素材" disabled={locked} onPress={() => openMenu("media")}/>
+        {running ? <Pressable accessibilityRole="button" style={styles.mode}
+          onPress={() => run(() => session.call("chat.stop", { turn: turn.id }))}>
+          <Square size={12} color={theme.danger} fill={theme.danger}/>
+          <Text style={ui.error}>停止</Text>
+        </Pressable> : <Pressable accessibilityRole="button" accessibilityHint="选择剪辑模式"
+          style={styles.mode} onPress={() => openMenu("mode")} disabled={pending}>
+          <Text style={ui.small}>{mode === "edit" ? "直接动手" : "只出方案"}</Text>
+          <ChevronDown size={15} color={theme.secondary}/>
+        </Pressable>}
+        <View style={ui.grow}/>
+        <IconButton icon={Mic} label="语音输入" disabled={locked} onPress={() => handle(voice)}/>
+        <IconButton filled icon={ArrowUp} label={running ? "插话" : "发送"} disabled={!text.trim() || locked} onPress={send}/>
+      </>}
     </View>
   </View>;
 }
+
+const styles = StyleSheet.create({
+  prompt: { color: theme.ink, fontSize: 16, lineHeight: 23, paddingHorizontal: 13, paddingVertical: 10,
+    minHeight: 46, maxHeight: 116, textAlignVertical: "top" },
+  record: { flexDirection: "row", alignItems: "center", gap: 8, padding: 12 },
+  toolbar: { flexDirection: "row", alignItems: "center", flexWrap: "wrap" },
+  mode: { flexDirection: "row", gap: 5, minHeight: 48, alignItems: "center", paddingHorizontal: 4 },
+});
 
 export function Approval({ job, session, p, run }: { job: Job; session: Session; p: Project; run: Run }) {
   if (!job.approval || job.status !== "waiting") return null;

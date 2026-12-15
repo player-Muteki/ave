@@ -1,74 +1,36 @@
-import { useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { CameraView, useCameraPermissions } from "expo-camera";
+import { memo, useCallback, useState } from "react";
+import { ActivityIndicator, Alert, FlatList, Image, Pressable, StyleSheet, Text, TextInput, View, type ListRenderItemInfo } from "react-native";
+import { Ellipsis, Film, Monitor, Plus, Search, X } from "lucide-react-native";
 import type { ProjectRow } from "@ave/contracts";
 import { Button, Status, type Run } from "./controls.js";
 import type { Fleet, HostRow } from "./fleet.js";
 import { overview } from "./home.js";
 import { register } from "./notifications.js";
+import { Pair, Welcome } from "./pairing.js";
+import { BottomSheet, IconButton } from "./surface.js";
 import { theme, ui } from "./theme.js";
 
 type Row = { host: HostRow; key: string; project?: ProjectRow; more?: boolean };
 type OpenProject = (key: string, id: string) => void;
+const filters = ["全部", "待处理", "进行中"] as const;
+type Filter = typeof filters[number];
 
-function Pair({ fleet, close }: { fleet: Fleet; close(): void }) {
-  const [code, setCode] = useState("");
-  const [name, setName] = useState<string>(Platform.OS === "ios" ? "iPhone" : "Android");
-  const [error, setError] = useState("");
-  const [camera, request] = useCameraPermissions();
-  const [scan, setScan] = useState(false);
-  const [pending, setPending] = useState(false);
-  const reading = useRef(false);
-  async function connect(value: string) {
-    if (reading.current) return;
-    reading.current = true;
-    setPending(true); setScan(false); setError("");
-    try {
-      await fleet.add(value.trim(), name.trim() || "我的手机");
-      setCode(""); close();
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "配对失败，请重新扫码");
-    } finally { reading.current = false; setPending(false); }
-  }
-  async function start() {
-    try {
-      const allowed = camera?.granted || (await request()).granted;
-      setError(allowed ? "" : "相机未获授权，可以粘贴配对码。");
-      setScan(allowed);
-    } catch { setError("暂时无法打开相机"); }
-  }
-  return <Modal presentationStyle="pageSheet" visible onRequestClose={() => { if (!pending) close(); }}>
-    <SafeAreaView style={ui.page}>
-      <View style={ui.bar}>
-        <Text style={[ui.title, ui.grow]}>配对工作站</Text>
-        <Button kind="link" disabled={pending} onPress={close}>取消</Button>
-      </View>
-      <KeyboardAvoidingView style={ui.grow} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
-          <Text style={ui.text}>在电脑端打开「手机与设备」，生成一次性配对码。</Text>
-          <Text style={ui.small}>手机名称</Text>
-          <TextInput style={ui.input} accessibilityLabel="手机名称" editable={!pending}
-            value={name} onChangeText={setName} maxLength={100}/>
-          {scan ? <>
-            <CameraView style={ui.camera} facing="back"
-              barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-              onBarcodeScanned={result => { void connect(result.data); }}/>
-            <Button onPress={() => setScan(false)}>关闭相机</Button>
-          </> : <>
-            <Button kind="primary" disabled={pending} onPress={() => void start()}>扫描二维码</Button>
-            <Text style={ui.small}>或粘贴一次性配对码</Text>
-            <TextInput style={ui.input} accessibilityLabel="一次性配对码" secureTextEntry value={code}
-              autoCapitalize="none" autoCorrect={false} maxLength={8192} onChangeText={setCode} editable={!pending}/>
-            <Button disabled={!code.trim() || pending} onPress={() => void connect(code)}>
-              {pending ? "正在验证…" : "连接"}
-            </Button>
-          </>}
-          {!!error && <Text accessibilityRole="alert" style={ui.error}>{error}</Text>}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
-  </Modal>;
+function projects(host: HostRow, query: string, filter: Filter): Row[] {
+  const matches = host.library.rows.filter(project => {
+    if (!project.name.toLowerCase().includes(query) && !host.name.toLowerCase().includes(query)) return false;
+    const { value } = overview(project);
+    if (filter === "待处理") return value === "waiting";
+    if (filter === "进行中") return value === "running" || value === "queued";
+    return true;
+  });
+  const priority = (p: ProjectRow) => Number(overview(p).value === "waiting");
+  matches.sort((a, b) => priority(b) - priority(a) || b.updatedAt - a.updatedAt);
+  if (!matches.length && !host.library.moreRows && (query || filter !== "全部")) return [];
+  return [
+    { host, key: host.key },
+    ...matches.map(project => ({ host, project, key: host.key + project.id })),
+    ...(host.library.moreRows ? [{ host, key: host.key + "-more", more: true }] : []),
+  ];
 }
 
 function Station({ host, fleet, run }: { host: HostRow; fleet: Fleet; run: Run }) {
@@ -85,16 +47,17 @@ function Station({ host, fleet, run }: { host: HostRow; fleet: Fleet; run: Run }
       }) },
     ]);
   }
-  return <View style={ui.panel}>
-    <Pressable style={ui.row} hitSlop={8} accessibilityRole="button" accessibilityState={{ expanded: show }}
-      onPress={() => toggle(!show)}>
-      <View style={ui.grow}>
-        <Text style={ui.heading}>{host.name}</Text>
-        <Text style={ui.small}>{host.role === "operator" ? "可操作" : "只读"} · {host.problem || (host.connected ? "已连接" : "连接中")}</Text>
-      </View>
-      <Text style={[ui.small, { color: theme.accent }]}>{show ? "收起" : "连接选项"}</Text>
+  const connection = host.problem || (host.connected ? "已连接" : "连接中");
+  return <>
+    <Pressable style={styles.host} accessibilityRole="button" accessibilityHint="打开连接选项" onPress={() => toggle(true)}>
+      <Monitor size={17} color={theme.secondary}/>
+      <Text numberOfLines={1} style={[ui.small, ui.grow]}>{host.name}</Text>
+      <View style={[styles.dot, host.connected && styles.connected]}/>
+      <Text style={ui.small}>{host.problem ? "连接失败" : connection}</Text>
+      <Ellipsis color={theme.secondary} size={19}/>
     </Pressable>
-    {show && <>
+    {show && <BottomSheet title={host.name} close={() => toggle(false)}>
+      <Text style={ui.text}>{host.role === "operator" ? "可操作" : "只读"} · {connection}</Text>
       <Text style={ui.mono}>{host.key.slice(0, 12)} · {host.key.slice(-12)}</Text>
       <Text style={ui.small}>开启锁屏通知后，项目名称和等待事项会显示在系统通知中。</Text>
       <View style={ui.wrap}>
@@ -106,47 +69,90 @@ function Station({ host, fleet, run }: { host: HostRow; fleet: Fleet; run: Run }
         {!host.connected && <Button onPress={() => fleet.resume()}>重连</Button>}
         <Button kind="danger" onPress={forget}>从本机移除</Button>
       </View>
-    </>}
+    </BottomSheet>}
     {!!host.library.error && <Text style={ui.error}>{host.library.error}</Text>}
     {!host.library.rows.length && host.library.loaded && <Text style={ui.small}>这台工作站还没有项目</Text>}
-  </View>;
+    {!host.library.loaded && !host.connected && <Text style={ui.small}>{host.problem || "正在连接工作站…"}</Text>}
+  </>;
 }
+
+const ProjectItem = memo(function ProjectItem({ project, hostKey, open }: {
+  project: ProjectRow; hostKey: string; open: OpenProject;
+}) {
+  const status = overview(project);
+  const date = new Date(project.updatedAt);
+  const when = date.toDateString() === new Date().toDateString()
+    ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
+    : date.toLocaleDateString([], { month: "short", day: "numeric" });
+  return <Pressable accessibilityRole="button" style={({ pressed }) => [styles.project, pressed && styles.pressed]}
+    onPress={() => open(hostKey, project.id)}>
+    <Film size={19} color={theme.secondary} strokeWidth={1.6}/>
+    <View style={ui.grow}>
+      <Text style={ui.text} numberOfLines={1}>{project.name}</Text>
+      <View style={ui.row}>
+        <Text style={ui.small}>v{project.version}</Text>
+        {status.detail ? <Text style={[ui.small, ui.grow, status.value === "waiting" && ui.warning]} numberOfLines={1}>
+          {status.detail}
+        </Text> : <Status value={status.value}/>}
+      </View>
+    </View>
+    <Text style={ui.small}>{when}</Text>
+  </Pressable>;
+});
 
 export function Workstations({ hosts, fleet, run, open, loading }: {
   hosts: HostRow[]; fleet: Fleet; run: Run; open: OpenProject; loading: boolean;
 }) {
-  const [pairing, pair] = useState(false);
-  const rows: Row[] = hosts.flatMap(host => [
-    { host, key: host.key }, ...host.library.rows.map(project => ({ host, project, key: host.key + project.id })),
-    ...(host.library.moreRows ? [{ host, key: host.key + "-more", more: true }] : []),
-  ]);
+  const [pairing, pair] = useState<"scan" | "code">();
+  const [query, search] = useState("");
+  const [filter, select] = useState<Filter>("全部");
+  const rows = hosts.flatMap(host => projects(host, query.trim().toLowerCase(), filter));
+  const render = useCallback(({ item: { host, project, more } }: ListRenderItemInfo<Row>) => {
+    if (more) return <Button kind="link" onPress={() => run(() => fleet.session(host.key).library.more("rows"))}>加载更多项目</Button>;
+    if (!project) return <Station host={host} fleet={fleet} run={run}/>;
+    return <ProjectItem project={project} hostKey={host.key} open={open}/>;
+  }, [fleet, run, open]);
   return <>
-    <View style={ui.bar}>
-      <View style={[ui.row, ui.grow]}>
-        <Text style={ui.brand}>AVE</Text>
-        <Text style={ui.small}>审片</Text>
-      </View>
-      {hosts.length > 0 && <Button kind="link" onPress={() => pair(true)}>配对工作站</Button>}
+    <View style={styles.brand}>
+      <Image source={require("./assets/ave.png")} style={styles.logo} accessible={false}/>
+      <Text style={[ui.heading, ui.grow]}>AVE</Text>
+      {hosts.length > 0 && <IconButton icon={Plus} label="配对工作站" onPress={() => pair("scan")}/>}
     </View>
     {loading && !hosts.length ? <View style={ui.center}><ActivityIndicator color={theme.accent}/></View>
-      : !hosts.length ? <View style={ui.center}>
-        <Text accessibilityRole="header" style={[ui.title, ui.emptyTitle]}>连接剪辑工作站</Text>
-        <Text style={[ui.small, ui.emptyDescription]}>在电脑端打开「手机与设备」，用手机扫描配对码，随时查看预览和审批请求。</Text>
-        <Button kind="primary" onPress={() => pair(true)}>配对工作站</Button>
-      </View> : <FlatList data={rows} keyExtractor={row => row.key}
-        renderItem={({ item: { host, project, more } }) => {
-          if (more) return <Button onPress={() => run(() => fleet.session(host.key).library.more("rows"))}>更多项目</Button>;
-          if (!project) return <Station host={host} fleet={fleet} run={run}/>;
-          const status = overview(project);
-          return <Pressable accessibilityRole="button" style={({ pressed }) => [ui.pad, ui.line, pressed && { backgroundColor: theme.selected }]}
-            onPress={() => open(host.key, project.id)}>
-            <View style={ui.row}>
-              <Text style={[ui.heading, ui.grow]} numberOfLines={2}>{project.name}</Text>
-              <Status value={status.value}/>
-            </View>
-            <Text style={ui.small}>v{project.version} · {status.detail || new Date(project.updatedAt).toLocaleString()}</Text>
-          </Pressable>;
-        }}/>}
-    {pairing && <Pair fleet={fleet} close={() => pair(false)}/>}
+      : !hosts.length ? <Welcome pair={pair}/> : <>
+        <View style={styles.search}>
+          <Search size={18} color={theme.secondary}/>
+          <TextInput accessibilityLabel="搜索项目或工作站" style={[ui.grow, ui.text, styles.searchInput]} placeholder="搜索项目或工作站"
+            autoCorrect={false} placeholderTextColor={theme.secondary} value={query} onChangeText={search}/>
+          {!!query && <IconButton label="清空搜索" icon={X} onPress={() => search("")}/>}
+        </View>
+        <View style={ui.sectionBar}>
+          {filters.map(name => <Pressable key={name} accessibilityRole="tab" accessibilityState={{ selected: filter === name }}
+            style={[ui.sectionButton, filter === name && ui.activeTab]} onPress={() => select(name)}>
+            <Text style={filter === name ? ui.heading : ui.small}>{name}</Text>
+          </Pressable>)}
+        </View>
+        <FlatList data={rows} keyExtractor={row => row.key} renderItem={render}
+          keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.list}
+          ListEmptyComponent={<View style={ui.center}>
+            <Text style={ui.small}>{query ? "已加载的项目中没有匹配结果" : "暂无" + filter + "的项目"}</Text>
+          </View>}/>
+      </>}
+    {pairing && <Pair method={pairing} fleet={fleet} close={() => pair(undefined)}/>}
   </>;
 }
+
+const styles = StyleSheet.create({
+  brand: { flexDirection: "row", alignItems: "center", minHeight: 60, paddingLeft: 18, paddingRight: 8, gap: 8 },
+  logo: { width: 30, height: 30, borderRadius: 9 },
+  search: { flexDirection: "row", alignItems: "center", minHeight: 48, backgroundColor: theme.panel,
+    marginHorizontal: 16, marginVertical: 8, borderRadius: 15, paddingLeft: 14, gap: 9 },
+  searchInput: { minHeight: 48 },
+  list: { paddingHorizontal: 16, paddingBottom: 20, flexGrow: 1 },
+  host: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 52, marginTop: 10, paddingHorizontal: 5 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: theme.warn },
+  connected: { backgroundColor: theme.ok },
+  project: { minHeight: 68, flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 6,
+    paddingVertical: 10, borderRadius: 12 },
+  pressed: { backgroundColor: theme.panel },
+});
