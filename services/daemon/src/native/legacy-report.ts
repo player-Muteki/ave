@@ -91,6 +91,8 @@ const legacyItem = z.looseObject({
       }).optional(),
       info: legacyMediaInfo.optional(),
       offline: z.boolean().nullable().optional(),
+      /** An attached proxy. The original is what a render reads. */
+      proxy: z.unknown().optional(),
     }).optional(),
     Subclip: z.looseObject({
       parent: z.int().optional(),
@@ -309,6 +311,17 @@ export function analyseLegacy(bytes: Uint8Array, sourceSha256: string): Migratio
         reason: "旧工程按路径引用媒体，原生工程按内容哈希引用",
         decision: "确认该文件仍在原位置并重新登记哈希，或选择不迁移该素材",
       });
+      if (media.proxy !== null && media.proxy !== undefined) {
+        // A proxy is a lower-resolution stand-in the legacy engine may read
+        // while editing. An export reads the original either way, so the
+        // finished work is unchanged; what is lost is the proxy itself, which
+        // the native chain does not have and can regenerate from the original.
+        entries.push({
+          subject: `媒体 ${item.id} 的代理`, kind: "media", category: "needs_choice",
+          reason: "旧工程附带代理素材；原生链路不保留代理，迁移后按原始素材解码",
+          decision: "接受失去代理（成片不变，编辑时的解码更慢），或保留旧工程",
+        });
+      }
       continue;
     }
 

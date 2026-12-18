@@ -169,6 +169,19 @@ describe("a report names what the native chain would lose", () => {
     expect(entries[0]!.reason).toContain("生成器");
   });
 
+  it("reports an attached proxy, which the native chain does not keep", () => {
+    const document = real();
+    const media = Object.values<any>(document.project.items).find(item => item?.kind?.Media);
+    media.kind.Media.proxy = { File: { path: "synth.proxy.mp4" } };
+    const entries = reportOf(document).entries.filter(entry => entry.subject.includes("代理"));
+    expect(entries).toHaveLength(1);
+    // The export reads the original either way, so the work is unchanged and
+    // this is a decision rather than a loss.
+    expect(entries[0]!.category).toBe("needs_choice");
+    expect(entries[0]!.reason).toContain("不保留代理");
+    expect(entries[0]!.decision).toContain("成片不变");
+  });
+
   it("reports a clip whose source is a different size from the sequence", () => {
     const document = real();
     const media = Object.values<any>(document.project.items).find(item => item?.kind?.Media);
