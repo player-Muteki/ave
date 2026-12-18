@@ -33,6 +33,12 @@ const seq = z.int().nonnegative();
 export const AuthSchema = z.strictObject({
   type: z.literal("auth"), token: HashSchema, afterSeq: seq,
   pair: z.strictObject({ ticket: HashSchema, name: NameSchema }).optional(),
+  /**
+   * The protocol this client speaks. Absent means version 2, which is what
+   * every client built before the native backend sends, so an existing client
+   * keeps working without a change.
+   */
+  protocol: z.int().min(2).max(3).optional(),
 });
 export type Auth = z.infer<typeof AuthSchema>;
 export const RequestSchema = z.discriminatedUnion("type", [
@@ -40,7 +46,9 @@ export const RequestSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("call"), id: z.int().positive(), method: z.string().min(1).max(64), params: z.unknown() }),
 ]);
 export const ResponseSchema = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("ready"), role: RoleSchema, device: IdSchema, latest: seq }),
+  // The ready message names the protocol the connection settled on, so a
+  // client can tell which surface it is talking to.
+  z.strictObject({ type: z.literal("ready"), role: RoleSchema, device: IdSchema, latest: seq, protocol: z.int().min(2).max(3) }),
   z.strictObject({ type: z.literal("events"), events: z.array(EventSchema).min(1).max(128) }),
   z.strictObject({ type: z.literal("ok"), id: z.int().positive(), result: z.unknown() }),
   z.strictObject({ type: z.literal("error"), id: seq, code: z.string(), retryable: z.boolean(), sanitizedDetail: z.string() }),

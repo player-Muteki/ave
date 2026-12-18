@@ -10,6 +10,8 @@ import { Records, respond, publicKey } from "@ave/protocol";
 import { identityKey, type Actor } from "./devices.js";
 import { relayAddress, serveRelay } from "./relay.js";
 import { dispatcher } from "./rpc.js";
+import { nativeDispatcher } from "./native-rpc.js";
+import { isNativeMethod } from "@ave/contracts";
 import type { Studio } from "./studio.js";
 
 interface ListenOptions {
@@ -28,6 +30,8 @@ function lanUrls(port: number) {
 
 type Peer = {
   socket: WebSocket; actor?: Actor; alive: boolean; close(code: number): void;
+  /** The protocol this connection speaks, settled during the handshake. */
+  protocol: 2 | 3;
 };
 
 export async function listen(studio: Studio, options: ListenOptions = {}) {
@@ -79,6 +83,7 @@ export async function listen(studio: Studio, options: ListenOptions = {}) {
     for (const peer of peers) if (peer.actor?.device === device) peer.close(4003);
   }
 
+  const nativeDispatch = nativeDispatcher(studio.native);
   const dispatch = dispatcher(studio, {
     invite, revoke,
     phones: () => new Set([...peers].flatMap(({ actor }) =>
@@ -91,7 +96,7 @@ export async function listen(studio: Studio, options: ListenOptions = {}) {
     let unsubscribe: (() => void) | undefined;
     let sent = 0, acknowledged = 0, pending = 0, lastId = 0;
     const expires = setTimeout(() => close(4000), 10_000);
-    const peer: Peer = { socket, alive: true, close };
+    const peer: Peer = { socket, alive: true, close, protocol: 2 };
     peers.add(peer);
     function close(code: number) {
       if (!peers.delete(peer)) return;
@@ -120,6 +125,18 @@ export async function listen(studio: Studio, options: ListenOptions = {}) {
     }
     async function call(actor: Actor, id: number, method: string, params: unknown, body: Uint8Array) {
       try {
+        // A version 2 connection reaches only the version 2 surface, and a
+        // version 3 connection reaches both. A native method arriving on a
+        // version 2 connection is refused rather than served, so an old client
+        // can never be handed a payload it cannot parse.
+        if (peer.protocol === 3 && isNativeMethod(method)) {
+          // A native method carries no binary body, so a request that sent one
+          // is refused before it is dispatched.
+          if (body.length) editorFailure("INVALID_ARGUMENT", "请求参数无效");
+          const response = await nativeDispatch(actor, method, params, lifetime.signal);
+          send({ type: "ok", id, result: response.value });
+          return;
+        }
         const response = await dispatch(actor, method, params, body, lifetime.signal);
         send({ type: "ok", id, result: response.value }, response.body);
       } catch (error) {
@@ -151,7 +168,10 @@ export async function listen(studio: Studio, options: ListenOptions = {}) {
           const latest = studio.latest();
           if (auth.afterSeq > latest) editorFailure("NEEDS_RECONCILIATION", "本地进度超过工作站，请重新同步");
           sent = acknowledged = auth.afterSeq;
-          send({ type: "ready", ...peer.actor, latest });
+          // A client that declares nothing is version 2, which is what every
+          // client built before the native backend sends.
+          peer.protocol = auth.protocol === 3 ? 3 : 2;
+          send({ type: "ready", ...peer.actor, latest, protocol: peer.protocol });
           unsubscribe = studio.subscribe(pump);
           pump();
           return;
