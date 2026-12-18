@@ -25,7 +25,7 @@ function ExportDialog({clip,base,range,close,stamp}) {
 
 export function Collaboration({session,base,range,stamp,seek,preview,editing}) {
   const [panel,open]=useState("");
-  const {candidate,compare,versions}=session.read();
+  const {candidate,compare,versions,saving,warning}=session.read();
   const versionIndex=versions.indexOf(base);
   const dirty=versionIndex<0;
   const [a,b]=range;
@@ -49,10 +49,11 @@ export function Collaboration({session,base,range,stamp,seek,preview,editing}) {
         onClick={()=>{seek(a);open("export");}}/>
       <span className="grow"/>
       <button type="button" aria-label="版本历史" title="版本历史" disabled={editing || !!candidate}
-        onClick={()=>open("history")}><History/>{dirty ? "草稿" : "v"+(versions.length-versionIndex)}</button>
-      <button type="button" className={dirty ? "primary" : undefined} disabled={!dirty || editing || !!candidate}
-        onClick={()=>session.checkpoint()}><Save/>暂存</button>
+        onClick={()=>open("history")}><History/>{dirty ? "草稿" : "v"+(base.number??versions.length-versionIndex)}</button>
+      <button type="button" className={dirty ? "primary" : undefined} disabled={!dirty || saving || editing || !!candidate} aria-busy={!!saving}
+        onClick={()=>session.checkpoint()}><Save/>{saving?"暂存中…":"暂存"}</button>
     </div>
+    {warning && <button className="studio-status" role="alert" onClick={()=>session.set({warning:""})}>{warning}</button>}
     {candidate && <div className="cut-decision">
       <div><b>AI 候选 · {candidate.label}</b>{candidate.skipped && <small>已跳过保护区间</small>}
         <span className="grow"/><IconButton label="放弃候选" icon={X} onClick={clear}/></div>
@@ -67,10 +68,10 @@ export function Collaboration({session,base,range,stamp,seek,preview,editing}) {
       </div>
     </div>}
     {panel==="history" && <Modal title="版本历史" close={close}><div className="cut-versions">
-      {versions.map((v,i)=><div key={versions.length-i}><b>v{versions.length-i}</b><span>{v.label}</span>
+      {versions.map((v,i)=><div key={versions.length-i}><b>v{v.number??versions.length-i}</b><span>{v.label}</span>
         <small>{v.parts.length} 段 · {v.captions.length} 条字幕</small>
         {v===base ? <small>当前</small> : <button onClick={()=>{
-          session.save(v,"恢复自 v"+(versions.length-i));seek(v.parts[0][0]);close();
+          session.save(v,"恢复自 v"+(v.number??versions.length-i));seek(v.parts[0][0]);close();
         }}>恢复</button>}</div>)}
     </div></Modal>}
     {panel==="export" && <ExportDialog {...{base,clip:session.clip,range,close,stamp}}/>}

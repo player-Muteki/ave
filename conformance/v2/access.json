@@ -1,17 +1,19 @@
 {
   "protocol": 2,
   "viewer": [
-    "project.list", "project.get", "chat.page", "review.list", "review.current",
+    "version.list", "project.list", "project.get", "chat.page", "review.list", "review.current",
     "job.list", "job.get", "download.chunk"
   ],
   "pairedOnly": ["notification.subscribe"],
   "operator": [
-    "chat.ask", "chat.steer", "chat.stop", "review.decide",
+    "project.create", "project.rename", "branch.fork", "branch.switch", "chat.ask", "chat.steer", "chat.stop", "review.decide",
     "job.proxy", "job.preview", "job.approve", "job.cancel", "voice.transcribe",
     "upload.begin", "upload.chunk", "upload.abort", "upload.finish"
   ],
   "owner": [
-    "workstation.activity", "project.create", "project.rename", "project.archive", "project.notify", "project.run", "project.navigate", "branch.fork", "branch.switch", "branch.archive",
+    "version.panel", "version.draft", "version.capture",
+    "version.checkout", "version.merge", "version.commit", "version.sync",
+    "workstation.activity", "project.archive", "project.notify", "project.run", "project.navigate", "branch.archive",
     "cut.enter", "cut.current", "cut.save", "cut.discard", "job.export", "job.document", "device.invite", "device.list", "device.revoke",
     "worker.list", "model.catalog", "model.prefer", "model.login", "model.cancel", "model.logout"
   ]

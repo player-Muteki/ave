@@ -4,7 +4,7 @@ import { useAudioRecorder, RecordingPresets, setAudioModeAsync, requestRecording
 import { File } from "expo-file-system";
 import { terminal, type Job, type Project, type Turn, type Prompt } from "@ave/contracts";
 import { statusText, versionOf, type Flow } from "@ave/client-sdk";
-import { ArrowUp, Camera, Check, ChevronDown, ClipboardList, Images, Mic, Plus, Square, WandSparkles, X, type LucideIcon } from "lucide-react-native";
+import { ArrowUp, Camera, FolderOpen, Check, ChevronDown, ClipboardList, Images, Mic, Plus, Square, WandSparkles, X, type LucideIcon } from "lucide-react-native";
 import { BottomSheet, IconButton, MenuItem } from "./surface.js";
 import { theme, ui } from "./theme.js";
 import { mediaFromPhone, speech } from "./media.js";
@@ -35,7 +35,8 @@ export function Status({ value }: { value: Job["status"] | null | undefined }) {
     value === "succeeded" ? theme.ok : value === "running" ? theme.accent : theme.secondary }]}>{statusText[value]}</Text>;
 }
 
-export function Composer({ session, p, turn, run, transfer, busy, visible, draftKey, drafts, online }: {
+export function Composer({ quote, clearQuote, session, p, turn, run, transfer, busy, visible, draftKey, drafts, online }: {
+  quote: string; clearQuote(): void;
   session: Session; p: Project; turn: Turn | null; run: Run; transfer: Transfer; busy: boolean; visible: boolean;
   draftKey: string; drafts: Drafts; online: boolean;
 }) {
@@ -47,6 +48,11 @@ export function Composer({ session, p, turn, run, transfer, busy, visible, draft
     else drafts.delete(draftKey);
     change(next);
   }
+  useEffect(() => {
+    if (!quote) return;
+    update([text, quote].filter(Boolean).join(" ") + " ");
+    clearQuote();
+  }, [quote]);
   const [recording, setRecording] = useState(false);
   const [pending, setPending] = useState(false);
   const [menu, setMenu] = useState<"media" | "mode">();
@@ -114,7 +120,7 @@ export function Composer({ session, p, turn, run, transfer, busy, visible, draft
       if (alive.current) Keyboard.dismiss();
     });
   }
-  function add(capture: boolean) {
+  function add(capture: boolean | "file") {
     setMenu(undefined);
     transfer("上传素材", flow => mediaFromPhone(session, p, capture, flow));
   }
@@ -131,6 +137,7 @@ export function Composer({ session, p, turn, run, transfer, busy, visible, draft
   return <View style={ui.composer}>
     {menu === "media" && <BottomSheet title="添加素材" close={() => setMenu(undefined)}>
       <MenuItem icon={Images} label="从相册选择" disabled={locked} onPress={() => add(false)}/>
+      <MenuItem icon={FolderOpen} label="从文件选择" disabled={locked} onPress={() => add("file")}/>
       <MenuItem icon={Camera} label="拍摄素材" disabled={locked} onPress={() => add(true)}/>
     </BottomSheet>}
     {menu === "mode" && <BottomSheet title="选择剪辑方式" close={() => setMenu(undefined)}>

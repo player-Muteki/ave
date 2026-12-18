@@ -78,6 +78,14 @@ export class Delivery {
       : this.render(job.project, input, revision, child, step));
   }
 
+  // Full-resolution internal intermediate only. No published job, path or download grant.
+  async mergeInput(project: string, revision: Revision, signal = new AbortController().signal) {
+    const input = { kind: "export", options: { format: "prores", burnCaptions: true } } as const;
+    const result = await guardMemory(renderMemory(revision, input), signal, child =>
+      this.render(project, input, revision, child, () => {}));
+    return result.blob;
+  }
+
   private async render(project: string, input: Exclude<Job["input"], { kind: "worker" | "document" }>, revision: Revision,
     signal: AbortSignal, step: (value: string) => void): Promise<JobResult> {
     const tmp = await this.film.staging.create("render");

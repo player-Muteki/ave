@@ -129,7 +129,7 @@ export class Assistant {
     let delivery: Job | undefined;
     const attachments = new Map<string, VideoLink>();
     const context: ToolContext = {
-      studio: this.studio, project, mode: input.mode, scratch: new Scratch(skillFiles), turn, vision: false,
+      studio: this.studio, project, mode: input.mode, userRequest: input.text, scratch: new Scratch(skillFiles), turn, vision: false,
       get needsReview() {
         return this.mode === "edit" && (this.project.selfReview === "watch" || this.project.selfReview === "refine");
       },
@@ -176,6 +176,9 @@ export class Assistant {
           "The tool attaches a clickable local video to your reply. Do not substitute task IDs, paths, or markdown. " +
           "Distinguish a local AVE attachment from public sharing. Check the tool result before claiming success. " +
           "Do not invent a library, download page or public URL. Local links work only in AVE. " +
+          "For video version questions always refresh filmcraft_inspect kind=versions, including next pages. " +
+          "Match the original by label and series. Manual checkpoints and AI edits share the same graph. " +
+          "Project.version is a concurrency counter, never a video version number. Use send_video target=current for the active edit. " +
           "Mode: " + input.mode + ". Project: " + JSON.stringify({ name: project.name, version: project.version, selfReview: project.selfReview }),
         ],
       });

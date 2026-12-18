@@ -1,4 +1,4 @@
-// Preview-only. Each conversation and source keeps its own immutable edit snapshots.
+// Desktop sessions synchronize with the daemon. Each conversation and source keeps its own immutable edit snapshots.
 import {slicePart} from "./sequence.js";
 const sessions = new Map();
 const recent = new Map();
@@ -28,11 +28,13 @@ export function cutSession(branch, clip, duration) {
         session.lastEdit=next;
         const history=[...state.history.slice(0,merge ? state.cursor : state.cursor+1),next];
         set({history,cursor:history.length-1,candidate:null,compare:false});
+        session.changed?.();
       },
       checkpoint() {
         const current=session.current();
         if(session.draft || state.candidate || state.versions.includes(current)) return;
         session.lastGesture=null;
+        if(session.persist)return session.persist(current);
         set({versions:[current,...state.versions]});
       }
     };

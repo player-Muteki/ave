@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Check, X, type LucideIcon } from "lucide-react-native";
 import { theme, ui } from "./theme.js";
@@ -35,14 +35,21 @@ export function BottomSheet({ title, close, children, locked = false }: {
   title: string; close(): void; children: ReactNode; locked?: boolean;
 }) {
   const insets = useSafeAreaInsets();
-  return <Modal transparent visible animationType="fade" statusBarTranslucent
+  const swipe = PanResponder.create({
+    onMoveShouldSetPanResponder: (_, g) => !locked && g.dy > 8 && g.dy > Math.abs(g.dx),
+    onPanResponderRelease: (_, g) => { if (!locked && (g.dy > 40 || g.vy > .6)) close(); },
+  });
+  return <Modal transparent visible animationType="slide" statusBarTranslucent
     onRequestClose={() => { if (!locked) close(); }}>
     <View style={[styles.overlay, { paddingTop: insets.top + 12 }]}>
       <Pressable accessible={false} disabled={locked} style={StyleSheet.absoluteFill} onPress={close}/>
       <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
+        <View {...swipe.panHandlers}>
+        <View style={{alignSelf:"center", width:34, height:4, marginTop:10, borderRadius:2, backgroundColor:theme.secondary}}/>
         <View style={styles.header}>
           <Text accessibilityRole="header" numberOfLines={2} style={[ui.heading, ui.grow]}>{title}</Text>
           <IconButton icon={X} label="关闭" disabled={locked} onPress={close}/>
+        </View>
         </View>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>{children}</ScrollView>
       </View>

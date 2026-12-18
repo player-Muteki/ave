@@ -25,6 +25,7 @@ if (process.isMainFrame && location.href === "ave://studio/index.html") {
   }, true);
 
   contextBridge.exposeInMainWorld("ave", {
+    capture: (params, bytes) => invoke("capture", params, bytes),
     status: () => invoke("status"),
     lan: enabled => invoke("lan", enabled),
     call: (method, params) => invoke("call", method, params),
