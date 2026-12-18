@@ -162,6 +162,17 @@ async function enginesWithoutFilmCraft(): Promise<string> {
   return engines;
 }
 
+/**
+ * A backup stand-in for suites that check the dispatcher's own rules. The real
+ * backup writes and re-reads the document against a content store, which
+ * `native-backup.test.ts` covers.
+ */
+const backup = async (read: { document: Uint8Array; legacyAssets: readonly unknown[] }) => ({
+  directory: join(root, "backups", "stand-in"),
+  document: read.document,
+  media: read.legacyAssets.length,
+});
+
 describe("a daemon with no FilmCraft installed", () => {
   it("starts, reads legacy projects and serves the native chain", async () => {
     const engines = await enginesWithoutFilmCraft();
@@ -224,7 +235,8 @@ describe("a daemon with no FilmCraft installed", () => {
       const dispatch = nativeDispatcher(studio.native, async () => ({
         document,
         hash: (await import("@ave/cas")).sha256Bytes(document),
-        assets: await readLegacyAssets(studio.cas, [{
+        legacyAssets: [] as never[],
+      assets: await readLegacyAssets(studio.cas, [{
           id: "L", item: 8, name: "legacy.mov",
           source: { sha256: legacy.sha256, bytes: legacy.bytes, mediaType: legacy.mediaType },
           info: {
@@ -232,7 +244,7 @@ describe("a daemon with no FilmCraft installed", () => {
             fps: null, video: true, audio: !!legacy.audioRate, sampleRate: legacy.audioRate ?? 0, streams: [],
           },
         } as never]),
-      }));
+      }), backup);
       const migrated = await dispatch(
         { role: "owner", device: randomUUID() },
         "native.migration.execute", { project: randomUUID(), name: "无旧引擎迁移" },

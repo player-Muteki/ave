@@ -36,7 +36,19 @@ const ASSETS = [{
 
 const source = (): LegacyRevisionSource => ({
   document, hash: sha256Bytes(document), assets: ASSETS,
+  legacyAssets: [],
 });
+
+/** Where a backup for this run is recorded, so a result can name it. */
+const backups: { directory: string; media: number }[] = [];
+const backup = async (read: LegacyRevisionSource) => {
+  // The real backup writes and re-reads the document; this stand-in records
+  // that it was asked, so the dispatcher's own rules can be checked without a
+  // content store. `native-backup.test.ts` covers the backup itself.
+  const directory = join(root, "backups", backups.length.toString());
+  backups.push({ directory, media: read.legacyAssets.length });
+  return { directory, document: read.document, media: read.legacyAssets.length };
+};
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "ave-migrate-rpc-"));
@@ -45,7 +57,7 @@ beforeEach(async () => {
   await cas.initialize();
   const { DatabaseSync } = await import("node:sqlite");
   service = new NativeProjectService(new DatabaseSync(join(root, "ave.sqlite")), cas, root);
-  dispatch = nativeDispatcher(service, async () => source());
+  dispatch = nativeDispatcher(service, async () => source(), backup);
 });
 
 afterEach(async () => {
@@ -184,8 +196,8 @@ describe("executing a migration creates a native project", () => {
 
   it("refuses a legacy revision whose document no longer matches its hash", async () => {
     const tampered = nativeDispatcher(service, async () => ({
-      document, hash: "b".repeat(64), assets: ASSETS,
-    }));
+      document, hash: "b".repeat(64), assets: ASSETS, legacyAssets: [],
+    }), backup);
     await expect(tampered(owner(), "native.migration.execute", { project: PROJECT, name: "被改过" }))
       .rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
   });
@@ -196,8 +208,8 @@ describe("executing a migration creates a native project", () => {
     seq.video_tracks[0].transitions = [{ effect: "dissolve" }];
     const changed = new TextEncoder().encode(JSON.stringify(raw));
     const withTransition = nativeDispatcher(service, async () => ({
-      document: changed, hash: sha256Bytes(changed), assets: ASSETS,
-    }));
+      document: changed, hash: sha256Bytes(changed), assets: ASSETS, legacyAssets: [],
+    }), backup);
     await expect(withTransition(owner(), "native.migration.execute", { project: PROJECT, name: "有转场" }))
       .rejects.toMatchObject({ code: "NEEDS_RECONCILIATION" });
   });
@@ -271,8 +283,8 @@ describe("executing a migration creates a native project", () => {
     seq.video_tracks[0].items[0].name = "改名";
     const changed = new TextEncoder().encode(JSON.stringify(raw));
     const other = nativeDispatcher(service, async () => ({
-      document: changed, hash: sha256Bytes(changed), assets: ASSETS,
-    }));
+      document: changed, hash: sha256Bytes(changed), assets: ASSETS, legacyAssets: [],
+    }), backup);
     const result = await other(owner(), "native.migration.execute", { project: PROJECT, name: "B" });
     expect((result.value as { resumed: boolean }).resumed).toBe(false);
     expect(service.listProjects()).toHaveLength(2);
@@ -365,9 +377,9 @@ describe("executing a migration creates a native project", () => {
     seq.video_tracks[0].transitions = [{ effect: "dissolve" }];
     const changed = new TextEncoder().encode(JSON.stringify(raw));
     const withPrerender = nativeDispatcher(service, async () => ({
-      document: changed, hash: sha256Bytes(changed),
+      document: changed, hash: sha256Bytes(changed), legacyAssets: [],
       assets: [...ASSETS, { id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const }],
-    }));
+    }), backup);
     const result = await withPrerender(owner(), "native.migration.execute", {
       project: PROJECT, name: "预渲染",
       prerendered: [{
@@ -394,8 +406,8 @@ describe("executing a migration creates a native project", () => {
 
   it("refuses media the caller never registered", async () => {
     const unregistered = nativeDispatcher(service, async () => ({
-      document, hash: sha256Bytes(document), assets: [],
-    }));
+      document, hash: sha256Bytes(document), assets: [], legacyAssets: [],
+    }), backup);
     await expect(unregistered(owner(), "native.migration.execute", { project: PROJECT, name: "未登记" }))
       .rejects.toMatchObject({ code: "NEEDS_RECONCILIATION" });
   });

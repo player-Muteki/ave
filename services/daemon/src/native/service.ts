@@ -67,6 +67,8 @@ export interface CreateNativeProject {
     readonly legacySamples: number;
     readonly nativeSamples: number;
     readonly lostEditability: readonly { subject: string; lost: string }[];
+    readonly backupDirectory: string;
+    readonly backupMedia: number;
   };
 }
 
@@ -759,6 +761,8 @@ export class NativeProjectService {
         legacySamples: input.origin!.legacySamples,
         nativeSamples: input.origin!.nativeSamples,
         lostEditability: input.origin!.lostEditability.map(entry => ({ ...entry })),
+        backupDirectory: input.origin!.backupDirectory,
+        backupMedia: input.origin!.backupMedia,
         createdAt: now,
       };
       this.migrations.record(record);

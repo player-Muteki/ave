@@ -99,6 +99,17 @@ async function makeSource(): Promise<string> {
   return output;
 }
 
+/**
+ * A backup stand-in for suites that check the dispatcher's own rules. The real
+ * backup writes and re-reads the document against a content store, which
+ * `native-backup.test.ts` covers.
+ */
+const backup = async (read: { document: Uint8Array; legacyAssets: readonly unknown[] }) => ({
+  directory: join(root, "backups", "stand-in"),
+  document: read.document,
+  media: read.legacyAssets.length,
+});
+
 describe("a migration needs no legacy engine", () => {
   it("reports and executes without starting the legacy binary", async () => {
     const cas = new ContentAddressedStore(join(root, "cas"));
@@ -118,6 +129,7 @@ describe("a migration needs no legacy engine", () => {
     const source: LegacyRevisionSource = {
       document,
       hash: sha256Bytes(document),
+      legacyAssets: [] as never[],
       assets: await readLegacyAssets(cas, [{
         id: "A", item: 8, name: "source.mov",
         source: { sha256: asset.sha256, bytes: asset.bytes, mediaType: asset.mediaType },
@@ -127,7 +139,7 @@ describe("a migration needs no legacy engine", () => {
         },
       } as never]),
     };
-    const dispatch = nativeDispatcher(service, async () => source);
+    const dispatch = nativeDispatcher(service, async () => source, backup);
     const project = randomUUID();
 
     const report = await dispatch(

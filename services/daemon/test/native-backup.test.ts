@@ -1,0 +1,103 @@
+/**
+ * P7: the backup taken before a migration.
+ *
+ * The plan requires an older application to be able to open the legacy project
+ * from a backup taken before the migration. These checks use a real content
+ * store and a real file, because a backup that is only asserted to exist is not
+ * a way back.
+ */
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ContentAddressedStore, sha256Bytes } from "@ave/cas";
+import { backupLegacyProject } from "../src/native/legacy-backup.js";
+
+const directories: string[] = [];
+let root: string;
+let cas: ContentAddressedStore;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "ave-backup-"));
+  directories.push(root);
+  cas = new ContentAddressedStore(join(root, "cas"));
+  await cas.initialize();
+});
+
+afterEach(async () => {
+  while (directories.length) await rm(directories.pop()!, { recursive: true, force: true });
+});
+
+/** A real media file in the content store, and the asset a revision records. */
+async function media(name: string) {
+  const file = join(root, name);
+  await writeFile(file, `bytes of ${name}`);
+  const blob = await cas.importFile(file, "video/mp4");
+  return {
+    id: blob.sha256.slice(0, 8), item: 1, name,
+    source: blob,
+    info: {
+      format: "mov", duration: 1, frames: 1, width: 16, height: 16, fps: null,
+      video: true, audio: false, sampleRate: 0, streams: [],
+    },
+  };
+}
+
+describe("a backup taken before a migration", () => {
+  it("holds the document that was read, and it still hashes to what was migrated", async () => {
+    const document = new TextEncoder().encode(JSON.stringify({ format: "filmcraft.project" }));
+    const taken = await backupLegacyProject({
+      root, project: "p1", revision: "r1",
+      document, hash: sha256Bytes(document), assets: [], cas,
+    });
+    const written = new Uint8Array(await readFile(join(taken.directory, "project.fcproj")));
+    // The backup is the document the migration read, not a copy of something else.
+    expect(sha256Bytes(written)).toBe(sha256Bytes(document));
+    expect(taken.document.length).toBe(document.length);
+    // It lives beside the projects, not inside the one being migrated.
+    expect(taken.directory).toBe(join(root, "backups", "p1", "r1"));
+  });
+
+  it("links every media file the revision referenced", async () => {
+    const a = await media("a.mp4");
+    const b = await media("b.mp4");
+    const document = new TextEncoder().encode("{}");
+    const taken = await backupLegacyProject({
+      root, project: "p2", revision: "r2",
+      document, hash: sha256Bytes(document), assets: [a, b], cas,
+    });
+    expect(taken.media).toBe(2);
+    const files = await readdir(join(taken.directory, "media"));
+    expect(files.length).toBe(2);
+    // The linked bytes are the stored content, so a backup cannot drift from it.
+    for (const asset of [a, b]) {
+      const linked = await readFile(join(taken.directory, "media", `${asset.id}-${asset.name}`));
+      expect(sha256Bytes(new Uint8Array(linked))).toBe(asset.source.sha256);
+    }
+    // Linking keeps one copy of the content rather than two.
+    const info = await stat(join(taken.directory, "media", `${a.id}-${a.name}`));
+    expect(info.nlink).toBeGreaterThan(1);
+  });
+
+  it("refuses when the document does not match the hash the revision recorded", async () => {
+    // A backup that does not match what was migrated is not a way back.
+    const document = new TextEncoder().encode("{}");
+    await expect(backupLegacyProject({
+      root, project: "p3", revision: "r3",
+      document, hash: "b".repeat(64), assets: [], cas,
+    })).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+  });
+
+  it("refuses when a media file the revision recorded is not in the store", async () => {
+    // A stored object is read-only, so the way a revision's media goes wrong is
+    // that the store no longer holds it. A backup that claimed to hold it would
+    // be a way back that does not exist.
+    const asset = await media("missing.mp4");
+    const absent = { ...asset, source: { ...asset.source, sha256: "c".repeat(64) } };
+    const document = new TextEncoder().encode("{}");
+    await expect(backupLegacyProject({
+      root, project: "p4", revision: "r4",
+      document, hash: sha256Bytes(document), assets: [absent], cas,
+    })).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+  });
+});

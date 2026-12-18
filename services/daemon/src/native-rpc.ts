@@ -90,6 +90,11 @@ type NativeHandlers = {
 export type LegacyRevisionResolver =
   (project: string, revision?: string) => Promise<LegacyRevisionSource>;
 
+/** Take the backup a migration needs before it changes anything. */
+export type LegacyBackup = (
+  source: LegacyRevisionSource, project: string, revision: string,
+) => Promise<{ directory: string; document: Uint8Array; media: number }>;
+
 /**
  * A migration needs a legacy revision, and this build only serves one when the
  * daemon was given a way to read it. Without one the method is refused rather
@@ -104,7 +109,11 @@ async function resolveLegacy(
   return legacy(project, revision);
 }
 
-export function nativeDispatcher(service: NativeProjectService, legacy?: LegacyRevisionResolver) {
+export function nativeDispatcher(
+  service: NativeProjectService,
+  legacy?: LegacyRevisionResolver,
+  backup?: LegacyBackup,
+) {
   const handlers: NativeHandlers = {
     "native.project.list": async p => {
       // The service lists through its own store; there is no legacy project in it.
@@ -246,9 +255,16 @@ export function nativeDispatcher(service: NativeProjectService, legacy?: LegacyR
           nativeSamples: previous.nativeSamples,
           mapped: previous.mapping.length,
           resumed: true,
+          // A resumed migration reports the backup the first run took.
+          backup: { directory: previous.backupDirectory, media: previous.backupMedia },
           lostEditability: previous.lostEditability,
         } as never;
       }
+      // The plan requires an older application to be able to open the legacy
+      // project from a backup taken before the migration. A migration that
+      // cannot take that backup does not run.
+      if (!backup) editorFailure("CAPABILITY_UNAVAILABLE", "此运行没有接入迁移前备份，迁移不可用");
+      const taken = await backup(source, p.project, p.revision ?? "active");
       const migrated = await migrateRevision(source, p.prerendered);
       const created = await service.create({
         name: p.name,
@@ -270,6 +286,8 @@ export function nativeDispatcher(service: NativeProjectService, legacy?: LegacyR
           legacySamples: migrated.legacySamples,
           nativeSamples: migrated.nativeSamples,
           lostEditability: migrated.lostEditability,
+          backupDirectory: taken.directory,
+          backupMedia: taken.media,
           ...(p.prerendered ? { prerendered: p.prerendered } : {}),
         },
       });
@@ -286,6 +304,7 @@ export function nativeDispatcher(service: NativeProjectService, legacy?: LegacyR
         mapped: migrated.mapping.length,
         resumed: false,
         lostEditability: migrated.lostEditability,
+        backup: { directory: taken.directory, media: taken.media },
       } as never;
     },
     // The legacy tool history is shown, never copied into the native project.

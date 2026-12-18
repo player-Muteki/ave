@@ -47,6 +47,9 @@ export const MigrationRecordSchema = z.strictObject({
     subject: z.string().min(1).max(512),
     lost: z.string().min(1).max(2048),
   })).max(65536).default([]),
+  /** Where the backup taken before this migration lives, and how much media it holds. */
+  backupDirectory: z.string().min(1).max(4096),
+  backupMedia: z.int().nonnegative(),
   createdAt: z.int(),
 });
 

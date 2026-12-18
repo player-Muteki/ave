@@ -24,6 +24,8 @@ export interface LegacyRevisionSource {
   readonly document: Uint8Array;
   /** The hash the legacy revision recorded for that document. */
   readonly hash: string;
+  /** The media as the legacy revision recorded it, for a backup. */
+  readonly legacyAssets: readonly Asset[];
   /**
    * The media the revision references, already verified against the content
    * store and probed for what the native model needs. Registering belongs to

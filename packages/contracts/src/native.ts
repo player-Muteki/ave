@@ -376,6 +376,11 @@ export const NativeMigrationResultSchema = z.strictObject({
   mapped: z.int().nonnegative(),
   /** True when an earlier run of the same migration already produced this project. */
   resumed: z.boolean(),
+  /** The backup taken before the migration, so an older application can still open the legacy project. */
+  backup: z.strictObject({
+    directory: z.string().min(1).max(4096),
+    media: z.int().nonnegative(),
+  }),
   /** What each prerendered clip can no longer do. */
   lostEditability: z.array(z.strictObject({
     subject: z.string().min(1).max(512),

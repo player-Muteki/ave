@@ -96,6 +96,17 @@ function mediaItems(document: unknown): { item: number; path: string }[] {
     .map(item => ({ item: item.id, path: item.kind.Media.media.File.path as string }));
 }
 
+/**
+ * A backup stand-in for suites that check the dispatcher's own rules. The real
+ * backup writes and re-reads the document against a content store, which
+ * `native-backup.test.ts` covers.
+ */
+const backup = async (read: { document: Uint8Array; legacyAssets: readonly unknown[] }) => ({
+  directory: join(root, "backups", "stand-in"),
+  document: read.document,
+  media: read.legacyAssets.length,
+});
+
 describe("migrating a real legacy project", () => {
   it("migrates it, renders it and reads the frames back", async () => {
       const document = new Uint8Array(await readFile(DOCUMENT));
@@ -209,6 +220,7 @@ describe("migrating a real legacy project", () => {
     const dispatch = nativeDispatcher(service, async () => ({
       document,
       hash: sha256Bytes(document),
+      legacyAssets: [] as never[],
       assets: await readLegacyAssets(cas, [{
         id: "A", item: 8, name: "source.mov",
         source: { sha256: asset.sha256, bytes: asset.bytes, mediaType: asset.mediaType },
@@ -217,7 +229,7 @@ describe("migrating a real legacy project", () => {
           fps: null, video: true, audio: !!asset.audioRate, sampleRate: asset.audioRate ?? 0, streams: [],
         },
       } as never]),
-    }));
+    }), backup);
     const result = await dispatch(
       { role: "owner", device: randomUUID() },
       "native.migration.execute", { project: randomUUID(), name: "真实样例" },

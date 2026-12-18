@@ -1145,6 +1145,26 @@
         "resumed": {
           "type": "boolean"
         },
+        "backup": {
+          "type": "object",
+          "properties": {
+            "directory": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "media": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "directory",
+            "media"
+          ],
+          "additionalProperties": false
+        },
         "lostEditability": {
           "maxItems": 65536,
           "type": "array",
@@ -1182,6 +1202,7 @@
         "nativeSamples",
         "mapped",
         "resumed",
+        "backup",
         "lostEditability"
       ],
       "additionalProperties": false

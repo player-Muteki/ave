@@ -114,8 +114,27 @@ export class Studio {
     return {
       document,
       hash: revision.hash,
+      // The assets as the legacy revision recorded them, so a backup can be
+      // taken from the same list the migration read.
+      legacyAssets: revision.assets,
       assets: await readLegacyAssets(this.cas, revision.assets),
     };
+  }
+
+  /**
+   * Take the backup a migration needs before it changes anything.
+   *
+   * The plan requires an older application to be able to open the legacy
+   * project from a backup taken before the migration. The backup lives beside
+   * the projects, not inside the one being migrated.
+   */
+  async backupLegacy(source: LegacyRevisionSource, project: string, revision: string) {
+    const { backupLegacyProject } = await import("./native/legacy-backup.js");
+    return backupLegacyProject({
+      root: this.root, project, revision,
+      document: source.document, hash: source.hash,
+      assets: source.legacyAssets, cas: this.cas,
+    });
   }
 
   async close() {
