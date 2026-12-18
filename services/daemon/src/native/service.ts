@@ -456,6 +456,24 @@ export class NativeProjectService {
     return this.projects.revision(projectId, revisionId);
   }
 
+  /** Every native project, newest first. */
+  listProjects(offset = 0, limit = 100): NativeProjectView[] {
+    return this.projects.listProjects(offset, limit).map(project => this.projects.view(project));
+  }
+
+  /** The revision chain of a project, newest first. */
+  revisions(projectId: string): NativeRevision[] {
+    const project = this.projects.project(projectId);
+    const chain: NativeRevision[] = [];
+    let id: string | null = this.projects.activeBranch(project).head;
+    while (id && chain.length < 4096) {
+      const revision = this.projects.revision(projectId, id);
+      chain.push(revision);
+      id = revision.parent;
+    }
+    return chain;
+  }
+
   async snapshot(projectId: string, revisionId?: string): Promise<Snapshot> {
     const project = this.projects.project(projectId);
     const head = this.projects.activeBranch(project);

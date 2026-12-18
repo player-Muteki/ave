@@ -25,6 +25,7 @@ import { ReviewBook } from "./review.js";
 import { Serial } from "./serial.js";
 import { FilmCraft } from "./filmcraft.js";
 import { Store, active, type Workspace } from "./store.js";
+import { NativeProjectService } from "./native/service.js";
 
 export interface StudioOptions {
   root: string;
@@ -35,6 +36,12 @@ export interface StudioOptions {
 
 export class Studio {
   private readonly store: Store;
+  /**
+   * The native backend. It is a separate service with its own tables, so a
+   * native project never shares state with a legacy one and adopting it cannot
+   * change what an existing project resolves to.
+   */
+  readonly native: NativeProjectService;
   private readonly film: FilmCraft;
   private readonly frameIndex: FrameIndex;
   private readonly cas: ContentAddressedStore;
@@ -73,6 +80,7 @@ export class Studio {
     });
     this.push = new PushBroker(this.store, options.push ?? expoChannel(root));
     this.cas = new ContentAddressedStore(join(root, "cas"));
+    this.native = new NativeProjectService(this.store.db, this.cas);
     this.film = new FilmCraft(root, this.cas, this.store.staging);
     this.review = new ReviewBook(this.store, this.cas);
     this.cut = new CutRoom(this.film, this.cas);
@@ -90,6 +98,7 @@ export class Studio {
   async close() {
     if (this.closed) return;
     this.closed = true;
+    await this.native.drain();
     await this.assistant.close();
     await this.transfers.close();
     await this.writers.drain();

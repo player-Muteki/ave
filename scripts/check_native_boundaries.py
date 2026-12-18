@@ -140,6 +140,7 @@ def check() -> list[str]:
     # import the native backend, because that is what they adapt, but nothing
     # on the default path may import them.
     entries.add("services/daemon/src/pi/native-tools.ts")
+    entries.add("services/daemon/src/native-rpc.ts")
     # The daemon-backed sidebar session and its operation mapping are the P3
     # replacement for the browser-only session. They are declared here so the
     # gate accounts for them; the sidebar UI still offers the preview session
@@ -200,8 +201,14 @@ def check() -> list[str]:
     # editor bridge.
     native_dir = "services/daemon/src/native/"
     native_adapter = "services/daemon/src/pi/native-tools.ts"
+    # P7 adopts the native backend. It is reachable from the daemon and from
+    # the v3 dispatcher, which is the only path a client has to it. The legacy
+    # v2 dispatcher must still not reach it: a native operation arriving through
+    # a legacy command would be a native edit wearing a legacy disguise.
+    adopted = {"services/daemon/src/studio.ts", "services/daemon/src/native-rpc.ts"}
     for name, specs in imports.items():
-        if name.startswith(native_dir) or name == native_adapter or "test" in name.split("/"):
+        if (name.startswith(native_dir) or name == native_adapter or name in adopted
+                or "test" in name.split("/")):
             continue
         for spec in specs:
             if not spec.startswith("."):
@@ -233,6 +240,12 @@ def check() -> list[str]:
     for forbidden in ("adopt", "approve"):
         if re.search(r'name:\s*"\w*' + forbidden + r'\w*"', native_tools):
             errors.append(f"Pi must not have a tool that can {forbidden}")
+    # The legacy dispatcher serves protocol version 2 and must never reach the
+    # native backend.
+    legacy_dispatch = (ROOT / "services/daemon/src/rpc.ts").read_text()
+    if re.search(r'from\s+"\./native', legacy_dispatch):
+        errors.append("the version 2 dispatcher must not import the native backend")
+
     scratch = (pi / "scratch.ts").read_text()
     for tool in ("Read", "Bash", "Write", "Edit"):
         if f"create{tool}ToolDefinition(" not in scratch:

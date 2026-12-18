@@ -160,6 +160,14 @@ export class NativeProjectStore {
     return project;
   }
 
+  /** Projects newest first. */
+  listProjects(offset = 0, limit = 100): NativeProject[] {
+    const rows = this.db.prepare(
+      "SELECT doc FROM native_projects ORDER BY updated DESC, id LIMIT ? OFFSET ?",
+    ).all(Math.min(1000, Math.max(1, limit)), Math.max(0, offset)) as { doc: string }[];
+    return rows.map(row => NativeProjectSchema.parse(JSON.parse(row.doc)));
+  }
+
   branches(project: string): NativeBranch[] {
     const rows = this.db.prepare("SELECT doc FROM native_branches WHERE project=? ORDER BY rowid")
       .all(project) as { doc: string }[];
