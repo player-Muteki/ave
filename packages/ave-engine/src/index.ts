@@ -26,3 +26,19 @@ export {
   type AffectedRange,
   type AnchorChange,
 } from "./apply.js";
+
+export {
+  plan,
+  sourceTable,
+  sourcePositionOf,
+  type RenderPlan,
+  type PlanOptions,
+  type OutputProfile,
+  type EncodingProfile,
+  type FrameSource,
+  type LayerOp,
+  type CaptionOp,
+  type AudioOp,
+} from "./plan.js";
+
+export { sha256Bytes } from "./digest.js";

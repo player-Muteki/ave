@@ -48,3 +48,21 @@ export {
   type PortablePackage,
   type ImportReport,
 } from "./portable.js";
+
+export {
+  registerMedia,
+  describeMedia,
+  verifyNativeMedia,
+  presentationIndex,
+  type NativeAsset,
+  type RegisterOptions,
+} from "./media-entry.js";
+
+export {
+  executePlan,
+  RENDER_LIMITS,
+  type ExecuteOptions,
+  type ExecuteResult,
+} from "./execute.js";
+
+export { Staging } from "./staging.js";
