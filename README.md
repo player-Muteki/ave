@@ -11,7 +11,7 @@ AVE 是一款本地优先的视频编辑工作台。我们的目标是让你把�
 | 领域 | 当前实现 | 迁移目标 |
 | --- | --- | --- |
 | 工程与交付 | [现有适配器](services/daemon/src/filmcraft.ts) 调用 [外部 CLI](services/daemon/src/process.ts)，[交付服务](services/daemon/src/delivery.ts) 依赖它渲染，再用 FFmpeg 复查。[工程语义](packages/project-model)、[操作求值与渲染计划](packages/ave-engine) 和 [原生存储、媒体登记、受控执行与交付](services/daemon/src/native) 已在 [P1](research/acceptance/p1.md) 与 [P2](research/acceptance/p2.md) 落地，在没有 FilmCraft 的环境中独立跑通基准 A 的渲染与交付，但未接入默认读写链路 | AVE 定义工程、求值、合成和渲染计划，独立于 FilmCraft 运行 |
-| 创作与版本 | [Pi 会话](services/daemon/src/pi/assistant.ts) 和 [工具扩展](services/daemon/src/pi/tools.ts) 已接入。[Studio](services/daemon/src/studio.ts) 将 Pi 的编辑写入活动分支，随后自审。[原生候选与 Pi 原生工具](services/daemon/src/pi/native-tools.ts) 已在 [P3](research/acceptance/p3.md) 落地，Pi 只写隔离候选、采纳由用户决定，但尚未接入默认会话 | Pi 在隔离的候选版本中迭代，采纳时才推进用户的工作版本 |
+| 创作与版本 | [Pi 会话](services/daemon/src/pi/assistant.ts) 和 [工具扩展](services/daemon/src/pi/tools.ts) 已接入。[Studio](services/daemon/src/studio.ts) 将 Pi 的编辑写入活动分支，随后自审。[原生候选、Pi 原生工具、重放、每轮上下文与调度](services/daemon/src/pi/native-tools.ts) 已在 [P3](research/acceptance/p3.md) 与 [P4](research/acceptance/p4.md) 落地，Pi 只写隔离候选、采纳由用户决定，但尚未接入默认会话，也未用真实在线模型验证 | Pi 在隔离的候选版本中迭代，采纳时才推进用户的工作版本 |
 | 手动剪辑 | [侧栏](apps/web/src/cut/cut-session.js) 使用浏览器内存快照。[网页演示](apps/web/preview/mock.js) 还用关键词模拟候选。[基于 Daemon 的会话](apps/web/src/cut/daemon-session.js) 已在 [P3](research/acceptance/p3.md) 落地并测试，但侧栏界面仍使用试剪会话，切换需要桌面端先有原生工程入口 | 侧栏提交与 Pi 相同的工程操作，重启、撤销和跨端审片都能定位同一版本 |
 | 画面与声音 | [回看](services/daemon/src/review.ts) 已记录预览、抽帧和批评意见。[Pixelweave 适配器](services/daemon/src/pixelweave.ts) 目前只报告不可用，`vision_gen` 仍在工具表中 | 通过独立适配器做图像精修，按任务补充连续画面和音频证据，核心编辑无需内置生成模型 |
 
