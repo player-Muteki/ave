@@ -16,6 +16,8 @@ import {
 } from "@ave/contracts";
 import type { Actor } from "./devices.js";
 import type { NativeProjectService } from "./native/service.js";
+import { migrateRevision, reportFor } from "./native/legacy-migration-service.js";
+import type { LegacyRevisionSource } from "./native/legacy-migration-service.js";
 
 /**
  * The service's view of a project, as the protocol carries it.
@@ -78,7 +80,31 @@ type NativeHandlers = {
   ) => NativeResult<M> | Promise<NativeResult<M>>;
 };
 
-export function nativeDispatcher(service: NativeProjectService) {
+/**
+ * Read the legacy revision a migration request names.
+ *
+ * The daemon resolves the identifiers itself: a caller names a project and a
+ * revision, never a file. The media comes from the content-addressed store, so
+ * a migration cannot be pointed at a project the daemon does not hold.
+ */
+export type LegacyRevisionResolver =
+  (project: string, revision?: string) => Promise<LegacyRevisionSource>;
+
+/**
+ * A migration needs a legacy revision, and this build only serves one when the
+ * daemon was given a way to read it. Without one the method is refused rather
+ * than reaching for a path a caller might have supplied.
+ */
+async function resolveLegacy(
+  legacy: LegacyRevisionResolver | undefined,
+  project: string,
+  revision?: string,
+): Promise<LegacyRevisionSource> {
+  if (!legacy) editorFailure("CAPABILITY_UNAVAILABLE", "此运行没有接入旧工程读取，迁移不可用");
+  return legacy(project, revision);
+}
+
+export function nativeDispatcher(service: NativeProjectService, legacy?: LegacyRevisionResolver) {
   const handlers: NativeHandlers = {
     "native.project.list": async p => {
       // The service lists through its own store; there is no legacy project in it.
@@ -181,6 +207,40 @@ export function nativeDispatcher(service: NativeProjectService) {
     "native.interchange": p => service.interchange(
       p.project, p.revision, p.format, p.range,
     ) as never,
+    // A report reads a legacy revision and writes nothing.
+    "native.migration.report": async p => {
+      const source = await resolveLegacy(legacy, p.project, p.revision);
+      const report = reportFor(source);
+      return {
+        sourceSha256: report.sourceSha256,
+        schemaVersion: report.schemaVersion,
+        generator: report.generator,
+        lossless: report.lossless,
+        counts: report.counts,
+        entries: report.entries.map(entry => ({
+          subject: entry.subject, kind: entry.kind, category: entry.category,
+          reason: entry.reason,
+          ...(entry.decision ? { decision: entry.decision } : {}),
+        })),
+      } as never;
+    },
+    // Executing a migration creates a native project. The legacy revision is
+    // only read; nothing is written into the legacy project.
+    "native.migration.execute": async p => {
+      const source = await resolveLegacy(legacy, p.project, p.revision);
+      const migrated = await migrateRevision(source);
+      const created = await service.create({ name: p.name, snapshot: migrated.snapshot });
+      return {
+        project: projectOf(created),
+        sourceSha256: migrated.sourceSha256,
+        migratorVersion: migrated.migratorVersion,
+        legacyFrames: migrated.legacyFrames,
+        nativeFrames: migrated.nativeFrames,
+        legacyCuts: migrated.legacyCuts,
+        nativeCuts: migrated.nativeCuts,
+        mapped: migrated.mapping.length,
+      } as never;
+    },
   };
 
   return async (

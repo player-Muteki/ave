@@ -7,7 +7,8 @@
     "native.project.revisions",
     "native.candidate.list",
     "native.candidate.status",
-    "native.interchange"
+    "native.interchange",
+    "native.migration.report"
   ],
   "operator": [
     "native.export.request"
@@ -20,6 +21,7 @@
     "native.candidate.edit",
     "native.candidate.adopt",
     "native.candidate.discard",
-    "native.export.approve"
+    "native.export.approve",
+    "native.migration.execute"
   ]
 }

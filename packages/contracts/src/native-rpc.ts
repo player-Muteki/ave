@@ -28,6 +28,10 @@ import {
   NativeExportApproveSchema,
   NativeInterchangeRequestSchema,
   NativeInterchangeResultSchema,
+  NativeMigrationRefSchema,
+  NativeMigrationReportSchema,
+  NativeMigrationExecuteSchema,
+  NativeMigrationResultSchema,
 } from "./native.js";
 
 export const PROTOCOL_VERSION = 3;
@@ -68,6 +72,11 @@ export const nativeOperations = {
   // An interchange document is read-only output: it describes the timeline
   // and carries no media, so it needs no approval.
   "native.interchange": op("viewer", NativeInterchangeRequestSchema, NativeInterchangeResultSchema),
+  // A migration report reads a legacy revision and writes nothing, so anyone
+  // who may read the project may ask for one.
+  "native.migration.report": op("viewer", NativeMigrationRefSchema, NativeMigrationReportSchema),
+  // Executing a migration creates a native project, so it is an owner action.
+  "native.migration.execute": op("owner", NativeMigrationExecuteSchema, NativeMigrationResultSchema),
 } as const;
 
 export type NativeMethod = keyof typeof nativeOperations;

@@ -26,6 +26,8 @@ import { Serial } from "./serial.js";
 import { FilmCraft } from "./filmcraft.js";
 import { Store, active, type Workspace } from "./store.js";
 import { NativeProjectService } from "./native/service.js";
+import { documentOf, readLegacyAssets } from "./native/legacy-migration-service.js";
+import type { LegacyRevisionSource } from "./native/legacy-migration-service.js";
 
 export interface StudioOptions {
   root: string;
@@ -93,6 +95,27 @@ export class Studio {
       return job.input.kind === "worker" ? this.workers.execute(job, revision, signal, step)
         : delivery.execute(job, revision, signal, step);
     });
+  }
+
+  /**
+   * Read the legacy revision a migration names, for the native dispatcher.
+   *
+   * The identifiers are resolved here, against the projects this daemon
+   * already holds, so a migration can never be pointed at a file it does not
+   * manage. The document must still hash to what the revision recorded, and
+   * the media is read out of the content store rather than from a path.
+   */
+  async legacyRevision(project: string, revisionId?: string): Promise<LegacyRevisionSource> {
+    const workspace = this.store.workspace(project);
+    const id = revisionId ?? active(workspace).head;
+    const revision = this.store.revision(id, project);
+    const file = this.film.path(project, revision.id);
+    const document = await documentOf(file);
+    return {
+      document,
+      hash: revision.hash,
+      assets: await readLegacyAssets(this.cas, revision.assets),
+    };
   }
 
   async close() {

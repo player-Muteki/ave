@@ -83,7 +83,8 @@ export async function listen(studio: Studio, options: ListenOptions = {}) {
     for (const peer of peers) if (peer.actor?.device === device) peer.close(4003);
   }
 
-  const nativeDispatch = nativeDispatcher(studio.native);
+  const nativeDispatch = nativeDispatcher(studio.native, (project, revision) =>
+    studio.legacyRevision(project, revision));
   const dispatch = dispatcher(studio, {
     invite, revoke,
     phones: () => new Set([...peers].flatMap(({ actor }) =>

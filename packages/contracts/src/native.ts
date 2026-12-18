@@ -287,3 +287,63 @@ export const NativeInterchangeResultSchema = z.strictObject({
   text: z.string().min(1).max(64 * 1024 * 1024),
   clips: z.int().nonnegative(),
 });
+
+/**
+ * A legacy project the migration reads.
+ *
+ * The migration is addressed by the legacy project's own identifiers, never by
+ * a filesystem path: a caller cannot name a file for the daemon to open. The
+ * daemon resolves these to the revision it already holds.
+ */
+export const NativeMigrationRefSchema = z.strictObject({
+  /** The legacy project, as the version 2 surface knows it. */
+  project: z.uuid(),
+  /** The legacy revision to migrate. Omitted means the active branch head. */
+  revision: z.uuid().optional(),
+});
+
+export const NativeMigrationCategorySchema = z.enum(["exact", "needs_choice", "unsupported"]);
+
+export const NativeMigrationEntrySchema = z.strictObject({
+  /** What this is about, in the legacy project's own terms. */
+  subject: z.string().min(1).max(512),
+  kind: z.enum(["media", "clip", "effect", "caption", "transition", "precision", "reference"]),
+  category: NativeMigrationCategorySchema,
+  reason: z.string().min(1).max(2048),
+  /** What the user would have to decide, when a decision is needed. */
+  decision: z.string().min(1).max(2048).optional(),
+});
+
+export const NativeMigrationReportSchema = z.strictObject({
+  sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  schemaVersion: z.int().positive(),
+  generator: z.string().min(1).max(256),
+  /** True when every entry can be carried across without a decision. */
+  lossless: z.boolean(),
+  counts: z.strictObject({
+    exact: z.int().nonnegative(),
+    needsChoice: z.int().nonnegative(),
+    unsupported: z.int().nonnegative(),
+  }),
+  entries: z.array(NativeMigrationEntrySchema).max(1_000_000),
+});
+
+export const NativeMigrationExecuteSchema = NativeMigrationRefSchema.extend({
+  /** The name the migrated project gets. */
+  name: z.string().trim().min(1).max(180).regex(/^[^\u0000-\u001f]+$/),
+});
+
+export const NativeMigrationResultSchema = z.strictObject({
+  /** The native project the migration produced. */
+  project: NativeProjectSchema,
+  sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  migratorVersion: z.string().min(1).max(64),
+  /** Frames the legacy project had, and frames the native one has. */
+  legacyFrames: z.int().nonnegative(),
+  nativeFrames: z.int().nonnegative(),
+  /** Cut positions on each side, for the comparison the plan requires. */
+  legacyCuts: z.array(z.int().nonnegative()).max(65536),
+  nativeCuts: z.array(z.int().nonnegative()).max(65536),
+  /** How many objects the migration looked at, and how many it carried. */
+  mapped: z.int().nonnegative(),
+});
