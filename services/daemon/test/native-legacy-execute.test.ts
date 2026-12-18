@@ -103,6 +103,18 @@ describe("carrying a legacy project across", () => {
     expect(result.nativeCuts).toEqual([20]);
   });
 
+  it("keeps the legacy sequence's own audio rate, not an asset's", () => {
+    // The output sample grid comes from the sequence. An asset recorded at a
+    // different rate must not move every sample boundary the legacy mix had.
+    const result = migrateLegacy({
+      document, sourceSha256: sha256,
+      assets: [{ ...assets[0]!, audioRate: 44100 }],
+    });
+    expect(result.snapshot.sequence.audioRate).toBe(48000);
+    // The asset keeps its own rate: that is what resampling reads from.
+    expect(result.snapshot.assets[0]!.audioRate).toBe(44100);
+  });
+
   it("records the mapping for every object it looked at", () => {
     const result = migrated();
     expect(result.mapping.length).toBeGreaterThan(0);

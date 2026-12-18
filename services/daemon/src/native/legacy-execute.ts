@@ -49,6 +49,7 @@ const legacySequence = z.looseObject({
     width: z.int().positive(),
     height: z.int().positive(),
     frame_rate: z.looseObject({ num: z.int().positive(), den: z.int().positive() }),
+    sample_rate: z.int().positive().optional(),
   }),
   video_tracks: z.array(legacyTrack).optional(),
   audio_tracks: z.array(legacyTrack).optional(),
@@ -325,7 +326,12 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
       id: `legacy-seq-${sequence.id}`,
       size: [sequence.settings.width, sequence.settings.height],
       fps: [num, den],
-      audioRate: options.assets.find(asset => asset.audioRate)?.audioRate ?? 48000,
+      // The sequence's own rate decides the output sample grid. Taking it from
+      // an asset would resample the mix to the asset's rate, which moves every
+      // sample boundary the legacy project produced.
+      audioRate: sequence.settings.sample_rate
+        ?? options.assets.find(asset => asset.audioRate)?.audioRate
+        ?? 48000,
       tracks: [{ id: "legacy-main", kind: "linked-av", clips }],
     },
     constraints: [],
