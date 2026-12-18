@@ -25,7 +25,7 @@ export function media(file) {
     el.onload=el.onloadedmetadata=()=>{
       const length=kind==="image"?3:el.duration;
       if (!Number.isFinite(length)||!length) return el.onerror();
-      resolve({url,name:file.name,kind,from:0,to:length,length});
+      resolve({url,file,name:file.name,kind,from:0,to:length,length});
     };
     el.src=url;
   });

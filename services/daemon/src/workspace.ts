@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { open, readFile, readdir, realpath, stat, link, unlink } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
-import { approvedDelivery, editorFailure, IdSchema, MediaNameSchema, workspaceFiles, type BlobRef, type Job } from "@ave/contracts";
+import { approvedDelivery, editorFailure, IdSchema, workspaceVideo, MediaNameSchema, workspaceFiles, type BlobRef, type Job } from "@ave/contracts";
 import type { ContentAddressedStore } from "@ave/cas";
 import { mediaType } from "./media.js";
 
@@ -71,12 +71,31 @@ export class LocalWorkspace {
       total: files.length, next: offset+80 < files.length ? offset+80 : null };
   }
 
+  async *videos() {
+    for (const [i, root] of this.roots.entries()) {
+      const page = await this.scan(root).catch(() => undefined);
+      if (!page || page.incomplete) yield null;
+      for (const relative of page?.files ?? []) {
+        if (!workspaceVideo.test(relative)) continue;
+        const file = await stat(join(root.path, relative), { bigint: true }).catch(() => undefined);
+        if (!file?.isFile()) { yield null; continue; }
+        const fingerprint = [file.dev, file.ino, file.size, file.ctimeNs, file.mtimeNs].join(":");
+        const key = "W" + (i + 1) + "/" + relative;
+        yield { fingerprint, read: () => this.readSource(key, root, relative) };
+      }
+    }
+  }
+
   async source(key: string) {
     const match = /^W([1-9]\d*)\/(.+)$/.exec(key);
     const root = match && this.roots[Number(match[1])-1];
     if (!root || !match) return denied();
     const relative = match[2]!;
     if (!(await this.scan(root)).files.includes(relative)) return denied();
+    return this.readSource(key, root, relative);
+  }
+
+  private async readSource(key: string, root: Root, relative: string) {
     const path = join(root.path, relative);
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(denied);
     try {

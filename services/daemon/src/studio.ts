@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, realpath } from "node:fs/promises";
+import { mkdir, realpath, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { ContentAddressedStore, sha256Bytes } from "@ave/cas";
 import { mediaType, probeAsset, verifyMedia } from "./media.js";
@@ -7,7 +7,11 @@ import { prepareStill } from "./still.js";
 import { subtitleCommand, subtitleFormat } from "./subtitles.js";
 import { observe, type Observation } from "./observe.js";
 import { FrameIndex } from "./frame-index.js";
-import { CreateProjectSchema, NameSchema, MediaNameSchema, editorFailure, type CreateProject, type FilmCommand } from "@ave/contracts";
+import { ManualVersions } from "./manual-versions.js";
+import { binaries, run } from "./process.js";
+import { mediaInput } from "./media.js";
+import { Versions } from "./versions.js";
+import { isStill, CreateProjectSchema, NameSchema, MediaNameSchema, editorFailure, type CreateProject, type FilmCommand } from "@ave/contracts";
 import { CutRoom, validCursor } from "./cut.js";
 import type { Checkout, Cursor, Input, Revision } from "@ave/contracts";
 import { Transfers } from "./transfers.js";
@@ -48,6 +52,11 @@ export class Studio {
   readonly review: ReviewBook;
   private readonly writers = new Serial();
   private closed = false;
+  readonly panel: ManualVersions;
+  private readonly graph: Versions;
+  private readonly delivery: Delivery;
+  private timer?: NodeJS.Timeout;
+  private scanning?: Promise<void>;
 
   static async open(options: StudioOptions) {
     await mkdir(options.root, { recursive: true, mode: 0o700 });
@@ -56,7 +65,14 @@ export class Studio {
       await studio.cas.initialize();
       await studio.store.staging.recover();
       await studio.transfers.clearExpired();
+      await studio.restoreOriginals();
       studio.queue.start();
+      const poll = () => {
+        studio.scanning = studio.scanFolders().finally(() => {
+          if (!studio.closed) studio.timer = setTimeout(poll, 5000).unref();
+        });
+      };
+      poll();
       return studio;
     } catch (error) {
       await studio.close();
@@ -78,18 +94,22 @@ export class Studio {
     this.cut = new CutRoom(this.film, this.cas);
     this.transfers = new Transfers(this, this.store, this.cas);
     this.assistant = new Assistant(this, this.store, this.cas, options.models);
-    const delivery = new Delivery(this.film, this.cas);
+    this.graph = new Versions(this.store);
+    this.panel = new ManualVersions(this.store, this.graph);
+    this.delivery = new Delivery(this.film, this.cas);
     this.workers = new Workers(this, this.cas, this.frameIndex, this.store.staging, options.workers ?? []);
     this.queue = new JobQueue(this.store, this.cas, (job, signal, step) => {
       const revision = this.store.revision(job.revision, job.project);
       return job.input.kind === "worker" ? this.workers.execute(job, revision, signal, step)
-        : delivery.execute(job, revision, signal, step);
+        : this.delivery.execute(job, revision, signal, step);
     });
   }
 
   async close() {
     if (this.closed) return;
     this.closed = true;
+    clearTimeout(this.timer);
+    await this.scanning;
     await this.assistant.close();
     await this.transfers.close();
     await this.writers.drain();
@@ -98,6 +118,203 @@ export class Studio {
     await this.cut.close();
     await this.push.close();
     this.store.close();
+  }
+
+  versions(id: string, offset = 0) {
+    return this.graph.list(this.store.workspace(id), offset);
+  }
+
+  private blank(id: string) {
+    const row = this.store.db.prepare("SELECT id FROM revisions WHERE project=? ORDER BY rowid LIMIT 1").get(id);
+    return this.store.revision(String(row!.id), id);
+  }
+
+  private async original(id: string, name: string, source: BlobRef) {
+    const r = await this.importMedia(id, this.blank(id), name, source, true);
+    if (!r.assets[0].info.video || isStill(r.assets[0])) editorFailure("INVALID_ARGUMENT", "请选择视频");
+    r.parent = null;
+    return r;
+  }
+
+  private register(id: string, r: Revision) {
+    this.graph.insert(id, r);
+    this.graph.add(id, r, [], "original", r.assets[0].name, null);
+  }
+
+  // A folder grant is published after project.create. Reconcile both new grants and later copies.
+  private async restoreOriginals() {
+    for (const { id, name, source } of this.graph.missingOriginals()) {
+      const known = this.graph.source(id, source.sha256, name) || this.graph.output(id, source.sha256);
+      // Unavailable legacy media stays queued for a later launch. Never rewrite old snapshots.
+      const root = known ? undefined : await this.original(id, name, source).catch(() => undefined);
+      if (!known && !root) continue;
+      this.store.transaction(() => {
+        if (root) this.register(id, root);
+        this.graph.migrated(id, source.sha256, name);
+      });
+    }
+  }
+
+  private async scanFolders() {
+    const files = await readdir(join(this.root, "desktop")).catch(() => []);
+    for (const file of files) {
+      if (this.closed) return;
+      const id = /^sources-([a-f0-9-]+)\.json$/.exec(file)?.[1];
+      if (id) await this.syncVersions(id).catch(() => undefined);
+    }
+  }
+
+  async syncVersions(id: string) {
+    this.store.workspace(id);
+    const workspace = await this.workspace(id);
+    let added = 0, incomplete = false;
+    if (workspace) {
+      for await (const file of workspace.videos()) {
+        if (this.closed) break;
+        if (!file) { incomplete = true; continue; }
+        if (this.graph.seen(id, file.fingerprint)) continue;
+        try {
+          const { source, name } = await file.read();
+          await this.writers.run(id, async () => {
+            this.store.workspace(id);
+            if (this.graph.seen(id, file.fingerprint)) return;
+            const r = this.graph.output(id, source.sha256) || this.graph.source(id, source.sha256, name)
+              ? undefined : await this.original(id, name, source);
+            this.store.transaction(() => {
+              if (r) { this.register(id, r); added++; }
+              this.graph.remember(id, file.fingerprint);
+            });
+          });
+        } catch { incomplete = true; }
+      }
+    }
+    return { added, incomplete };
+  }
+
+  checkoutVersion(id: string, version: number, parents: string[], signal?: AbortSignal) {
+    return this.writers.run(id, async () => {
+      this.cut.guard(id);
+      const w = this.store.workspace(id, version);
+      if (!parents.length || parents.length > 16 || new Set(parents).size !== parents.length)
+        editorFailure("INVALID_ARGUMENT", "请选择不同的视频版本");
+      const nodes = parents.map(key => this.graph.node(id, key));
+      const b = active(w);
+      if (JSON.stringify(this.graph.bases(id, b.head)) === JSON.stringify(parents)) return this.store.view(w);
+      const parked = this.graph.parked(b.id, parents);
+      const merge = !parked && nodes.length > 1;
+      let target = this.store.revision(parked ? String(parked.head) : nodes[0].id, id);
+      if (merge) {
+        target = this.blank(id);
+        for (const node of nodes) {
+          const r = this.store.revision(node.id, id);
+          const raw = node.kind === "original" ? r.assets[0] : undefined;
+          const source = raw?.source ?? await this.delivery.mergeInput(id, r, signal);
+          target = await this.importMedia(id, target, raw?.name ?? node.id + ".mov", source, true);
+        }
+        target.parent = null;
+      }
+      this.store.workspace(id, version);
+      return this.store.transaction(() => {
+        if (merge) {
+          this.graph.insert(id, target);
+          this.graph.tag(target, parents);
+        }
+        this.graph.switch(w, parents, target);
+        return this.store.save(this.advance(w));
+      });
+    }, signal);
+  }
+
+  capture(p: Input<"version.capture">, blob?: BlobRef, check?: () => void) {
+    return this.writers.run(p.project, async () => {
+      const id = p.project;
+      this.cut.guard(id);
+      const w = this.store.workspace(id, p.version);
+      this.panel.validate(p);
+      const tmp = await this.store.staging.create("render");
+      try {
+        // A single untrimmed source can be graded at its native cadence. For complex
+        // timelines normalize the renderer composition into a seekable intermediate.
+        const pad = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
+        let filter = pad;
+        let input = blob;
+        if (!input && "asset" in p.source) {
+          const { asset, revision } = p.source;
+          const raw = this.store.revision(revision, id).assets.find(a => a.id === asset);
+          if (!raw || !await verifyMedia(this.cas, raw)) editorFailure("ASSET_NOT_FOUND", "原片不可用");
+          const part = JSON.parse(p.document).parts[0]?.[2];
+          const light = part?.light ?? 100, contrast = part?.contrast ?? 100;
+          if (![light,contrast].every(value => Number.isInteger(value) && value >= 0 && value <= 200))
+            editorFailure("INVALID_ARGUMENT", "调色参数无效");
+          const expr = "(val*" + light/100 + "-127.5)*" + contrast/100 + "+127.5";
+          filter = "format=rgb24,lutrgb=r="+expr+":g="+expr+":b="+expr+","+pad;
+          input = raw.source;
+        }
+        if (!input) editorFailure("INVALID_ARGUMENT", "缺少暂存画面");
+        const file = join(tmp, "timeline.mp4");
+        await run(binaries.ffmpeg, [
+          "-nostdin","-v","error","-xerror",...mediaInput,...(blob ? ["-f","matroska"] : []),"-i",this.cas.pathFor(input),
+          "-map","0:v:0","-map","0:a?","-vf",filter,
+          "-c:v","libx264","-threads","3","-crf","15","-preset","veryfast","-pix_fmt","yuv420p",
+          "-c:a","aac","-b:a","192k","-movflags","+faststart",file,
+        ], { timeout: 3600000 });
+        const source = await this.cas.importFile(file, "video/mp4");
+        let bin = this.blank(id);
+        const original = "asset" in p.source ? p.source.asset : undefined;
+        const previous = this.store.revision("asset" in p.source ? p.source.revision : p.parent, id);
+        for (const a of previous.assets) {
+          if (a.id === original || this.graph.source(id, a.source.sha256, a.name))
+            bin = await this.film.reuse(id, bin, a);
+        }
+        const r = await this.importMedia(id, bin, "手动剪辑-" + randomUUID().slice(0,8) + ".mp4", source, true);
+        r.parent = p.parent;
+        r.label = p.label;
+        check?.();
+        return this.store.transaction(() => {
+          const node = this.panel.publish(p, r);
+          this.graph.switch(w, [node.id], r);
+          return { node, project: this.store.save(this.advance(w)) };
+        });
+      } finally { await this.store.staging.release(tmp); }
+    });
+  }
+
+  commitVersion(id: string, version: number, label?: string) {
+    return this.writers.run(id, async () => {
+      this.cut.guard(id);
+      const w = this.store.workspace(id, version);
+      const b = active(w);
+      const r = this.store.revision(b.head, id);
+      const parents = this.graph.bases(id, r.id);
+      if (parents[0] === r.id) return this.store.view(w);
+      if (!parents.length) editorFailure("WORKFLOW_STATE", "请先选择视频版本");
+      return this.store.transaction(() => {
+        this.graph.add(id, r, parents, parents.length > 1 ? "merge" : "edit",
+          label === undefined ? r.label : NameSchema.parse(label), b.id);
+        return this.store.save(this.advance(w));
+      });
+    });
+  }
+
+  private saveDraft(w: Workspace, r: Revision, review: ReturnType<Store["selfReview"]> = null, extra?: string) {
+    const parents = r.parent ? this.graph.bases(w.id, r.parent) : [];
+    if (extra && !parents.includes(extra)) parents.push(extra);
+    if (r.timeline.frames && r.parent) {
+      // A clip can be placed from the bin in a later manual or AI edit.
+      const before = this.store.revision(r.parent, w.id);
+      const used = (rev: Revision) => new Set(rev.timeline.tracks.flatMap(t => t.clips.map(c => c.sourceItem ?? c.item)));
+      const previous = used(before), current = used(r);
+      for (const asset of r.assets) {
+        if (!current.has(asset.item) || previous.has(asset.item)) continue;
+        const root = this.graph.source(w.id, asset.source.sha256, asset.name);
+        if (root && !parents.includes(root)) parents.push(root);
+      }
+    }
+    return this.store.transaction(() => {
+      const result = this.store.save(this.advance(w), r, review);
+      this.graph.tag(r, parents);
+      return result;
+    });
   }
 
   async createProject(input: CreateProject) {
@@ -178,7 +395,7 @@ export class Studio {
         w.redo[branch.id] = [];
         w.cursor = revision.cursor = cursor;
       }
-      const project = revision ? this.store.save(this.advance(w), revision)
+      const project = revision ? this.saveDraft(w, revision)
         : this.store.metadata(w.id, w.version, { cursor });
       if (native) room.native!.published(native.hash);
       if (p.leave) await this.cut.discard(p.project, p.lease);
@@ -270,9 +487,22 @@ export class Studio {
       if (format && !place) editorFailure("INVALID_ARGUMENT", "字幕需要直接导入时间线");
       const source = await acquire();
       const parent = this.store.revision(branch.head, id);
+      const first = place && !parent.assets.length && !parent.timeline.frames;
+      const existing = !format ? this.graph.source(id, source.sha256, name) : undefined;
+      if (first && existing && !this.graph.parked(branch.id, [existing])) {
+        const root = this.store.revision(existing, id);
+        return this.store.transaction(() => {
+          commitUpload?.();
+          this.graph.switch(w, [existing], root);
+          return this.store.save(this.advance(w));
+        });
+      }
       const revision = format
         ? await this.film.edit(id, parent, w.cursor, [await subtitleCommand(this.cas, name, source, format)], "导入 " + name)
         : await this.importMedia(id, parent, name, source, place);
+      const asset = !format && revision.assets.at(-1);
+      const video = asset && asset.info.video && !isStill(asset) && !this.graph.output(id, source.sha256);
+      const root = video && !existing ? first ? revision : await this.original(id, name, source) : undefined;
       const inherited = place ? null : this.store.selfReview(branch.head);
       branch.head = revision.id;
       w.redo[branch.id] = [];
@@ -280,7 +510,13 @@ export class Studio {
         // A lost reply must leave both the import and its acknowledgement durable.
         commitUpload?.();
         // Adding a worker artifact to the bin cannot clear an unfinished review.
-        return this.store.save(this.advance(w), revision, inherited === "pass" ? null : inherited);
+        if (root === revision) {
+          const result = this.store.save(this.advance(w), revision);
+          this.graph.add(id, revision, [], "original", name, null);
+          return result;
+        }
+        if (root) this.register(id, root);
+        return this.saveDraft(w, revision, inherited === "pass" ? null : inherited, place ? existing ?? root?.id : undefined);
       });
     });
   }
@@ -315,7 +551,7 @@ export class Studio {
       w.cursor = validCursor(revision.cursor ?? w.cursor, revision.timeline);
       branch.head = revision.id;
       w.redo[branch.id] = [];
-      return this.store.save(this.advance(w), revision, actor === "pi" ? "watch" : null);
+      return this.saveDraft(w, revision, actor === "pi" ? "watch" : null);
     });
   }
 

@@ -1,3 +1,4 @@
+import {connectVersions} from "./version-sync.js";
 import {Studio,Lane} from "./studio.jsx";
 import {Program} from "./program.jsx";
 import {slicePart} from "./sequence.js";
@@ -65,8 +66,9 @@ export function ManualCut({ manual, setManual, count, ...props }) {
   </>;
 }
 
-function Timeline({ branch, player, clip, time, duration:sourceLength, seek, active, quote, transport,setProgramLength,tick,play,muted }) {
+function Timeline({ project, branch, player, clip, time, duration:sourceLength, seek, active, quote, transport,setProgramLength,tick,play,muted }) {
   const session=cutSession(branch,clip,sourceLength);
+  useEffect(()=>{connectVersions(session,project,branch,player);},[session,project,branch,player]);
   const {history,cursor,candidate,compare}=useSyncExternalStore(session.subscribe,session.read);
   const base=history[cursor];
   const shown=candidate && compare ? {...base,...candidate.patch} : base;
@@ -193,6 +195,7 @@ function Timeline({ branch, player, clip, time, duration:sourceLength, seek, act
       return commit({parts:next,transitions:kept,captions:captions.filter(c=>next.some(([a,b])=>a<c.end && b>c.start))},at);
     }
     session.set({cursor:index,candidate:null,compare:false});
+    session.changed?.();
     select(null);
     seek(at);
   }

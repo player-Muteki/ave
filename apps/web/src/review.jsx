@@ -289,7 +289,7 @@ function Player({ project, video, chat, model, clip, quote }) {
       </div>
       </>}
     </div>
-    {clip && <ManualCut branch={project.active} {...{manual, setManual, transport, setProgramLength, tick, play, muted, player, time, duration, seek, clip, quote, count:notes.length}}/>}
+    {clip && <ManualCut project={project.id} branch={project.active} {...{manual, setManual, transport, setProgramLength, tick, play, muted, player, time, duration, seek, clip, quote, count:notes.length}}/>}
     {!manual && <aside className="column">
       {!clip && <h3>批注 <small>{notes.length}</small></h3>}
       <div className="scroll">

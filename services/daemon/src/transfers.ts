@@ -104,6 +104,20 @@ export class Transfers {
     });
   }
 
+  capture(device: string, p: Input<"version.capture">) {
+    if (!p.media) return this.studio.capture(p);
+    const { upload, sha256 } = p.media;
+    return this.writers.run(upload, async () => {
+      const { pos, spec } = this.find(device, upload);
+      if (spec.project !== p.project || spec.version !== p.version || pos !== spec.bytes || spec.name !== "timeline.webm")
+        editorFailure("INVALID_ARGUMENT", "暂存媒体与项目不匹配");
+      try {
+        const blob = await this.cas.commitUpload(upload, sha256, String(pos), "video/webm");
+        return await this.studio.capture(p, blob, () => { this.find(device, upload); });
+      } finally { await this.remove(upload); }
+    });
+  }
+
   saveCut(device: string, p: Input<"cut.save">) {
     const receipt = p.document;
     if (!receipt) return this.studio.saveCut(p);

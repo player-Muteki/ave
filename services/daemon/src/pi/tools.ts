@@ -28,6 +28,7 @@ export interface ToolContext {
   studio: Studio;
   project: Project;
   mode: Prompt["mode"];
+  userRequest?: string;
   scratch: Scratch;
   workspace?: LocalWorkspace;
   turn: Turn;
@@ -183,7 +184,7 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
 
   pi.registerTool({
     name: "filmcraft_inspect", label: "检查工程", description:
-      "kind state (current timeline, clip/track IDs, locks, selection, Diff), commands (filter by query, offset), query (read-only commands marked inspect such as masks.list or captions.list, use offset for next page), frame (zero-based index), preview (default next unreviewed change, optional range or absolute frames, repeat with sheet.next as offset for more), critique (review current round with verdict pass or refine and five notes).",
+      "kind versions (project video nodes, active parents and drafts; page via offset), state (current timeline, clip/track IDs, locks, selection, Diff), commands (filter by query, offset), query (read-only commands marked inspect such as masks.list or captions.list, use offset for next page), frame (zero-based index), preview (default next unreviewed change, optional range or absolute frames, repeat with sheet.next as offset for more), critique (review current round with verdict pass or refine and five notes).",
     parameters: Type.Object({
       kind: Type.String(), query: Type.Optional(Type.String()), offset: Type.Optional(Type.Integer({ minimum: 0 })),
       commands: Type.Optional(commands),
@@ -195,6 +196,7 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
     async execute(_id, input, signal) {
       const p = ctx.project;
       switch (input.kind) {
+        case "versions": return info(studio.versions(p.id, input.offset));
         case "commands": {
           const query = input.query?.toLowerCase() ?? "";
           const commands = (await studio.commands()).filter(d => (d.id + " " + d.label).toLowerCase().includes(query));
@@ -237,14 +239,37 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
 
   pi.registerTool({
     name: "filmcraft_run", label: "执行剪辑", description:
+      "Use versionAction alone with nodes for checkout (one node) or merge (ordered nodes), both restore existing drafts. " +
+      "Edits autosave as drafts. Use versionAction commit only on an explicit request to save a version, quoting the current user instruction in saveRequest. Never commit automatically or on export. " +
       "Execute an atomic FilmCraft batch. Auto-preview follows frames or range, defaulting to the next affected interval. Check remaining for earlier rejected shots. Provide either commands with id and params or batchFile (a relative JSON array file in your isolated branch). A single file.exportMedia requires approval and accepts format, quality, range, loudnessLufs, burnCaptions (visible captions are embedded by default for video, false requests a clean master), and captionSidecar (srt or vtt for a separate copy of the first caption track in the same range). For a full-resolution still, submit file.exportFrame alone with {frame, depth?: 8|16} for approval (PNG, visible captions, 16-bit default). Use captions.import with inline {format: 'srt'|'vtt', text, name?, language?}. Use file.import with only {job} to add a verified worker result to the project bin. Submit other approval commands individually (e.g. file.exportInterchange, captions.export, markers.exportCsv or lumetri.exportCube). Interchange documents link ../media/ and do not include source media. Report conversion warnings. Never supply host filesystem paths.",
     parameters: Type.Object({
+      versionAction: Type.Optional(Type.String()), nodes: Type.Optional(Type.Array(Type.String())),
+      saveRequest: Type.Optional(Type.String()),
       commands: Type.Optional(commands), batchFile: Type.Optional(Type.String()),
       label: Type.Optional(Type.String()), range: Type.Optional(frameRange), frames: Type.Optional(numbers),
     }),
     executionMode: "sequential",
     async execute(_id, input, signal) {
       if (ctx.mode !== "edit") editorFailure("PERMISSION_DENIED", "只出方案");
+      if (input.versionAction !== undefined) {
+        const p = ctx.project;
+        const nodes = (input.nodes ?? []).map(node => IdSchema.parse(node));
+        if (input.commands || input.batchFile !== undefined || ctx.needsReview)
+          editorFailure("WORKFLOW_STATE", "请先完成当前剪辑复查，版本操作须单独提交");
+        if (input.versionAction === "commit" && !nodes.length) {
+          const request = input.saveRequest?.trim();
+          const intent = /暂存|存档|留一版|存一版|保存.{0,6}(版本|一版|草稿)|checkpoint|commit|save.{0,10}version/i;
+          const denied = /(?:不|别|禁止|无需|取消|不要|don't|never|not).{0,8}(?:存|留一版|commit|save|checkpoint)/i;
+          if (!request || !ctx.userRequest?.includes(request) || !intent.test(request) || denied.test(ctx.userRequest))
+            editorFailure("PERMISSION_DENIED", "需要本轮用户明确要求暂存版本");
+          ctx.project = await studio.commitVersion(p.id, p.version, input.label);
+        } else if ((input.versionAction === "checkout" && nodes.length === 1) ||
+                   (input.versionAction === "merge" && nodes.length >= 2)) {
+          ctx.project = await studio.checkoutVersion(p.id, p.version, nodes, signal);
+        } else editorFailure("INVALID_ARGUMENT", "版本操作或节点数量不匹配");
+        ctx.evidence = undefined;
+        return info(studio.versions(p.id));
+      }
       if ((input.batchFile === undefined) === (input.commands === undefined))
         editorFailure("INVALID_ARGUMENT", "请选择直接命令或分支命令文件之一");
       const batch = BatchSchema.parse(input.batchFile === undefined ? input.commands : await scratch.json(input.batchFile));
