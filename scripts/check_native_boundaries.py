@@ -127,6 +127,12 @@ def check() -> list[str]:
     # Electron loads preload by path. The studio has one web entry.
     entries = {"apps/desktop/src/main.ts", "apps/desktop/src/preload.cjs", "apps/mobile/index.js",
                "apps/web/src/index.tsx", "services/daemon/src/cli.ts"}
+    # The native backend is a production entry that is deliberately not on the
+    # daemon's default path: the plan forbids making an unaccepted native
+    # backend the default. Listing it keeps its sources reachable to the gate
+    # without importing it from the legacy flow.
+    native_entry = "services/daemon/src/native/index.ts"
+    entries.add(native_entry)
     for removed in ("cut-frame.ts", "cut-view.tsx", "cut.html", "editor.ts"):
         if (ROOT / "apps/web/src" / removed).exists():
             errors.append(f"Embedded editor must not ship: {removed}")
@@ -169,6 +175,26 @@ def check() -> list[str]:
         for spec in specs:
             if issue := dependency(name, spec):
                 errors.append(f"{name}: {spec} {issue}")
+    # The native project backend must not be reachable from the default path.
+    # Adopting it is an explicit decision for a later stage, so an import from
+    # anywhere outside the module itself is a gate failure. Tests may import it,
+    # because testing the backend is not adopting it. The match is on the
+    # directory `native/`, never on `native.ts`, which is the unrelated legacy
+    # editor bridge.
+    native_dir = "services/daemon/src/native/"
+    for name, specs in imports.items():
+        if name.startswith(native_dir) or "test" in name.split("/"):
+            continue
+        for spec in specs:
+            if not spec.startswith("."):
+                continue
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(name), spec))
+            # Only a path inside the directory counts. `native.ts` is the
+            # unrelated legacy editor bridge and must never match.
+            if target == native_dir + "index" or target.startswith(native_dir):
+                errors.append(f"{name}: the native backend is not adopted yet; "
+                              "it must not be reachable from the default path")
+
     pkg = json.loads((ROOT / "services/daemon/package.json").read_text())
     if not PI.issubset(pkg["dependencies"]):
         errors.append("Missing Pi SDK dependency")
