@@ -146,3 +146,12 @@ export {
   type CommitResult,
   type CandidateReport,
 } from "./pixelweave-job.js";
+
+export {
+  RenderCache,
+  cacheKey,
+  CacheEntrySchema,
+  type CacheEntry,
+  type CacheKeyInput,
+  type CacheStats,
+} from "./cache.js";
