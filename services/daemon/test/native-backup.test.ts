@@ -54,8 +54,9 @@ describe("a backup taken before a migration", () => {
     // The backup is the document the migration read, not a copy of something else.
     expect(sha256Bytes(written)).toBe(sha256Bytes(document));
     expect(taken.document.length).toBe(document.length);
-    // It lives beside the projects, not inside the one being migrated.
-    expect(taken.directory).toBe(join(root, "backups", "p1", "r1"));
+    // It lives beside the projects, not inside the one being migrated, and it is
+    // named for the content it holds so a later migration cannot overwrite it.
+    expect(taken.directory).toBe(join(root, "backups", "p1", "r1", sha256Bytes(document)));
   });
 
   it("links every media file the revision referenced", async () => {
@@ -77,6 +78,41 @@ describe("a backup taken before a migration", () => {
     // Linking keeps one copy of the content rather than two.
     const info = await stat(join(taken.directory, "media", `${a.id}-${a.name}`));
     expect(info.nlink).toBeGreaterThan(1);
+  });
+
+  it("keeps the first backup when the same revision is migrated again with other content", async () => {
+    const first = new TextEncoder().encode(JSON.stringify({ format: "filmcraft.project", v: 1 }));
+    const second = new TextEncoder().encode(JSON.stringify({ format: "filmcraft.project", v: 2 }));
+    const one = await backupLegacyProject({
+      root, project: "p5", revision: "r5",
+      document: first, hash: sha256Bytes(first), assets: [], cas,
+    });
+    const two = await backupLegacyProject({
+      root, project: "p5", revision: "r5",
+      document: second, hash: sha256Bytes(second), assets: [], cas,
+    });
+    // Two different contents, two different backups: the way back to the first
+    // state still exists after the second migration.
+    expect(two.directory).not.toBe(one.directory);
+    const kept = new Uint8Array(await readFile(join(one.directory, "project.fcproj")));
+    expect(sha256Bytes(kept)).toBe(sha256Bytes(first));
+  });
+
+  it("reuses a backup that already holds the same content", async () => {
+    const document = new TextEncoder().encode("{}");
+    const one = await backupLegacyProject({
+      root, project: "p6", revision: "r6",
+      document, hash: sha256Bytes(document), assets: [], cas,
+    });
+    const two = await backupLegacyProject({
+      root, project: "p6", revision: "r6",
+      document, hash: sha256Bytes(document), assets: [], cas,
+    });
+    // The same content is the same backup: rewriting it would only risk
+    // replacing a good copy with a damaged one.
+    expect(two.directory).toBe(one.directory);
+    const kept = new Uint8Array(await readFile(join(one.directory, "project.fcproj")));
+    expect(sha256Bytes(kept)).toBe(sha256Bytes(document));
   });
 
   it("refuses when the document does not match the hash the revision recorded", async () => {

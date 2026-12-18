@@ -41,6 +41,12 @@ export interface Backup {
   readonly media: number;
 }
 
+/** How many media files an existing backup already holds. */
+async function countMedia(media: string): Promise<number> {
+  const { readdir } = await import("node:fs/promises");
+  return (await readdir(media).catch(() => [])).length;
+}
+
 /**
  * Take the backup.
  *
@@ -49,16 +55,26 @@ export interface Backup {
  * a backup.
  */
 export async function backupLegacyProject(options: BackupOptions): Promise<Backup> {
-  const directory = join(options.root, "backups", options.project, options.revision);
+  // The directory is named for the content it holds, not only for the revision
+  // it came from. A revision whose document changed produces a different hash,
+  // and a second migration of it must not overwrite the backup of what was
+  // migrated the first time: that backup is the way back to that earlier state.
+  const directory = join(options.root, "backups", options.project, options.revision, options.hash);
   await mkdir(directory, { recursive: true });
   const file = join(directory, "project.fcproj");
+  const media = join(directory, "media");
+  // An existing backup for the same content is the same backup; rewriting it
+  // would only risk replacing a good copy with a damaged one.
+  const existing = await readFile(file).catch(() => null);
+  if (existing && sha256Bytes(new Uint8Array(existing)) === options.hash) {
+    return { directory, document: new Uint8Array(existing), media: await countMedia(media) };
+  }
   await writeFile(file, options.document);
   const written = new Uint8Array(await readFile(file));
   if (sha256Bytes(written) !== options.hash) {
     editorFailure("ARTIFACT_HASH_MISMATCH", "迁移前备份与迁移所读的工程不一致");
   }
 
-  const media = join(directory, "media");
   await mkdir(media, { recursive: true });
   let count = 0;
   for (const asset of options.assets) {
