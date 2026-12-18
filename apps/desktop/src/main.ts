@@ -6,11 +6,13 @@ import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
-  workspaceFiles, workspaceVideo, EditorError, IdSchema, VersionRefSchema, describeEditorError, editorFailure, isMethod, operations, type StudioEvent,
+  workspaceFiles, workspaceVideo, EditorError, IdSchema, VersionRefSchema, describeEditorError, editorFailure,
+  type StudioEvent,
 } from "@ave/contracts";
 import { Host } from "./host.js";
 import { entry, handle, loginDestination } from "./protocol.js";
 import { Files, filmExtension } from "./files.js";
+import { routeCall } from "./bridge.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../..");
@@ -89,13 +91,11 @@ function bind(channel: string, action: (...args: any[]) => unknown) {
 function installActions() {
   bind("status", () => host.status);
   bind("lan", enabled => host.setLan(enabled));
-  bind("call", (method: string, params: unknown) => {
-    if (!isMethod(method) || /^(upload\.|download\.|voice\.|notification\.|cut\.|project\.run$)/.test(method))
-      editorFailure("PERMISSION_DENIED", "请使用桌面专用的素材或工程操作");
-    if (method === "model.login") return host.login(operations[method].input.parse(params));
-    const data = operations[method].input.parse(params);
-    return host.connection().call(method, data);
-  });
+  bind("call", (method: string, params: unknown) =>
+    routeCall(method, params, {
+      call: (m, p) => host.connection().call(m as never, p as never),
+      login: p => host.login(p),
+    }));
   // Paths stay in the main process. Only files chosen in the native picker can be attached.
   const folders = new Map<string, string>();
   const pending = new Map<string, { project: string; path: string }>();
