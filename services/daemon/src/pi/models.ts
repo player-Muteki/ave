@@ -117,7 +117,9 @@ export class PiModels {
       modify: (id, fn, opts) => vault.modify(id, fn, opts),
       delete: (id, opts) => vault.delete(id, opts),
     };
-    const runtime = await ModelRuntime.create({ credentials, modelsPath: null, allowModelNetwork: false });
+    const runtime = await ModelRuntime.create({
+      credentials, modelsPath: null, allowModelNetwork: false, oauthProviders: ["openai-codex"],
+    });
     if (local) {
       const url = new URL(local.baseUrl);
       if (!["http:", "https:"].includes(url.protocol) || !["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)

@@ -34,7 +34,7 @@ class DivisionTest(unittest.TestCase):
             (src / 'editor.ts').write_text('original();\nafter();\n')
             (src / 'pi').mkdir()
             (src / 'pi/tools.ts').write_text('// comment\nadded();\n')
-            for name in ('pi', 'paseo', 'filmcraft', 'references', 'vendor', 'research/sources',
+            for name in ('pi', 'paseo', 'filmcraft', 'references', 'third_party/pi', 'vendor', 'research/sources',
                          'downstream/paseo', 'services/daemon/dist'):
                 directory = root / name
                 directory.mkdir(parents=True)

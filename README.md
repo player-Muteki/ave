@@ -68,7 +68,7 @@ AVE 是一个**本地优先、追求极致成片效果的 AI 视频编辑工作�
 ## 4. 核心技术设计
 
 ### 4.1 Agent 运行时：完整复用 Pi 1.10 SDK
-- 直接接入 `@earendil-works/pi-coding-agent`（v1.10），不再自造 Agent 循环。
+- 直接接入 `@earendil-works/pi-coding-agent`，不再自造 Agent 循环。Pi 1.10 的 8 个运行时包以 `1.10.0-ave.1` 私有 workspace 形式纳入 [`third_party/pi`](third_party/pi/UPSTREAM.md)，开发态链接本地源码，安装包使用校验后的 tarball。
 - 原生保留 Pi 自带四个基础工具：**`read`、`bash`、`edit`、`write`**——Agent 写关键帧插值脚本、改字幕文案、批量处理分析数据都能直接动手。
 - 复用 Pi 的树状会话（`SessionManager`），支持从同一个工程节点分叉出多条剪辑尝试，方便 A/B 审片对比。
 - 安全边界用 Pi 的 `ExtensionAPI`（`tool_call` 拦截钩子）守门，不靠提示词：
@@ -77,7 +77,7 @@ AVE 是一个**本地优先、追求极致成片效果的 AI 视频编辑工作�
   3. **高危动作审批**：最终导出与高危越界操作挂起，等待桌面或手机端点击确认。
 
 ### 4.2 模型接入：复用 Pi `login` 扩展（ChatGPT 套餐）
-- 复用 Pi `/login` 认证体系与 `@earendil-works/pi-ai` 的 **ChatGPT 套餐 Responses SSE** 通道，桌面浏览器登录即可使用（无头环境支持设备码登录）。
+- OAuth 只接入 **ChatGPT 套餐**（`openai-codex`），复用 `@earendil-works/pi-ai` 的 Responses SSE 通道；桌面浏览器登录即可使用，无头环境支持设备码登录。不配置 Google AI Ultra OAuth。
 - 桌面端凭据存入操作系统安全存储（macOS 钥匙串 / Windows DPAPI / Linux Keyring），凭据只留在本地后台，不暴露给前端页面和手机端。
 - 同时通过 Pi 模型管理无缝兼容 API Key（OpenAI / Claude / Gemini 等顶配多模态模型）与本地模型，按任务挑最强的用。
 

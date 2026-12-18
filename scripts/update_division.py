@@ -24,7 +24,7 @@ from xml.sax.saxutils import escape
 ROOT = Path(__file__).resolve().parents[1]
 TEAM_FILE = ROOT / "research" / "team.json"
 OUTPUT_FILE = ROOT / "DIVISION.svg"
-EXCLUDED_ROOTS = (".tools/", "downstream/", "filmcraft/", "paseo/", "pi/", "references/", "research/sources/", "vendor/")
+EXCLUDED_ROOTS = (".tools/", "downstream/", "filmcraft/", "paseo/", "pi/", "references/", "research/sources/", "third_party/", "vendor/")
 SOURCE_SUFFIXES = {
     ".c", ".cc", ".cpp", ".cs", ".css", ".cxx", ".go", ".h", ".hpp",
     ".java", ".js", ".jsx", ".mjs", ".cjs", ".kt", ".kts", ".lua", ".php", ".py", ".rb",

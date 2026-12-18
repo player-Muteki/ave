@@ -1,4 +1,7 @@
 import ast
+import base64
+import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -9,6 +12,40 @@ import package_desktop as package
 
 
 class PackageTests(unittest.TestCase):
+    def test_release_manifest_uses_only_verified_pi_tarballs(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root / "third_party/pi").mkdir(parents=True)
+            (root / "package.json").write_text(json.dumps({
+                "workspaces": ["packages/*", "third_party/pi/packages/*"],
+                "overrides": {"vitest": "4.1.6"},
+            }))
+            (root / "third_party/pi/source.json").write_text(json.dumps({
+                "packageVersion": "1.10.0-ave.1",
+                "packages": [{"name": "@earendil-works/pi-ai"}],
+            }))
+            artifacts = root / "artifacts"
+            tarballs = artifacts / "tarballs"
+            tarballs.mkdir(parents=True)
+            tarball = tarballs / "pi-ai.tgz"
+            tarball.write_bytes(b"verified tarball")
+            integrity = "sha512-" + base64.b64encode(hashlib.sha512(tarball.read_bytes()).digest()).decode("ascii")
+            manifest = artifacts / "manifest.json"
+            manifest.write_text(json.dumps({"packages": [{
+                "name": "@earendil-works/pi-ai", "version": "1.10.0-ave.1",
+                "tarball": "tarballs/pi-ai.tgz", "integrity": integrity,
+            }]}))
+            release = package.release_manifest(root, manifest)
+            self.assertEqual(release["workspaces"], ["packages/*"])
+            self.assertEqual(release["overrides"]["vitest"], "4.1.6")
+            self.assertEqual(release["overrides"]["@earendil-works/pi-ai"], tarball.as_uri())
+            manifest.write_text(json.dumps({"packages": [{
+                "name": "@earendil-works/pi-ai", "version": "1.10.0-ave.1",
+                "tarball": "tarballs/pi-ai.tgz", "integrity": "sha512-invalid",
+            }]}))
+            with self.assertRaisesRegex(ValueError, "integrity mismatch"):
+                package.release_manifest(root, manifest)
+
     def test_desktop_worker_contains_only_the_modules_reachable_from_its_entry(self):
         root = package.ROOT / "services/media-worker"
         modules = {path.stem: path for path in root.glob("*.py")}

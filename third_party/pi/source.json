@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "upstream": {
+    "url": "https://github.com/earendil-works/pi.git",
+    "tag": "v1.10.0",
+    "commit": "23b38e60d3506a7fefc2b31db65e680f4d7a8350"
+  },
+  "packageVersion": "1.10.0-ave.1",
+  "modelData": {
+    "package": "@earendil-works/pi-ai",
+    "path": "packages/ai/src/providers/data",
+    "origin": "@earendil-works/pi-ai@1.10.0 npm tarball"
+  },
+  "packages": [
+    {
+      "name": "@earendil-works/pi-telemetry",
+      "directory": "packages/telemetry",
+      "build": "build"
+    },
+    {
+      "name": "@earendil-works/pi-schema",
+      "directory": "packages/schema",
+      "build": "build"
+    },
+    {
+      "name": "@earendil-works/pi-ai",
+      "directory": "packages/ai",
+      "build": "build:offline"
+    },
+    {
+      "name": "@earendil-works/pi-codemode",
+      "directory": "packages/codemode",
+      "build": "build"
+    },
+    {
+      "name": "@earendil-works/pi-mcp",
+      "directory": "packages/mcp",
+      "build": "build"
+    },
+    {
+      "name": "@earendil-works/pi-tui",
+      "directory": "packages/tui",
+      "build": "build"
+    },
+    {
+      "name": "@earendil-works/pi-agent-core",
+      "directory": "packages/agent",
+      "build": "build"
+    },
+    {
+      "name": "@earendil-works/pi-coding-agent",
+      "directory": "packages/coding-agent",
+      "build": "build"
+    }
+  ]
+}

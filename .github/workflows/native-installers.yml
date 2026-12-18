@@ -35,12 +35,12 @@ jobs:
         run: |
           sudo -n apt-get update
           sudo -n apt-get install -y --no-install-recommends \
-            build-essential pkg-config nasm libx264-dev libx265-dev libvpx-dev libmp3lame-dev libdav1d-dev libopus-dev libbz2-dev liblzma-dev zlib1g-dev \
+            build-essential pkg-config nasm libx264-dev libx265-dev libvpx-dev libmp3lame-dev libdav1d-dev libopus-dev libbz2-dev liblzma-dev zlib1g-dev libxcb1-dev \
             apparmor xvfb xauth jwm x11-utils libgtk-3-0t64 libnss3 libasound2t64 libgbm1 \
             libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers libegl1 libegl-mesa0 libgl1-mesa-dri
       - name: macOS codecs
         if: runner.os == 'macOS'
-        run: brew install pkg-config nasm x264 x265 opus libvpx lame dav1d xz
+        run: brew install pkg-config nasm x264 x265 opus libvpx lame dav1d xz libxcb
       - name: Windows UCRT64 codecs
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
@@ -50,7 +50,7 @@ jobs:
           update: true
           install: >-
             base-devel git make
-            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-nasm
             mingw-w64-ucrt-x86_64-x264 mingw-w64-ucrt-x86_64-x265 mingw-w64-ucrt-x86_64-libvpx mingw-w64-ucrt-x86_64-opus
             mingw-w64-ucrt-x86_64-lame mingw-w64-ucrt-x86_64-dav1d mingw-w64-ucrt-x86_64-bzip2
             mingw-w64-ucrt-x86_64-xz mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libiconv

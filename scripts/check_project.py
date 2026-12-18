@@ -142,6 +142,7 @@ def main() -> int:
         ("node", ROOT / "packages/contracts/scripts/generate-schema.mjs"),
         (sys.executable, ROOT / "scripts/check_native_rpc_surface.py"),
         (sys.executable, ROOT / "scripts/check_native_boundaries.py"),
+        (sys.executable, ROOT / "scripts/check_pi_source.py"),
     ]
     for binary, script in gates:
         if not shutil.which(binary) or not script.is_file():

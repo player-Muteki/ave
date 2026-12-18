@@ -5,7 +5,7 @@
 ## 架构红线（以 `README.md` 重构方向为准）
 
 - **单一事实源**：本地 `AVE Daemon` 独占项目数据、`.fcproj` 单写者锁、审批、后台任务队列、SQLite 与本地内容哈希库（CAS）。桌面审片端、FilmCraft 精剪视图与手机端只通过客户端协议连接 Daemon，严禁前端直连数据库或私自写工程文件。
-- **Pi 1.10 完整接入 + 极简工具原则**：完整复用 `@earendil-works/pi-coding-agent`（v1.10）及其内置 4 工具（`read` / `bash` / `edit` / `write`）与 Pi `login`（ChatGPT Responses SSE）。扩展工具保持极简高杠杆（`media_inspect`、`filmcraft_inspect`、`filmcraft_run`、`pixelweave`、`vision_gen`），复杂剪辑套路放到 Pi Skills 中按需加载，不堆叠大量零碎窄工具。
+- **Pi 1.10 完整接入 + 极简工具原则**：完整复用 `@earendil-works/pi-coding-agent` 及其内置 4 工具（`read` / `bash` / `edit` / `write`）与 Pi `login`（ChatGPT Responses SSE）。8 个运行时包以 `1.10.0-ave.1` 私有 workspace 纳入 [`third_party/pi`](third_party/pi/UPSTREAM.md)，版本事实源为 `source.json`；SDK 定制须附 Pi 回归测试和 AVE 集成证明。扩展工具保持极简高杠杆（`media_inspect`、`filmcraft_inspect`、`filmcraft_run`、`pixelweave`、`vision_gen`），复杂剪辑套路放到 Pi Skills 中按需加载，不堆叠大量零碎窄工具。
 - **硬安全边界（靠钩子与服务端，不靠提示词）**：
   - 原始素材只读保护，禁止通过 `bash`/`write`/`edit` 修改或删除原片；
   - 禁止直接手改 `.fcproj` 原始文件，工程修改统一走 `filmcraft_run` 原子批处理并进入 Undo 栈；
@@ -25,6 +25,7 @@
 - 密钥、源素材、生成媒体、模型权重、缓存、构建产物（`dist/`）和安装包严禁提交。
 - [`DIVISION.svg`](DIVISION.svg) 仅由 [`scripts/update_division.py`](scripts/update_division.py) 生成，职责改动改 [`research/team.json`](research/team.json)，功能提交不携带 `DIVISION.svg`。
 - 参考副本目录（`paseo/`、`pi/`、`filmcraft/`、`vendor/`、`references/`）不纳入全仓扫描或提交。
+- [`third_party/pi`](third_party/pi/UPSTREAM.md) 是受版本控制的运行时源码，不是参考副本；`dist/`、`node_modules/`、`prebuilds/` 和 `.artifacts/` 不提交，平台原生模块由构建脚本生成并进入对应安装包。
 - 重构过渡期仓库内仍留有旧版门禁脚本（[`scripts/check_project.py`](scripts/check_project.py) 等）：改动文档或代码时确保 `python3 scripts/check_project.py` 通过；当新架构落地替换旧模块时，须同步升级对应边界/测试门禁，严禁靠删断言或伪造输出过检。
 
 ## 诚实汇报

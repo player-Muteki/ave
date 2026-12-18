@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -51,17 +53,52 @@ def compiled(workspace: Path, target: Path) -> None:
         copy(workspace / "dist" / output, target / output)
 
 
+def release_manifest(root: Path, artifact_set: Path) -> dict:
+    package = json.loads((root / "package.json").read_bytes())
+    package["workspaces"] = [pattern for pattern in package["workspaces"]
+                             if not pattern.startswith("third_party/pi")]
+    source = json.loads((root / "third_party/pi/source.json").read_bytes())
+    artifacts = json.loads(artifact_set.read_bytes())
+    entries = artifacts["packages"]
+    if {entry["name"] for entry in entries} != {entry["name"] for entry in source["packages"]}:
+        raise ValueError("Pi artifact set does not match source.json")
+    overrides = package.setdefault("overrides", {})
+    for entry in entries:
+        tarball = (artifact_set.parent / entry["tarball"]).resolve()
+        tarball.relative_to(artifact_set.parent.resolve())
+        digest = hashlib.sha512(tarball.read_bytes()).digest()
+        integrity = "sha512-" + base64.b64encode(digest).decode("ascii")
+        if integrity != entry["integrity"]:
+            raise ValueError(f"Pi tarball integrity mismatch: {entry['name']}")
+        if entry["version"] != source["packageVersion"]:
+            raise ValueError(f"Pi tarball version mismatch: {entry['name']}")
+        overrides[entry["name"]] = tarball.as_uri()
+    return package
+
+
 def install(app: Path, offline: bool) -> None:
     # No workspace links escape the staging area. The CLI and Electron run from
     # their normal paths so Pi skills and media adapters resolve the same way.
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        for file in ["package.json", "package-lock.json",
-                     *(w + "/package.json" for w in MODULES + PROGRAMS + ["apps/web", "apps/mobile"])]:
+        run(require("npm"), ["run", "pack:pi", "--", "--skip-build"], cwd=ROOT, timeout=900)
+        manifest = release_manifest(ROOT, ROOT / ".artifacts/pi/manifest.json")
+        (work / "package.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf8")
+        for file in [*(w + "/package.json" for w in MODULES + PROGRAMS + ["apps/web", "apps/mobile"])]:
             copy(ROOT / file, work / file)
+        run(require("npm"), "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund",
+            "--offline" if offline else "--prefer-offline", cwd=work, timeout=900)
         run(require("npm"), "ci", "--omit=dev", "--ignore-scripts", "--no-bin-links", "--no-audit", "--no-fund",
             "--workspace=@ave/desktop", "--workspace=@ave/daemon",
             "--offline" if offline else "--prefer-offline", cwd=work, timeout=900)
+        source = json.loads((ROOT / "third_party/pi/source.json").read_bytes())
+        for entry in source["packages"]:
+            installed = work / "node_modules" / Path(*entry["name"].split("/"))
+            if installed.is_symlink() or not installed.is_dir():
+                raise ValueError(f"Pi package was not installed from its tarball: {entry['name']}")
+            packaged = json.loads((installed / "package.json").read_bytes())
+            if packaged["version"] != source["packageVersion"]:
+                raise ValueError(f"Unexpected packaged Pi version: {entry['name']}")
         # Remove npm's @ave junctions before copy, including absolute Windows links.
         shutil.rmtree(work / "node_modules/@ave")
         shutil.copytree(work / "node_modules", app / "node_modules", symlinks=True)
@@ -84,6 +121,11 @@ def install(app: Path, offline: bool) -> None:
         copy(ROOT / path, app / path)
     for name in WORKER:
         copy(ROOT / "services/media-worker" / name, app / "services/media-worker" / name)
+    copy(ROOT / "third_party/pi/LICENSE", app / "licenses/pi/LICENSE")
+    for package in ("mcp", "schema"):
+        copy(ROOT / f"third_party/pi/packages/{package}/THIRD_PARTY_NOTICES",
+             app / f"licenses/pi/{package}-THIRD_PARTY_NOTICES")
+    copy(ROOT / "third_party/pi/source.json", app / "licenses/pi/source.json")
     (app / "package.json").write_text(json.dumps({
         "name": "ave", "productName": "AVE", "version": VERSION, "type": "module", "main": "apps/desktop/dist/main.js"
     }, indent=2) + "\n", encoding="utf8")

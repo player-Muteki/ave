@@ -10,23 +10,33 @@
     "packages/*",
     "storage/*",
     "services/*",
-    "apps/*"
+    "apps/*",
+    "third_party/pi/packages/*",
+    "third_party/pi/packages/coding-agent/examples/extensions/*"
   ],
+  "overrides": {
+    "vitest": "4.1.6"
+  },
   "scripts": {
     "dev": "npm --prefix apps/web/preview run dev",
     "references": "python3 scripts/bootstrap_references.py --restore",
     "engines": "python3 scripts/prepare_engines.py",
     "typecheck": "tsc -b",
-    "build": "npm run typecheck && npm run build -w @ave/web",
+    "build:pi": "node scripts/pi.mjs build",
+    "test:pi": "node scripts/pi.mjs test",
+    "pack:pi": "node scripts/pi.mjs pack",
+    "verify:pi": "node scripts/pi.mjs verify",
+    "pi:version": "node scripts/pi_version.mjs",
+    "build": "npm run build:pi && npm run typecheck && npm run build -w @ave/web",
     "start": "npm run build && electron apps/desktop",
-    "daemon": "node --conditions=ave-source --import tsx services/daemon/src/cli.ts",
+    "daemon": "npm run build:pi && node --conditions=ave-source --import tsx services/daemon/src/cli.ts",
     "mobile": "npm run start -w @ave/mobile",
-    "test": "vitest run",
+    "test": "npm run build:pi && vitest run",
     "test:desktop": "node scripts/desktop-smoke.mjs",
     "package": "npm run build && python3 scripts/package_desktop.py",
     "generate:schema": "node packages/contracts/scripts/generate-schema.mjs --write",
     "check:boundaries": "python3 scripts/check_native_boundaries.py",
-    "check": "npm run build && python3 scripts/check_project.py && npm test"
+    "check": "npm run build && python3 scripts/check_project.py && npm test && npm run test:pi -- --skip-build"
   },
   "devDependencies": {
     "react": "19.3.0",

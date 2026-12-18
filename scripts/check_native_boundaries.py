@@ -17,6 +17,11 @@ REFERENCE = {"paseo", "pi", "filmcraft", "references", "vendor", "downstream"}
 SOURCES = {".ts", ".tsx", ".mjs", ".js", ".cjs", ".jsx", ".mts", ".cts"}
 CLIENT_LIBS = {"@ave/contracts", "@ave/client-sdk", "@ave/protocol"}
 PI = {"@earendil-works/pi-coding-agent", "@earendil-works/pi-ai"}
+PI_RUNTIME = {
+    "@earendil-works/pi-coding-agent", "@earendil-works/pi-ai", "@earendil-works/pi-agent-core",
+    "@earendil-works/pi-codemode", "@earendil-works/pi-mcp", "@earendil-works/pi-schema",
+    "@earendil-works/pi-telemetry", "@earendil-works/pi-tui",
+}
 EXTENSIONS = {"media_inspect", "filmcraft_inspect", "filmcraft_run", "pixelweave", "vision_gen"}
 STORAGE = {"sqlite", "sqlite3", "node:sqlite", "better-sqlite3", "@ave/sqlite", "@ave/cas", "node:sqlite/promises"}
 
@@ -27,15 +32,22 @@ def dependency(file: str, spec: str) -> str | None:
     package = "/".join(spec.split("/")[:2 if spec.startswith("@") else 1])
     client = parts[0] in {"apps", "packages"}
     daemon = module == "services/daemon"
+    vendored_pi = parts[:2] == ("third_party", "pi")
     test = "test" in parts
     if spec.startswith(("@getpaseo/", "file:", "link:", "git+", "https:", "http:", "/")):
         return "unsupported external dependency or checkout"
     if spec.startswith("@earendil-works/pi-"):
+        if vendored_pi:
+            return None if package in PI_RUNTIME else "unknown vendored Pi runtime package"
         if package not in PI or not (daemon and (test or file.startswith("services/daemon/src/pi/")
                                                 or file == "services/daemon/package.json")):
             return "Pi SDK imports belong to the daemon Pi adapter"
     if spec.startswith("."):
         target = posixpath.normpath(posixpath.join(posixpath.dirname(file), spec))
+        if vendored_pi:
+            if target.split("/")[:2] != ["third_party", "pi"]:
+                return "vendored Pi production code escaped its source tree"
+            return None
         if target.split("/")[0] in REFERENCE | {"..", ".tools"}:
             return "runtime may not import a reference checkout"
         if not test and not target.startswith(module + "/"):
@@ -89,7 +101,7 @@ def unreachable_sources(imports: dict[str, list[str]], entries: set[str]) -> lis
 
 def sources():
     yield ROOT / "package.json"
-    for folder in ("packages", "apps", "storage", "services"):
+    for folder in ("packages", "apps", "storage", "services", "third_party/pi"):
         for base, dirs, files in os.walk(ROOT / folder, followlinks=False):
             dirs[:] = sorted(set(dirs) - EXCLUDE)
             for filename in sorted(files):
@@ -101,6 +113,7 @@ def sources():
 def check() -> list[str]:
     errors = []
     names = []
+    pi_version = json.loads((ROOT / "third_party/pi/source.json").read_text())["packageVersion"]
     # Electron loads preload by path. The studio has one web entry.
     entries = {"apps/desktop/src/main.ts", "apps/desktop/src/preload.cjs", "apps/mobile/index.js",
                "apps/web/src/index.tsx", "services/daemon/src/cli.ts"}
@@ -128,7 +141,7 @@ def check() -> list[str]:
                     issue = dependency(name, spec)
                     if issue or version.startswith(("file:", "link:", "git+", "https:", "http:")):
                         errors.append(f"{name}: {spec} {issue or 'unlocked reference'}")
-                    if spec in PI and version != "1.10.0":
+                    if spec in PI_RUNTIME and version != pi_version:
                         errors.append(f"{name}: unsupported Pi version {version}")
         if item.suffix in SOURCES:
             names.append(name)

@@ -17,6 +17,7 @@ npm start
 ```
 
 - [参考锁文件](research/upstream.json) 记录仓库、标签和完整提交。`npm run references` 只克隆缺失的副本并验证已有目录。SAM 2 和 SAM 3 没有稳定标签，分别使用明确标注的提交快照。`python3 scripts/bootstrap_references.py --latest` 联网核对版本，不修改锁文件。
+- Pi SDK 的 8 个运行时包已纳入 [`third_party/pi`](third_party/pi/UPSTREAM.md)，不需要单独克隆。`npm run build:pi` 先构建 SDK 和当前平台原生模块，`npm run test:pi` 跑 SDK 测试，`npm run pack:pi` 生成 tarball 并在临时工程验证安装。修改 SDK 版本时使用 `npm run pi:version -- 1.10.0-ave.2`，不要直接编辑 lockfile。
 - 引擎位于 `.tools/`。可用 `AVE_ENGINE_DIR` 指向同样布局的独立目录。首次构建需要联网，后续启动无需重编引擎。准备引擎时会安装锁定的 Electron 运行时。也可单独运行 `npm run engines -- --only electron`，或用 `AVE_ELECTRON_ARCHIVE` 指定当前平台的官方压缩包，按已锁定的 Electron 校验表核对 SHA-256 后安装。
 - 工作站资料默认在 `~/.ave`。用 `AVE_HOME` 切换资料目录。备份时先退出工作站，整体复制该目录。系统凭据单独保存，切换目录后可能需要重新登录。
 - 桌面会启动 Daemon。若要无头运行，使用 `npm run daemon -- serve`。同一资料目录只能由一个 Daemon 持有。运行登录、密钥管理命令前先退出该目录的桌面工作站。
@@ -112,6 +113,8 @@ GPU 处理需要兼容的 CUDA、PyTorch 和显存余量。SAM 还要有锁定�
 
 ```sh
 npm run check
+npm run test:pi
+npm run pack:pi
 python3 -m unittest discover -s scripts -p 'test_*.py'
 cargo test --locked --manifest-path services/relay/Cargo.toml
 npm run test:desktop

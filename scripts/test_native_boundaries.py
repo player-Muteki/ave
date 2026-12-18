@@ -39,6 +39,13 @@ class BoundaryTests(unittest.TestCase):
         ]:
             self.assertFalse(dependency(file, name), name)
 
+    def test_vendored_pi_packages_stay_inside_their_source_tree(self) -> None:
+        self.assertFalse(dependency("third_party/pi/packages/agent/src/index.ts", "@earendil-works/pi-ai"))
+        self.assertFalse(dependency("third_party/pi/packages/agent/src/index.ts", "../../ai/src/index.js"))
+        self.assertTrue(dependency("third_party/pi/packages/agent/src/index.ts", "@earendil-works/pi-unknown"))
+        self.assertTrue(dependency("third_party/pi/packages/agent/src/index.ts", "../../../../services/daemon/src/studio.js"))
+        self.assertTrue(dependency("apps/web/src/monitor.tsx", "@earendil-works/pi-agent-core"))
+
 
 if __name__ == "__main__":
     unittest.main()

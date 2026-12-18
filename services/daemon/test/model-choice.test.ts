@@ -41,3 +41,17 @@ it("keeps provider choices distinct for the same model, including explicit overr
   expect((await models.prefer(null)).automatic).toBe("openai-codex/gpt-6.2-sol");
   expect((await (await configured([])).catalog()).automatic).toBeNull();
 });
+
+it("uses OAuth only for ChatGPT while retaining API-key models", async () => {
+  const credentials = new InMemoryCredentialStore();
+  await credentials.modify("anthropic", async () => ({
+    type: "oauth", access: "fixture-only", refresh: "fixture-only", expires: Date.now() + 3600_000,
+  }));
+  await credentials.modify("openai", async () => ({ type: "api_key", key: "fixture-only" }));
+  const models = new PiModels("test", { credentials });
+
+  expect(new Set((await models.catalog()).models.map(model => model.provider))).toEqual(new Set(["openai"]));
+  await expect(models.resolve("anthropic/claude-opus-5-5")).rejects.toMatchObject({
+    code: "CAPABILITY_UNAVAILABLE",
+  });
+});

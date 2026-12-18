@@ -5,6 +5,7 @@
 /.filmcraft-incomplete-backup/
 /references/
 /vendor/
+/.artifacts/
 # Local tooling binaries (e.g. a newer static FFmpeg for the media tests).
 /.tools/
 
@@ -52,6 +53,10 @@ coverage/
 *.onnx
 *.sqlite*
 *.jsonl
+!third_party/pi/packages/coding-agent/test/fixtures/*.jsonl
+!third_party/pi/packages/coding-agent/examples/extensions/doom-overlay/doom/build/
+!third_party/pi/packages/coding-agent/examples/extensions/doom-overlay/doom/build/doom.js
+!third_party/pi/packages/coding-agent/examples/extensions/doom-overlay/doom/build/doom.wasm
 *.env
 .env.*
 !.env.example
@@ -59,6 +64,9 @@ coverage/
 *.key
 .DS_Store
 Thumbs.db
+
+# Native modules are built per target platform and packed, never committed.
+*.node
 
 # Generated previews must not replace the tracked source SVG.
 /DIVISION.preview.png
