@@ -271,7 +271,6 @@
       "layers": [
         {
           "id": "title",
-          "kind": "graphic",
           "frames": [
             10,
             40
