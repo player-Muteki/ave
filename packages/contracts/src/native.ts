@@ -207,3 +207,17 @@ export const NativeCandidateRefSchema = z.strictObject({
   project: z.uuid(),
   candidate: z.uuid(),
 });
+
+export type NativeDiffEntry = z.infer<typeof NativeDiffEntrySchema>;
+export type NativeAffectedRange = z.infer<typeof NativeAffectedRangeSchema>;
+export type NativeRevision = z.infer<typeof NativeRevisionSchema>;
+export type NativeBranch = z.infer<typeof NativeBranchSchema>;
+export type NativeProject = z.infer<typeof NativeProjectSchema>;
+export type NativeCandidate = z.infer<typeof NativeCandidateSchema>;
+export type NativeStaleReport = z.infer<typeof NativeStaleReportSchema>;
+export type NativeEditResult = z.infer<typeof NativeEditResultSchema>;
+export type NativeEditRequest = z.infer<typeof NativeEditRequestSchema>;
+export type NativeCandidateEditRequest = z.infer<typeof NativeCandidateEditRequestSchema>;
+export type NativeCreateProject = z.infer<typeof NativeCreateProjectSchema>;
+export type NativeVersionRef = z.infer<typeof NativeVersionRefSchema>;
+export type NativeCandidateRef = z.infer<typeof NativeCandidateRefSchema>;
