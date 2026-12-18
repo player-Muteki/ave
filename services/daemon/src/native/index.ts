@@ -155,3 +155,10 @@ export {
   type CacheKeyInput,
   type CacheStats,
 } from "./cache.js";
+
+export {
+  analyseLegacy,
+  type MigrationReport,
+  type MigrationCategory,
+  type ReportEntry,
+} from "./legacy-report.js";
