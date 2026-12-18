@@ -80,7 +80,7 @@ function checkTrackGeometry(track: Track): void {
 }
 
 export function checkInvariants(snapshot: Snapshot): void {
-  const { assets, fonts, sequence, constraints, annotations } = snapshot;
+  const { assets, fonts, sequence, constraints, annotations, markers } = snapshot;
 
   assertUnique(assets.map(a => a.id), "素材 ID");
   assertUnique(fonts.map(f => f.id), "字体 ID");
@@ -89,6 +89,7 @@ export function checkInvariants(snapshot: Snapshot): void {
   // are checked for uniqueness, so the documented shape without an id parses.
   assertUnique(constraints.flatMap(c => (c.id === undefined ? [] : [c.id])), "约束 ID");
   assertUnique(annotations.map(a => a.id), "批注 ID");
+  assertUnique(markers.map(m => m.id), "标记 ID");
 
   const assetIds = new Set(assets.map(a => a.id));
   const fontIds = new Set(fonts.map(f => f.id));
@@ -245,6 +246,36 @@ export function checkInvariants(snapshot: Snapshot): void {
           `约束 ${constraint.id} 的保护范围超出片段 ${clip.id} 的源区间`,
         );
       }
+    }
+  }
+
+  const programEnd = sequence.tracks.reduce((end, track) => {
+    if (track.kind === "linked-av") {
+      for (const clip of track.clips) {
+        const clipEnd = BigInt(clip.frames[1]);
+        if (clipEnd > end) end = clipEnd;
+      }
+    } else if (track.kind === "caption") {
+      for (const cue of track.cues) {
+        const cueEnd = BigInt(cue.frames[1]);
+        if (cueEnd > end) end = cueEnd;
+      }
+    } else {
+      for (const layer of track.layers) {
+        const layerEnd = BigInt(layer.frames[1]);
+        if (layerEnd > end) end = layerEnd;
+      }
+    }
+    return end;
+  }, 0n);
+  for (const marker of markers) {
+    const range = toHalfOpen(marker.frames, `标记 ${marker.id} 的区间`);
+    if (range.end > programEnd) {
+      // A marker beyond the program would point at nothing.
+      throw new ModelError(
+        "INVALID_ARGUMENT",
+        `标记 ${marker.id} 的区间 [${range.start.toString()},${range.end.toString()}) 超出成片 ${programEnd.toString()} 帧`,
+      );
     }
   }
 

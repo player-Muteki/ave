@@ -23,6 +23,11 @@ export type Capability =
   | "layer.opacity"
   | "audio.gain"
   | "audio.fade"
+  | "marker.add"
+  | "marker.move"
+  | "marker.rename"
+  | "marker.remove"
+  | "marker.export"
   | "constraint.lockTransform"
   | "constraint.protectContent"
   | "constraint.protectOutput";
@@ -44,6 +49,11 @@ export const IMPLEMENTED: ReadonlySet<Capability> = new Set<Capability>([
   "layer.opacity",
   "audio.gain",
   "audio.fade",
+  "marker.add",
+  "marker.move",
+  "marker.rename",
+  "marker.remove",
+  "marker.export",
   "constraint.lockTransform",
   "constraint.protectContent",
   "constraint.protectOutput",

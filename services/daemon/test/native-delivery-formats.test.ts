@@ -76,7 +76,7 @@ describe("what blocks the switch", () => {
     // These carry an editing role that nothing the native model holds can
     // express: markers and colour intent are not in the model at all.
     expect(blocked).toContain("lut");
-    expect(blocked).toContain("markers");
+    expect(blocked).not.toContain("markers");
     // The encoding formats and interchange are not among them: the locked
     // toolchain provides the encoders, and a snapshot maps directly onto an
     // interchange document.

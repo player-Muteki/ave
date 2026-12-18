@@ -12,7 +12,7 @@
  * refused rather than delivered.
  */
 import { editorFailure } from "@ave/contracts";
-import { Ratio, clipMappings, sequenceFrames, type Snapshot } from "@ave/project-model";
+import { Ratio, clipMappings, markersOf, sequenceFrames, type Snapshot } from "@ave/project-model";
 
 /** Frames as a timecode, at a frame rate. */
 function timecode(frame: number, fps: Ratio): string {
@@ -34,7 +34,7 @@ function rationalTime(seconds: number, rate: number) {
 }
 
 export interface InterchangeResult {
-  readonly format: "otio" | "edl";
+  readonly format: "otio" | "edl" | "csv";
   readonly mediaType: string;
   readonly text: string;
   /** How many clips the document describes. */
@@ -164,6 +164,34 @@ export function verifyInterchange(result: InterchangeResult, expectedClips: numb
   if (!/^\d{3}\s+\S+\s+V\s+C\s+\d\d:\d\d:\d\d:\d\d \d\d:\d\d:\d\d:\d\d \d\d:\d\d:\d\d:\d\d \d\d:\d\d:\d\d:\d\d$/m.test(result.text)) {
     editorFailure("QA_FAILED", "EDL 没有有效的事件行");
   }
+}
+
+/**
+ * Write markers as CSV.
+ *
+ * A marker carries intent about the program, so a marker export is how that
+ * intent leaves the project for a tool that keeps its own list. The columns
+ * are fixed, and a document with no marker is still a valid header.
+ */
+export function writeMarkersCsv(snapshot: Snapshot): InterchangeResult {
+  const fps = Ratio.reduced(Number(snapshot.sequence.fps[0]), Number(snapshot.sequence.fps[1]));
+  const rows = ["Sequence,Marker ID,Name,Start,End,Note"];
+  for (const marker of markersOf(snapshot)) {
+    const start = timecode(Number(marker.frames[0]), fps);
+    const end = timecode(Number(marker.frames[1]), fps);
+    // A comma or a quote in a name would break the row, so it is quoted.
+    const name = /[",\n]/.test(marker.name) ? `"${marker.name.replace(/"/g, '""')}"` : marker.name;
+    const note = marker.note && /[",\n]/.test(marker.note)
+      ? `"${marker.note.replace(/"/g, '""')}"`
+      : marker.note ?? "";
+    rows.push([snapshot.sequence.id, marker.id, name, start, end, note].join(","));
+  }
+  return {
+    format: "csv",
+    mediaType: "text/csv",
+    text: rows.join("\n") + "\n",
+    clips: snapshot.markers.length,
+  };
 }
 
 /** The frames a document covers, for a caller that reports the range. */

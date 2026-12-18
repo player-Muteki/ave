@@ -29,14 +29,14 @@ import { parseOperations, type EditRequest, type Operation } from "./operations.
 /** How an object's identity or position changed. */
 export interface AnchorChange {
   readonly id: string;
-  readonly kind: "clip" | "caption" | "layer";
+  readonly kind: "clip" | "caption" | "layer" | "marker";
   readonly before?: { readonly frames: readonly [number | string, number | string]; readonly sourcePts?: readonly [number | string, number | string] };
   readonly after?: { readonly frames: readonly [number | string, number | string]; readonly sourcePts?: readonly [number | string, number | string] };
 }
 
 export interface DiffEntry {
   readonly type: "add" | "remove" | "modify";
-  readonly kind: "clip" | "caption" | "layer" | "track";
+  readonly kind: "clip" | "caption" | "layer" | "marker" | "track";
   readonly id: string;
   readonly trackId: string;
 }
@@ -430,6 +430,74 @@ function applyOne(mutable: Mutable, operation: Operation, index: number, options
       mutable.diff.push({ type: "modify", kind: "caption", id: after.id, trackId: track.id });
       const { start, end } = intervalOf(after.frames);
       mutable.affected.push({ start, end, reason: `字幕 ${after.id}` });
+      return;
+    }
+    case "marker.add": {
+      const id = operation.markerId ?? derivedId(options.requestId, index, "marker");
+      if (snapshot.markers.some(marker => marker.id === id)) {
+        throw new ModelError("INVALID_ARGUMENT", `标记 ID ${id} 已存在`);
+      }
+      const marker = {
+        id,
+        name: operation.name,
+        frames: operation.frames,
+        ...(operation.note ? { note: operation.note } : {}),
+      };
+      mutable.snapshot = { ...mutable.snapshot, markers: [...mutable.snapshot.markers, marker] };
+      mutable.created.push(id);
+      mutable.diff.push({ type: "add", kind: "marker", id, trackId: "markers" });
+      mutable.anchors.push({ id, kind: "marker", after: { frames: marker.frames } });
+      const { start, end } = intervalOf(marker.frames);
+      mutable.affected.push({ start, end, reason: `标记 ${id}` });
+      return;
+    }
+    case "marker.move": {
+      const before = snapshot.markers.find(marker => marker.id === operation.markerId);
+      if (!before) throw new ModelError("INVALID_ARGUMENT", `标记 ${operation.markerId} 不存在`);
+      const after = { ...before, frames: operation.frames };
+      mutable.snapshot = {
+        ...mutable.snapshot,
+        markers: mutable.snapshot.markers.map(marker => (marker.id === after.id ? after : marker)),
+      };
+      mutable.diff.push({ type: "modify", kind: "marker", id: after.id, trackId: "markers" });
+      mutable.anchors.push({
+        id: after.id, kind: "marker",
+        before: { frames: before.frames }, after: { frames: after.frames },
+      });
+      for (const range of [before.frames, after.frames]) {
+        const { start, end } = intervalOf(range);
+        mutable.affected.push({ start, end, reason: `标记 ${after.id}` });
+      }
+      return;
+    }
+    case "marker.rename": {
+      const before = snapshot.markers.find(marker => marker.id === operation.markerId);
+      if (!before) throw new ModelError("INVALID_ARGUMENT", `标记 ${operation.markerId} 不存在`);
+      const after = {
+        ...before,
+        name: operation.name,
+        ...(operation.note === undefined ? {} : { note: operation.note }),
+      };
+      mutable.snapshot = {
+        ...mutable.snapshot,
+        markers: mutable.snapshot.markers.map(marker => (marker.id === after.id ? after : marker)),
+      };
+      mutable.diff.push({ type: "modify", kind: "marker", id: after.id, trackId: "markers" });
+      const { start, end } = intervalOf(after.frames);
+      mutable.affected.push({ start, end, reason: `标记 ${after.id}` });
+      return;
+    }
+    case "marker.remove": {
+      const before = snapshot.markers.find(marker => marker.id === operation.markerId);
+      if (!before) throw new ModelError("INVALID_ARGUMENT", `标记 ${operation.markerId} 不存在`);
+      mutable.snapshot = {
+        ...mutable.snapshot,
+        markers: mutable.snapshot.markers.filter(marker => marker.id !== before.id),
+      };
+      mutable.diff.push({ type: "remove", kind: "marker", id: before.id, trackId: "markers" });
+      mutable.anchors.push({ id: before.id, kind: "marker", before: { frames: before.frames } });
+      const { start, end } = intervalOf(before.frames);
+      mutable.affected.push({ start, end, reason: `标记 ${before.id}` });
       return;
     }
     case "layer.place": {

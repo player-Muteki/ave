@@ -52,14 +52,14 @@ const AnchorSideSchema = z.strictObject({
 export const BatchResultSchema = z.strictObject({
   diff: z.array(z.strictObject({
     type: z.enum(["add", "remove", "modify"]),
-    kind: z.enum(["clip", "caption", "layer", "track"]),
+    kind: z.enum(["clip", "caption", "layer", "marker", "track"]),
     id: z.string(),
     trackId: z.string(),
   })),
   affected: z.array(z.strictObject({ start: exactInteger, end: exactInteger, reason: z.string() })),
   anchorMap: z.array(z.strictObject({
     id: z.string(),
-    kind: z.enum(["clip", "caption", "layer"]),
+    kind: z.enum(["clip", "caption", "layer", "marker"]),
     before: AnchorSideSchema.optional(),
     after: AnchorSideSchema.optional(),
   })),

@@ -29,7 +29,7 @@ import {
   type Approval, type ApprovalSubject,
 } from "./deliver.js";
 import { Staging } from "./staging.js";
-import { verifyInterchange, writeEdl, writeOtio } from "./interchange.js";
+import { verifyInterchange, writeEdl, writeMarkersCsv, writeOtio } from "./interchange.js";
 import { plan } from "@ave/ave-engine";
 import { PresentationIndex, Ratio, sequenceFrames, type FrameSpan } from "@ave/project-model";
 import { FrameIndex } from "../frame-index.js";
@@ -637,14 +637,16 @@ export class NativeProjectService {
   async interchange(
     projectId: string,
     revisionId: string,
-    format: "otio" | "edl",
-  ): Promise<{ format: "otio" | "edl"; mediaType: string; text: string; clips: number }> {
+    format: "otio" | "edl" | "csv",
+  ): Promise<{ format: "otio" | "edl" | "csv"; mediaType: string; text: string; clips: number }> {
     const project = this.projects.project(projectId);
     const snapshot = await this.snapshots.read(this.projects.revision(projectId, revisionId).blob);
     const result = format === "otio"
       ? writeOtio(snapshot, project.name)
-      : writeEdl(snapshot, project.name);
-    verifyInterchange(result, clipMappings(snapshot).length);
+      : format === "csv"
+        ? writeMarkersCsv(snapshot)
+        : writeEdl(snapshot, project.name);
+    if (format !== "csv") verifyInterchange(result, clipMappings(snapshot).length);
     return { format: result.format, mediaType: result.mediaType, text: result.text, clips: result.clips };
   }
 

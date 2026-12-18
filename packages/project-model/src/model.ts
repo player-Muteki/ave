@@ -229,6 +229,25 @@ export const AnnotationSchema = z.strictObject({
   text: z.string().min(1).max(16384),
 });
 
+/**
+ * A marker: a named point or range on the program.
+ *
+ * A marker carries intent about the program rather than about a piece of
+ * media, so it is anchored to an output range. It is separate from an
+ * annotation, which follows the content it is about.
+ */
+export const MarkerSchema = z.strictObject({
+  id: IdentifierSchema,
+  name: z.string().min(1).max(180),
+  /** The output range this marker covers. A single point is a one-frame range. */
+  frames: IntervalSchema,
+  /** A note about what the marker is for. */
+  note: z.string().max(4096).optional(),
+  /** Who placed it, for a marker that came from a review. */
+  author: z.enum(["owner", "operator", "pi"]).optional(),
+});
+export type Marker = z.infer<typeof MarkerSchema>;
+
 export const SnapshotSchema = z.strictObject({
   format: z.literal("ave"),
   schemaVersion: z.literal(1),
@@ -237,6 +256,7 @@ export const SnapshotSchema = z.strictObject({
   sequence: SequenceSchema,
   constraints: z.array(ConstraintSchema).max(65536).default([]),
   annotations: z.array(AnnotationSchema).max(65536).default([]),
+  markers: z.array(MarkerSchema).max(65536).default([]),
 });
 
 export type ExactInteger = z.infer<typeof ExactIntegerSchema>;

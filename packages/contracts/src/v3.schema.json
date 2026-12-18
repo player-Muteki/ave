@@ -370,6 +370,7 @@
             "clip",
             "caption",
             "layer",
+            "marker",
             "track"
           ]
         },
@@ -700,7 +701,8 @@
       "type": "string",
       "enum": [
         "otio",
-        "edl"
+        "edl",
+        "csv"
       ]
     },
     "NativeInterchangeRequest": {

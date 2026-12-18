@@ -102,6 +102,32 @@ export const CaptionEditOperationSchema = z.strictObject({
   text: z.string().min(1).max(4096),
 });
 
+export const MarkerAddOperationSchema = z.strictObject({
+  op: z.literal("marker.add"),
+  markerId: newClipId,
+  name: z.string().min(1).max(180),
+  frames: IntervalSchema,
+  note: z.string().max(4096).optional(),
+});
+
+export const MarkerMoveOperationSchema = z.strictObject({
+  op: z.literal("marker.move"),
+  markerId: IdentifierSchema,
+  frames: IntervalSchema,
+});
+
+export const MarkerRenameOperationSchema = z.strictObject({
+  op: z.literal("marker.rename"),
+  markerId: IdentifierSchema,
+  name: z.string().min(1).max(180),
+  note: z.string().max(4096).optional(),
+});
+
+export const MarkerRemoveOperationSchema = z.strictObject({
+  op: z.literal("marker.remove"),
+  markerId: IdentifierSchema,
+});
+
 export const LayerPlaceOperationSchema = z.strictObject({
   op: z.literal("layer.place"),
   layerId: newClipId,
@@ -146,6 +172,10 @@ export const OperationSchema = z.discriminatedUnion("op", [
   CaptionAddOperationSchema,
   CaptionMoveOperationSchema,
   CaptionEditOperationSchema,
+  MarkerAddOperationSchema,
+  MarkerMoveOperationSchema,
+  MarkerRenameOperationSchema,
+  MarkerRemoveOperationSchema,
   LayerPlaceOperationSchema,
   LayerTransformOperationSchema,
   GainOperationSchema,

@@ -102,11 +102,10 @@ export const DELIVERY_FORMATS: readonly FormatAccount[] = [
   },
   {
     format: "markers",
-    support: "unavailable",
+    support: "supported",
     legacy: "标记 CSV 导出",
-    native: "标记尚未进入原生模型",
-    path: "不切换依赖标记导出的工作流",
-    loss: "无等价替代：标记承载审片与剪辑意图，媒体文件不含这些信息",
+    native: "标记已进入原生模型，可导出 CSV",
+    path: "无变化；标记以命名区间保存，按输出位置锚定",
   },
   {
     format: "lut",

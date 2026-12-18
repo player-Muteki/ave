@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { parseSnapshot, type Snapshot } from "@ave/project-model";
-import { coveredFrames, verifyInterchange, writeEdl, writeOtio } from "../src/native/interchange.js";
+import { coveredFrames, verifyInterchange, writeEdl, writeMarkersCsv, writeOtio } from "../src/native/interchange.js";
 
 function snapshot(): Snapshot {
   return parseSnapshot({
@@ -130,5 +130,61 @@ describe("coverage", () => {
     });
     expect(writeOtio(empty, "空").clips).toBe(0);
     expect(writeEdl(empty, "空").clips).toBe(0);
+  });
+});
+
+describe("marker CSV", () => {
+  function withMarkers(markers: unknown[]): Snapshot {
+    return parseSnapshot({
+      format: "ave",
+      schemaVersion: 1,
+      assets: [{ id: "A", sha256: "a".repeat(64), videoTimeBase: [1, 25], audioRate: 48000 }],
+      fonts: [],
+      sequence: {
+        id: "seq-1", size: [1920, 1080], fps: [25, 1], audioRate: 48000,
+        tracks: [{ id: "main", kind: "linked-av", clips: [{ id: "take-1", assetId: "A", sourcePts: [0, 100], frames: [0, 100] }] }],
+      },
+      constraints: [],
+      annotations: [],
+      markers,
+    });
+  }
+
+  it("writes a header and one row per marker", () => {
+    const result = writeMarkersCsv(withMarkers([
+      { id: "m1", name: "换气", frames: [25, 50] },
+      { id: "m2", name: "结尾", frames: [75, 100] },
+    ]));
+    expect(result.format).toBe("csv");
+    expect(result.clips).toBe(2);
+    const lines = result.text.trim().split("\n");
+    expect(lines[0]).toBe("Sequence,Marker ID,Name,Start,End,Note");
+    expect(lines).toHaveLength(3);
+    // Frame 25 at 25 fps is one second; frame 50 is two seconds.
+    expect(lines[1]).toContain("00:00:01:00");
+    expect(lines[1]).toContain("00:00:02:00");
+  });
+
+  it("quotes a name that would break the row", () => {
+    const result = writeMarkersCsv(withMarkers([
+      { id: "m1", name: 'has, a comma', frames: [0, 10] },
+    ]));
+    const line = result.text.trim().split("\n")[1]!;
+    expect(line).toContain('"has, a comma"');
+    // The row still has the same number of fields once quoting is respected.
+    expect(line.split(",").length).toBeGreaterThanOrEqual(6);
+  });
+
+  it("quotes a note that contains a quote", () => {
+    const result = writeMarkersCsv(withMarkers([
+      { id: "m1", name: "x", frames: [0, 10], note: 'say "hi"' },
+    ]));
+    expect(result.text).toContain('"say ""hi"""');
+  });
+
+  it("writes a valid header for a project with no marker", () => {
+    const result = writeMarkersCsv(withMarkers([]));
+    expect(result.clips).toBe(0);
+    expect(result.text.trim()).toBe("Sequence,Marker ID,Name,Start,End,Note");
   });
 });

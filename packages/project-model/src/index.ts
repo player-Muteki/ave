@@ -62,6 +62,8 @@ export {
   sourceSampleRange,
   captionsAt,
   layersAt,
+  markersAt,
+  markersOf,
   tracksOf,
   type ClipMapping,
   type ResolvedFrame,

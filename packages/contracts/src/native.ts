@@ -108,7 +108,7 @@ const interval = halfOpen;
 
 export const NativeDiffEntrySchema = z.strictObject({
   type: z.enum(["add", "remove", "modify"]),
-  kind: z.enum(["clip", "caption", "layer", "track"]),
+  kind: z.enum(["clip", "caption", "layer", "marker", "track"]),
   id: z.string().min(1).max(128),
   trackId: z.string().min(1).max(128),
 });
@@ -270,7 +270,7 @@ export const NativeExportApproveSchema = z.strictObject({
   allow: z.boolean(),
 });
 
-export const NativeInterchangeFormatSchema = z.enum(["otio", "edl"]);
+export const NativeInterchangeFormatSchema = z.enum(["otio", "edl", "csv"]);
 
 export const NativeInterchangeRequestSchema = z.strictObject({
   project: z.uuid(),

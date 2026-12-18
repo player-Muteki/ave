@@ -295,6 +295,28 @@ export function layersAt(snapshot: Snapshot, frame: bigint): { id: string; order
   return result.sort((a, b) => a.order - b.order);
 }
 
+/** Markers whose range covers an output frame. */
+export function markersAt(snapshot: Snapshot, frame: bigint): { id: string; name: string }[] {
+  return snapshot.markers
+    .filter(marker => {
+      const range = halfOpen(BigInt(marker.frames[0]), BigInt(marker.frames[1]), `标记 ${marker.id} 的区间`);
+      return contains(range, frame);
+    })
+    .map(marker => ({ id: marker.id, name: marker.name }));
+}
+
+/** Every marker, in output order. */
+export function markersOf(snapshot: Snapshot): { id: string; name: string; frames: readonly [number | string, number | string]; note?: string }[] {
+  return [...snapshot.markers]
+    .sort((a, b) => (BigInt(a.frames[0]) < BigInt(b.frames[0]) ? -1 : BigInt(a.frames[0]) > BigInt(b.frames[0]) ? 1 : 0))
+    .map(marker => ({
+      id: marker.id,
+      name: marker.name,
+      frames: marker.frames,
+      ...(marker.note ? { note: marker.note } : {}),
+    }));
+}
+
 /** Every track of a snapshot, typed. */
 export function tracksOf(snapshot: Snapshot): Track[] {
   return snapshot.sequence.tracks;
