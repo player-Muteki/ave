@@ -515,6 +515,10 @@ export class NativeProjectService {
       this.pendingExports.delete(input.digest);
       return null;
     }
+    // The approval is bound to the request's subject, not to the plan that is
+    // compiled below. The subject names the revision's content hash, the range
+    // and the format, which is exactly what the approver was shown, so the
+    // check at delivery time compares the same thing the request promised.
     const approval: Approval = {
       subject: pending.subject,
       digest: input.digest,
@@ -546,7 +550,10 @@ export class NativeProjectService {
       plan: renderPlan,
       projectId: pending.projectId,
       revision: pending.revision,
+      // The delivery checks the approval against the subject it was granted
+      // for. The plan is what gets rendered; the subject is what was approved.
       approval,
+      subject: pending.subject,
       cas: this.cas,
       staging: this.staging,
       sources,

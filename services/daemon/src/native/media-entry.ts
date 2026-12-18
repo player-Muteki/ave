@@ -98,7 +98,10 @@ export function describeMedia(info: MediaInfo, raw: unknown): Omit<NativeAsset, 
   const timeBase = exactRatio(video?.time_base) ?? (info.timeBase ? [info.timeBase.num, info.timeBase.den] as const : undefined);
   return {
     ...(timeBase ? { videoTimeBase: timeBase } : {}),
-    ...(audio?.sample_rate ? { audioRate: Number(audio.sample_rate) } : info.sampleRate ? { audioRate: info.sampleRate } : {}),
+    // Only a real audio stream counts. The container reports a sample rate
+    // even when there is no audio track, and treating that as sound would make
+    // a silent render fail its own decode check.
+    ...(audio?.sample_rate ? { audioRate: Number(audio.sample_rate) } : {}),
     ...(audio?.channels ? { audioChannels: audio.channels } : {}),
     geometry: { codedSize: coded, rotation, pixelAspect: [1, 1] as const },
     ...(video?.color_primaries || video?.color_transfer

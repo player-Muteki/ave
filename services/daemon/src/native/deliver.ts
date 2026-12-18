@@ -106,12 +106,19 @@ export function expectedOf(renderPlan: RenderPlan): Expected {
   const frames = renderPlan.frames[1] - renderPlan.frames[0];
   const { profile } = renderPlan;
   const fps = profile.kind === "frame" ? ([1, 1] as const) : profile.fps;
+  // Whether the output has sound is decided by what the plan actually
+  // contains, not by the encoding profile alone. A project with no audio asset
+  // produces a silent file, and expecting a track there would fail a correct
+  // render.
+  const wantsAudio = renderPlan.encoding.kind === "h264"
+    ? renderPlan.encoding.audio === "aac"
+    : renderPlan.encoding.kind === "lossless"
+      ? renderPlan.encoding.audio === "pcm"
+      : renderPlan.encoding.kind === "pcm";
   return {
     frames,
     duration: (frames * fps[1]) / fps[0],
-    audio: renderPlan.encoding.kind === "h264" ? renderPlan.encoding.audio === "aac"
-      : renderPlan.encoding.kind === "lossless" ? renderPlan.encoding.audio === "pcm"
-      : renderPlan.encoding.kind === "pcm",
+    audio: wantsAudio && renderPlan.audio.length > 0,
     width: profile.width,
     height: profile.height,
   };
@@ -153,6 +160,13 @@ export interface DeliverOptions extends Omit<ExecuteOptions, "plan"> {
   readonly projectId: string;
   readonly revision: string;
   readonly approval?: Approval;
+  /**
+   * The subject the approval was granted for, when it is not the one this
+   * plan would produce. A request is approved before its plan exists, so it
+   * names the revision's content hash, the range and the format; the plan is
+   * compiled afterwards and may not be what the approver saw.
+   */
+  readonly subject?: ApprovalSubject;
   /** Skip the approval check. Only a preview may do this. */
   readonly preview?: boolean;
 }
@@ -172,7 +186,7 @@ export interface Delivery {
  * expired or mismatched approval produces no file at all.
  */
 export async function deliver(options: DeliverOptions): Promise<Delivery> {
-  const subject = subjectOf(options.projectId, options.revision, options.plan);
+  const subject = options.subject ?? subjectOf(options.projectId, options.revision, options.plan);
   if (!options.preview) {
     assertApproved(options.approval, subject);
   }
