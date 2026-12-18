@@ -6,3 +6,4 @@ export * from "./worker.js";
 export * from "./chat.js";
 export * from "./review.js";
 export * from "./rpc.js";
+export * from "./workspace.js";

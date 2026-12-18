@@ -12,6 +12,7 @@ import { CutRoom, validCursor } from "./cut.js";
 import type { Checkout, Cursor, Input, Revision } from "@ave/contracts";
 import { Transfers } from "./transfers.js";
 import type { BlobRef, DocumentCommand, EventListener, ExportOptions, FrameRange, Prompt } from "@ave/contracts";
+import { LocalWorkspace } from "./workspace.js";
 import { Assistant } from "./pi/assistant.js";
 import type { ModelOptions } from "./pi/models.js";
 import { Devices } from "./devices.js";
@@ -111,11 +112,11 @@ export class Studio {
     }, first);
   }
 
-  ask(id: string, version: number, prompt: Prompt) {
-    return this.assistant.ask(this.store.view(this.store.workspace(id, version)), prompt);
+  ask(id: string, version: number, prompt: Prompt, local = true) {
+    return this.assistant.ask(this.store.view(this.store.workspace(id, version)), prompt, local);
   }
   waitForTurn(id: string) { return this.assistant.wait(id); }
-  steer(id: string, text: string) { return this.assistant.steer(id, text); }
+  steer(id: string, text: string, local = true) { return this.assistant.steer(id, text, local); }
   stop(id: string) { return this.assistant.stop(id); }
   get models() { return this.assistant.models; }
   conversation(project: string, branch: string, before?: string) {
@@ -232,12 +233,27 @@ export class Studio {
     return this.addAsset(id, version, basename(file), place, () => this.cas.importFile(file, mediaType(file)));
   }
 
-  private async importMedia(id: string, parent: Revision, name: string, source: BlobRef, place: boolean) {
+  workspace(id: string) { return LocalWorkspace.open(this.root, id, this.cas); }
+
+  private async prepareMedia(source: BlobRef) {
     const path = this.cas.pathFor(source);
     const { info, grid } = await probeAsset(path);
     if (info.video && info.frames === null)
       info.frames = (await this.frameIndex.ensure(source.sha256, path)).frames;
-    const media = await prepareStill(this.cas, this.store.staging, source, info, grid);
+    return prepareStill(this.cas, this.store.staging, source, info, grid);
+  }
+
+  async observeSource(name: string, source: BlobRef, query: Observation, signal?: AbortSignal) {
+    const media = await this.prepareMedia(source);
+    const asset = { id: query.asset, item: 1, name, ...media };
+    const file = this.cas.pathFor(query.kind === "timing" ? source : media.editSource ?? source);
+    const result = await observe(asset, file, query, signal, this.frameIndex);
+    delete result.details.item;
+    return result;
+  }
+
+  private async importMedia(id: string, parent: Revision, name: string, source: BlobRef, place: boolean) {
+    const media = await this.prepareMedia(source);
     return this.film.add(id, parent, { id: randomUUID(), name, ...media }, place);
   }
 

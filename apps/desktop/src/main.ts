@@ -1,12 +1,12 @@
 import { app, BrowserWindow, Menu, Notification, dialog, ipcMain, protocol, session, shell } from "electron";
 import { randomUUID } from "node:crypto";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile, realpath, rename } from "node:fs/promises";
 import { mkdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
-  EditorError, IdSchema, VersionRefSchema, describeEditorError, editorFailure, isMethod, operations, type StudioEvent,
+  workspaceFiles, workspaceVideo, EditorError, IdSchema, VersionRefSchema, describeEditorError, editorFailure, isMethod, operations, type StudioEvent,
 } from "@ave/contracts";
 import { Host } from "./host.js";
 import { entry, handle, loginDestination } from "./protocol.js";
@@ -144,12 +144,18 @@ function installActions() {
     const result: { token: string; name: string }[] = [];
     for (const [key, value] of workspace) if (value.project === project) workspace.delete(key);
     for (const root of roots as string[]) {
-      const entries = await readdir(root, {withFileTypes:true}).catch(() => []);
-      for (const entry of entries) {
-        if (!entry.isFile() || !/\.(mp4|mov|mkv|m4v|webm|avi|mpg|mpeg|mts|mxf)$/i.test(entry.name)) continue;
+      const base = await realpath(root).catch(() => null);
+      if (!base) continue;
+      const { files } = await workspaceFiles(async folder => {
+        const dir = resolve(base, folder);
+        if (await realpath(dir) !== dir) return [];
+        return readdir(dir, { withFileTypes: true });
+      });
+      for (const name of files) {
+        if (!workspaceVideo.test(name)) continue;
         const token = randomUUID();
-        workspace.set(token,{project,path:join(root,entry.name)});
-        result.push({token,name:entry.name});
+        workspace.set(token,{project,path:join(base,name)});
+        result.push({token,name});
       }
     }
     return result;
@@ -165,8 +171,10 @@ function installActions() {
     for (const [key,value] of workspace) if (value.project === project) workspace.delete(key);
     const paths = [...new Set(tokens.map(token => folders.get(token) ??
       editorFailure("INVALID_ARGUMENT", "请重新选择文件夹")))];
-    await writeFile(sourceFile(project), JSON.stringify({ folders: paths, memory: memory === "project" ? "project" : "default" }),
+    const temp = sourceFile(project) + "." + randomUUID();
+    await writeFile(temp, JSON.stringify({ folders: paths, memory: memory === "project" ? "project" : "default" }),
       { mode: 0o600 });
+    await rename(temp, sourceFile(project));
     tokens.forEach(token => { if (known.get(folders.get(token)!) !== token) folders.delete(token); });
   });
   bind("select-media", async (project, audio) => {

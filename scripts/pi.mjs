@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,7 +55,7 @@ function test() {
 }
 
 function verify(artifactSet) {
-  const temporary = mkdtempSync(join(tmpdir(), "ave-pi-artifacts-"));
+  const temporary = mkdtempSync(join(realpathSync(tmpdir()), "ave-pi-artifacts-"));
   try {
     const consumer = join(temporary, "consumer");
     installConsumer({ artifactSet, directory: consumer, packageNames: source.packages.map(pkg => pkg.name) });

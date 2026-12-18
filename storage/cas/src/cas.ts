@@ -179,8 +179,8 @@ export class ContentAddressedStore {
     }
   }
 
-  async importFile(source: string, mediaType: string): Promise<BlobRef> {
-    const sourceInfo = await stat(source).catch(() => null);
+  async importFile(source: string | FileHandle, mediaType: string): Promise<BlobRef> {
+    const sourceInfo = await (typeof source === "string" ? stat(source) : source.stat()).catch(() => null);
     if (!sourceInfo?.isFile()) {
       editorFailure("ASSET_NOT_FOUND", "The authorized source is not a regular file");
     }
@@ -190,7 +190,8 @@ export class ContentAddressedStore {
     try {
       const output = await open(temporary, "wx", 0o600);
       try {
-        for await (const chunk of createReadStream(source)) {
+        const stream = typeof source === "string" ? createReadStream(source) : source.createReadStream({ autoClose: false });
+        for await (const chunk of stream) {
           const data = chunk as Buffer;
           digest.update(data);
           bytes += BigInt(data.byteLength);

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import type { LocalWorkspace } from "../workspace.js";
 import { sendVideo, type VideoLink } from "./video-link.js";
 import { Type } from "typebox";
 import { CritiqueSchema, IdSchema, WorkRequestSchema, type Review, type Turn } from "@ave/contracts";
@@ -27,6 +29,7 @@ export interface ToolContext {
   project: Project;
   mode: Prompt["mode"];
   scratch: Scratch;
+  workspace?: LocalWorkspace;
   turn: Turn;
   vision: boolean;
   readonly needsReview: boolean;
@@ -117,15 +120,56 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
 
   pi.registerTool({
     name: "media_inspect", label: "观察素材", description:
+      "kind workspace lists local folder media, including files not yet imported (optional offset). " +
+      "Use returned W1/... keys instead of UUID for info, frames, audio, timing or cuts without changing the project. For SRT/VTT use kind captions with offset. " +
+      "In edit mode kind import takes asset=W1/... and optional place=true to append to timeline. Returns project asset UUID. " +
+      "kind save takes asset=verified worker or approved export job ID, or asset=new .srt/.vtt/.txt filename and content, to create a new file in W1 without overwriting. " +
       "Inspect a project asset by UUID. kind info | timing (decoded frame numbers, integer PTS, time base and keyframes, optional range and offset) | cuts (threshold and offset) | frames (explicit indexes or [start,end) range, stride, longest side width, next offset; sourceWidth/sourceHeight give display pixels for anchors) | audio (start and end in seconds, offset for onsets and silence) | transcript (timestamped words, optional language and offset). Use next as offset for the following page. Frame timestamps come from decoding.",
     parameters: Type.Object({
-      kind: Type.String(), asset: Type.String(), frames: Type.Optional(numbers), range: Type.Optional(frameRange),
+      kind: Type.String(), asset: Type.Optional(Type.String()), place: Type.Optional(Type.Boolean()),
+      content: Type.Optional(Type.String({ maxLength: 64000 })), frames: Type.Optional(numbers), range: Type.Optional(frameRange),
       stride: Type.Optional(Type.Integer()), offset: Type.Optional(Type.Integer()), width: Type.Optional(Type.Integer()),
       threshold: Type.Optional(Type.Number()), start: Type.Optional(Type.Number()), end: Type.Optional(Type.Number()),
       silenceDb: Type.Optional(Type.Number()), language: Type.Optional(Type.String()),
     }),
+    executionMode: "sequential",
     async execute(_id, input, signal) {
       const { id, revision } = ctx.project;
+      const workspace = ctx.workspace;
+      if (input.kind === "workspace") return info(workspace
+        ? await workspace.list(Math.max(0, input.offset ?? 0)) : { folders: [], files: [] });
+      if (!input.asset) editorFailure("INVALID_ARGUMENT", "请指定素材");
+      if (input.kind === "save" || input.kind === "import" || /^W[0-9]+\//.test(input.asset)) {
+        if (!workspace) editorFailure("PERMISSION_DENIED", "当前会话没有本地工作区");
+        if (ctx.mode !== "edit" && ["save", "import"].includes(input.kind))
+          editorFailure("PERMISSION_DENIED", "只出方案模式不能导入或写入文件");
+        signal?.throwIfAborted();
+        if (input.kind === "save") {
+          try {
+            if (input.content !== undefined) {
+              return info({ workspaceFile: await workspace.writeText(input.asset, input.content) });
+            }
+            const job = studio.job(input.asset);
+            if (job.project !== id || job.branch !== ctx.turn.branch) editorFailure("PERMISSION_DENIED", "仅允许本会话产物");
+            return info({ workspaceFile: await workspace.save(job) });
+          } catch { return info({error: "保存失败，请检查授权、文件重名或产物审批状态"}); }
+        }
+        const { name, source } = await workspace.source(input.asset);
+        signal?.throwIfAborted();
+        if (input.kind === "captions") return info(await workspace.captions(source, Math.max(0, input.offset ?? 0)));
+        if (input.kind === "import") {
+          const existing = ctx.project.assets.find(a => a.source.sha256 === source.sha256);
+          if (existing && !input.place) return info({ asset: existing, reused: true });
+          if (input.place && ctx.needsReview) editorFailure("WORKFLOW_STATE", "请先回看当前版本");
+          if (input.place && !ctx.vision) editorFailure("PERMISSION_DENIED", "需要视觉模型才能修改时间线");
+          ctx.project = await studio.addAsset(id, ctx.project.version, name, !!input.place, async () => source);
+          ctx.evidence = undefined;
+          return info({ revision: ctx.project.revision, asset: ctx.project.assets.find(a => a.source.sha256 === source.sha256) });
+        }
+        const query = ObservationSchema.parse({ ...input, asset: randomUUID() });
+        const result = await studio.observeSource(name, source, query, signal);
+        return { content: [text(result.details), ...(result.image ? [image(result.image, "image/jpeg")] : [])], details: result.details };
+      }
       if (input.kind === "transcript") {
         const request = WorkRequestSchema.parse({ task: "transcribe", asset: input.asset, language: input.language });
         const job = await ctx.wait(await studio.processMedia(id, ctx.project.version, request), signal);
@@ -215,7 +259,12 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
         const options = ExportOptionsSchema.parse({ format: frame ? "png" : "h264", ...batch[0].params });
         if (frame !== (options.format === "png")) editorFailure("INVALID_ARGUMENT", "导出命令和格式不一致");
         const job = studio.exportFilm(p.id, p.version, options);
-        return info(await ctx.wait(job, signal));
+        const result = await ctx.wait(job, signal);
+        if (ctx.workspace && result.status === "succeeded") {
+          const workspaceFile = await ctx.workspace.save(result).catch(() => null);
+          return info({ ...result, workspaceFile, ...(!workspaceFile && { warning: "导出已完成，但工作区副本保存失败" }) });
+        }
+        return info(result);
       }
       const range = RangeSchema.optional().parse(input.range);
       if (p.selfReview === "watch") editorFailure("WORKFLOW_STATE", "请先用 filmcraft_inspect 的 preview 回看当前版本，再提交 critique");

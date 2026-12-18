@@ -81,11 +81,25 @@ def install(app: Path, offline: bool) -> None:
     # their normal paths so Pi skills and media adapters resolve the same way.
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        run(require("npm"), ["run", "pack:pi", "--", "--skip-build"], cwd=ROOT, timeout=900)
+        run(require("npm"), "run", "pack:pi", "--", "--skip-build", cwd=ROOT, timeout=900)
         manifest = release_manifest(ROOT, ROOT / ".artifacts/pi/manifest.json")
         (work / "package.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf8")
         for file in [*(w + "/package.json" for w in MODULES + PROGRAMS + ["apps/web", "apps/mobile"])]:
             copy(ROOT / file, work / file)
+        # npm resolves direct workspace dependencies before root overrides.
+        daemon_file = work / "services/daemon/package.json"
+        daemon = json.loads(daemon_file.read_bytes())
+        daemon["dependencies"].update({name: uri for name, uri in manifest["overrides"].items()
+                                       if name.startswith("@earendil-works/pi-")})
+        daemon_file.write_text(json.dumps(daemon), encoding="utf8")
+        # Keep locked registry dependencies, replacing only Pi workspace links with tarballs.
+        lock = json.loads((ROOT / "package-lock.json").read_bytes())
+        lock["packages"] = {
+            name: entry for name, entry in lock["packages"].items()
+            if not name.startswith("third_party/pi/") and not entry.get("resolved", "").startswith("third_party/pi/")
+        }
+        lock["packages"][""]["workspaces"] = manifest["workspaces"]
+        (work / "package-lock.json").write_text(json.dumps(lock), encoding="utf8")
         run(require("npm"), "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund",
             "--offline" if offline else "--prefer-offline", cwd=work, timeout=900)
         run(require("npm"), "ci", "--omit=dev", "--ignore-scripts", "--no-bin-links", "--no-audit", "--no-fund",
@@ -128,8 +142,12 @@ def install(app: Path, offline: bool) -> None:
         copy(ROOT / "services/media-worker" / name, app / "services/media-worker" / name)
     copy(ROOT / "third_party/pi/LICENSE", app / "licenses/pi/LICENSE")
     for package in ("mcp", "schema"):
-        copy(ROOT / f"third_party/pi/packages/{package}/THIRD_PARTY_NOTICES",
-             app / f"licenses/pi/{package}-THIRD_PARTY_NOTICES")
+        notices = ROOT / f"third_party/pi/packages/{package}/THIRD_PARTY_NOTICES"
+        target = app / f"licenses/pi/{package}-THIRD_PARTY_NOTICES"
+        if notices.is_dir():
+            shutil.copytree(notices, target, symlinks=True)
+        else:
+            copy(notices, target)
     copy(ROOT / "third_party/pi/source.json", app / "licenses/pi/source.json")
     (app / "package.json").write_text(json.dumps({
         "name": "ave", "productName": "AVE", "version": VERSION, "type": "module", "main": "apps/desktop/dist/main.js"
