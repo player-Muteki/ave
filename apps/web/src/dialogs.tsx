@@ -16,7 +16,8 @@ export type FileActions = {
   save(job: string, part?: "captions"): void;
 };
 
-export function Settings({ status, catalog, update, run, remote }: {
+export function Settings({ status, catalog, update, run, remote, devicesOnly }: {
+  devicesOnly?: boolean;
   remote?: boolean;
   status: Status; catalog?: Catalog; update(catalog: Catalog): void; run: Run;
 }) {
@@ -93,7 +94,7 @@ export function Settings({ status, catalog, update, run, remote }: {
         </div>)}
       </div>
     </> : <>
-      <div className="setting">
+      {!devicesOnly && <div className="setting">
         <label className="toggle"><input type="checkbox" checked={status.lan} disabled={changing}
           onChange={e => {
             const value = e.target.checked; setInvite(undefined); setChanging(true);
@@ -114,7 +115,7 @@ export function Settings({ status, catalog, update, run, remote }: {
         </div>
         {invite && <figure><img width={268} height={268} src={invite.qr} alt="手机端扫描一次性配对码"/>
           <figcaption>请用 AVE 手机端扫码。仅可使用一次，{clock(invite.expires)} 失效。</figcaption></figure>}
-      </div>
+      </div>}
       <div className="setting"><h3>已配对设备</h3>
         {!devices.length && <p>暂无设备。</p>}
         {devices.map(device => <div className="setting-row" key={device.id}><Smartphone/>
@@ -178,7 +179,7 @@ export function Dialogs({ name, state, status, catalog, update, close, submit, r
 }) {
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState("");
-  const [format, setFormat] = useState("h264");
+  const [format, setFormat] = useState(()=>localStorage.getItem("ave.format")==="hevc"?"hevc":"h264");
   const lossy = format === "h264" || format === "hevc";
   const still = format === "png";
   const subtitles = subtitleFormats.includes(format);

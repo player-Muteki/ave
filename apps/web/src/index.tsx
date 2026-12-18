@@ -1,9 +1,11 @@
+import { SidebarDivider } from "./sidebar-divider.js";
 import { DesktopAccount } from "./account.js";
+import { Resources } from "./resources.js";
 import { DesktopMore } from "./more-actions.js";
 import { TaskPage } from "./tasks.js";
 import { createRoot } from "react-dom/client";
 import { useState, type ComponentType } from "react";
-import { Import, Check, ChevronDown, LayoutGrid, PanelLeft, Film, FolderPlus,
+import { Import, Check, Flame, Library, Puzzle, PanelLeft, Film, FolderPlus,
   ListChecks, Monitor as MonitorIcon, X } from "lucide-react";
 import { versionOf } from "@ave/client-sdk";
 import { NewChat, Rail } from "./rail.js";
@@ -35,7 +37,6 @@ function App() {
   }> }).Account ?? DesktopAccount;
   const [timeline, showTimeline] = useState(false);
   const [reviewVisit, resetReview] = useState(0);
-  const [moreOpen, setMoreOpen] = useState(false);
   const [expanded, setExpanded] = useState(() => sessionStorage.getItem("ave.sidebar") !== "closed");
   function toggleSidebar(open: boolean) {
     setExpanded(open);
@@ -73,14 +74,9 @@ function App() {
       <IconButton className="sidebar-toggle" icon={PanelLeft} label={expanded ? "收起侧栏" : "展开侧栏"}
         aria-controls="sidebar" aria-expanded={expanded} onClick={() => toggleSidebar(!expanded)}/>
       {expanded && <button className="sidebar-scrim" tabIndex={-1} aria-label="关闭侧栏" onClick={() => toggleSidebar(false)}/>}
-      <nav id="sidebar" className="pane-nav" aria-label="工作区" hidden={!expanded}
+      <nav id="sidebar" className="pane-nav" aria-label="工作区"
         onKeyDown={e => {
           if (e.key === "Escape") {
-            if (moreOpen) {
-              setMoreOpen(false);
-              e.currentTarget.querySelector<HTMLButtonElement>('[aria-controls="work-actions"]')?.focus();
-              return;
-            }
             toggleSidebar(false);
             document.querySelector<HTMLButtonElement>(".sidebar-toggle")?.focus();
           }
@@ -91,21 +87,23 @@ function App() {
         }}>
         <div className="brand">Ave</div>
           <NewChat run={run} open={() => setPane("chat")}/>
-          <button aria-pressed={pane === "review"} onClick={() => { showTimeline(false); resetReview(v => v + 1); setPane("review"); }}><MonitorIcon/>监看</button>
-          <button aria-pressed={pane === "tasks"} onClick={tasks}><ListChecks/>任务</button>
-          <button data-stay aria-label="更多操作" aria-controls="work-actions" aria-expanded={moreOpen}
-            onClick={() => setMoreOpen(!moreOpen)}><LayoutGrid/>更多<ChevronDown className="more-arrow"/></button>
-          <div id="work-actions" hidden={!moreOpen}>
-            <MoreActions remote={() => setDialog("remote")}/>
-          </div>
-          <Rail state={state} run={run} open={() => setPane("chat")} create={create}/>
+          <button title="监看" aria-pressed={pane === "review"} onClick={() => { showTimeline(false); resetReview(v => v + 1); setPane("review"); }}><MonitorIcon/><span>监看</span></button>
+          <button title="任务" aria-pressed={pane === "tasks"} onClick={tasks}><ListChecks/><span>任务</span></button>
+          <button title="热门素材" aria-pressed={pane==="热门素材"} onClick={()=>setPane("热门素材")}><Flame/><span>热门素材</span></button>
+          <button title="资料库" aria-pressed={pane==="资料库"} onClick={()=>setPane("资料库")}><Library/><span>资料库</span></button>
+          <button title="插件" aria-pressed={pane==="插件"} onClick={()=>setPane("插件")}><Puzzle/><span>插件</span></button>
+          <MoreActions remote={() => setDialog("remote")}/>
+          <Rail expandSidebar={()=>toggleSidebar(true)} state={state} run={run} open={() => setPane("chat")} create={create}/>
           <Account preferences={{ catalog, update: setCatalog, status }} remote={() => setDialog("remote")} page={page} setPage={setPage} light={light} setLight={setLight} signedIn={catalog?.subscription ?? false}
             sign={value => run(async () => setCatalog(value
               ? await window.ave.call("model.login", { method: "browser" })
               : await window.ave.call("model.logout", {})))}/>
 
       </nav>
+      <SidebarDivider/>
       <div className="work">
+        {(pane==="热门素材" || pane==="资料库" || pane==="插件") &&
+          <Resources key={pane} page={pane} browse={()=>setPane("热门素材")}/>}
         {pane === "tasks" && <TaskPage state={state} files={files} run={run} back={() => setPane("chat")}/>}
         {p ? <>
           {chat}

@@ -91,17 +91,22 @@ export function DesktopAccount({ preferences, page, setPage, light, setLight, si
   }, [remote, setPage]);
 
   return <>
-    <button className="nav-settings account-trigger" data-stay ref={trigger} popoverTarget="account-menu"
+    <div className="nav-settings">
+      <button className="account-trigger" data-stay title="设置" aria-label="打开设置" onClick={()=>setPage("常规")}>
+        <Avatar profile={profile}/><span className="truncate">{profile.name}</span>
+      </button>
+      <button data-stay ref={trigger} aria-label="账户菜单" popoverTarget="account-menu"
       onClick={e => {
-        const box = e.currentTarget.getBoundingClientRect();
+        const box = e.currentTarget.parentElement!.getBoundingClientRect();
         const style = menu.current!.style;
         style.left = Math.max(4,box.left-4)+"px";
         style.bottom = (innerHeight-box.top+5)+"px";
-        style.width = (box.width+8)+"px";
+        style.width = Math.max(230,box.width+8)+"px";
         style.maxHeight = Math.max(100,box.top-12)+"px";
       }}>
-      <Avatar profile={profile}/><span className="truncate">{profile.name}</span><Ellipsis aria-hidden/>
-    </button>
+        <Ellipsis aria-hidden/>
+      </button>
+    </div>
     <div id="account-menu" ref={menu} popover="auto" onKeyDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
       <button className="account-identity" onClick={() => pick("个人资料")}>
         <Avatar profile={profile}/><span className="truncate">{profile.name}<small>{signedIn ? "ChatGPT" : "本机"}</small></span>
@@ -118,7 +123,7 @@ export function DesktopAccount({ preferences, page, setPage, light, setLight, si
     </div>
     {page && createPortal(<Preferences {...preferences} profile={profile} avatar={<Avatar profile={profile}/>}
       edit={()=>show("个人资料")} initial={page} light={light} setLight={setLight}
-      close={()=>{setPage(""); trigger.current?.focus();}}/>, document.body)}
+      close={()=>setPage("")}/>, document.body)}
     {panel && createPortal(<div onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
       <Modal title={panel} close={close}>
         {panel === "个人资料" && <Profile profile={profile} save={next => {

@@ -1,6 +1,6 @@
 import { remember, sidebarRows } from "./recent.js";
 import { useEffect, useState } from "react";
-import { ChevronDown, Ellipsis, FolderX, Settings, Trash2, Folder, FolderOpen, Plus, SlidersHorizontal, SquarePen } from "lucide-react";
+import { History, Pin, PinOff, ChevronDown, Ellipsis, FolderX, Settings, Trash2, Folder, FolderOpen, Plus, SlidersHorizontal, SquarePen } from "lucide-react";
 import { CreateProject } from "./create-project.js";
 import { IconButton, Modal, type Run } from "./ui.js";
 import { versionOf, type LibraryState } from "@ave/client-sdk";
@@ -118,7 +118,7 @@ function ProjectButtons({ row, start, actions, run }: { run: Run; row: Row; star
 export function NewChat({ open, run }: { open(): void; run: Run }) {
   const [creating, setCreating] = useState(false);
   const preview = window.ave as typeof window.ave & { newChat?(): Project };
-  return <button disabled={creating} onClick={() => run(async () => {
+  return <button title="新聊天" disabled={creating} onClick={() => run(async () => {
     setCreating(true);
     try {
       const next = preview.newChat?.() ?? await window.ave.call("project.create", { name: "新聊天" });
@@ -127,10 +127,11 @@ export function NewChat({ open, run }: { open(): void; run: Run }) {
       open();
       requestAnimationFrame(() => window.dispatchEvent(new Event("ave:focus")));
     } finally { setCreating(false); }
-  })}><SquarePen/>新聊天</button>;
+  })}><SquarePen/><span>新聊天</span></button>;
 }
 
-export function Rail({ state, run, open, create }: {
+export function Rail({ state, run, open, create, expandSidebar }: {
+  expandSidebar(): void;
   state: LibraryState; run: Run; open(): void; create(): void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -141,6 +142,20 @@ export function Rail({ state, run, open, create }: {
   const actions = (window.ave as typeof window.ave & { projectActions?: ProjectActions }).projectActions ?? desktopActions;
   const rows: Row[] = sidebarRows(state.rows, state.project);
   const p = state.project;
+  const [pins, setPins] = useState<{project:string; thread:Thread}[]>(()=>{
+    try {
+      const saved = JSON.parse(localStorage.getItem("ave.pins") ?? "[]");
+      return Array.isArray(saved) ? saved.filter(item=>item?.project && item?.thread?.id) : [];
+    } catch { return []; }
+  });
+  const [showPins, expandPins] = useState(true);
+  const pinned = pins.flatMap(pin=>{
+    const row = rows.find(r=>r.id===pin.project);
+    if (!row) return [];
+    const threads = row.threads ?? (p?.id===row.id ? p.branches : loaded[row.id]);
+    const thread = threads ? threads.find(t=>t.id===pin.thread.id) : pin.thread;
+    return thread ? [{row,thread}] : [];
+  });
   const recent = rows.filter(r => r.standalone)
     .flatMap(row => (row.threads ?? []).map(thread => ({ row, thread })))
     .sort((a, b) => (b.thread.updated ?? 0) - (a.thread.updated ?? 0));
@@ -155,11 +170,19 @@ export function Rail({ state, run, open, create }: {
     });
   }
   function conversation(row: Row, thread: Thread) {
+    const isPinned = pins.some(pin=>pin.project===row.id && pin.thread.id===thread.id);
     return <div className="conversation-row" key={thread.id}>
       <button className="conversation" title={thread.name}
         aria-current={p?.id === row.id && p.activeBranch === thread.id} onClick={() => select(row, thread)}>
         <span className="truncate">{thread.name}</span>
       </button>
+      <IconButton icon={isPinned?PinOff:Pin} data-stay
+        label={(isPinned?"取消置顶 ":"置顶 ")+thread.name} onClick={()=>{
+          const next = isPinned ? pins.filter(pin=>pin.project!==row.id || pin.thread.id!==thread.id)
+            : [...pins,{project:row.id,thread:{id:thread.id,name:thread.name}}];
+          localStorage.setItem("ave.pins",JSON.stringify(next));
+          setPins(next); expandPins(true);
+        }}/>
       {actions.removeChat && <IconButton icon={Trash2} data-stay
         label={"删除对话 " + thread.name} onClick={() => run(async () => {
           const next = await actions.removeChat?.(row.id, thread.id);
@@ -167,8 +190,25 @@ export function Rail({ state, run, open, create }: {
         })}/>}
     </div>;
   }
-  return <div className="rail scroll">
-    <div className="section-title">
+  function reveal(section:string) {
+    if (section==="项目") setExpanded(true);
+    if (section==="置顶") expandPins(true);
+    expandSidebar();
+    requestAnimationFrame(()=>document.getElementById("rail-"+section)?.scrollIntoView({block:"nearest"}));
+  }
+  return <>
+    <div className="rail-icons">
+      <IconButton data-stay label="置顶" icon={Pin} onClick={()=>reveal("置顶")}/>
+      <IconButton data-stay label="项目" icon={Folder} onClick={()=>reveal("项目")}/>
+      <IconButton data-stay label="最近" icon={History} onClick={()=>reveal("最近")}/>
+    </div>
+    <div className="rail scroll">
+    <div className="section-title" id="rail-置顶">
+      <button data-stay aria-expanded={showPins} onClick={()=>expandPins(!showPins)}>置顶<ChevronDown/></button>
+    </div>
+    {showPins && (pinned.length ? pinned.map(({row,thread})=>conversation(row,thread)) :
+      <small className="pin-hint">悬停对话，点击图钉置顶</small>)}
+    <div className="section-title" id="rail-项目">
       <button data-stay aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>项目<ChevronDown/></button>
       <IconButton icon={SlidersHorizontal} label="筛选项目" data-stay aria-pressed={filter}
         onClick={() => { setFilter(!filter); setExpanded(true); setQuery(""); }}/>
@@ -207,8 +247,8 @@ export function Rail({ state, run, open, create }: {
         </div>;
       })}
     </div>
-    <div className="section-title">最近</div>
-    {recent.map(({ row, thread }) => conversation(row, thread))}
+    <div className="section-title" id="rail-最近">最近</div>
+    {recent.filter(({thread})=>!pinned.some(item=>item.thread.id===thread.id)).map(({ row, thread }) => conversation(row, thread))}
     {state.moreRows && <button data-stay onClick={() => run(() => library.more("rows"))}>加载更多</button>}
-  </div>;
+  </div></>;
 }
