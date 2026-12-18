@@ -2131,6 +2131,24 @@
           ],
           "additionalProperties": false
         },
+        "trace": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "parameters": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          },
+          "additionalProperties": false
+        },
         "reviewId": {
           "$ref": "urn:ave:v2:Id"
         },

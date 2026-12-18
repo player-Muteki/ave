@@ -27,6 +27,10 @@ export const MessageSchema = z.strictObject({
   text: z.string(), status: JobStatusSchema.optional(), elapsedMs: z.int().optional(),
   sourceVideo: z.strictObject({ asset: IdSchema, revision: IdSchema, name: z.string() }).optional(),
   preview: z.strictObject({ delivery: z.literal(true).optional(), job: IdSchema, revision: IdSchema, version: z.int().positive() }).optional(),
+  trace: z.strictObject({
+    command: z.string().max(4096).optional(), parameters: z.string().max(4096).optional(),
+    output: z.string().max(4096).optional(),
+  }).optional(),
   reviewId: IdSchema.optional(), tool: z.string().optional(), frames: z.array(FrameSchema).optional(), thumbnail: BlobRefSchema.optional(),
 });
 export type ChatMessage = z.infer<typeof MessageSchema>;

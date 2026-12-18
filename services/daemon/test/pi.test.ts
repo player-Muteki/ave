@@ -21,6 +21,8 @@ it("exposes an isolated workspace and two readable, immutable skills without pub
   expect((await s.waitForTurn(turn.id)).status).toBe("succeeded");
   expect(requests).toHaveLength(6);
   const tools = s.conversation(p.id, p.activeBranch).messages.filter(m => m.kind === "tool");
+  expect(tools[3].trace?.parameters).toContain("/work/cuts.txt");
+  expect(tools[3].trace?.parameters).not.toContain("24 48 72");
   expect(tools.map(m => m.status)).toEqual(["succeeded", "succeeded", "failed", "succeeded", "succeeded"]);
   const first = JSON.stringify(requests[0]);
   for (const path of ["/skills/story-cut/SKILL.md", "/skills/shot-review/SKILL.md", "/work"])

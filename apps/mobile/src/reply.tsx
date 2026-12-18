@@ -9,7 +9,7 @@ import { theme, ui } from "./theme.js";
 
 type Navigation = { rate: Rate; frames: number; jump(frame: number): void };
 
-function CopyButton({ text, code = false }: { text: string; code?: boolean }) {
+export function CopyButton({ text, code = false }: { text: string; code?: boolean }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;

@@ -1,7 +1,9 @@
+import { Execution } from "./execution.js";
+import { chatRows, type ChatRow } from "./steps.js";
 import { Reply } from "./reply.js";
 import { useEffect, useRef, useState, type RefObject, type ReactNode } from "react";
 import { BackHandler, FlatList, Image, Modal, Keyboard, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
-import { ArrowDown, ArrowUp, Check, ChevronDown, Menu, ChevronLeft, ChevronRight, Clapperboard, Clock3, ListChecks, MessageSquarePlus, Play, Wrench, X } from "lucide-react-native";
+import { ArrowDown, ArrowUp, Check, Menu, ChevronLeft, ChevronRight, Clapperboard, Clock3, ListChecks, MessageSquarePlus, Play, X } from "lucide-react-native";
 import { IconButton } from "./surface.js";
 import { useEventListener } from "expo";
 import { VideoView, useVideoPlayer } from "expo-video";
@@ -305,12 +307,6 @@ function Task({ job, props }: { job: Job; props: Props }) {
   </View>;
 }
 
-const toolNames: Record<string, string> = {
-  media_inspect: "分析素材", filmcraft_inspect: "检查时间线", filmcraft_run: "执行剪辑",
-  vision_gen: "处理画面和声音", pixelweave: "检查画面细节",
-  read: "读取文件", write: "写入文件", edit: "修改文件", bash: "运行命令",
-};
-
 function ClipPlayer({ uri, close, quote }: { uri: string; close(): void; quote?: (seconds: number) => void }) {
   const player = useVideoPlayer(uri);
   const [error, fail] = useState(false);
@@ -332,33 +328,18 @@ function ClipPlayer({ uri, close, quote }: { uri: string; close(): void; quote?:
 }
 
 function Message({ message, children, timeline, jump }: { timeline: Project["timeline"]; jump(frame: number): void; message: ChatMessage; children?: ReactNode }) {
-  const [expand, toggle] = useState(false);
-  const tool = message.kind === "tool";
   const user = message.kind === "user";
-  const Toggle = expand ? ChevronDown : ChevronRight;
-  const detail = <>
-    {message.elapsedMs !== undefined && <Text style={ui.mono}>{(message.elapsedMs / 1000).toFixed(1)} s</Text>}
-    {(tool || message.status !== "succeeded") && <Status value={message.status}/>}
-  </>;
-  return <View style={[ui.message, tool && styles.tool, user && styles.bubble]}>
-    {tool ? <Pressable style={styles.trace} accessibilityRole="button"
-      accessibilityState={{ expanded: expand }} onPress={() => toggle(!expand)}>
-      <Wrench size={15} color={theme.secondary}/>
-      <Text style={[ui.small, ui.grow]} numberOfLines={1}>{toolNames[message.tool ?? ""] || "工具调用"}</Text>
-      {detail}
-      <Toggle size={16} color={theme.secondary}/>
-    </Pressable> : (!user || message.status || message.elapsedMs !== undefined) && <View style={ui.wrap}>
+  return <View style={[ui.message, user && styles.bubble]}>
+    {(!user || message.status || message.elapsedMs !== undefined) && <View style={ui.wrap}>
       <Text style={ui.small}>{roles[message.kind]}</Text>
-      {detail}
+      {message.elapsedMs !== undefined && <Text style={ui.mono}>{(message.elapsedMs / 1000).toFixed(1)} s</Text>}
+      {message.status !== "succeeded" && <Status value={message.status}/>}
     </View>}
-    {(!tool || expand) && <>
-      {tool && !!message.tool && <Text selectable style={ui.mono}>{message.tool}</Text>}
       {!!message.text && (message.kind === "assistant"
         ? <Reply text={message.text} running={message.status === "running"} frames={timeline.frames} rate={timeline.fps} jump={jump}/>
-        : <Text selectable style={tool ? ui.small : ui.text}>{message.text}</Text>)}
+        : <Text selectable style={ui.text}>{message.text}</Text>)}
       {!!message.frames?.length && <Text style={ui.mono}>{"查看帧 " + message.frames.join(" · ")}</Text>}
       {children}
-    </>}
   </View>;
 }
 
@@ -415,7 +396,7 @@ export function ReviewScreen(props: Props) {
   const [section, select] = useState<Section>("对话");
   const [returnTo, setReturnTo] = useState<Section>("对话");
   const playback = useRef<Playback | null>(null);
-  const chat = useRef<FlatList<ChatMessage>>(null);
+  const chat = useRef<FlatList<ChatRow>>(null);
   const changes = useRef<FlatList<Item>>(null);
   const bottom = useRef(true);
   const [atEnd, setAtEnd] = useState(true);
@@ -500,7 +481,7 @@ export function ReviewScreen(props: Props) {
     {sheet && <Sheet value={sheet} close={() => setSheet(undefined)}
       jump={sheet.evidence.revision === p.revision && !busy ? review : undefined}/>}
     <View style={isChat ? ui.grow : styles.hidden}>
-      <FlatList ref={chat} data={conversation.messages} keyExtractor={message => message.id}
+      <FlatList ref={chat} data={chatRows(conversation.messages)} keyExtractor={message => message.id}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={ui.grow}
         contentContainerStyle={styles.thread}
         onScroll={event => {
@@ -514,7 +495,7 @@ export function ReviewScreen(props: Props) {
         ListHeaderComponent={conversation.more ? <Button kind="link" onPress={() => run(() => session.library.more("chat"))}>
           加载早前对话
         </Button> : undefined}
-        renderItem={({ item }) => <View style={{ gap: 3 }}><Message message={item} timeline={p.timeline} jump={review}>{sheetButton(reviewEvidence(item, state.reviews))}</Message>{videoMessage(item)}</View>}
+        renderItem={({ item }) => "steps" in item ? <Execution steps={item.steps} hold={() => { bottom.current = false; setAtEnd(false); }}/> : <View style={{ gap: 3 }}><Message message={item} timeline={p.timeline} jump={review}>{sheetButton(reviewEvidence(item, state.reviews))}</Message>{videoMessage(item)}</View>}
         ListEmptyComponent={<View style={ui.center}>
           <Text style={ui.heading}>{operator ? "想怎么剪这段视频？" : "还没有对话"}</Text>
           {operator && <Text style={ui.small}>{p.timeline.frames ? "可以先让 AVE 看看哪些镜头适合做开场。" : "点下方加号，从相册添加素材或直接拍摄。"}</Text>}
@@ -565,7 +546,7 @@ export function ReviewScreen(props: Props) {
     }}>{taskCount + (operator ? " 项任务等待你审批" : " 项任务待审批")}</Button>}
     {isChat && conversation.turn && (!terminal(conversation.turn.status) || conversation.turn.error) && <View style={[ui.message, ui.row]}>
       <Status value={conversation.turn.status}/>
-      <Text numberOfLines={1} style={[ui.small, ui.grow]}>{conversation.turn.error || (conversation.turn.mode === "plan" ? "拟定方案" : "剪辑")}</Text>
+      <Text numberOfLines={1} style={[ui.small, ui.grow]}>{conversation.turn.error || "处理中"}</Text>
     </View>}
     {isChat && (!!p.timeline.frames || items.length > 0) &&
       <Pressable accessibilityRole="button" accessibilityLabel="审片与改动" onPress={() => review()}
@@ -589,8 +570,6 @@ const styles = StyleSheet.create({
   thread: { flexGrow: 1, paddingTop: 10, paddingBottom: 16 },
   bubble: { alignSelf: "flex-end", marginRight: 16, marginVertical: 10, maxWidth: "85%", backgroundColor: theme.raised,
     borderRadius: 19, borderBottomRightRadius: 6, paddingHorizontal: 15, paddingVertical: 10 },
-  tool: { paddingVertical: 0 },
-  trace: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 46 },
   tasks: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, minHeight: 48 },
   latest: { position: "absolute", alignSelf: "center", bottom: 8, borderRadius: 24, backgroundColor: theme.raised },
   viewOption: { minHeight: 48, justifyContent: "center" },
