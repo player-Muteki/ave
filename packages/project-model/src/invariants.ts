@@ -38,14 +38,18 @@ function checkTrackGeometry(track: Track): void {
         );
       }
       if (clip.speed !== undefined) {
+        // A clip with a speed must consume its source interval exactly:
+        // outputFrames * speed == sourceTicks, compared without division so a
+        // fractional step is never truncated into agreement.
         const speed = Ratio.reduced(clip.speed[0] as number, clip.speed[1] as number);
-        const produced = (source.end - source.start) / speed.num * speed.den;
-        if (produced !== output.end - output.start) {
+        const sourceLength = source.end - source.start;
+        const outputLength = output.end - output.start;
+        if (outputLength * speed.num !== sourceLength * speed.den) {
           throw new ModelError(
             "INVALID_ARGUMENT",
-            `片段 ${clip.id} 的变速 ${speed.toString()} 与输出帧数不一致：` +
-              `源 ${(source.end - source.start).toString()} 帧应产生 ${produced.toString()} 帧，` +
-              `实际 ${(output.end - output.start).toString()} 帧`,
+            `片段 ${clip.id} 的变速 ${speed.toString()} 无法整除其源区间：` +
+              `源 ${sourceLength.toString()} tick 需要 ${(sourceLength * speed.den).toString()}/${speed.num.toString()} ` +
+              `输出帧，实际为 ${outputLength.toString()} 帧；变速片段必须恰好用尽源区间`,
           );
         }
       }
@@ -128,6 +132,13 @@ export function checkInvariants(snapshot: Snapshot): void {
         if (opacity.compare(Ratio.of(0)) < 0 || opacity.compare(Ratio.of(1)) > 0) {
           throw new ModelError("INVALID_ARGUMENT", `图层 ${layer.id} 的不透明度超出 [0,1]`);
         }
+        const steps = layer.transformOrder;
+        if (new Set(steps).size !== steps.length) {
+          throw new ModelError(
+            "INVALID_ARGUMENT",
+            `图层 ${layer.id} 的变换顺序重复了步骤；每一步最多出现一次`,
+          );
+        }
       }
     }
     checkTrackGeometry(track);
@@ -135,6 +146,74 @@ export function checkInvariants(snapshot: Snapshot): void {
 
   // Sequence frame rate must be a reduced positive ratio.
   Ratio.reduced(sequence.fps[0] as number, sequence.fps[1] as number);
+
+  // Split lineage.
+  //
+  // A split replaces its parent with two children, so the parent is normally no
+  // longer in the snapshot. The lineage is a historical record, not a live
+  // reference: it must be self-consistent and traceable, but the parent need
+  // not still exist. What must never happen is a cycle, which would make the
+  // history impossible to resolve.
+  const clipsById = new Map(
+    sequence.tracks.flatMap(t => (t.kind === "linked-av" ? t.clips : [])).map(clip => [clip.id, clip] as const),
+  );
+  const lineageOf = new Map<string, string>();
+  for (const clip of clipsById.values()) {
+    const lineage = clip.split;
+    if (!lineage) continue;
+    if (lineage.parentId === clip.id) {
+      throw new ModelError("INVALID_ARGUMENT", `片段 ${clip.id} 的分割父片段不能是自身`);
+    }
+    lineageOf.set(clip.id, lineage.parentId);
+    const parentSource = toHalfOpen(lineage.parentSourcePts, `父片段 ${lineage.parentId} 的源区间`);
+    // The recorded parent interval must be a real interval.
+    toHalfOpen(lineage.parentFrames, `父片段 ${lineage.parentId} 的输出区间`);
+    const cut = BigInt(lineage.atSourcePts);
+    if (cut <= parentSource.start || cut >= parentSource.end) {
+      throw new ModelError(
+        "INVALID_ARGUMENT",
+        `片段 ${clip.id} 的分割点 ${cut.toString()} 不在父片段源区间 ` +
+          `[${parentSource.start.toString()},${parentSource.end.toString()}) 内部`,
+      );
+    }
+    // The child's source interval must lie inside the parent's recorded interval.
+    const childSource = toHalfOpen(clip.sourcePts, `片段 ${clip.id} 的源区间`);
+    if (childSource.start < parentSource.start || childSource.end > parentSource.end) {
+      throw new ModelError(
+        "INVALID_ARGUMENT",
+        `片段 ${clip.id} 的源区间超出父片段 ${lineage.parentId} 分割时的源区间`,
+      );
+    }
+    // A child keeps either the head or the tail of its parent, bounded by the cut.
+    const keepsHead = childSource.start === parentSource.start && childSource.end === cut;
+    const keepsTail = childSource.start === cut && childSource.end === parentSource.end;
+    if (!keepsHead && !keepsTail) {
+      throw new ModelError(
+        "INVALID_ARGUMENT",
+        `片段 ${clip.id} 既不是父片段 ${lineage.parentId} 的开头也不是结尾；` +
+          `分割结果必须以分割点 ${cut.toString()} 为界并与父区间对应`,
+      );
+    }
+  }
+
+  // The lineage graph must be acyclic. A cycle would make the recorded history
+  // impossible to resolve, so it is refused even though no capability covers it.
+  const state = new Map<string, "visiting" | "done">();
+  const visit = (id: string, trail: readonly string[]): void => {
+    const current = state.get(id);
+    if (current === "done") return;
+    if (current === "visiting") {
+      throw new ModelError(
+        "INVALID_ARGUMENT",
+        `分割血缘存在环：${[...trail, id].join(" -> ")}；引用必须无环`,
+      );
+    }
+    state.set(id, "visiting");
+    const parent = lineageOf.get(id);
+    if (parent) visit(parent, [...trail, id]);
+    state.set(id, "done");
+  };
+  for (const id of lineageOf.keys()) visit(id, []);
 
   for (const constraint of constraints) {
     if (constraint.kind === "lockTransform" || constraint.kind === "protectContent") {

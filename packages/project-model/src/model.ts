@@ -64,6 +64,23 @@ export const FontAssetSchema = z.strictObject({
  * clip itself. There is no implicit retiming, and an absent mapping means the
  * source interval plays one source frame per output frame.
  */
+/**
+ * Where a clip came from when it was produced by splitting another clip.
+ *
+ * Splitting creates a traceable new clip rather than a detached one: the child
+ * records the parent and the exact intervals on both sides, so the
+ * correspondence survives reload, undo and a later re-split.
+ */
+export const SplitLineageSchema = z.strictObject({
+  parentId: IdentifierSchema,
+  /** The parent's source interval at the moment of the split. */
+  parentSourcePts: IntervalSchema,
+  /** The parent's output interval at the moment of the split. */
+  parentFrames: IntervalSchema,
+  /** The cut position inside the parent, in the parent's source ticks. */
+  atSourcePts: ExactIntegerSchema,
+});
+
 export const ClipSchema = z.strictObject({
   id: IdentifierSchema,
   assetId: IdentifierSchema,
@@ -75,6 +92,8 @@ export const ClipSchema = z.strictObject({
   speed: RatioSchema.optional(),
   /** Play the source interval backwards. Absent means forward. */
   reverse: z.boolean().optional(),
+  /** Set when this clip was produced by splitting another clip. */
+  split: SplitLineageSchema.optional(),
   /** Present only when a capability has been declared; otherwise rejected at parse time. */
   freeze: z.unknown().optional(),
 });
@@ -86,6 +105,9 @@ export const CaptionCueSchema = z.strictObject({
   fontId: IdentifierSchema,
 });
 
+/** One step of a layer's transform. Order matters: scale then rotate differs from rotate then scale. */
+export const TransformStepSchema = z.enum(["translate", "rotate", "scale", "opacity"]);
+
 export const GraphicLayerSchema = z.strictObject({
   id: IdentifierSchema,
   frames: IntervalSchema,
@@ -93,6 +115,12 @@ export const GraphicLayerSchema = z.strictObject({
   opacity: RatioSchema.default([1, 1]),
   /** Anchor as an exact ratio within the output frame. */
   anchor: RatioSchema.default([1, 2]),
+  /**
+   * The transform steps in the order they are applied, each at most once.
+   * Saved explicitly because an implicit convention would make the same
+   * parameters render differently in two engines.
+   */
+  transformOrder: z.array(TransformStepSchema).max(4).default(["translate", "rotate", "scale", "opacity"]),
   /** Explicit stacking order. Lower is further back. */
   order: z.int().default(0),
 });
@@ -172,6 +200,8 @@ export const SnapshotSchema = z.strictObject({
 export type ExactInteger = z.infer<typeof ExactIntegerSchema>;
 export type Asset = z.infer<typeof AssetSchema>;
 export type FontAsset = z.infer<typeof FontAssetSchema>;
+export type SplitLineage = z.infer<typeof SplitLineageSchema>;
+export type TransformStep = z.infer<typeof TransformStepSchema>;
 export type Clip = z.infer<typeof ClipSchema>;
 export type CaptionCue = z.infer<typeof CaptionCueSchema>;
 export type GraphicLayer = z.infer<typeof GraphicLayerSchema>;

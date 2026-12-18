@@ -7,7 +7,7 @@
  * decided by "which source frame covers this moment", never by multiplying an
  * average frame rate by seconds.
  */
-import { ModelError, halfOpen, type HalfOpen, type Ratio } from "./exact.js";
+import { ModelError, Ratio, halfOpen, type HalfOpen } from "./exact.js";
 
 export interface FrameSpan {
   /** Presentation timestamp in the asset's time base. */
@@ -96,23 +96,34 @@ export class PresentationIndex {
     return halfOpen(this.firstPts, this.endPts, "呈现覆盖区间");
   }
 
-  /** Which source frame is on screen at this tick. */
-  coverAt(tick: bigint): Coverage {
-    if (tick < this.firstPts) {
+  /**
+   * Which source frame is on screen at this position.
+   *
+   * The position is an exact ratio, not an integer tick: a slowed-down clip
+   * lands between ticks, and truncating it would make the last interval empty
+   * or silently skip a source frame. Several output frames may legitimately
+   * resolve to the same source frame.
+   */
+  coverAt(position: bigint | Ratio): Coverage {
+    const at = typeof position === "bigint" ? Ratio.of(position) : position;
+    const first = this.firstPts;
+    if (at.compare(Ratio.of(first)) < 0) {
       return {
         kind: "uncovered",
-        reason: `tick ${tick.toString()} 早于首帧 PTS ${this.firstPts.toString()}，没有覆盖该时刻的源帧`,
+        reason: `位置 ${at.toString()} 早于首帧 PTS ${first.toString()}，没有覆盖该时刻的源帧`,
       };
     }
-    // Binary search over the sorted spans.
+    // Binary search over the sorted spans, comparing exactly.
     let low = 0;
     let high = this.spans.length - 1;
     while (low <= high) {
       const mid = (low + high) >> 1;
       const span = this.spans[mid]!;
-      if (tick < span.pts) {
+      const start = Ratio.of(span.pts);
+      const end = Ratio.of(span.pts + span.duration);
+      if (at.compare(start) < 0) {
         high = mid - 1;
-      } else if (tick >= span.pts + span.duration) {
+      } else if (at.compare(end) >= 0) {
         low = mid + 1;
       } else {
         return { kind: "frame", index: mid, span };
@@ -120,7 +131,7 @@ export class PresentationIndex {
     }
     return {
       kind: "uncovered",
-      reason: `tick ${tick.toString()} 落入呈现缺口，没有覆盖该时刻的源帧`,
+      reason: `位置 ${at.toString()} 落入呈现缺口，没有覆盖该时刻的源帧`,
     };
   }
 

@@ -25,6 +25,15 @@ export interface ClipMapping {
   readonly reverse: boolean;
 }
 
+/**
+ * An exact source interval. Both ends are ratios because a slowed-down or
+ * fractional-speed clip can land between source ticks.
+ */
+export interface SourceRange {
+  readonly start: Ratio;
+  readonly end: Ratio;
+}
+
 export interface ResolvedFrame {
   readonly kind: "frame";
   readonly frame: number;
@@ -32,10 +41,10 @@ export interface ResolvedFrame {
   readonly assetId: string;
   /** Index of the source frame in presentation order. */
   readonly sourceFrame: number;
-  /** The source tick this output frame starts at. */
-  readonly sourceTick: bigint;
+  /** The exact source position this output frame starts at. */
+  readonly sourcePosition: Ratio;
   /** Half-open source interval this output frame occupies. */
-  readonly sourceRange: HalfOpen;
+  readonly sourceRange: SourceRange;
 }
 
 export type FrameResolution =
@@ -93,21 +102,19 @@ export function sequenceFrames(snapshot: Snapshot): bigint {
  * The source interval one output frame occupies.
  *
  * Forward at speed 1, output frame k shows `[start + k, start + k + 1)`.
- * At a general speed, the step is the speed ratio. Reversed, the interval runs
- * backwards from the exclusive end, so output frame 0 shows the last source
- * interval of the range.
+ * At a general speed the step is the speed ratio, kept exact. Reversed, the
+ * interval runs backwards from the exclusive end, so output frame 0 shows the
+ * last source interval of the range.
  */
-export function sourceRangeAt(mapping: ClipMapping, offset: bigint): HalfOpen {
+export function sourceRangeAt(mapping: ClipMapping, offset: bigint): SourceRange {
   const step = mapping.speed;
+  const advance = step.scale(offset);
   if (mapping.reverse) {
-    const sourceEnd = mapping.source.end;
-    const top = sourceEnd - offset * step.num / step.den;
-    const bottom = top - step.num / step.den;
-    return halfOpen(bottom, top, `片段 ${mapping.clip.id} 倒放第 ${offset.toString()} 帧`);
+    const top = Ratio.of(mapping.source.end).sub(advance);
+    return { start: top.sub(step), end: top };
   }
-  const start = mapping.source.start + offset * step.num / step.den;
-  const end = start + step.num / step.den;
-  return halfOpen(start, end, `片段 ${mapping.clip.id} 第 ${offset.toString()} 帧`);
+  const start = Ratio.of(mapping.source.start).add(advance);
+  return { start, end: start.add(step) };
 }
 
 /**
@@ -154,7 +161,7 @@ export function resolveFrame(
     clipId: mapping.clip.id,
     assetId: mapping.asset.id,
     sourceFrame: coverage.index,
-    sourceTick: range.start,
+    sourcePosition: range.start,
     sourceRange: range,
   };
 }
