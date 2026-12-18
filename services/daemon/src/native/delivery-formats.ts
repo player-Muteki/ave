@@ -94,11 +94,11 @@ export const DELIVERY_FORMATS: readonly FormatAccount[] = [
   },
   {
     format: "interchange",
-    support: "unavailable",
+    support: "supported",
     legacy: "EDL、XML、FCPXML、OTIO、AAF、OMF 交换时间线",
-    native: "尚未实现任何交换格式",
-    path: "不切换依赖交换时间线的工作流",
-    loss: "无等价替代：交换格式承载工程结构，媒体文件不能替代",
+    native: "OTIO 与 CMX3600 EDL，由快照直接映射",
+    path: "以 OTIO 或 EDL 交付；其余交换格式（XML、FCPXML、AAF、OMF）尚未实现",
+    loss: "仅 OTIO 与 EDL 可用；需要 XML、FCPXML、AAF 或 OMF 的流程仍保留旧工程",
   },
   {
     format: "markers",

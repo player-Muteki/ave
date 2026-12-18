@@ -29,6 +29,7 @@ import {
   type Approval, type ApprovalSubject,
 } from "./deliver.js";
 import { Staging } from "./staging.js";
+import { verifyInterchange, writeEdl, writeOtio } from "./interchange.js";
 import { plan } from "@ave/ave-engine";
 import { PresentationIndex, Ratio, sequenceFrames, type FrameSpan } from "@ave/project-model";
 import { FrameIndex } from "../frame-index.js";
@@ -624,6 +625,27 @@ export class NativeProjectService {
       ));
     }
     return { sources, geometry, indexes, assetRates };
+  }
+
+  /**
+   * Write an interchange document for a revision.
+   *
+   * The document describes the timeline and carries no media, so it needs no
+   * approval. It is checked after it is written: a document that does not
+   * parse back as its format is refused rather than delivered.
+   */
+  async interchange(
+    projectId: string,
+    revisionId: string,
+    format: "otio" | "edl",
+  ): Promise<{ format: "otio" | "edl"; mediaType: string; text: string; clips: number }> {
+    const project = this.projects.project(projectId);
+    const snapshot = await this.snapshots.read(this.projects.revision(projectId, revisionId).blob);
+    const result = format === "otio"
+      ? writeOtio(snapshot, project.name)
+      : writeEdl(snapshot, project.name);
+    verifyInterchange(result, clipMappings(snapshot).length);
+    return { format: result.format, mediaType: result.mediaType, text: result.text, clips: result.clips };
   }
 
   /** Discard a candidate. Its revisions stay recorded until collection runs. */

@@ -183,3 +183,11 @@ export {
   type LegacyMigrationResult,
   type ObjectMapping,
 } from "./legacy-migrate.js";
+
+export {
+  writeOtio,
+  writeEdl,
+  verifyInterchange,
+  coveredFrames,
+  type InterchangeResult,
+} from "./interchange.js";

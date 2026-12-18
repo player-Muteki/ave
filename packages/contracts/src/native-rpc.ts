@@ -26,6 +26,8 @@ import {
   NativeExportPendingSchema,
   NativeExportResultSchema,
   NativeExportApproveSchema,
+  NativeInterchangeRequestSchema,
+  NativeInterchangeResultSchema,
 } from "./native.js";
 
 export const PROTOCOL_VERSION = 3;
@@ -63,6 +65,9 @@ export const nativeOperations = {
   // Requesting one never produces a file: it produces something to approve.
   "native.export.request": op("operator", NativeExportRequestSchema, NativeExportPendingSchema),
   "native.export.approve": op("owner", NativeExportApproveSchema, NativeExportResultSchema.nullable()),
+  // An interchange document is read-only output: it describes the timeline
+  // and carries no media, so it needs no approval.
+  "native.interchange": op("viewer", NativeInterchangeRequestSchema, NativeInterchangeResultSchema),
 } as const;
 
 export type NativeMethod = keyof typeof nativeOperations;

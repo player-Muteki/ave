@@ -73,15 +73,17 @@ describe("a workflow is switched only when its format is served", () => {
 describe("what blocks the switch", () => {
   it("names the formats that cannot be served at all", () => {
     const blocked = blockingFormats().map(account => account.format);
-    // These carry project structure or an editing role that a media file
-    // cannot stand in for. The encoding formats are not among them: the
-    // locked toolchain provides every one of them.
-    expect(blocked).toContain("interchange");
+    // These carry an editing role that nothing the native model holds can
+    // express: markers and colour intent are not in the model at all.
     expect(blocked).toContain("lut");
     expect(blocked).toContain("markers");
+    // The encoding formats and interchange are not among them: the locked
+    // toolchain provides the encoders, and a snapshot maps directly onto an
+    // interchange document.
     expect(blocked).not.toContain("prores");
     expect(blocked).not.toContain("flac");
     expect(blocked).not.toContain("hevc");
+    expect(blocked).not.toContain("interchange");
   });
 
   it("names the formats served by an alternative", () => {

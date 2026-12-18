@@ -6,7 +6,8 @@
     "native.project.snapshot",
     "native.project.revisions",
     "native.candidate.list",
-    "native.candidate.status"
+    "native.candidate.status",
+    "native.interchange"
   ],
   "operator": [
     "native.export.request"

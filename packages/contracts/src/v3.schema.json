@@ -119,6 +119,15 @@
       ],
       "input": "urn:ave:v3:NativeExportApprove",
       "output": "urn:ave:v3:native.export.approve.output"
+    },
+    "native.interchange": {
+      "roles": [
+        "viewer",
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v3:NativeInterchangeRequest",
+      "output": "urn:ave:v3:NativeInterchangeResult"
     }
   },
   "$defs": {
@@ -682,6 +691,73 @@
       "required": [
         "blob",
         "qa"
+      ],
+      "additionalProperties": false
+    },
+    "NativeInterchangeFormat": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v3:NativeInterchangeFormat",
+      "type": "string",
+      "enum": [
+        "otio",
+        "edl"
+      ]
+    },
+    "NativeInterchangeRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v3:NativeInterchangeRequest",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "format": {
+          "$ref": "urn:ave:v3:NativeInterchangeFormat"
+        }
+      },
+      "required": [
+        "project",
+        "revision",
+        "format"
+      ],
+      "additionalProperties": false
+    },
+    "NativeInterchangeResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v3:NativeInterchangeResult",
+      "type": "object",
+      "properties": {
+        "format": {
+          "$ref": "urn:ave:v3:NativeInterchangeFormat"
+        },
+        "mediaType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 67108864
+        },
+        "clips": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "format",
+        "mediaType",
+        "text",
+        "clips"
       ],
       "additionalProperties": false
     },

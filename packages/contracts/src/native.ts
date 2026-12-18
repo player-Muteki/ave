@@ -269,3 +269,19 @@ export const NativeExportApproveSchema = z.strictObject({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   allow: z.boolean(),
 });
+
+export const NativeInterchangeFormatSchema = z.enum(["otio", "edl"]);
+
+export const NativeInterchangeRequestSchema = z.strictObject({
+  project: z.uuid(),
+  revision: z.uuid(),
+  format: NativeInterchangeFormatSchema,
+});
+
+export const NativeInterchangeResultSchema = z.strictObject({
+  format: NativeInterchangeFormatSchema,
+  mediaType: z.string().min(1).max(128),
+  /** The document itself. It identifies media by content hash, never by path. */
+  text: z.string().min(1).max(64 * 1024 * 1024),
+  clips: z.int().nonnegative(),
+});

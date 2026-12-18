@@ -178,6 +178,7 @@ export function nativeDispatcher(service: NativeProjectService) {
     "native.export.approve": p => service.approveExport({
       project: p.project, digest: p.digest, allow: p.allow,
     }) as never,
+    "native.interchange": p => service.interchange(p.project, p.revision, p.format) as never,
   };
 
   return async (
