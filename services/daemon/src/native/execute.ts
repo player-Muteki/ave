@@ -26,7 +26,7 @@ import type { ContentAddressedStore } from "@ave/cas";
 import { binaries, run } from "../process.js";
 import { mediaInput } from "../media.js";
 import { guardMemory } from "../resource-budget.js";
-import type { Staging } from "../staging.js";
+import type { Staging } from "./staging.js";
 
 /** Bounds a render may not exceed. */
 export const RENDER_LIMITS = {

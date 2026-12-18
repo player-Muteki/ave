@@ -221,3 +221,51 @@ export type NativeCandidateEditRequest = z.infer<typeof NativeCandidateEditReque
 export type NativeCreateProject = z.infer<typeof NativeCreateProjectSchema>;
 export type NativeVersionRef = z.infer<typeof NativeVersionRefSchema>;
 export type NativeCandidateRef = z.infer<typeof NativeCandidateRefSchema>;
+
+/** What an export produces. Only the specifications that were verified. */
+export const NativeExportFormatSchema = z.enum(["h264", "png", "lossless"]);
+export type NativeExportFormat = z.infer<typeof NativeExportFormatSchema>;
+
+export const NativeExportRequestSchema = z.strictObject({
+  project: z.uuid(),
+  revision: z.uuid(),
+  /** The range to render. Omitted means the whole program. */
+  range: z.tuple([z.int().nonnegative(), z.int().positive()]).optional(),
+  format: NativeExportFormatSchema,
+  /** H.264 quality, when the format takes one. */
+  quality: z.int().min(0).max(100).optional(),
+  /** Whether visible captions are drawn into the picture. */
+  burnCaptions: z.boolean().optional(),
+});
+
+export const NativeExportPendingSchema = z.strictObject({
+  /** The digest an approval must carry. */
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  /** What the approver is being asked to approve. */
+  summary: z.string().min(1).max(2048),
+  planDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  revision: z.uuid(),
+  frames: z.tuple([z.int().nonnegative(), z.int().positive()]),
+  expiresAt: z.int().positive(),
+});
+
+export const NativeExportResultSchema = z.strictObject({
+  blob: z.strictObject({
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    bytes: z.string().regex(/^(0|[1-9]\d{0,15})$/),
+    mediaType: z.string().min(1).max(128),
+  }),
+  qa: z.looseObject({
+    decodedFrames: z.int().nonnegative(),
+    video: z.boolean(),
+    audio: z.boolean(),
+    duration: z.number().nonnegative(),
+  }),
+});
+
+export const NativeExportApproveSchema = z.strictObject({
+  project: z.uuid(),
+  /** The digest the approval was granted against. */
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  allow: z.boolean(),
+});

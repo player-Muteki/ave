@@ -25,6 +25,14 @@ import { WriterLease } from "./writer-lease.js";
 import { CandidateStore, staleReport, type Candidate, type StaleReport } from "./candidates.js";
 import { batchesOf, replay, type ReplayResult } from "./replay.js";
 import {
+  approvalDigest, deliver,
+  type Approval, type ApprovalSubject,
+} from "./deliver.js";
+import { Staging } from "./staging.js";
+import { plan } from "@ave/ave-engine";
+import { PresentationIndex, Ratio, sequenceFrames, type FrameSpan } from "@ave/project-model";
+import { FrameIndex } from "../frame-index.js";
+import {
   NativeProjectStore,
   type NativeProject,
   type NativeProjectView,
@@ -64,12 +72,37 @@ export class NativeProjectService {
   private readonly candidates: CandidateStore;
   private readonly writers = new Serial();
   private readonly cas: ContentAddressedStore;
+  private readonly staging: Staging;
+  private readonly frameIndex: FrameIndex;
+  /** Exports waiting for an approval, by the digest that was requested. */
+  private readonly pendingExports = new Map<string, {
+    subject: ApprovalSubject;
+    request: {
+      project: string;
+      revision: string;
+      range?: readonly [number, number];
+      format: "h264" | "png" | "lossless";
+      quality?: number;
+      burnCaptions?: boolean;
+    };
+    projectId: string;
+    revision: string;
+    snapshot: Snapshot;
+    expiresAt: number;
+  }>();
 
-  constructor(db: DatabaseSync, cas: ContentAddressedStore) {
+  /**
+   * @param stagingRoot where disposable render directories go. It is explicit
+   *   because a default would put temporaries wherever the process happened to
+   *   start, which is never where they belong.
+   */
+  constructor(db: DatabaseSync, cas: ContentAddressedStore, stagingRoot: string) {
     this.cas = cas;
     this.snapshots = new SnapshotStore(cas);
     this.projects = new NativeProjectStore(db);
     this.candidates = new CandidateStore(db);
+    this.staging = new Staging(stagingRoot, db);
+    this.frameIndex = new FrameIndex(db);
   }
 
   /** Create a candidate from the working version, without touching it. */
@@ -386,6 +419,201 @@ export class NativeProjectService {
     });
   }
 
+  /**
+   * Ask for an export.
+   *
+   * This produces something to approve, not a file. An export is bound to the
+   * revision, the range, the plan and the format together, so a change to any
+   * of them makes an approval that was granted for the earlier request
+   * unusable. Requesting an export never renders anything.
+   */
+  async requestExport(input: {
+    project: string;
+    revision: string;
+    range?: readonly [number, number];
+    format: "h264" | "png" | "lossless";
+    quality?: number;
+    burnCaptions?: boolean;
+  }): Promise<{ digest: string; summary: string; planDigest: string; revision: string; frames: [number, number]; expiresAt: number }> {
+    const project = this.projects.project(input.project);
+    const branch = this.projects.activeBranch(project);
+    if (branch.head !== input.revision) {
+      editorFailure("REVISION_CONFLICT", "导出必须针对当前修订，请先同步最新版本");
+    }
+    const snapshot = await this.snapshots.read(this.projects.revision(input.project, input.revision).blob);
+    // A request records what would be rendered and asks for an approval. It
+    // does not compile a plan, because compiling a plan needs the media's
+    // presentation indexes, and a request must not start a decoder.
+    //
+    // The summary therefore promises only what is known without decoding: the
+    // revision, the range and the format. The plan is compiled at approval
+    // time, and the approval is re-checked against it there, so an approval
+    // cannot be granted for a plan nobody has seen.
+    const total = sequenceFrames(snapshot);
+    const frames: [number, number] = input.range
+      ? [Number(input.range[0]), Number(input.range[1])]
+      : [0, Number(total)];
+    if (frames[1] > Number(total) || frames[1] <= frames[0]) {
+      editorFailure("INVALID_ARGUMENT", "导出范围超出成片");
+    }
+    const contentHash = this.projects.revision(input.project, input.revision).contentHash;
+    const subject: ApprovalSubject = {
+      projectId: input.project,
+      revision: input.revision,
+      // The plan is not compiled yet, so the request is bound to the content
+      // hash of the revision and the parameters, not to a plan digest.
+      planDigest: contentHash,
+      frames,
+      profile: "master",
+      encoding: input.format,
+    };
+    const digest = approvalDigest(subject);
+    const expiresAt = Date.now() + 30 * 60_000;
+    this.pendingExports.set(digest, {
+      subject, request: input, projectId: input.project, revision: input.revision,
+      snapshot, expiresAt,
+    });
+    return {
+      digest,
+      summary: [
+        "导出 " + input.format,
+        "修订 " + input.revision.slice(0, 8),
+        "内容 " + contentHash.slice(0, 12),
+        "帧 " + frames[0] + "–" + (frames[1] - 1),
+      ].join(" · "),
+      planDigest: contentHash,
+      revision: input.revision,
+      frames,
+      expiresAt,
+    };
+  }
+
+  /**
+   * Approve or refuse a pending export.
+   *
+   * A refused, expired or changed request produces nothing. An approval is
+   * re-checked against the subject right before the render, so a request whose
+   * inputs moved cannot be approved after the fact.
+   */
+  async approveExport(input: { project: string; digest: string; allow: boolean }): Promise<{
+    blob: { sha256: string; bytes: string; mediaType: string };
+    qa: { decodedFrames: number; video: boolean; audio: boolean; duration: number };
+  } | null> {
+    const pending = this.pendingExports.get(input.digest);
+    if (!pending) editorFailure("APPROVAL_CONSUMED", "审批不在等待状态");
+    if (Date.now() >= pending.expiresAt) {
+      this.pendingExports.delete(input.digest);
+      editorFailure("APPROVAL_EXPIRED", "审批已过期");
+    }
+    // The project must still be where the request was made.
+    const project = this.projects.project(input.project);
+    if (this.projects.activeBranch(project).head !== pending.revision) {
+      this.pendingExports.delete(input.digest);
+      editorFailure("REVISION_CONFLICT", "工程版本已更新，请重新申请审批");
+    }
+    if (!input.allow) {
+      this.pendingExports.delete(input.digest);
+      return null;
+    }
+    const approval: Approval = {
+      subject: pending.subject,
+      digest: input.digest,
+      granted: true,
+      expiresAt: pending.expiresAt,
+    };
+    // The plan is compiled now, from the real media, and the approval is
+    // checked against it. A request that was approved for one plan cannot
+    // render another.
+    const { sources, geometry, indexes } = await this.resolveSources(pending.snapshot);
+    const request = pending.request;
+    const renderPlan = plan(pending.snapshot, {
+      ...(request.range ? { range: { start: BigInt(request.range[0]), end: BigInt(request.range[1]) } } : {}),
+      profile: {
+        kind: "master" as const,
+        width: Number(pending.snapshot.sequence.size[0]),
+        height: Number(pending.snapshot.sequence.size[1]),
+        fps: [Number(pending.snapshot.sequence.fps[0]), Number(pending.snapshot.sequence.fps[1])] as const,
+      },
+      encoding: request.format === "png"
+        ? { kind: "png" as const, depth: 8 as const }
+        : request.format === "lossless"
+          ? { kind: "lossless" as const, audio: "none" as const }
+          : { kind: "h264" as const, quality: request.quality ?? 80, audio: "aac" as const },
+      indexes,
+      ...(request.burnCaptions === undefined ? {} : { burnCaptions: request.burnCaptions }),
+    });
+    const delivered = await deliver({
+      plan: renderPlan,
+      projectId: pending.projectId,
+      revision: pending.revision,
+      approval,
+      cas: this.cas,
+      staging: this.staging,
+      sources,
+      geometry,
+      signal: new AbortController().signal,
+    });
+    this.pendingExports.delete(input.digest);
+    const { readFile } = await import("node:fs/promises");
+    const bytes = await readFile(delivered.file);
+    const blob = await this.cas.putBytes(bytes, "video/mp4");
+    await this.staging.release(delivered.directory);
+    return {
+      blob: { sha256: blob.sha256, bytes: blob.bytes, mediaType: blob.mediaType },
+      qa: {
+        decodedFrames: delivered.qa.decodedFrames,
+        video: delivered.qa.video,
+        audio: delivered.qa.audio,
+        duration: delivered.qa.duration,
+      },
+    };
+  }
+
+  /**
+   * Resolve every asset a snapshot references to a file and a presentation
+   * index, so a plan can select frames.
+   */
+  private async resolveSources(snapshot: Snapshot): Promise<{
+    sources: Map<string, string>;
+    geometry: Map<string, { width: number; height: number }>;
+    indexes: Map<string, PresentationIndex>;
+  }> {
+    const sources = new Map<string, string>();
+    const geometry = new Map<string, { width: number; height: number }>();
+    const indexes = new Map<string, PresentationIndex>();
+    for (const asset of snapshot.assets) {
+      const file = this.cas.pathFor({ sha256: asset.sha256 });
+      sources.set(asset.id, file);
+      const coded = asset.geometry?.codedSize ?? snapshot.sequence.size;
+      geometry.set(asset.id, { width: Number(coded[0]), height: Number(coded[1]) });
+      if (!asset.videoTimeBase) continue;
+      const header = await this.frameIndex.ensure(asset.sha256, file);
+      const clock = await this.frameIndex.clock(
+        {
+          id: asset.id, name: asset.id, item: 1,
+          source: { sha256: asset.sha256, bytes: "0", mediaType: "application/octet-stream" },
+          info: {
+            format: "", duration: 0, frames: header.frames,
+            width: Number(coded[0]), height: Number(coded[1]),
+            fps: null, timeBase: { num: Number(asset.videoTimeBase[0]), den: Number(asset.videoTimeBase[1]) },
+            video: true, audio: !!asset.audioRate, sampleRate: asset.audioRate ?? 0, streams: [],
+          },
+        },
+        file,
+        { start: 0, end: header.frames },
+        new AbortController().signal,
+      );
+      const spans: FrameSpan[] = [];
+      for (let i = 0; i < clock.ticks.length - 1; i++) {
+        spans.push({ pts: BigInt(clock.ticks[i]!), duration: BigInt(clock.ticks[i + 1]! - clock.ticks[i]!) });
+      }
+      indexes.set(asset.id, PresentationIndex.of(
+        spans, Ratio.reduced(Number(asset.videoTimeBase[0]), Number(asset.videoTimeBase[1])),
+      ));
+    }
+    return { sources, geometry, indexes };
+  }
+
   /** Discard a candidate. Its revisions stay recorded until collection runs. */
   async discardCandidate(projectId: string, candidateId: string): Promise<Candidate> {
     return this.writers.run(projectId, async () => {
@@ -403,7 +631,7 @@ export class NativeProjectService {
     try {
       const db = new DatabaseSync(join(root, file));
       db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;");
-      return { service: new NativeProjectService(db, cas), lease };
+      return { service: new NativeProjectService(db, cas, root), lease };
     } catch (error) {
       lease.release();
       throw error;

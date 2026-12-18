@@ -22,6 +22,10 @@ import {
   NativeStaleReportSchema,
   NativeVersionRefSchema,
   NativeCandidateSchema,
+  NativeExportRequestSchema,
+  NativeExportPendingSchema,
+  NativeExportResultSchema,
+  NativeExportApproveSchema,
 } from "./native.js";
 
 export const PROTOCOL_VERSION = 3;
@@ -55,6 +59,10 @@ export const nativeOperations = {
     requestId: z.string().min(1).max(128),
   }), NativeProjectSchema),
   "native.candidate.discard": op("owner", NativeCandidateRefSchema, NativeCandidateSchema),
+  // An export is requested by an owner or an operator and approved separately.
+  // Requesting one never produces a file: it produces something to approve.
+  "native.export.request": op("operator", NativeExportRequestSchema, NativeExportPendingSchema),
+  "native.export.approve": op("owner", NativeExportApproveSchema, NativeExportResultSchema.nullable()),
 } as const;
 
 export type NativeMethod = keyof typeof nativeOperations;

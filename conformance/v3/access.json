@@ -8,7 +8,9 @@
     "native.candidate.list",
     "native.candidate.status"
   ],
-  "operator": [],
+  "operator": [
+    "native.export.request"
+  ],
   "owner": [
     "native.project.create",
     "native.project.edit",
@@ -16,6 +18,7 @@
     "native.candidate.create",
     "native.candidate.edit",
     "native.candidate.adopt",
-    "native.candidate.discard"
+    "native.candidate.discard",
+    "native.export.approve"
   ]
 }

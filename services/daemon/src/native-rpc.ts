@@ -166,6 +166,18 @@ export function nativeDispatcher(service: NativeProjectService) {
       return projectOf(adopted.view) as never;
     },
     "native.candidate.discard": async p => candidateOf(await service.discardCandidate(p.project, p.candidate)) as never,
+    // Requesting an export produces something to approve, never a file.
+    "native.export.request": p => service.requestExport({
+      project: p.project,
+      revision: p.revision,
+      ...(p.range ? { range: p.range } : {}),
+      format: p.format,
+      ...(p.quality !== undefined ? { quality: p.quality } : {}),
+      ...(p.burnCaptions !== undefined ? { burnCaptions: p.burnCaptions } : {}),
+    }) as never,
+    "native.export.approve": p => service.approveExport({
+      project: p.project, digest: p.digest, allow: p.allow,
+    }) as never,
   };
 
   return async (

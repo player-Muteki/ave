@@ -80,7 +80,7 @@ export class Studio {
     });
     this.push = new PushBroker(this.store, options.push ?? expoChannel(root));
     this.cas = new ContentAddressedStore(join(root, "cas"));
-    this.native = new NativeProjectService(this.store.db, this.cas);
+    this.native = new NativeProjectService(this.store.db, this.cas, root);
     this.film = new FilmCraft(root, this.cas, this.store.staging);
     this.review = new ReviewBook(this.store, this.cas);
     this.cut = new CutRoom(this.film, this.cas);
