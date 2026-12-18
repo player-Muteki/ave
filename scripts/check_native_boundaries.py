@@ -28,6 +28,9 @@ PI_RUNTIME = {
     "@earendil-works/pi-telemetry", "@earendil-works/pi-tui",
 }
 EXTENSIONS = {"send_video", "media_inspect", "ave_inspect", "ave_edit", "pixelweave", "vision_gen"}
+# The native backend's tools are registered from their own module, so they are
+# checked there. The legacy tool set stays exactly as it was.
+NATIVE_EXTENSIONS = {"native_inspect", "native_edit"}
 STORAGE = {"sqlite", "sqlite3", "node:sqlite", "better-sqlite3", "@ave/sqlite", "@ave/cas", "node:sqlite/promises"}
 
 
@@ -133,6 +136,10 @@ def check() -> list[str]:
     # without importing it from the legacy flow.
     native_entry = "services/daemon/src/native/index.ts"
     entries.add(native_entry)
+    # Pi's native tools are an adapter that is not adopted yet either. They may
+    # import the native backend, because that is what they adapt, but nothing
+    # on the default path may import them.
+    entries.add("services/daemon/src/pi/native-tools.ts")
     for removed in ("cut-frame.ts", "cut-view.tsx", "cut.html", "editor.ts"):
         if (ROOT / "apps/web/src" / removed).exists():
             errors.append(f"Embedded editor must not ship: {removed}")
@@ -182,16 +189,20 @@ def check() -> list[str]:
     # directory `native/`, never on `native.ts`, which is the unrelated legacy
     # editor bridge.
     native_dir = "services/daemon/src/native/"
+    native_adapter = "services/daemon/src/pi/native-tools.ts"
     for name, specs in imports.items():
-        if name.startswith(native_dir) or "test" in name.split("/"):
+        if name.startswith(native_dir) or name == native_adapter or "test" in name.split("/"):
             continue
         for spec in specs:
             if not spec.startswith("."):
                 continue
             target = posixpath.normpath(posixpath.join(posixpath.dirname(name), spec))
             # Only a path inside the directory counts. `native.ts` is the
-            # unrelated legacy editor bridge and must never match.
-            if target == native_dir + "index" or target.startswith(native_dir):
+            # unrelated legacy editor bridge and must never match. The Pi
+            # adapter counts too: reaching it is reaching the native backend.
+            stem = posixpath.splitext(target)[0]
+            if (target == native_dir + "index" or target.startswith(native_dir)
+                    or stem == "services/daemon/src/pi/native-tools"):
                 errors.append(f"{name}: the native backend is not adopted yet; "
                               "it must not be reachable from the default path")
 
@@ -203,6 +214,15 @@ def check() -> list[str]:
     extensions = re.findall(r'pi\.registerTool\(\{\s*name:\s*"(\w+)"', tools)
     if sorted(extensions) != sorted(EXTENSIONS) or 'pi.on("tool_call"' not in tools:
         errors.append("Pi extension list or tool_call policy drift")
+    native_tools = (pi / "native-tools.ts").read_text()
+    native_extensions = re.findall(r'pi\.registerTool\(\{\s*name:\s*"(\w+)"', native_tools)
+    if sorted(native_extensions) != sorted(NATIVE_EXTENSIONS) or 'pi.on("tool_call"' not in native_tools:
+        errors.append("Native Pi extension list or tool_call policy drift")
+    # Pi must not be able to adopt a candidate or approve an export through a
+    # tool. Both are the user's decisions.
+    for forbidden in ("adopt", "approve"):
+        if re.search(r'name:\s*"\w*' + forbidden + r'\w*"', native_tools):
+            errors.append(f"Pi must not have a tool that can {forbidden}")
     scratch = (pi / "scratch.ts").read_text()
     for tool in ("Read", "Bash", "Write", "Edit"):
         if f"create{tool}ToolDefinition(" not in scratch:

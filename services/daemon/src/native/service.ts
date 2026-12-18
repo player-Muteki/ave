@@ -348,6 +348,11 @@ export class NativeProjectService {
     return this.projects.view(this.projects.project(projectId, version));
   }
 
+  /** One revision of a project, for a caller that walks the revision chain. */
+  revisionOf(projectId: string, revisionId: string): NativeRevision {
+    return this.projects.revision(projectId, revisionId);
+  }
+
   async snapshot(projectId: string, revisionId?: string): Promise<Snapshot> {
     const project = this.projects.project(projectId);
     const head = this.projects.activeBranch(project);
