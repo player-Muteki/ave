@@ -53,6 +53,51 @@ afterEach(async () => {
   while (directories.length) await rm(directories.pop()!, { recursive: true, force: true });
 });
 
+/** A minimal valid snapshot, for a project no migration produced. */
+function snapshotOf() {
+  return {
+    format: "ave", schemaVersion: 1,
+    assets: [{ id: "A", sha256: "a".repeat(64), videoTimeBase: [1, 25], audioRate: 48000 }],
+    fonts: [],
+    sequence: {
+      id: "seq-1", size: [320, 180], fps: [25, 1], audioRate: 48000,
+      tracks: [{ id: "main", kind: "linked-av", clips: [{ id: "c", assetId: "A", sourcePts: [0, 50], frames: [0, 50] }] }],
+    },
+    constraints: [], annotations: [],
+  };
+}
+
+/**
+ * A legacy project with a conversation about it, as it exists before a
+ * migration. The conversation tables reference the project row, so the project
+ * has to be there first, exactly as it would be on a real workstation.
+ */
+async function legacyProjectWith(
+  root: string,
+  messages: { kind: "user" | "assistant" | "tool" | "review" | "notice"; text: string; tool?: string; status?: string }[],
+): Promise<{ project: string; branch: string }> {
+  const { Store } = await import("../src/store.js");
+  const { Conversations } = await import("../src/pi/conversations.js");
+  const store = new Store(root);
+  const project = randomUUID();
+  const branch = randomUUID();
+  // The conversation tables reference the project row, so it is written
+  // directly: this fixture is about the history, not about how a project is
+  // created.
+  store.db.prepare("INSERT INTO projects VALUES(?,?,?)").run(
+    project, Date.now(), JSON.stringify({
+      id: project, name: "旧工程", updatedAt: Date.now(), version: 1, notify: false,
+      activeBranch: branch, branches: [{ id: branch, name: "主线", head: randomUUID(), fork: null }],
+      redo: {}, cursor: { frame: 0, selection: [] },
+    }),
+  );
+  const log = new Conversations(store);
+  const turn = log.begin(project, branch, { text: "把片头剪掉", mode: "edit" });
+  for (const message of messages) log.message(turn, message as never);
+  store.close();
+  return { project, branch };
+}
+
 const owner = () => ({ role: "owner" as const, device: randomUUID() });
 const viewer = () => ({ role: "viewer" as const, device: randomUUID() });
 const PROJECT = randomUUID();
@@ -257,6 +302,58 @@ describe("executing a migration creates a native project", () => {
     const store = new MigrationRecordStore(new DatabaseSync(join(root, "ave.sqlite")));
     const record = store.all()[0]!;
     expect(() => store.record({ ...record, project: randomUUID() })).toThrow(/FOREIGN KEY/);
+  });
+
+  it("shows the legacy tool history a migrated project came from", async () => {
+    // A legacy conversation about the old project, recorded before migrating.
+    const legacy = await legacyProjectWith(root, [
+      { kind: "tool", tool: "ave_edit", text: "timeline.trim", status: "succeeded" },
+      { kind: "assistant", text: "已剪掉片头。", status: "succeeded" },
+    ]);
+
+    const migrated = await dispatch(owner(), "native.migration.execute", {
+      project: legacy.project, name: "带历史",
+    });
+    const nativeProject = (migrated.value as { project: { id: string } }).project.id;
+
+    const history = await dispatch(viewer(), "native.migration.history", { project: nativeProject });
+    const value = history.value as {
+      legacyProject: string; absent: boolean; branch: string | null;
+      messages: { kind: string; tool?: string; text: string }[];
+    };
+    expect(value.absent).toBe(false);
+    expect(value.legacyProject).toBe(legacy.project);
+    expect(value.branch).toBe(legacy.branch);
+    // The tool history of the legacy project is shown as it was recorded.
+    const tool = value.messages.find(message => message.kind === "tool");
+    expect(tool?.tool).toBe("ave_edit");
+    expect(tool?.text).toBe("timeline.trim");
+  });
+
+  it("says a project no migration produced has no legacy history", async () => {
+    const created = await service.create({ name: "原生", snapshot: snapshotOf() });
+    const history = await dispatch(viewer(), "native.migration.history", { project: created.project.id });
+    const value = history.value as { absent: boolean; messages: unknown[] };
+    // An absent history is stated, not shown as an empty conversation.
+    expect(value.absent).toBe(true);
+    expect(value.messages).toEqual([]);
+  });
+
+  it("carries no approval or review conclusion in the legacy history", async () => {
+    const legacy = await legacyProjectWith(root, [
+      { kind: "review", text: "自审通过", status: "succeeded" },
+    ]);
+    const migrated = await dispatch(owner(), "native.migration.execute", {
+      project: legacy.project, name: "带自审",
+    });
+    const nativeProject = (migrated.value as { project: { id: string } }).project.id;
+    // The legacy history is what was said, and it grants nothing in the new
+    // project: the native project has no approval and no review conclusion.
+    const head = await service.get(nativeProject);
+    expect(JSON.stringify(head)).not.toContain("approval");
+    const record = JSON.stringify(service.migrationOf(nativeProject));
+    expect(record).not.toContain("approval");
+    expect(record).not.toContain("verdict");
   });
 
   it("refuses media the caller never registered", async () => {

@@ -144,6 +144,15 @@
       ],
       "input": "urn:ave:v3:NativeMigrationExecute",
       "output": "urn:ave:v3:NativeMigrationResult"
+    },
+    "native.migration.history": {
+      "roles": [
+        "viewer",
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v3:native.project.get.input",
+      "output": "urn:ave:v3:NativeMigrationHistory"
     }
   },
   "$defs": {
@@ -878,6 +887,104 @@
       "required": [
         "project",
         "name"
+      ],
+      "additionalProperties": false
+    },
+    "NativeMigrationHistory": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v3:NativeMigrationHistory",
+      "type": "object",
+      "properties": {
+        "legacyProject": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "absent": {
+          "type": "boolean"
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "messages": {
+          "maxItems": 10000,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "assistant",
+                  "tool",
+                  "review",
+                  "notice"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 64000
+              },
+              "tool": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "status": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "elapsedMs": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "kind",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "legacyProject",
+        "absent",
+        "branch",
+        "messages",
+        "more"
       ],
       "additionalProperties": false
     },

@@ -8,7 +8,8 @@
     "native.candidate.list",
     "native.candidate.status",
     "native.interchange",
-    "native.migration.report"
+    "native.migration.report",
+    "native.migration.history"
   ],
   "operator": [
     "native.export.request"

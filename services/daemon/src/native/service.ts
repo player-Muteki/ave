@@ -770,6 +770,17 @@ export class NativeProjectService {
   }
 
   /**
+   * The legacy tool history a migrated project came from.
+   *
+   * It is read for display and never copied into the native project, so a
+   * conclusion the legacy conversation reached about the old work cannot
+   * become a statement about the new one.
+   */
+  legacyHistory(projectId: string) {
+    return this.migrations.history(projectId);
+  }
+
+  /**
    * The project a previous migration of this document produced, when the same
    * migrator version read it. A migration that was interrupted after its
    * project was registered returns that project instead of making a second one.

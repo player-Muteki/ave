@@ -32,6 +32,7 @@ import {
   NativeMigrationReportSchema,
   NativeMigrationExecuteSchema,
   NativeMigrationResultSchema,
+  NativeMigrationHistorySchema,
 } from "./native.js";
 
 export const PROTOCOL_VERSION = 3;
@@ -77,6 +78,9 @@ export const nativeOperations = {
   "native.migration.report": op("viewer", NativeMigrationRefSchema, NativeMigrationReportSchema),
   // Executing a migration creates a native project, so it is an owner action.
   "native.migration.execute": op("owner", NativeMigrationExecuteSchema, NativeMigrationResultSchema),
+  // The legacy tool history a migrated project came from is read-only, so a
+  // viewer may read it.
+  "native.migration.history": op("viewer", projectRef, NativeMigrationHistorySchema),
 } as const;
 
 export type NativeMethod = keyof typeof nativeOperations;

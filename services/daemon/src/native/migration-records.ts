@@ -79,6 +79,53 @@ export class MigrationRecordStore {
       .run(record.project, record.sourceSha256, record.migratorVersion, JSON.stringify(record));
   }
 
+  /**
+   * The legacy conversation a migration came from.
+   *
+   * The history is read, never copied: the legacy messages are about objects
+   * and revisions that no longer exist in the native project, so copying them
+   * would put conclusions about a different work into the new one. Reading it
+   * is what lets a reviewer see what was done before.
+   */
+  history(project: string, limit = 60): {
+    legacyProject: string; branch: string | null;
+    messages: { id: string; at: number; kind: string; text: string; tool?: string; status?: string; elapsedMs?: number }[];
+    more: boolean;
+  } | undefined {
+    const record = this.forProject(project);
+    if (!record) return undefined;
+    // The messages are keyed by project and branch. The legacy project's own
+    // branch is not recorded in the document, so the newest branch that has
+    // messages is the one this history belongs to.
+    const branchRow = this.db.prepare(
+      "SELECT branch FROM messages WHERE project=? ORDER BY rowid DESC LIMIT 1",
+    ).get(record.legacyProject) as { branch: string } | undefined;
+    if (!branchRow) {
+      return { legacyProject: record.legacyProject, branch: null, messages: [], more: false };
+    }
+    const rows = this.db.prepare(
+      "SELECT doc FROM messages WHERE project=? AND branch=? ORDER BY rowid DESC LIMIT ?",
+    ).all(record.legacyProject, branchRow.branch, limit + 1) as { doc: string }[];
+    const parsed = rows.slice(0, limit).reverse().map(row => {
+      const message = JSON.parse(row.doc) as {
+        id: string; at: number; kind: string; text: string;
+        tool?: string; status?: string; elapsedMs?: number;
+      };
+      return {
+        id: message.id, at: message.at, kind: message.kind, text: message.text,
+        ...(message.tool ? { tool: message.tool } : {}),
+        ...(message.status ? { status: message.status } : {}),
+        ...(message.elapsedMs !== undefined ? { elapsedMs: message.elapsedMs } : {}),
+      };
+    });
+    return {
+      legacyProject: record.legacyProject,
+      branch: branchRow.branch,
+      messages: parsed,
+      more: rows.length > limit,
+    };
+  }
+
   /** Every record, oldest first, for a caller that audits migrations. */
   all(limit = 100): MigrationRecord[] {
     const rows = this.db.prepare("SELECT doc FROM native_migrations ORDER BY rowid LIMIT ?")

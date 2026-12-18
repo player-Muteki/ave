@@ -284,6 +284,22 @@ export function nativeDispatcher(service: NativeProjectService, legacy?: LegacyR
         resumed: false,
       } as never;
     },
+    // The legacy tool history is shown, never copied into the native project.
+    "native.migration.history": p => {
+      const history = service.legacyHistory(p.project);
+      if (!history) {
+        // A project that no migration produced has no legacy history, and says
+        // so rather than pretending the history is empty.
+        return { legacyProject: null, absent: true, branch: null, messages: [], more: false } as never;
+      }
+      return {
+        legacyProject: history.legacyProject,
+        absent: false,
+        branch: history.branch,
+        messages: history.messages,
+        more: history.more,
+      } as never;
+    },
   };
 
   return async (

@@ -352,3 +352,32 @@ export const NativeMigrationResultSchema = z.strictObject({
   /** True when an earlier run of the same migration already produced this project. */
   resumed: z.boolean(),
 });
+
+/**
+ * The tool history of the legacy project a migration came from.
+ *
+ * A native project keeps its own conversation, because the legacy one is about
+ * objects and revisions that no longer exist. What a reviewer still needs is to
+ * see what was done before: so the history is served for reading and never
+ * copied, and it carries no approval and no review conclusion.
+ */
+export const NativeMigrationHistorySchema = z.strictObject({
+  /** The legacy project this history belongs to; null when there is none. */
+  legacyProject: z.string().min(1).max(128).nullable(),
+  /** True when this native project was not produced by a migration. */
+  absent: z.boolean(),
+  /** The legacy branch the history was recorded on. */
+  branch: z.string().min(1).max(128).nullable(),
+  messages: z.array(z.strictObject({
+    id: z.string().min(1).max(128),
+    at: z.int(),
+    kind: z.enum(["user", "assistant", "tool", "review", "notice"]),
+    text: z.string().max(64_000),
+    /** The tool that produced it, for a tool message. */
+    tool: z.string().max(256).optional(),
+    status: z.string().max(32).optional(),
+    elapsedMs: z.int().optional(),
+  })).max(10_000),
+  /** True when earlier messages exist before this page. */
+  more: z.boolean(),
+});
