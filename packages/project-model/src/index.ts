@@ -81,3 +81,17 @@ export {
 } from "./anchors.js";
 
 export { canonicalize, canonicalBytes } from "./canonical.js";
+
+export {
+  EvidenceSchema,
+  EvidenceKindSchema,
+  FindingSchema,
+  supports,
+  isOpen,
+  openFindings,
+  type Evidence,
+  type EvidenceKind,
+  type Finding,
+  type Claim,
+  type ClaimCheck,
+} from "./evidence.js";
