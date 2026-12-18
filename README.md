@@ -10,7 +10,7 @@ AVE 是一款本地优先的视频编辑工作台。我们的目标是让你把�
 
 | 领域 | 当前实现 | 迁移目标 |
 | --- | --- | --- |
-| 工程与交付 | [现有适配器](services/daemon/src/filmcraft.ts) 调用 [外部 CLI](services/daemon/src/process.ts)，[交付服务](services/daemon/src/delivery.ts) 依赖它渲染，再用 FFmpeg 复查。[工程语义与时间映射](packages/project-model) 已作为纯包落地，但尚未接入读写链路 | AVE 定义工程、求值、合成和渲染计划，独立于 FilmCraft 运行 |
+| 工程与交付 | [现有适配器](services/daemon/src/filmcraft.ts) 调用 [外部 CLI](services/daemon/src/process.ts)，[交付服务](services/daemon/src/delivery.ts) 依赖它渲染，再用 FFmpeg 复查。[工程语义与时间映射](packages/project-model)、[操作求值](packages/ave-engine) 与 [原生工程存储](services/daemon/src/native) 已在 [P1](research/acceptance/p1.md) 落地，但未接入默认读写链路 | AVE 定义工程、求值、合成和渲染计划，独立于 FilmCraft 运行 |
 | 创作与版本 | [Pi 会话](services/daemon/src/pi/assistant.ts) 和 [工具扩展](services/daemon/src/pi/tools.ts) 已接入。[Studio](services/daemon/src/studio.ts) 将 Pi 的编辑写入活动分支，随后自审 | Pi 在隔离的候选版本中迭代，采纳时才推进用户的工作版本 |
 | 手动剪辑 | [侧栏](apps/web/src/cut/cut-session.js) 使用浏览器内存快照。[网页演示](apps/web/preview/mock.js) 还用关键词模拟候选 | 侧栏提交与 Pi 相同的工程操作，重启、撤销和跨端审片都能定位同一版本 |
 | 画面与声音 | [回看](services/daemon/src/review.ts) 已记录预览、抽帧和批评意见。[Pixelweave 适配器](services/daemon/src/pixelweave.ts) 目前只报告不可用，`vision_gen` 仍在工具表中 | 通过独立适配器做图像精修，按任务补充连续画面和音频证据，核心编辑无需内置生成模型 |
