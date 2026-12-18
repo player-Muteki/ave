@@ -268,6 +268,11 @@ def package(offline: bool) -> Path:
         app = shell(target, offline)
         install(app, offline)
         add_engines(Path(os.environ.get("AVE_ENGINE_DIR", ROOT / ".tools")).resolve(), app / ".tools")
+        if OS == "macos" and MACHINE == "aarch64":
+            runtime = app / ".tools/python-runtime"
+            shutil.copytree(ROOT / ".tools/python-runtime", runtime)
+            for name in ("profile.sb", "run.py"):
+                copy(ROOT / "services/python-runner" / name, runtime / name)
         audit(app)
         base = f"AVE-{VERSION}-{OS}-{MACHINE}"
         if OS == "linux":

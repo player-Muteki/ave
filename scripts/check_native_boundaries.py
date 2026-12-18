@@ -22,7 +22,7 @@ PI_RUNTIME = {
     "@earendil-works/pi-codemode", "@earendil-works/pi-mcp", "@earendil-works/pi-schema",
     "@earendil-works/pi-telemetry", "@earendil-works/pi-tui",
 }
-EXTENSIONS = {"send_video", "media_inspect", "filmcraft_inspect", "filmcraft_run", "pixelweave", "vision_gen"}
+EXTENSIONS = {"send_video", "media_inspect", "filmcraft_inspect", "filmcraft_run", "pixelweave", "python_execute", "vision_gen"}
 STORAGE = {"sqlite", "sqlite3", "node:sqlite", "better-sqlite3", "@ave/sqlite", "@ave/cas", "node:sqlite/promises"}
 
 

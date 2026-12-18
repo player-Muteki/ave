@@ -15,7 +15,7 @@ import type { Studio } from "../studio.js";
 import { scratchRoot, skillPath, type Scratch } from "./scratch.js";
 
 export const activeTools = [
-  "read", "bash", "edit", "write", "send_video", "media_inspect", "filmcraft_inspect", "filmcraft_run", "vision_gen", "pixelweave",
+  "read", "bash", "edit", "write", "send_video", "media_inspect", "filmcraft_inspect", "filmcraft_run", "python_execute", "vision_gen", "pixelweave",
 ];
 const frameRange = Type.Object({ start: Type.Integer({ minimum: 0 }), end: Type.Integer({ minimum: 1 }) });
 const numbers = Type.Array(Type.Integer({ minimum: 0 }));
@@ -93,9 +93,9 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
       if (!activeTools.includes(event.toolName)) editorFailure("PERMISSION_DENIED", "工具未授权");
       const inspection = event.toolName === "pixelweave" ? pixelweave.readOnly(event.input.operation)
         : event.toolName === "vision_gen" && (event.input.task === "inspect" || event.input.task === "capabilities");
-      if (ctx.mode === "plan" && !inspection && ["write", "edit", "bash", "filmcraft_run", "vision_gen", "pixelweave"].includes(event.toolName))
+      if (ctx.mode === "plan" && !inspection && ["write", "edit", "bash", "filmcraft_run", "python_execute", "vision_gen", "pixelweave"].includes(event.toolName))
         editorFailure("PERMISSION_DENIED", "只出方案模式禁止修改工程、写文件或调用生成工具");
-      if (event.toolName === "filmcraft_run" && !ctx.vision)
+      if (["filmcraft_run", "python_execute"].includes(event.toolName) && !ctx.vision)
         editorFailure("PERMISSION_DENIED", "需要支持图像输入的模型才能修改并回看工程");
       scratch.check(event.toolName, event.input);
     } catch (e) {
@@ -234,6 +234,23 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
         }
         default: return editorFailure("INVALID_ARGUMENT", "未知的工程检查操作");
       }
+    },
+  });
+
+  pi.registerTool({
+    name: "python_execute", label: "执行 Python",
+    description: "On Apple Silicon, run inline Python 3.12 for custom frame effects, analysis or generation. NumPy, PIL and av (PyAV) available. inputs is a list of read-only original asset paths in assets ID order, not rendered timeline frames. Print short results or write a complete MP4 to variable output (512 MiB, 90 CPU seconds). Include required audio. Video replaces the timeline as an undoable draft and triggers preview. No network, subprocesses, installs or other writes. Use checkout/merge first to select version parents. Never commit without user request.",
+    parameters: Type.Object({ code: Type.String(), assets: Type.Optional(Type.Array(Type.String(), { maxItems: 8 })) }),
+    executionMode: "sequential",
+    async execute(_id, input, signal) {
+      if (ctx.mode !== "edit" || !ctx.vision) editorFailure("PERMISSION_DENIED", "需要视觉模型和编辑权限");
+      const p = ctx.project;
+      const result = await studio.python(p.id, p.version, input.code, input.assets ?? [], signal);
+      if (!result.project) return info({ stdout: result.stdout, video: false });
+      ctx.project = result.project;
+      ctx.evidence = undefined;
+      const preview = await watch(undefined, undefined, signal);
+      return { ...preview, content: [text({ stdout: result.stdout }), ...preview.content] };
     },
   });
 

@@ -1,3 +1,5 @@
+import { executePython } from "./python-runner.js";
+import { guardMemory } from "./resource-budget.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, realpath, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -279,6 +281,41 @@ export class Studio {
     });
   }
 
+  async python(id: string, version: number, code: string, assets: string[], signal = new AbortController().signal) {
+    const base = active(this.store.workspace(id, version)).head;
+    if (this.store.selfReview(base) === "watch") editorFailure("WORKFLOW_STATE", "请先回看当前版本");
+    const parent = this.store.revision(base, id);
+    const files: string[] = [];
+    for (const key of assets) {
+      const asset = parent.assets.find(a => a.id === key);
+      if (!asset || !await verifyMedia(this.cas, asset)) editorFailure("ASSET_NOT_FOUND", "输入素材不可用");
+      files.push(this.cas.pathFor(asset.source));
+    }
+    const tmp = await this.store.staging.create("render");
+    try {
+      const { file, stdout } = await guardMemory(256 * 1024 ** 2, signal,
+        child => executePython(tmp, code, files, child));
+      if (!file) return { stdout };
+      const project = await this.writers.run(id, async () => {
+        this.cut.guard(id);
+        const w = this.store.workspace(id, version);
+        const b = active(w);
+        const source = await this.cas.importFile(file, "video/mp4");
+        let bin = this.blank(id);
+        for (const asset of parent.assets) bin = await this.film.reuse(id, bin, asset);
+        const r = await this.importMedia(id, bin, "Python-" + randomUUID().slice(0, 8) + ".mp4", source, true);
+        signal.throwIfAborted();
+        r.parent = base;
+        r.label = "Python 剪辑";
+        b.head = r.id;
+        w.redo[b.id] = [];
+        w.cursor = { frame: 0, selection: [] };
+        return this.saveDraft(w, r, "watch");
+      });
+      return { stdout, project };
+    } finally { await this.store.staging.release(tmp); }
+  }
+
   commitVersion(id: string, version: number, label?: string) {
     return this.writers.run(id, async () => {
       this.cut.guard(id);
@@ -287,7 +324,7 @@ export class Studio {
       const r = this.store.revision(b.head, id);
       const parents = this.graph.bases(id, r.id);
       if (parents[0] === r.id) return this.store.view(w);
-      if (!parents.length) editorFailure("WORKFLOW_STATE", "请先选择视频版本");
+      if (!parents.length && !(r.timeline.frames && this.store.selfReview(r.id) === "pass")) editorFailure("WORKFLOW_STATE", "请先选择视频版本");
       return this.store.transaction(() => {
         this.graph.add(id, r, parents, parents.length > 1 ? "merge" : "edit",
           label === undefined ? r.label : NameSchema.parse(label), b.id);

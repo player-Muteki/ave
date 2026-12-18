@@ -141,7 +141,7 @@ it("drives a real Pi 1.10 SSE session, blocks edits in plan mode and forks the c
   const result = await s.waitForTurn(turn.id);
   expect(result).toMatchObject({ status: "succeeded" });
   expect(requests[0].tools.map(t => t.function.name).sort()).toEqual([
-    "bash", "edit", "filmcraft_inspect", "filmcraft_run", "media_inspect", "pixelweave", "read", "send_video", "vision_gen", "write",
+    "bash", "edit", "filmcraft_inspect", "filmcraft_run", "media_inspect", "pixelweave", "python_execute", "read", "send_video", "vision_gen", "write",
   ]);
   expect(JSON.stringify(requests[1].messages)).toContain("只出方案");
   expect(s.project(p.id).version).toBe(p.version);
