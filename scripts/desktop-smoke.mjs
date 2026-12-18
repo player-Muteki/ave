@@ -15,14 +15,14 @@ const notes = { continuity: "在切点前后检查运动色块，位置连续。
 const cuts = Array.from({ length: 11 }, (_, index) => 28 + index * 4);
 const evidenceFrames = [24, 25, 26, ...cuts.flatMap(frame => [frame - 1, frame]), 71];
 const model = await serveFixture([
-  { tool: "filmcraft_inspect", input: { kind: "state" } },
-  { tool: "filmcraft_run", input: { commands: [{ id: "timeline.razor", params: { frame: 26 } }], frames: [24, 25, 26, 27] } },
-  { tool: "filmcraft_inspect", input: { kind: "critique", round: 1, verdict: "refine",
+  { tool: "ave_inspect", input: { kind: "state" } },
+  { tool: "ave_edit", input: { commands: [{ id: "timeline.razor", params: { frame: 26 } }], frames: [24, 25, 26, 27] } },
+  { tool: "ave_inspect", input: { kind: "critique", round: 1, verdict: "refine",
     notes: { ...notes, rhythm: "第二秒首个切点之后需要增加等间距切口。" } } },
   "第 26 帧已经切开。接下来在第二、三秒增加一组等间隔切点，复查第 26 帧及新增切点两侧的画面和声音。",
-  { tool: "filmcraft_run", input: { commands: cuts.map(frame =>
+  { tool: "ave_edit", input: { commands: cuts.map(frame =>
     ({ id: "timeline.razor", params: { frame } })), frames: evidenceFrames } },
-  { tool: "filmcraft_inspect", input: { kind: "critique", round: 2, verdict: "pass", notes } },
+  { tool: "ave_inspect", input: { kind: "critique", round: 2, verdict: "pass", notes } },
   "第二轮回看完成。请对照右侧时间线，点击新增片段跳到切点，检查画面的连续性和声音。"
 ]);
 const home = await mkdtemp(join(tmpdir(), "ave-desktop-smoke-"));

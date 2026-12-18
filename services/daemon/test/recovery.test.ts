@@ -129,7 +129,7 @@ it("reconciles interrupted turns and partial messages without touching completed
     const turn = c.begin(p.id, p.activeBranch, { text: "试剪", mode: "edit" });
     c.message(turn, { kind: "tool", tool: "read", text: "技能", status: "succeeded" });
     c.message(turn, { kind: "assistant", text: "方案", status: "running" });
-    c.message(turn, { kind: "tool", tool: "filmcraft_run", text: "导出", status: "running" });
+    c.message(turn, { kind: "tool", tool: "ave_edit", text: "导出", status: "running" });
     c.set({ ...turn, status: "waiting" });
   } finally { store.close(); }
   const reopened = await studio({ root: s.root });
@@ -140,7 +140,7 @@ it("reconciles interrupted turns and partial messages without touching completed
 
 it("leaves Pi approval state immediately after a user accepts, before the export finishes", async () => {
   const { options } = await localModel([
-    { tool: "filmcraft_run", input: { commands: [{ id: "file.exportMedia" }] } }, "已完成。",
+    { tool: "ave_edit", input: { commands: [{ id: "file.exportMedia" }] } }, "已完成。",
   ]);
   const s = await studio({ models: options });
   const empty = await s.createProject({ name: "审批进度" });

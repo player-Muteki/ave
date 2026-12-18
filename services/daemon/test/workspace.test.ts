@@ -68,7 +68,7 @@ it("rejects traversal, symlinks and disconnected grants",async () => {
 it("publishes a QA-checked approved export in the bound folder and leaves the original untouched",async () => {
   const {s,p,root,video,ask} = await setup([
     media("import",{asset:key,place:true}),
-    {tool:"filmcraft_run",input:{commands:[{id:"file.exportMedia",params:{format:"h264",range:{start:1,end:12}}}]}},
+    {tool:"ave_edit",input:{commands:[{id:"file.exportMedia",params:{format:"h264",range:{start:1,end:12}}}]}},
     "已导出",
   ]);
   const original = await readFile(video);

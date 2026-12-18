@@ -68,7 +68,7 @@ export async function deliverDocument(film: FilmCraft, cas: ContentAddressedStor
     if (command.id === "file.exportAaf" || command.id === "file.exportOmf")
       commands.push({ id: "file.exportInterchange", params: { format, sequence: command.params.sequence, path } });
     else commands.push({ id: command.id, params: { ...command.params, path } });
-    step("FilmCraft 导出 " + format.toUpperCase());
+    step("AVE 导出 " + format.toUpperCase());
     const output = await runFilmCraft([
       "--compact", "--project", source, "--data-dir", join(cwd, "settings"), "run", "-",
     ], { cwd, inputs: [film.mediaRoot(project), media], signal, input: commands.map(c => JSON.stringify(c)).join("\n") + "\n" });
@@ -85,7 +85,7 @@ export async function deliverDocument(film: FilmCraft, cas: ContentAddressedStor
     notes.push(...(result.report ?? []), ...(result.warnings ?? []));
     if (result.leftOut?.length) notes.push("查找表无法保存的效果 " + result.leftOut.join("、"));
     const warnings = notes.slice(0, 50).map(note => paths.some(p => Buffer.from(note).includes(p))
-      ? "FilmCraft 报告了涉及本机路径的转换限制" : note.slice(0, 512));
+      ? "AVE 报告了涉及本机路径的转换限制" : note.slice(0, 512));
     if (notes.length > 50) warnings[49] = "另有 " + (notes.length - 49) + " 条转换提示，请检查接收端工程";
     if (format === "srt" || format === "vtt") {
       const { frames, fps } = revision.timeline;

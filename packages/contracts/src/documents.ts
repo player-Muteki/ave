@@ -6,7 +6,7 @@ const items = z.array(item).min(1).max(4096);
 const interchange = z.enum(["edl", "xml", "fcpxml", "otio", "aaf", "omf"]);
 const caption = z.enum(["srt", "vtt", "ttml", "dfxp", "scc", "mcc", "stl"]);
 
-// Only single-file deliveries. FilmCraft never receives a client-supplied
+// Only single-file deliveries. AVE never receives a client-supplied
 // destination, an instruction to copy source media, or a font to embed.
 export const DocumentCommandSchema = z.discriminatedUnion("id", [
   z.strictObject({ id: z.literal("file.exportInterchange"), params: z.strictObject({

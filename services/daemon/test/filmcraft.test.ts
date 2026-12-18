@@ -96,7 +96,7 @@ it("restricts command inspection to approved getters and paths to real mask geom
 
 it("lets Pi ask FilmCraft for concrete values in plan mode without saving another revision", async () => {
   const { requests, options } = await localModel([
-    { tool: "filmcraft_inspect", input: { kind: "query", commands: inspect } }, "已读取蒙版。",
+    { tool: "ave_inspect", input: { kind: "query", commands: inspect } }, "已读取蒙版。",
   ]);
   const s = await studio({ models: options });
   const p = await s.createProject({ name: "读数", width: 320, height: 180 });

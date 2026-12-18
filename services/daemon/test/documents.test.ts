@@ -32,7 +32,7 @@ it("only accepts typed, path-free document requests and bounds expensive output 
   ]) expect(DocumentCommandSchema.safeParse(wrong).success, wrong.id).toBe(false);
 });
 
-it("gates every non-media FilmCraft export, verifies relative links, and never edits the active project", async () => {
+it("gates every non-media AVE export, verifies relative links, and never edits the active project", async () => {
   const s = await studio();
   const cas = new ContentAddressedStore(join(s.root, "cas"));
   const src = await testClip(s.root);

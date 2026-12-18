@@ -17,11 +17,11 @@ const until = (test: () => void) => vi.waitFor(test, { timeout: 12_000 });
 it("recovers a phone upload and a lost commit over the Rust relay, replays approvals and downloads verified output", async () => {
   const relay = await startRelay();
   const { options, requests } = await localModel([
-    { tool: "filmcraft_run", input: { commands: [{ id: "timeline.razor", params: { frame: 24 } }], frames: [22, 23, 24, 25] } },
-    { tool: "filmcraft_inspect", input: { kind: "critique", round: 1, verdict: "pass", notes: {
+    { tool: "ave_edit", input: { commands: [{ id: "timeline.razor", params: { frame: 24 } }], frames: [22, 23, 24, 25] } },
+    { tool: "ave_inspect", input: { kind: "critique", round: 1, verdict: "pass", notes: {
       rhythm: "一秒", continuity: "色块连续", captions: "无遮挡", light: "亮度稳定", audio: "正弦信号",
     } } },
-    { tool: "filmcraft_run", input: { commands: [{ id: "file.exportMedia", params: { format: "h264", loudnessLufs: -16 } }] } },
+    { tool: "ave_edit", input: { commands: [{ id: "file.exportMedia", params: { format: "h264", loudnessLufs: -16 } }] } },
     "请核对已审批的成片。",
   ]);
   const first = await studio({ models: options });

@@ -35,9 +35,9 @@ it("exposes an isolated workspace and two readable, immutable skills without pub
 it("lets Pi request a standalone linked file only after rejecting host paths and mixed export batches", async () => {
   const handoff = { id: "file.exportInterchange", params: { format: "otio" } };
   const { options, requests } = await localModel([
-    { tool: "filmcraft_run", input: { commands: [{ id: handoff.id, params: { ...handoff.params, path: "/tmp/film.otio" } }] } },
-    { tool: "filmcraft_run", input: { commands: [{ id: "markers.add", params: { target: "program" } }, handoff] } },
-    { tool: "filmcraft_run", input: { commands: [handoff] } },
+    { tool: "ave_edit", input: { commands: [{ id: handoff.id, params: { ...handoff.params, path: "/tmp/film.otio" } }] } },
+    { tool: "ave_edit", input: { commands: [{ id: "markers.add", params: { target: "program" } }, handoff] } },
+    { tool: "ave_edit", input: { commands: [handoff] } },
     "时间线已导出，接收端需重连素材。",
   ]);
   const s = await studio({ models: options });
@@ -64,7 +64,7 @@ it("lets Pi request a standalone linked file only after rejecting host paths and
 
 it("requires approval for an exact Pi frame export and rejects host file parameters", async () => {
   const capture = (params: Record<string, unknown>) => ({
-    tool: "filmcraft_run", input: { commands: [{ id: "file.exportFrame", params }] },
+    tool: "ave_edit", input: { commands: [{ id: "file.exportFrame", params }] },
   });
   const { options, requests } = await localModel([
     capture({ frame: 14, path: "/tmp/forbidden.png" }), capture({ frame: 14, depth: 16 }), "已交付。",
@@ -132,7 +132,7 @@ it("keeps a loopback model usable without unlocking or replacing a missing syste
 
 it("drives a real Pi 1.10 SSE session, blocks edits in plan mode and forks the conversation", async () => {
   const { requests, options } = await localModel([
-    { tool: "filmcraft_run", input: { commands: [{ id: "sequence.addTracks" }] } },
+    { tool: "ave_edit", input: { commands: [{ id: "sequence.addTracks" }] } },
     "保留主线，建议增加一轨。", "已在分支继续。",
   ]);
   const s = await studio({ models: options });
@@ -141,7 +141,7 @@ it("drives a real Pi 1.10 SSE session, blocks edits in plan mode and forks the c
   const result = await s.waitForTurn(turn.id);
   expect(result).toMatchObject({ status: "succeeded" });
   expect(requests[0].tools.map(t => t.function.name).sort()).toEqual([
-    "bash", "edit", "filmcraft_inspect", "filmcraft_run", "media_inspect", "pixelweave", "read", "send_video", "vision_gen", "write",
+    "ave_edit", "ave_inspect", "bash", "edit", "media_inspect", "pixelweave", "read", "send_video", "vision_gen", "write",
   ]);
   expect(JSON.stringify(requests[1].messages)).toContain("只出方案");
   expect(s.project(p.id).version).toBe(p.version);
@@ -175,16 +175,16 @@ it("exposes the WIP PixelWeave capability in plans without accepting mutations o
 it("delivers decoded frames to Pi, asks it to refine after criticism and requires new render evidence", async () => {
   const notes = { rhythm: "两秒", continuity: "无跳切", light: "色板", captions: "无字幕", audio: "静音" };
   const { requests, options } = await localModel([
-    { tool: "filmcraft_run", input: { commands: [
+    { tool: "ave_edit", input: { commands: [
       { id: "file.newColorMatte", params: { color: "#ff8040", seconds: 2 } },
       { id: "timeline.place", params: { item: 8, frame: 0 } },
     ], range: { start: 1, end: 26 }, frames: [1, 13, 25] } },
-    { tool: "filmcraft_inspect", input: { kind: "critique", round: 1, verdict: "refine", notes: { ...notes, light: "过亮，需调整" } } },
+    { tool: "ave_inspect", input: { kind: "critique", round: 1, verdict: "refine", notes: { ...notes, light: "过亮，需调整" } } },
     "第一轮需要调整。",
-    { tool: "filmcraft_run", input: { commands: [
+    { tool: "ave_edit", input: { commands: [
       { id: "effects.setParam", params: { clip: 9, effect: "opacity", param: "opacity", value: 80 } },
     ], range: { start: 1, end: 26 }, frames: [3, 9, 17, 22] } },
-    { tool: "filmcraft_inspect", input: { kind: "critique", round: 2, verdict: "pass", notes } },
+    { tool: "ave_inspect", input: { kind: "critique", round: 2, verdict: "pass", notes } },
     "请审片。",
   ]);
   const s = await studio({ models: options });
@@ -214,15 +214,15 @@ it("delivers decoded frames to Pi, asks it to refine after criticism and require
 
 it("carries unfinished AI reviews over restart and fork, and requires a new edit after a failed critique", async () => {
   const notes = { rhythm: "检查切口", continuity: "色板连续", light: "原色", captions: "无", audio: "检查音轨" };
-  const preview = { tool: "filmcraft_inspect", input: { kind: "preview", frames: [6, 7, 8] } };
+  const preview = { tool: "ave_inspect", input: { kind: "preview", frames: [6, 7, 8] } };
   const verdict = (round: number, result: string) => ({
-    tool: "filmcraft_inspect", input: { kind: "critique", round, verdict: result, notes },
+    tool: "ave_inspect", input: { kind: "critique", round, verdict: result, notes },
   });
-  const split = (frame: number, revisit: number[] = []) => ({ tool: "filmcraft_run",
+  const split = (frame: number, revisit: number[] = []) => ({ tool: "ave_edit",
     input: { commands: [{ id: "timeline.razor", params: { frame } }], frames: [...revisit, frame - 1, frame] } });
   const { requests, options } = await localModel([
     split(7), "暂未评价。", "停在这里。", "已读取工程。",
-    { tool: "filmcraft_run", input: { commands: [{ id: "file.exportMedia" }] } },
+    { tool: "ave_edit", input: { commands: [{ id: "file.exportMedia" }] } },
     preview, verdict(1, "refine"), preview, verdict(2, "pass"), split(20, [6, 7]), verdict(3, "pass"), "改好。",
   ]);
   const first = await studio({ models: options });
@@ -290,7 +290,7 @@ it("feeds timestamped words and a validated segmentation overlay into the same P
 
 it("lets the model list and attach videos, including a direct link request and indirect follow-ups", async () => {
   const {options, requests} = await localModel([
-    {tool:"filmcraft_run",input:{commands:[{id:"file.exportMedia",params:{format:"h264",range:{start:1,end:12}}}]}},
+    {tool:"ave_edit",input:{commands:[{id:"file.exportMedia",params:{format:"h264",range:{start:1,end:12}}}]}},
     "视频已导出。",
     {tool:"send_video",input:{action:"list"}},
     {tool:"send_video",input:{action:"send",target:"export"}},

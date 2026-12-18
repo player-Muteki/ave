@@ -59,7 +59,7 @@ export const MediaInfoSchema = z.strictObject({
 export type MediaInfo = z.infer<typeof MediaInfoSchema>;
 export const AssetSchema = z.strictObject({
   id: IdSchema, item: z.int().positive(), name: NameSchema, source: BlobRefSchema, info: MediaInfoSchema,
-  // A full-resolution PNG for still formats FilmCraft cannot open directly. source always identifies the original.
+  // A full-resolution PNG for still formats AVE cannot open directly. source always identifies the original.
   editSource: BlobRefSchema.extend({ mediaType: z.literal("image/png") }).optional(),
   aliases: z.array(z.int().positive()).optional(),
 });

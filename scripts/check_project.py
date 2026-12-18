@@ -23,6 +23,7 @@ def fail(errors: list[str], message: str) -> None:
 
 def markdown_files() -> list[Path]:
     files = [ROOT / name for name in ("README.md", "AGENTS.md", "RUNNING.md")]
+    files.extend((ROOT / "research").glob("*.md"))
     files.extend((ROOT / "services/daemon/skills").glob("*/SKILL.md"))
     return sorted({path for path in files if path.exists()})
 

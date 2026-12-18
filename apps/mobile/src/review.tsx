@@ -287,7 +287,7 @@ function Task({ job, props }: { job: Job; props: Props }) {
 }
 
 const toolNames: Record<string, string> = {
-  media_inspect: "分析素材", filmcraft_inspect: "检查时间线", filmcraft_run: "执行剪辑",
+  media_inspect: "分析素材", ave_inspect: "检查时间线", ave_edit: "执行剪辑",
   vision_gen: "处理画面和声音", pixelweave: "检查画面细节",
   read: "读取文件", write: "写入文件", edit: "修改文件", bash: "运行命令",
 };

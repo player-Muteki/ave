@@ -67,7 +67,7 @@ export function repliesFor(batch: FilmCommand[], output: Buffer): { id: string; 
   const replies = output.toString().trim().split("\n").map(line => JSON.parse(line));
   if (replies.length !== batch.length || replies.some((reply, i) =>
     reply.ok !== true || reply.id !== batch[i].id || reply.result?.errors?.length)) {
-    editorFailure("WORKER_FAILED", "FilmCraft 未完成整组命令");
+    editorFailure("WORKER_FAILED", "AVE 未完成整组命令");
   }
   return replies.map(({ id, result }) => ({ id, result }));
 }
@@ -236,7 +236,7 @@ export class FilmCraft {
             JSON.stringify({ paths: [media.path] }),
           ], { cwd: dir, inputs });
           const result = z.object({ items: z.array(z.int()), errors: z.array(z.unknown()) }).parse(JSON.parse(raw.toString()));
-          if (result.errors.length || result.items.length !== 1) editorFailure("WORKER_FAILED", "FilmCraft 素材导入失败");
+          if (result.errors.length || result.items.length !== 1) editorFailure("WORKER_FAILED", "AVE 素材导入失败");
           const [item] = result.items;
           assets.push({ ...media.asset, item });
           if (media.place) commands.push({ id: "timeline.place", params: {

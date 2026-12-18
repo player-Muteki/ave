@@ -109,7 +109,7 @@ export class Delivery {
       if (options.format === "png") {
         const { frame, depth } = options;
         if (frame === undefined || !depth) editorFailure("INVALID_ARGUMENT", "单帧导出缺少帧号或位深");
-        step("FilmCraft 渲染第 " + frame + " 帧");
+        step("AVE 渲染第 " + frame + " 帧");
         const path = await this.film.captureFrame(project, revision, tmp, frame, depth, signal);
         step("FFmpeg 复查单帧尺寸和位深");
         const qa = await checkFrame(path, frame, depth, width, height, signal);
@@ -129,7 +129,7 @@ export class Delivery {
         ...(preview ? { scale: Math.min(1, 960 / width, 540 / height), quality: 70, hardwareEncoding: "off" }
           : { quality: options.quality, loudnessLufs: options.loudnessLufs }),
       };
-      step(preview ? "渲染时间线预览" : "FilmCraft 编码");
+      step(preview ? "渲染时间线预览" : "AVE 编码");
       const result = await runFilmCraft([
         "--compact", "--project", await this.film.verified(project, revision), "--data-dir", tmp,
         "exec", "file.exportMedia", JSON.stringify(params),

@@ -310,7 +310,7 @@ export class Studio {
       const w = this.store.workspace(id, version);
       const branch = active(w);
       if (actor === "pi" && this.store.selfReview(branch.head) === "watch")
-        editorFailure("WORKFLOW_STATE", "请先用 filmcraft_inspect 回看并评价当前剪辑");
+        editorFailure("WORKFLOW_STATE", "请先用 ave_inspect 回看并评价当前剪辑");
       const revision = await this.film.edit(id, this.store.revision(branch.head, id), w.cursor, commands, NameSchema.parse(label));
       w.cursor = validCursor(revision.cursor ?? w.cursor, revision.timeline);
       branch.head = revision.id;

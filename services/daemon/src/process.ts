@@ -97,7 +97,7 @@ export function run(file: string, args: string[], options: Options = {}): Promis
       options.signal?.removeEventListener("abort", abort);
       if (failure) reject(failure);
       else if (file === binaries.guard && code !== null && code >= 64 && code <= 71)
-        reject(new EditorError("CAPABILITY_UNAVAILABLE", "FilmCraft 隔离程序不可用，请重新准备引擎并检查系统支持"));
+        reject(new EditorError("CAPABILITY_UNAVAILABLE", "AVE 隔离程序不可用，请重新准备引擎并检查系统支持"));
       else if (code === options.resourceLimitExitCode)
         reject(new EditorError("RESOURCE_EXHAUSTED", "内存或显存余量不足，已停止本地模型", true));
       else if (code !== 0) reject(new EditorError("WORKER_FAILED", "执行引擎返回失败，未发布结果"));

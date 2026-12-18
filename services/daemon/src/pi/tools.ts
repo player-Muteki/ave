@@ -15,7 +15,7 @@ import type { Studio } from "../studio.js";
 import { scratchRoot, skillPath, type Scratch } from "./scratch.js";
 
 export const activeTools = [
-  "read", "bash", "edit", "write", "send_video", "media_inspect", "filmcraft_inspect", "filmcraft_run", "vision_gen", "pixelweave",
+  "read", "bash", "edit", "write", "send_video", "media_inspect", "ave_inspect", "ave_edit", "vision_gen", "pixelweave",
 ];
 const frameRange = Type.Object({ start: Type.Integer({ minimum: 0 }), end: Type.Integer({ minimum: 1 }) });
 const numbers = Type.Array(Type.Integer({ minimum: 0 }));
@@ -82,7 +82,7 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
       remaining: observed.remaining, remainingCount: observed.remainingCount,
       next: observed.remainingCount
         ? "Preview the uncovered frame ranges in remaining. Critique the latest round after reviewing all changes."
-        : "Inspect this evidence, then call filmcraft_inspect kind=critique, round, verdict=pass|refine and notes.",
+        : "Inspect this evidence, then call ave_inspect kind=critique, round, verdict=pass|refine and notes.",
     };
     return { content: [text(details), image(observed.image, "image/jpeg")], details };
   }
@@ -92,9 +92,9 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
       if (!activeTools.includes(event.toolName)) editorFailure("PERMISSION_DENIED", "工具未授权");
       const inspection = event.toolName === "pixelweave" ? pixelweave.readOnly(event.input.operation)
         : event.toolName === "vision_gen" && (event.input.task === "inspect" || event.input.task === "capabilities");
-      if (ctx.mode === "plan" && !inspection && ["write", "edit", "bash", "filmcraft_run", "vision_gen", "pixelweave"].includes(event.toolName))
+      if (ctx.mode === "plan" && !inspection && ["write", "edit", "bash", "ave_edit", "vision_gen", "pixelweave"].includes(event.toolName))
         editorFailure("PERMISSION_DENIED", "只出方案模式禁止修改工程、写文件或调用生成工具");
-      if (event.toolName === "filmcraft_run" && !ctx.vision)
+      if (event.toolName === "ave_edit" && !ctx.vision)
         editorFailure("PERMISSION_DENIED", "需要支持图像输入的模型才能修改并回看工程");
       scratch.check(event.toolName, event.input);
     } catch (e) {
@@ -182,7 +182,7 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
   });
 
   pi.registerTool({
-    name: "filmcraft_inspect", label: "检查工程", description:
+    name: "ave_inspect", label: "检查工程", description:
       "kind state (current timeline, clip/track IDs, locks, selection, Diff), commands (filter by query, offset), query (read-only commands marked inspect such as masks.list or captions.list, use offset for next page), frame (zero-based index), preview (default next unreviewed change, optional range or absolute frames, repeat with sheet.next as offset for more), critique (review current round with verdict pass or refine and five notes).",
     parameters: Type.Object({
       kind: Type.String(), query: Type.Optional(Type.String()), offset: Type.Optional(Type.Integer({ minimum: 0 })),
@@ -228,7 +228,7 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
           ctx.evidence = studio.review.critique(ctx.evidence.id, ctx.turn, verdict);
           ctx.project = studio.project(p.id);
           ctx.report(ctx.evidence);
-          return info({ ...ctx.evidence, next: ctx.needsReview ? "Refine with filmcraft_run and inspect again" : "Ready for human review" });
+          return info({ ...ctx.evidence, next: ctx.needsReview ? "Refine with ave_edit and inspect again" : "Ready for human review" });
         }
         default: return editorFailure("INVALID_ARGUMENT", "未知的工程检查操作");
       }
@@ -236,8 +236,8 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
   });
 
   pi.registerTool({
-    name: "filmcraft_run", label: "执行剪辑", description:
-      "Execute an atomic FilmCraft batch. Auto-preview follows frames or range, defaulting to the next affected interval. Check remaining for earlier rejected shots. Provide either commands with id and params or batchFile (a relative JSON array file in your isolated branch). A single file.exportMedia requires approval and accepts format, quality, range, loudnessLufs, burnCaptions (visible captions are embedded by default for video, false requests a clean master), and captionSidecar (srt or vtt for a separate copy of the first caption track in the same range). For a full-resolution still, submit file.exportFrame alone with {frame, depth?: 8|16} for approval (PNG, visible captions, 16-bit default). Use captions.import with inline {format: 'srt'|'vtt', text, name?, language?}. Use file.import with only {job} to add a verified worker result to the project bin. Submit other approval commands individually (e.g. file.exportInterchange, captions.export, markers.exportCsv or lumetri.exportCube). Interchange documents link ../media/ and do not include source media. Report conversion warnings. Never supply host filesystem paths.",
+    name: "ave_edit", label: "执行剪辑", description:
+      "Execute an atomic AVE batch. Auto-preview follows frames or range, defaulting to the next affected interval. Check remaining for earlier rejected shots. Provide either commands with id and params or batchFile (a relative JSON array file in your isolated branch). A single file.exportMedia requires approval and accepts format, quality, range, loudnessLufs, burnCaptions (visible captions are embedded by default for video, false requests a clean master), and captionSidecar (srt or vtt for a separate copy of the first caption track in the same range). For a full-resolution still, submit file.exportFrame alone with {frame, depth?: 8|16} for approval (PNG, visible captions, 16-bit default). Use captions.import with inline {format: 'srt'|'vtt', text, name?, language?}. Use file.import with only {job} to add a verified worker result to the project bin. Submit other approval commands individually (e.g. file.exportInterchange, captions.export, markers.exportCsv or lumetri.exportCube). Interchange documents link ../media/ and do not include source media. Report conversion warnings. Never supply host filesystem paths.",
     parameters: Type.Object({
       commands: Type.Optional(commands), batchFile: Type.Optional(Type.String()),
       label: Type.Optional(Type.String()), range: Type.Optional(frameRange), frames: Type.Optional(numbers),
@@ -267,7 +267,7 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
         return info(result);
       }
       const range = RangeSchema.optional().parse(input.range);
-      if (p.selfReview === "watch") editorFailure("WORKFLOW_STATE", "请先用 filmcraft_inspect 的 preview 回看当前版本，再提交 critique");
+      if (p.selfReview === "watch") editorFailure("WORKFLOW_STATE", "请先用 ave_inspect 的 preview 回看当前版本，再提交 critique");
       if (batch.length === 1 && batch[0].id === "file.import") {
         const args = batch[0].params ?? {};
         if (Object.keys(args).length !== 1) editorFailure("PERMISSION_DENIED", "仅可导入已验证任务产物");
@@ -287,7 +287,7 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
 
   pi.registerTool({
     name: "vision_gen", label: "视觉与音频模型", description:
-      "task capabilities | inspect (existing job, absolute source frames or range, optional stride, width and offset; returns tracked mask overlays or before/after without inference) | segment (anchors in source pixels, absolute frame IDs or subject) | generate | relight (exact range, maskJob, prompt, optional reference assets and target frames) | enhance | separate (stem vocals or accompaniment). Cloud jobs require approval. Use filmcraft_run file.import {job} for validated audio or video.",
+      "task capabilities | inspect (existing job, absolute source frames or range, optional stride, width and offset; returns tracked mask overlays or before/after without inference) | segment (anchors in source pixels, absolute frame IDs or subject) | generate | relight (exact range, maskJob, prompt, optional reference assets and target frames) | enhance | separate (stem vocals or accompaniment). Cloud jobs require approval. Use ave_edit file.import {job} for validated audio or video.",
     parameters: Type.Object({
       task: Type.String(), asset: Type.Optional(Type.String()), worker: Type.Optional(Type.String()),
       job: Type.Optional(Type.String()), frames: Type.Optional(numbers), offset: Type.Optional(Type.Integer()),

@@ -80,7 +80,7 @@ it("keeps exact ticks for fractional rates and pages across the stored index bou
   expect(last.details.next).toBeNull();
 });
 
-it("uses displayed portrait coordinates consistently for FilmCraft, observation and model input", async () => {
+it("uses displayed portrait coordinates consistently for AVE, observation and model input", async () => {
   let raster: Buffer | undefined;
   const s = await studio({ workers: [{
     id: "fixture", label: "旋转验证", scope: "local", revision: "1", tasks: ["segment"],

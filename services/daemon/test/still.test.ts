@@ -23,7 +23,7 @@ it("uses the primary tile grid and applies portrait rotation after assembly", ()
     info: { width: 108, height: 250, rotation: -90, frames: 1 } });
 });
 
-it("preserves the phone original and verifies the full-size FilmCraft still across a checkout and restart", async () => {
+it("preserves the phone original and verifies the full-size AVE still across a checkout and restart", async () => {
   const s = await studio();
   // A phone picker may transcode a picture while preserving its original HEIC file name.
   const path = join(s.root, "IMG_0082.HEIC");

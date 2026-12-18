@@ -1,11 +1,11 @@
 ---
 name: story-cut
-description: Assemble a rough cut, place B-roll, caption dialogue or refine pacing and mix in FilmCraft.
+description: Assemble a rough cut, place B-roll, caption dialogue or refine pacing and mix in AVE.
 ---
 
 # 叙事、对白与混音
 
-先读项目与用户要保留的段落。可变帧率素材先用 media_inspect 的 timing 查询实际帧号、PTS 和时基，按 next 翻页。手机竖片用显示方向的像素坐标。记录每份素材在 FilmCraft 中的 item 编号与 AVE 的 asset UUID，区分源时间和成片时间。对白优先用带词时间戳的转写和音频停顿定位，音乐参考实测起音和节拍。确认意图后再做删减。
+先读项目与用户要保留的段落。可变帧率素材先用 media_inspect 的 timing 查询实际帧号、PTS 和时基，按 next 翻页。手机竖片用显示方向的像素坐标。用 AVE 的 asset UUID 查询原片，用当前 FilmCraft 工程的 item 编号放置片段，区分源时间和成片时间。对白优先用带词时间戳的转写和音频停顿定位，音乐参考实测起音和节拍。确认意图后再做删减。
 
 通过命令目录查 timeline.place、timeline.razor、timeline.trim、sequence.applyVideoTransition、captions 和 mixer 的参数。仅在需要时拆联动关系。连续删除从后向前，确认插入、覆盖或波纹语义，在对白停顿或音乐拍点交接。B-roll 保留主体声轨，检查音画同步和边界两侧。字幕逐段核对人脸遮挡、入出点、标点和阅读速度。精剪后按 shot-review 回看，无法判断的项交由用户确认。
 
@@ -13,4 +13,4 @@ description: Assemble a rough cut, place B-roll, caption dialogue or refine paci
 
 需要单独交付字幕时用 captions.export 并指定轨道（如 C2）。交换时间线时用 file.exportInterchange，按接收端选 edl、xml、fcpxml、otio、aaf 或 omf。只交付引用，提示用户在接收端重连 ../media/。选择素材箱项目导出副本或 ALE 时提供 items。使用 lumetri.exportCube 前先确认目标片段有调色效果。每项导出单独提交审批，回报实际状态和 document.warnings 中的格式限制。结构检查不能代替接收软件中的回看。
 
-需要批量插入字幕、计算关键帧或调整多段节奏时，可用 write 在当前分支编写脚本，用 bash 执行 `js-exec plan.js > edits.json`。脚本向标准输出写出 FilmCraft 命令数组，每项含 id 与 params。先读回核对边界，再将相对文件名作为 filmcraft_run 的 batchFile 提交，一次提交可整体撤销。分支会保留 /work 中的脚本和文案，/tmp 中的文件仅供本轮临时使用。
+需要批量插入字幕、计算关键帧或调整多段节奏时，可用 write 在当前分支编写脚本，用 bash 执行 `js-exec plan.js > edits.json`。脚本向标准输出写出 AVE 命令数组，每项含 id 与 params。先读回核对边界，再将相对文件名作为 ave_edit 的 batchFile 提交，一次提交可整体撤销。分支会保留 /work 中的脚本和文案，/tmp 中的文件仅供本轮临时使用。

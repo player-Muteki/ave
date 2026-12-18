@@ -107,12 +107,12 @@ export function authorizeBatch(commands: FilmCommand[], catalog: Descriptor[], q
   const entries = new Map(catalog.map(d => [d.id, d]));
   for (const command of commands) {
     const entry = entries.get(command.id);
-    if (!entry) editorFailure("INVALID_ARGUMENT", "未知 FilmCraft 命令 " + command.id);
+    if (!entry) editorFailure("INVALID_ARGUMENT", "未知 AVE 命令 " + command.id);
     if (query && entry.policy !== "inspect") editorFailure("PERMISSION_DENIED", "查询只接受只读检查命令 " + command.id);
     if (entry.policy !== "edit" && entry.policy !== "inspect")
       editorFailure("PERMISSION_DENIED", "该命令需要专用通道或审批 " + command.id);
     if (command.params) safeValues(command.id, command.params);
   }
   if (!query && commands.every(c => entries.get(c.id)?.policy === "inspect"))
-    editorFailure("INVALID_ARGUMENT", "纯查询请使用 filmcraft_inspect，不生成剪辑版本");
+    editorFailure("INVALID_ARGUMENT", "纯查询请使用 ave_inspect，不生成剪辑版本");
 }

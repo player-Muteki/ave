@@ -86,7 +86,7 @@ it("keeps every quantized player seek inside the requested frame even at fractio
   }
 });
 
-it("synchronizes half-open source intervals and reverse playback in FilmCraft ticks", () => {
+it("synchronizes half-open source intervals and reverse playback in AVE ticks", () => {
   expect(sourceAt(project("a"), 47)).toBeUndefined();
   expect(sourceAt(project("a"), 48)?.seconds).toBe(1);
   expect(sourceAt(project("a"), 60)?.seconds).toBe(2);

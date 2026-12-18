@@ -6,7 +6,7 @@ import { localModel } from "./pi-fixture.js";
 
 const path = "notes/tracks.json";
 const recipe = (video: number) => JSON.stringify([{ id: "sequence.addTracks", params: { video } }]);
-const apply = { tool: "filmcraft_run", input: { batchFile: path, label: "分支轨道" } };
+const apply = { tool: "ave_edit", input: { batchFile: path, label: "分支轨道" } };
 
 it("executes an isolated script's JSON as a normal atomic batch after a restart and forks the right Pi leaf", async () => {
   const model = await localModel([
@@ -55,11 +55,11 @@ it("uses the same path, approval and batch checks for JSON from scripts as for i
   const unsafe = JSON.stringify([{ id: "sequence.addTracks" }, { id: "file.open", params: { path: "other.fcproj" } }]);
   const { options } = await localModel([
     { tool: "write", input: { path: file, content: unsafe } },
-    { tool: "filmcraft_run", input: { batchFile: file } },
-    { tool: "filmcraft_run", input: { batchFile: "../settings" } },
-    { tool: "filmcraft_run", input: { batchFile: file, commands: [{ id: "sequence.addTracks" }] } },
+    { tool: "ave_edit", input: { batchFile: file } },
+    { tool: "ave_edit", input: { batchFile: "../settings" } },
+    { tool: "ave_edit", input: { batchFile: file, commands: [{ id: "sequence.addTracks" }] } },
     { tool: "write", input: { path: file, content: JSON.stringify([{ id: "file.exportMedia" }]) } },
-    { tool: "filmcraft_run", input: { batchFile: file } }, "没有提交修改。",
+    { tool: "ave_edit", input: { batchFile: file } }, "没有提交修改。",
   ]);
   const s = await studio({ models: options });
   const p = await s.createProject({ name: "禁止越界" });
@@ -67,6 +67,6 @@ it("uses the same path, approval and batch checks for JSON from scripts as for i
   await s.waitForTurn(turn.id);
   expect(s.project(p.id).version).toEqual(1);
   expect(s.jobs(p.id)).toEqual([]);
-  const runs = s.conversation(p.id, p.activeBranch).messages.filter(m => m.tool === "filmcraft_run");
+  const runs = s.conversation(p.id, p.activeBranch).messages.filter(m => m.tool === "ave_edit");
   expect(runs.filter(r => r.status === "failed").length).toBe(4);
 });

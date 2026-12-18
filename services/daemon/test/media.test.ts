@@ -6,7 +6,7 @@ import { sha256Bytes } from "@ave/cas";
 import { studio } from "./fixture.js";
 import { testClip } from "./media-fixture.js";
 
-it("pins original bytes in CAS and places video + audio at the exact FilmCraft timebase", async () => {
+it("pins original bytes in CAS and places video + audio at the exact AVE timebase", async () => {
   const s = await studio();
   const p = await s.createProject({ name: "样片" });
   const file = await testClip(s.root);

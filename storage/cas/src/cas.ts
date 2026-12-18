@@ -337,7 +337,7 @@ export class ContentAddressedStore {
     const destination = this.pathFor(ref);
     await ensureDirectory(path.dirname(destination));
     // link(2) is an atomic create-if-absent. rename would replace the inode
-    // already held by readers or linked into FilmCraft's media directory.
+    // already held by readers or linked into AVE's media directory.
     await sealFile(temporary);
     try {
       await link(temporary, destination);
