@@ -62,7 +62,7 @@ beforeEach(async () => {
   db = new DatabaseSync(join(root, "ave.sqlite"));
   cas = new ContentAddressedStore(join(root, "cas"));
   await cas.initialize();
-  service = new NativeProjectService(db, cas);
+  service = new NativeProjectService(db, cas, root);
 });
 
 afterEach(async () => {

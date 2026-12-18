@@ -51,10 +51,8 @@ beforeEach(async () => {
   directories.push(root);
   cas = new ContentAddressedStore(join(root, "cas"));
   await cas.initialize();
-  service = new NativeProjectService(
-    (await import("node:sqlite")).DatabaseSync ? new (await import("node:sqlite")).DatabaseSync(join(root, "ave.sqlite")) : null as never,
-    cas,
-  );
+  const { DatabaseSync } = await import("node:sqlite");
+  service = new NativeProjectService(new DatabaseSync(join(root, "ave.sqlite")), cas, root);
   dispatch = nativeDispatcher(service);
 });
 
@@ -231,5 +229,90 @@ describe("the native methods work end to end", () => {
     await expect(dispatch(viewer(), "native.candidate.create", {
       project: created.project.id, version: 1, name: "越权",
     })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+  });
+});
+
+describe("export", () => {
+  it("requesting an export produces something to approve, not a file", async () => {
+    const created = await service.create({ name: "导出", snapshot: snapshot() });
+    const view = await service.get(created.project.id);
+    const pending = await dispatch(owner(), "native.export.request", {
+      project: created.project.id, revision: view.head.id, format: "h264", quality: 80,
+    });
+    const value = pending.value as { digest: string; summary: string; planDigest: string; revision: string };
+    expect(value.digest).toMatch(/^[a-f0-9]{64}$/);
+    expect(value.planDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(value.revision).toBe(view.head.id);
+    // The summary says what is being approved.
+    expect(value.summary).toContain("h264");
+  });
+
+  it("refuses an export for a revision that is not current", async () => {
+    const created = await service.create({ name: "导出", snapshot: snapshot() });
+    await expect(dispatch(owner(), "native.export.request", {
+      project: created.project.id, revision: randomUUID(), format: "h264",
+    })).rejects.toMatchObject({ code: "REVISION_CONFLICT" });
+  });
+
+  it("refuses to approve a request that does not exist", async () => {
+    const created = await service.create({ name: "导出", snapshot: snapshot() });
+    await expect(dispatch(owner(), "native.export.approve", {
+      project: created.project.id, digest: "0".repeat(64), allow: true,
+    })).rejects.toMatchObject({ code: "APPROVAL_CONSUMED" });
+  });
+
+  it("a refused export produces nothing", async () => {
+    const created = await service.create({ name: "导出", snapshot: snapshot() });
+    const view = await service.get(created.project.id);
+    const pending = await dispatch(owner(), "native.export.request", {
+      project: created.project.id, revision: view.head.id, format: "h264",
+    });
+    const digest = (pending.value as { digest: string }).digest;
+    const refused = await dispatch(owner(), "native.export.approve", {
+      project: created.project.id, digest, allow: false,
+    });
+    expect(refused.value).toBeNull();
+    // The request is consumed, so it cannot be approved afterwards.
+    await expect(dispatch(owner(), "native.export.approve", {
+      project: created.project.id, digest, allow: true,
+    })).rejects.toMatchObject({ code: "APPROVAL_CONSUMED" });
+  });
+
+  it("an operator may request an export but not approve one", async () => {
+    const created = await service.create({ name: "导出", snapshot: snapshot() });
+    const view = await service.get(created.project.id);
+    const pending = await dispatch(operator(), "native.export.request", {
+      project: created.project.id, revision: view.head.id, format: "h264",
+    });
+    const digest = (pending.value as { digest: string }).digest;
+    await expect(dispatch(operator(), "native.export.approve", {
+      project: created.project.id, digest, allow: true,
+    })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+  });
+
+  it("a viewer may not request an export", async () => {
+    const created = await service.create({ name: "导出", snapshot: snapshot() });
+    const view = await service.get(created.project.id);
+    await expect(dispatch(viewer(), "native.export.request", {
+      project: created.project.id, revision: view.head.id, format: "h264",
+    })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+  });
+
+  it("an approval is refused when the project moved after the request", async () => {
+    const created = await service.create({ name: "导出", snapshot: snapshot() });
+    const view = await service.get(created.project.id);
+    const pending = await dispatch(owner(), "native.export.request", {
+      project: created.project.id, revision: view.head.id, format: "h264",
+    });
+    const digest = (pending.value as { digest: string }).digest;
+    // The project moves while the request is waiting.
+    await service.edit({
+      project: created.project.id, requestId: "move",
+      baseRevision: view.head.id, expectedVersion: 1,
+      operations: [{ op: "caption.move", cueId: "line-1", frames: [20, 30] }],
+    });
+    await expect(dispatch(owner(), "native.export.approve", {
+      project: created.project.id, digest, allow: true,
+    })).rejects.toMatchObject({ code: "REVISION_CONFLICT" });
   });
 });
