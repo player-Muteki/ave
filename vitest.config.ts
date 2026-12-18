@@ -4,7 +4,11 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   resolve: {
     alias: Object.fromEntries(
-      ["packages/contracts", "packages/protocol", "packages/client-sdk", "storage/cas", "services/daemon"].map(
+      [
+        "packages/contracts", "packages/protocol", "packages/client-sdk",
+        "packages/project-model", "packages/ave-engine",
+        "storage/cas", "services/daemon",
+      ].map(
         (path) => ["@ave/" + path.split("/")[1], fileURLToPath(new URL("./" + path + "/src/index.ts", import.meta.url))],
       ),
     ),

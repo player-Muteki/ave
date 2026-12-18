@@ -69,6 +69,7 @@ export {
 } from "./mapping.js";
 
 export {
+  constraintLabel,
   resolveContentAnchor,
   outputAnchorHolds,
   checkConstraints,

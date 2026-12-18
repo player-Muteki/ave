@@ -8,6 +8,9 @@
       "path": "packages/project-model"
     },
     {
+      "path": "packages/ave-engine"
+    },
+    {
       "path": "packages/protocol"
     },
     {

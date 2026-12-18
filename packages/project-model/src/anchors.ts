@@ -20,6 +20,16 @@ function findMapping(snapshot: Snapshot, clipId: string): ClipMapping | undefine
 }
 
 /**
+ * A stable label for a constraint. Its kind and subject identify it, so an
+ * explicit id is optional and never required to report a failure.
+ */
+export function constraintLabel(constraint: Constraint): string {
+  if (constraint.id !== undefined) return constraint.id;
+  if (constraint.kind === "protectOutput") return `protectOutput[${constraint.frames[0]},${constraint.frames[1]})`;
+  return `${constraint.kind}:${constraint.clipId}`;
+}
+
+/**
  * Where a content-anchored constraint or note now sits in the output.
  *
  * `intact` means the clip still covers exactly the anchored source interval.
@@ -72,6 +82,7 @@ export function outputAnchorHolds(snapshot: Snapshot, frames: readonly [number |
 }
 
 export interface ConstraintCheck {
+  /** A stable label: the explicit id, or the kind and subject. */
   readonly id: string;
   readonly kind: Constraint["kind"];
   readonly satisfied: boolean;
@@ -91,7 +102,7 @@ export function checkConstraints(snapshot: Snapshot): ConstraintCheck[] {
     if (constraint.kind === "lockTransform") {
       const mapping = findMapping(snapshot, constraint.clipId);
       results.push({
-        id: constraint.id,
+        id: constraintLabel(constraint),
         kind: constraint.kind,
         satisfied: !!mapping,
         ...(mapping ? {} : { reason: `片段 ${constraint.clipId} 不存在`, subject: constraint.clipId }),
@@ -99,7 +110,7 @@ export function checkConstraints(snapshot: Snapshot): ConstraintCheck[] {
     } else if (constraint.kind === "protectContent") {
       const status = resolveContentAnchor(snapshot, constraint.clipId, constraint.sourcePts);
       results.push({
-        id: constraint.id,
+        id: constraintLabel(constraint),
         kind: constraint.kind,
         satisfied: status.state !== "lost",
         ...(status.state === "lost" ? { reason: status.reason, subject: constraint.clipId } : {}),
@@ -107,10 +118,10 @@ export function checkConstraints(snapshot: Snapshot): ConstraintCheck[] {
     } else {
       const check = outputAnchorHolds(snapshot, constraint.frames);
       results.push({
-        id: constraint.id,
+        id: constraintLabel(constraint),
         kind: constraint.kind,
         satisfied: check.holds,
-        ...(check.holds ? {} : { reason: check.reason, subject: constraint.id }),
+        ...(check.holds ? {} : { reason: check.reason, subject: constraintLabel(constraint) }),
       });
     }
   }

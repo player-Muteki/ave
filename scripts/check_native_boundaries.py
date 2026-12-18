@@ -16,6 +16,11 @@ EXCLUDE = {"node_modules", "target", "dist", "out", "build", ".venv", "__pycache
 REFERENCE = {"paseo", "pi", "filmcraft", "references", "vendor", "downstream"}
 SOURCES = {".ts", ".tsx", ".mjs", ".js", ".cjs", ".jsx", ".mts", ".cts"}
 CLIENT_LIBS = {"@ave/contracts", "@ave/client-sdk", "@ave/protocol"}
+# The project model and the engine are the editing kernel, not clients. They
+# depend on each other and on nothing else: no daemon, no storage, no Pi, no
+# engine command. The daemon is the only thing allowed to depend on them.
+KERNEL_PACKAGES = {"@ave/project-model", "@ave/ave-engine"}
+KERNEL_MODULES = {"packages/project-model", "packages/ave-engine"}
 PI = {"@earendil-works/pi-coding-agent", "@earendil-works/pi-ai"}
 PI_RUNTIME = {
     "@earendil-works/pi-coding-agent", "@earendil-works/pi-ai", "@earendil-works/pi-agent-core",
@@ -30,7 +35,10 @@ def dependency(file: str, spec: str) -> str | None:
     parts = PurePosixPath(file).parts
     module = "/".join(parts[:2])
     package = "/".join(spec.split("/")[:2 if spec.startswith("@") else 1])
-    client = parts[0] in {"apps", "packages"}
+    # A kernel package is not a client, so it is held to the kernel rules
+    # below instead of the client rules.
+    kernel = module in KERNEL_MODULES
+    client = parts[0] in {"apps", "packages"} and not kernel
     daemon = module == "services/daemon"
     vendored_pi = parts[:2] == ("third_party", "pi")
     test = "test" in parts
@@ -62,6 +70,8 @@ def dependency(file: str, spec: str) -> str | None:
         return "storage access outside the daemon"
     if file == "services/daemon/src/pi/tools.ts" and package in STORAGE:
         return "tools must request storage through Studio"
+    if kernel and package.startswith("@ave/") and package not in KERNEL_PACKAGES:
+        return "the editing kernel may only depend on its own packages"
     if client and package.startswith("@ave/") and package not in CLIENT_LIBS:
         return "client must use the public SDK and contract"
     if package == "@napi-rs/keyring" and not daemon:

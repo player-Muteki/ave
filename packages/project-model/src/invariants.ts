@@ -85,7 +85,9 @@ export function checkInvariants(snapshot: Snapshot): void {
   assertUnique(assets.map(a => a.id), "素材 ID");
   assertUnique(fonts.map(f => f.id), "字体 ID");
   assertUnique(sequence.tracks.map(t => t.id), "轨道 ID");
-  assertUnique(constraints.map(c => c.id), "约束 ID");
+  // A constraint is identified by its kind and subject. Only explicit labels
+  // are checked for uniqueness, so the documented shape without an id parses.
+  assertUnique(constraints.flatMap(c => (c.id === undefined ? [] : [c.id])), "约束 ID");
   assertUnique(annotations.map(a => a.id), "批注 ID");
 
   const assetIds = new Set(assets.map(a => a.id));
@@ -102,6 +104,12 @@ export function checkInvariants(snapshot: Snapshot): void {
         clipIds.add(clip.id);
         if (!assetIds.has(clip.assetId)) {
           throw new ModelError("ASSET_NOT_FOUND", `片段 ${clip.id} 引用的素材 ${clip.assetId} 不存在`);
+        }
+        if (clip.transform?.opacity !== undefined) {
+          const opacity = Ratio.reduced(clip.transform.opacity[0] as number, clip.transform.opacity[1] as number);
+          if (opacity.compare(Ratio.of(0)) < 0 || opacity.compare(Ratio.of(1)) > 0) {
+            throw new ModelError("INVALID_ARGUMENT", `片段 ${clip.id} 的不透明度超出 [0,1]`);
+          }
         }
         const asset = assets.find(a => a.id === clip.assetId)!;
         if (!asset.videoTimeBase) {

@@ -81,6 +81,20 @@ export const SplitLineageSchema = z.strictObject({
   atSourcePts: ExactIntegerSchema,
 });
 
+/**
+ * A clip's picture transform. It is separate from the clip's time mapping:
+ * moving a clip along the timeline changes `frames`, while a transform changes
+ * how the picture is drawn. `lockTransform` guards this, not the position.
+ */
+export const ClipTransformSchema = z.strictObject({
+  /** Uniform scale as an exact ratio. Absent means 1/1. */
+  scale: RatioSchema.optional(),
+  /** Opacity as an exact ratio in `[0, 1]`. Absent means fully opaque. */
+  opacity: RatioSchema.optional(),
+  /** Anchor as an exact ratio within the output frame. */
+  anchor: RatioSchema.optional(),
+});
+
 export const ClipSchema = z.strictObject({
   id: IdentifierSchema,
   assetId: IdentifierSchema,
@@ -92,6 +106,8 @@ export const ClipSchema = z.strictObject({
   speed: RatioSchema.optional(),
   /** Play the source interval backwards. Absent means forward. */
   reverse: z.boolean().optional(),
+  /** How the picture is drawn. Absent means no transform. */
+  transform: ClipTransformSchema.optional(),
   /** Set when this clip was produced by splitting another clip. */
   split: SplitLineageSchema.optional(),
   /** Present only when a capability has been declared; otherwise rejected at parse time. */
@@ -157,22 +173,27 @@ export const SequenceSchema = z.strictObject({
 });
 
 /** A constraint the engine can check. Only an authorized user may lift one. */
+/**
+ * A constraint is identified by its kind and its subject, exactly as the plan's
+ * snapshot example writes it. An optional `id` labels it for reporting; it is
+ * not required, because requiring one would reject the documented shape.
+ */
 export const ConstraintSchema = z.discriminatedUnion("kind", [
   z.strictObject({
-    id: IdentifierSchema,
     kind: z.literal("lockTransform"),
     clipId: IdentifierSchema,
+    id: IdentifierSchema.optional(),
   }),
   z.strictObject({
-    id: IdentifierSchema,
     kind: z.literal("protectContent"),
     clipId: IdentifierSchema,
     sourcePts: IntervalSchema,
+    id: IdentifierSchema.optional(),
   }),
   z.strictObject({
-    id: IdentifierSchema,
     kind: z.literal("protectOutput"),
     frames: IntervalSchema,
+    id: IdentifierSchema.optional(),
   }),
 ]);
 
@@ -202,6 +223,7 @@ export type Asset = z.infer<typeof AssetSchema>;
 export type FontAsset = z.infer<typeof FontAssetSchema>;
 export type SplitLineage = z.infer<typeof SplitLineageSchema>;
 export type TransformStep = z.infer<typeof TransformStepSchema>;
+export type ClipTransform = z.infer<typeof ClipTransformSchema>;
 export type Clip = z.infer<typeof ClipSchema>;
 export type CaptionCue = z.infer<typeof CaptionCueSchema>;
 export type GraphicLayer = z.infer<typeof GraphicLayerSchema>;
