@@ -173,3 +173,13 @@ export {
   type FormatAccount,
   type DeliverySupport,
 } from "./delivery-formats.js";
+
+export {
+  planMigration,
+  assertMigratable,
+  canResume,
+  MIGRATOR_VERSION,
+  ObjectMappingSchema,
+  type MigrationResult,
+  type ObjectMapping,
+} from "./legacy-migrate.js";
