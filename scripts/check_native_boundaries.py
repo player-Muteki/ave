@@ -17,7 +17,7 @@ REFERENCE = {"paseo", "pi", "filmcraft", "references", "vendor", "downstream"}
 SOURCES = {".ts", ".tsx", ".mjs", ".js", ".cjs", ".jsx", ".mts", ".cts"}
 CLIENT_LIBS = {"@ave/contracts", "@ave/client-sdk", "@ave/protocol"}
 PI = {"@earendil-works/pi-coding-agent", "@earendil-works/pi-ai"}
-EXTENSIONS = {"media_inspect", "filmcraft_inspect", "filmcraft_run", "pixelweave", "vision_gen"}
+EXTENSIONS = {"send_video", "media_inspect", "filmcraft_inspect", "filmcraft_run", "pixelweave", "vision_gen"}
 STORAGE = {"sqlite", "sqlite3", "node:sqlite", "better-sqlite3", "@ave/sqlite", "@ave/cas", "node:sqlite/promises"}
 
 

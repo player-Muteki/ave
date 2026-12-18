@@ -141,7 +141,7 @@ it("drives a real Pi 1.10 SSE session, blocks edits in plan mode and forks the c
   const result = await s.waitForTurn(turn.id);
   expect(result).toMatchObject({ status: "succeeded" });
   expect(requests[0].tools.map(t => t.function.name).sort()).toEqual([
-    "bash", "edit", "filmcraft_inspect", "filmcraft_run", "media_inspect", "pixelweave", "read", "vision_gen", "write",
+    "bash", "edit", "filmcraft_inspect", "filmcraft_run", "media_inspect", "pixelweave", "read", "send_video", "vision_gen", "write",
   ]);
   expect(JSON.stringify(requests[1].messages)).toContain("只出方案");
   expect(s.project(p.id).version).toBe(p.version);
@@ -202,6 +202,14 @@ it("delivers decoded frames to Pi, asks it to refine after criticism and require
   expect(reviews[1].frames).toEqual([3, 9, 17, 22]);
   expect(reviews[1].revision).toBe(s.project(p.id).revision);
   expect(reviews[1].thumbnail.sha256).not.toEqual(reviews[0].thumbnail.sha256);
+  const replies = s.conversation(p.id, p.activeBranch).messages.filter(m => m.preview);
+  expect(replies).toHaveLength(1);
+  expect(replies[0]).toMatchObject({ kind: "assistant", text: "请审片。", turn: turn.id,
+    preview: { revision: reviews[1].revision, version: s.project(p.id).version } });
+  const program = await s.waitForJob(replies[0].preview!.job);
+  expect(program).toMatchObject({ revision: reviews[1].revision, status: "succeeded",
+    input: { kind: "preview" }, result: { qa: { decodedFrames: s.project(p.id).timeline.frames } } });
+  expect(program.input).not.toHaveProperty("range");
 });
 
 it("carries unfinished AI reviews over restart and fork, and requires a new edit after a failed critique", async () => {
@@ -278,4 +286,72 @@ it("feeds timestamped words and a validated segmentation overlay into the same P
   expect(JSON.stringify(requests[1].messages)).toContain("转写记录");
   expect(JSON.stringify(requests[2].messages)).toContain("image_url");
   expect(s.jobs(p.id).map(j => j.status)).toEqual(["succeeded", "succeeded"]);
+});
+
+it("lets the model list and attach videos, including a direct link request and indirect follow-ups", async () => {
+  const {options, requests} = await localModel([
+    {tool:"filmcraft_run",input:{commands:[{id:"file.exportMedia",params:{format:"h264",range:{start:1,end:12}}}]}},
+    "视频已导出。",
+    {tool:"send_video",input:{action:"list"}},
+    {tool:"send_video",input:{action:"send",target:"export"}},
+    "这是刚才导出的版本。",
+    {tool:"send_video",input:{action:"send",target:"latest"}},
+    "可以继续剪。",
+    {tool:"send_video",input:{action:"send",target:"source"}},
+    "这是原片。",
+    "只解释，不发送。",
+  ]);
+  const s = await studio({models:options});
+  const first = await s.createProject({name:"成片链接"});
+  const p = await s.importFile(first.id,first.version,await testClip(s.root));
+  const off = s.subscribe(event => {
+    if (event.kind !== "job" || event.status !== "waiting") return;
+    const job = s.job(event.ref!);
+    setImmediate(() => s.approve(job.id,job.approval!.digest,true));
+  });
+  const turn = s.ask(p.id,p.version,{mode:"edit",text:"导出这段视频"});
+  expect((await s.waitForTurn(turn.id)).status).toBe("succeeded");
+  off();
+  const job = s.jobs(p.id).find(j => j.input.kind === "export")!;
+  expect(job.result?.qa?.decodedFrames).toBe(11);
+  const follow = s.ask(p.id,p.version,{mode:"plan",text:"你把视频链接发我一下"});
+  expect((await s.waitForTurn(follow.id)).status).toBe("succeeded");
+  const replies = s.conversation(p.id,p.activeBranch).messages.filter(m=>m.preview);
+  expect(replies.map(m=>m.turn)).toEqual([turn.id,follow.id]);
+  for (const reply of replies) expect(reply.preview).toMatchObject({delivery:true,job:job.id,revision:p.revision});
+  expect(JSON.stringify(requests[2].messages)).toContain("你把视频链接发我一下");
+  expect(JSON.stringify(requests[3].messages)).toContain(job.id);
+  for (const text of ["刚才那版再给我瞅一眼，我想接着剪","原片也让我看下","我只是问视频链接是什么，别发"]) {
+    const next = s.ask(p.id,p.version,{mode:"plan",text});
+    expect((await s.waitForTurn(next.id)).status).toBe("succeeded");
+  }
+  const messages = s.conversation(p.id,p.activeBranch).messages;
+  expect(messages.filter(m=>m.preview?.job===job.id)).toHaveLength(3);
+  expect(messages.find(m=>m.sourceVideo)?.sourceVideo?.asset).toBe(p.assets[0].id);
+  expect(messages.at(-1)).toMatchObject({text:"只解释，不发送。"});
+  expect(messages.at(-1)?.preview).toBeUndefined();
+  expect(requests).toHaveLength(10);
+  expect(s.project(p.id).version).toBe(p.version);
+
+});
+
+it("limits video links to this thread and excludes regional review jobs and unapproved deliveries", async () => {
+  const steps: (string | { tool:string; input:object })[] = [];
+  const { options, requests } = await localModel(steps);
+  const s = await studio({models:options});
+  const first = await s.createProject({name:"链接范围"});
+  const p = await s.importFile(first.id,first.version,await testClip(s.root));
+  const original = await s.preview(p.id,p.version);
+  await s.waitForJob(original.id);
+  const branch = await s.fork(p.id,p.version,"检查链接");
+  const part = await s.preview(branch.id,branch.version,{start:0,end:4});
+  await s.waitForJob(part.id);
+  const pending = s.exportFilm(branch.id,branch.version,{format:"h264"});
+  for (const job of [original,part,pending]) steps.push({tool:"send_video",input:{action:"send",target:"job",id:job.id}});
+  steps.push("这些任务都不能直接发送。");
+  const turn = s.ask(branch.id,branch.version,{mode:"plan",text:"找出可以发给我看的成片"});
+  expect((await s.waitForTurn(turn.id)).status).toBe("succeeded");
+  expect(requests).toHaveLength(4);
+  expect(s.conversation(branch.id,branch.activeBranch).messages.some(m=>m.preview)).toBe(false);
+  expect(s.job(pending.id).status).toBe("waiting");
 });

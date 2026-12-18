@@ -1,3 +1,4 @@
+import { sendVideo, type VideoLink } from "./video-link.js";
 import { Type } from "typebox";
 import { CritiqueSchema, IdSchema, WorkRequestSchema, type Review, type Turn } from "@ave/contracts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -12,7 +13,7 @@ import type { Studio } from "../studio.js";
 import { scratchRoot, skillPath, type Scratch } from "./scratch.js";
 
 export const activeTools = [
-  "read", "bash", "edit", "write", "media_inspect", "filmcraft_inspect", "filmcraft_run", "vision_gen", "pixelweave",
+  "read", "bash", "edit", "write", "send_video", "media_inspect", "filmcraft_inspect", "filmcraft_run", "vision_gen", "pixelweave",
 ];
 const frameRange = Type.Object({ start: Type.Integer({ minimum: 0 }), end: Type.Integer({ minimum: 1 }) });
 const numbers = Type.Array(Type.Integer({ minimum: 0 }));
@@ -30,6 +31,7 @@ export interface ToolContext {
   vision: boolean;
   readonly needsReview: boolean;
   evidence?: Review;
+  attachVideo(link: VideoLink): void;
   report(review: Review): void;
   wait(job: Job, signal?: AbortSignal): Promise<Job>;
 }
@@ -95,6 +97,22 @@ export function registerTools(pi: ExtensionAPI, ctx: ToolContext) {
     } catch (e) {
       return { block: true, reason: e instanceof EditorError ? e.message : "工具调用未获授权" };
     }
+  });
+
+  pi.registerTool({
+    name: "send_video", label: "发送视频",
+    description: "Attach an AVE sidebar video to your chat reply. action list returns available jobs and source assets. " +
+      "action send uses target latest (most recent video), export (latest approved video export), preview (latest full preview), " +
+      "current (render or reuse current timeline), job (specific listed job id), or source (original asset id). " +
+      "Use the conversation to resolve pronouns and indirect requests. Multiple calls can attach multiple videos. " +
+      "Queued renders become clickable when ready. This never creates a public URL or uploads a file.",
+    parameters: Type.Object({
+      action: Type.Union([Type.Literal("list"),Type.Literal("send")]),
+      target: Type.Optional(Type.Union([Type.Literal("latest"),Type.Literal("export"),Type.Literal("preview"),
+        Type.Literal("current"),Type.Literal("job"),Type.Literal("source")])),
+      id: Type.Optional(Type.String({maxLength:128})), offset: Type.Optional(Type.Integer({minimum:0})),
+    }, {additionalProperties:false}),
+    async execute(_id,input,signal) { return info(await sendVideo(ctx,input,signal)); },
   });
 
   pi.registerTool({

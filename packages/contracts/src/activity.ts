@@ -96,6 +96,17 @@ export function approvedDelivery(job: Job, part?: "captions") {
   return sidecar.blob;
 }
 
+export function pendingVideoDelivery(job: Job) {
+  return job.input.kind === "export" && job.input.options.format !== "png" && !audioExport(job.input.options.format) &&
+    !!job.approval?.granted && (job.status === "queued" || job.status === "running");
+}
+
+export function isVideoDelivery(job: Job) {
+  if (job.input.kind !== "export" || job.input.options.format === "png" || audioExport(job.input.options.format) ||
+      job.status !== "succeeded" || !job.approval?.granted || !job.result?.qa || job.result.qa.still) return false;
+  return job.result.blob.mediaType.startsWith("video/");
+}
+
 export function terminal(status: JobStatus) {
   return status !== "queued" && status !== "running" && status !== "waiting";
 }

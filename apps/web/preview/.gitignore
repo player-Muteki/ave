@@ -2,3 +2,4 @@ flower.mp4
 node_modules/
 account-local.png
 .env.local
+/.local-models/

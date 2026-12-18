@@ -8,6 +8,7 @@ export default {
   resolve: {
     dedupe: ["react", "react-dom", "lucide-react", "zod", "qrcode"],
     alias: [
+      { find: "./speech/transformers.min.js", replacement: here("./node_modules/@huggingface/transformers/dist/transformers.min.js") },
       { find: "./composer-files.js", replacement: here("./composer-files.jsx") },
       { find: "@ave/client-sdk", replacement: here(packages + "client-sdk/src/review.ts") },
       { find: "@ave/contracts", replacement: here(packages + "contracts/src/index.ts") },

@@ -1,3 +1,4 @@
+import type { VideoLink } from "./video-link.js";
 import { mkdir } from "node:fs/promises";
 import type { ContentAddressedStore } from "@ave/cas";
 import { Checkpoints } from "./checkpoints.js";
@@ -7,7 +8,7 @@ import {
   createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager, type AgentSession,
 } from "@earendil-works/pi-coding-agent";
 import {
-  EditorError, PromptSchema, editorFailure, type ChatMessage, type Job, type Project, type Prompt, type Turn,
+  EditorError, isVideoDelivery, PromptSchema, editorFailure, type ChatMessage, type Job, type Project, type Prompt, type Turn,
 } from "@ave/contracts";
 import type { Studio } from "../studio.js";
 import type { Store } from "../store.js";
@@ -125,17 +126,27 @@ export class Assistant {
   private async prompt(run: Running, project: Project, input: Prompt) {
     const { turn, abort } = run;
     const { cwd, dir, agentDir } = this.paths(project.id, turn.branch);
+    let delivery: Job | undefined;
+    const attachments = new Map<string, VideoLink>();
     const context: ToolContext = {
       studio: this.studio, project, mode: input.mode, scratch: new Scratch(skillFiles), turn, vision: false,
       get needsReview() {
         return this.mode === "edit" && (this.project.selfReview === "watch" || this.project.selfReview === "refine");
+      },
+      attachVideo: link => {
+        const key = link.preview?.job ?? link.sourceVideo?.asset;
+        if (key) attachments.set(key, link);
       },
       report: review => this.log.message(turn, {
         kind: "review", text: "第 " + review.round + " 轮 · " + (review.verdict === "pass" ? "通过" : "继续精修") +
           "\n" + Object.values(review.notes ?? {}).join(" · "),
         reviewId: review.id, frames: review.frames, thumbnail: review.thumbnail,
       }),
-      wait: (job, signal) => this.waitJob(run, job, signal),
+      wait: async (job, signal) => {
+        const result = await this.waitJob(run, job, signal);
+        if (isVideoDelivery(result)) delivery = result;
+        return result;
+      },
     };
     try {
       await this.checkpoints.restore(turn.branch, context.scratch);
@@ -153,6 +164,11 @@ export class Assistant {
           "You edit a local AVE FilmCraft project. Inspect state for current IDs. Prefer the shot-review and story-cut skills. " +
           "Use relative scratch files only. Bash has js-exec for scripts. Files under /work persist per branch. " +
           "Report observed evidence, limitations and actual job states. Never claim a render or approval you have not received. " +
+          "When the user wants to see, open, receive, revisit or continue editing a video in chat, call send_video. " +
+          "Infer the intended video from context, even without the word link. Use list to disambiguate versions, then send. " +
+          "The tool attaches a clickable local video to your reply. Do not substitute task IDs, paths, or markdown. " +
+          "Distinguish a local AVE attachment from public sharing. Check the tool result before claiming success. " +
+          "Do not invent a library, download page or public URL. Local links work only in AVE. " +
           "Mode: " + input.mode + ". Project: " + JSON.stringify({ name: project.name, version: project.version, selfReview: project.selfReview }),
         ],
       });
@@ -175,7 +191,7 @@ export class Assistant {
       await session.bindExtensions({});
       if (session.getActiveToolNames().sort().join() !== [...activeTools].sort().join())
         editorFailure("CAPABILITY_UNAVAILABLE", "Pi 工具集不匹配");
-      this.observeSession(turn, session);
+      const lastReply = this.observeSession(turn, session);
       abort.signal.throwIfAborted();
       try { await session.prompt(input.text, { expandPromptTemplates: false }); }
       finally { await this.checkpoints.save(turn.branch, context.project.revision, sessionManager, context.scratch); }
@@ -184,6 +200,33 @@ export class Assistant {
       if (last?.role === "assistant" && (last.stopReason === "error" || last.stopReason === "aborted"))
         editorFailure("UPSTREAM_UNAVAILABLE", "模型响应失败，请检查本机登录与模型配置");
       if (context.needsReview) editorFailure("QA_FAILED", "改动保留在当前版本，尚未通过自审");
+      const edited = context.project;
+      if (attachments.size) {
+        let reply = lastReply();
+        for (const link of attachments.values()) {
+          this.log.message(turn, { ...(reply ?? { kind:"assistant", text:"", status:"succeeded" }), ...link });
+          reply = undefined;
+        }
+      } else if (delivery && delivery.revision === edited.revision) {
+        this.log.message(turn, {
+          ...(lastReply() ?? { kind:"assistant", text:"" }),
+          preview: { job:delivery.id, revision:delivery.revision, version:delivery.version, delivery:true },
+        });
+      } else if (turn.mode === "edit" && edited.revision !== project.revision && edited.timeline.frames > 0) {
+        // Review sheets can cover only part of the timeline. Queue the full program
+        // without waiting for rendering, and persist its identity on this turn.
+        const job = await this.studio.preview(edited.id, edited.version).catch(() => undefined);
+        abort.signal.throwIfAborted();
+        if (job && job.revision === edited.revision) {
+          const reply = lastReply();
+          this.log.message(turn, {
+            ...(reply ?? { kind: "assistant", text: "" }),
+            preview: { job: job.id, revision: edited.revision, version: edited.version },
+          });
+        } else {
+          this.log.message(turn, { kind: "notice", text: "剪辑已完成，完整预览未能启动。可在监看中重新渲染。" });
+        }
+      }
       return this.log.set({ ...turn, status: "succeeded" });
     } catch (error) {
       if (abort.signal.aborted) return this.log.set({ ...turn, status: "cancelled" });
@@ -197,6 +240,7 @@ export class Assistant {
   private observeSession(turn: Turn, session: AgentSession) {
     const tools = new Map<string, ChatMessage>();
     let stream: ChatMessage | undefined;
+    let reply: ChatMessage | undefined;
     let lastUpdate = 0;
     session.subscribe(event => {
       if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
@@ -208,7 +252,7 @@ export class Assistant {
         }
       } else if (event.type === "message_end" && event.message.role === "assistant") {
         const text = event.message.content.filter(part => part.type === "text").map(part => part.text).join("");
-        if (text || stream) this.log.message(turn, {
+        if (text || stream) reply = this.log.message(turn, {
           ...stream, kind: "assistant", text: accessible(text || stream?.text || ""),
           status: event.message.stopReason === "aborted" ? "cancelled" :
             event.message.stopReason === "error" ? "failed" : "succeeded",
@@ -232,8 +276,10 @@ export class Assistant {
             frames: Array.isArray(frames) ? frames.filter((n: unknown) => Number.isSafeInteger(n)) : undefined,
           });
         }
+        reply = undefined;
         tools.delete(event.toolCallId);
       }
     });
+    return () => reply;
   }
 }

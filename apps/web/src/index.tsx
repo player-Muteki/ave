@@ -51,7 +51,7 @@ function App() {
   const tasks = () => setPane("tasks");
   const settings = () => setPage("账户");
   const create = () => setDialog("new");
-  const chat = p && <Chat key={p.activeBranch} p={p} state={state} model={model} setModel={setModel}
+  const chat = p && <Chat active={pane === "chat"} key={p.activeBranch} p={p} state={state} model={model} setModel={setModel}
     catalog={catalog} busy={busy} run={run} send={send} settings={settings} fork={() => setDialog("branch")}
     jump={n => { showTimeline(true); setPane("review"); requestAnimationFrame(() => monitor.current?.review(n)); }}/>;
   return <main className="reviewing"
