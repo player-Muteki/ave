@@ -82,3 +82,12 @@ export {
   type Delivery,
   type ConsistencyReport,
 } from "./deliver.js";
+
+export {
+  CandidateStore,
+  staleReport,
+  CandidateSchema,
+  type Candidate,
+  type StaleReport,
+  type ObjectReader,
+} from "./candidates.js";

@@ -15,12 +15,14 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { sha256Json } from "@ave/cas";
 import { apply, type ApplyResult, type EditRequest } from "@ave/ave-engine";
+import { clipMappings } from "@ave/project-model";
 import { parseSnapshot, type Snapshot } from "@ave/project-model";
 import { editorFailure } from "@ave/contracts";
 import { DatabaseSync } from "node:sqlite";
 import { Serial } from "../serial.js";
 import { SnapshotStore } from "./snapshot-store.js";
 import { WriterLease } from "./writer-lease.js";
+import { CandidateStore, staleReport, type Candidate, type StaleReport } from "./candidates.js";
 import {
   NativeProjectStore,
   type NativeProject,
@@ -58,6 +60,7 @@ export interface NativeEditResult {
 export class NativeProjectService {
   private readonly snapshots: SnapshotStore;
   private readonly projects: NativeProjectStore;
+  private readonly candidates: CandidateStore;
   private readonly writers = new Serial();
   private readonly cas: ContentAddressedStore;
 
@@ -65,6 +68,226 @@ export class NativeProjectService {
     this.cas = cas;
     this.snapshots = new SnapshotStore(cas);
     this.projects = new NativeProjectStore(db);
+    this.candidates = new CandidateStore(db);
+  }
+
+  /** Create a candidate from the working version, without touching it. */
+  async createCandidate(
+    projectId: string,
+    expectedVersion: number,
+    name: string,
+  ): Promise<{ candidate: Candidate; view: NativeProjectView }> {
+    return this.writers.run(projectId, async () => {
+      const project = this.projects.project(projectId, expectedVersion);
+      const branch = this.projects.activeBranch(project);
+      const base = this.projects.revision(projectId, branch.head);
+      const now = Date.now();
+      const candidate: Candidate = {
+        id: randomUUID(),
+        project: projectId,
+        branch: branch.id,
+        name,
+        baseRevision: base.id,
+        head: base.id,
+        parent: null,
+        version: 1,
+        status: "open",
+        createdAt: now,
+        updatedAt: now,
+        adoptedAs: null,
+      };
+      this.candidates.create(candidate);
+      return { candidate, view: this.projects.view(project) };
+    });
+  }
+
+  listCandidates(projectId: string): Candidate[] {
+    return this.candidates.list(projectId);
+  }
+
+  getCandidate(projectId: string, candidateId: string): Candidate {
+    return this.candidates.get(projectId, candidateId);
+  }
+
+  /** The snapshot a candidate's head shows. */
+  async candidateSnapshot(projectId: string, candidateId: string): Promise<Snapshot> {
+    const candidate = this.candidates.get(projectId, candidateId);
+    const own = this.candidates.revision(candidate.id, candidate.head);
+    const blob = own?.blob ?? this.projects.revision(projectId, candidate.head).blob;
+    return this.snapshots.read(blob);
+  }
+
+  /**
+   * Edit a candidate.
+   *
+   * The candidate keeps its own version counter, so one candidate's progress
+   * never invalidates another. The working version is not read or written.
+   */
+  async editCandidate(input: {
+    project: string;
+    candidate: string;
+    requestId: string;
+    expectedVersion: number;
+    label?: string;
+    operations: unknown;
+  }): Promise<{ candidate: Candidate; apply: ApplyResult }> {
+    return this.writers.run(`${input.project}:candidate:${input.candidate}`, async () => {
+      const candidate = this.candidates.get(input.project, input.candidate);
+      if (candidate.status !== "open") {
+        editorFailure("WORKFLOW_STATE", `候选已是 ${candidate.status} 状态，不能再修改`);
+      }
+      const baseRevision = this.candidates.revision(candidate.id, candidate.head);
+      const before = await this.snapshots.read(
+        baseRevision?.blob ?? this.projects.revision(input.project, candidate.head).blob,
+      );
+      const result = apply(before, {
+        requestId: input.requestId,
+        baseRevision: candidate.head,
+        expectedVersion: input.expectedVersion,
+        ...(input.label ? { label: input.label } : {}),
+        operations: input.operations as EditRequest["operations"],
+      });
+      const stored = await this.snapshots.publish(result.snapshot);
+      const now = Date.now();
+      const revision: NativeRevision = {
+        id: randomUUID(),
+        project: input.project,
+        branch: candidate.branch,
+        parent: candidate.head,
+        contentHash: stored.hash,
+        blob: stored.blob,
+        label: input.label ?? "候选剪辑",
+        createdAt: now,
+        actor: "pi",
+        requestId: input.requestId,
+        baseRevision: candidate.head,
+        result: {
+          diff: result.diff.map(entry => ({ ...entry })),
+          affected: result.affected.map(range => ({
+            start: range.start.toString(), end: range.end.toString(), reason: range.reason,
+          })),
+          anchorMap: result.anchorMap.map(anchor => ({
+            id: anchor.id,
+            kind: anchor.kind,
+            ...(anchor.before ? { before: { frames: [...anchor.before.frames], ...(anchor.before.sourcePts ? { sourcePts: [...anchor.before.sourcePts] } : {}) } } : {}),
+            ...(anchor.after ? { after: { frames: [...anchor.after.frames], ...(anchor.after.sourcePts ? { sourcePts: [...anchor.after.sourcePts] } : {}) } } : {}),
+          })),
+          created: [...result.created],
+        },
+      };
+      const next = this.candidates.append(candidate, revision, input.expectedVersion);
+      return { candidate: next, apply: result };
+    });
+  }
+
+  /**
+   * How a candidate compares with the working version now.
+   *
+   * A stale candidate is reported, never merged. The report names what each
+   * side changed and which objects both touched.
+   */
+  async candidateStatus(projectId: string, candidateId: string): Promise<StaleReport> {
+    const candidate = this.candidates.get(projectId, candidateId);
+    const project = this.projects.project(projectId);
+    const working = this.projects.activeBranch(project).head;
+    return staleReport(candidate, working, async revisionId => {
+      const own = this.candidates.revision(candidate.id, revisionId);
+      const blob = own?.blob ?? this.projects.revision(projectId, revisionId).blob;
+      const snapshot = await this.snapshots.read(blob);
+      // Every positioned object counts, not only clips: a caption both sides
+      // moved is a conflict a stale report must name, or a real collision
+      // would pass unnoticed.
+      const objects: { id: string; frames: readonly [number, number] }[] = [];
+      for (const mapping of clipMappings(snapshot)) {
+        objects.push({
+          id: mapping.clip.id,
+          frames: [Number(mapping.output.start), Number(mapping.output.end)] as const,
+        });
+      }
+      for (const track of snapshot.sequence.tracks) {
+        if (track.kind === "caption") {
+          for (const cue of track.cues) {
+            objects.push({ id: cue.id, frames: [Number(cue.frames[0]), Number(cue.frames[1])] as const });
+          }
+        } else if (track.kind === "graphic") {
+          for (const layer of track.layers) {
+            objects.push({ id: layer.id, frames: [Number(layer.frames[0]), Number(layer.frames[1])] as const });
+          }
+        }
+      }
+      return objects;
+    });
+  }
+
+  /**
+   * Adopt a candidate.
+   *
+   * Adoption produces one new revision whose parent is the working version at
+   * this moment, so the whole adoption is a single undoable step. A candidate
+   * that has gone stale cannot be adopted: the user is told what changed on
+   * both sides and decides whether to replay or discard it.
+   */
+  async adoptCandidate(
+    projectId: string,
+    candidateId: string,
+    expectedVersion: number,
+    requestId: string,
+  ): Promise<{ view: NativeProjectView; candidate: Candidate }> {
+    return this.writers.run(projectId, async () => {
+      const candidate = this.candidates.get(projectId, candidateId);
+      if (candidate.status !== "open") {
+        editorFailure("WORKFLOW_STATE", `候选已是 ${candidate.status} 状态`);
+      }
+      const project = this.projects.project(projectId, expectedVersion);
+      const branch = this.projects.activeBranch(project);
+      const status = await this.candidateStatus(projectId, candidateId);
+      if (status.stale) {
+        editorFailure(
+          "REVISION_CONFLICT",
+          `候选基于 ${status.baseRevision}，工作版本已是 ${status.workingRevision}；` +
+            `工作版本改动了 ${status.workingChanges.length} 个对象，候选改动了 ${status.candidateChanges.length} 个，` +
+            `其中 ${status.conflicts.length} 个双方都改过。不做无提示合并，请重新计算后再采纳`,
+        );
+      }
+      const own = this.candidates.revision(candidate.id, candidate.head);
+      const snapshot = await this.snapshots.read(
+        own?.blob ?? this.projects.revision(projectId, candidate.head).blob,
+      );
+      const stored = await this.snapshots.publish(snapshot);
+      const now = Date.now();
+      const revision: NativeRevision = {
+        id: randomUUID(),
+        project: projectId,
+        branch: branch.id,
+        // The parent is the working version now, so undoing an adoption
+        // returns to exactly what the user had.
+        parent: branch.head,
+        contentHash: stored.hash,
+        blob: stored.blob,
+        label: `采纳候选：${candidate.name}`,
+        createdAt: now,
+        actor: "owner",
+        requestId,
+        baseRevision: branch.head,
+        result: null,
+      };
+      const next = this.projects.commitRevision(projectId, expectedVersion, { ...branch, head: revision.id }, revision, {
+        requestId,
+        target: `${projectId}:adopt:${candidateId}`,
+        requestHash: stored.hash,
+        revision: revision.id,
+        createdAt: now,
+      });
+      const adopted = this.candidates.markAdopted(candidate.id, revision.id);
+      return { view: this.projects.view(next), candidate: adopted };
+    });
+  }
+
+  /** Discard a candidate. Its revisions stay recorded until collection runs. */
+  async discardCandidate(projectId: string, candidateId: string): Promise<Candidate> {
+    return this.writers.run(projectId, async () => {
+      return this.candidates.markDiscarded(candidateId);
+    });
   }
 
   /**
@@ -328,7 +551,10 @@ export class NativeProjectService {
    */
   async collectOrphans(options: { dryRun?: boolean } = {}): Promise<{ removedBlobs: number; reclaimedBytes: bigint }> {
     await this.writers.drain();
-    const referenced = new Set(this.projects.reachableSnapshotBlobs().map(blob => blob.sha256));
+    const referenced = new Set([
+      ...this.projects.reachableSnapshotBlobs().map(blob => blob.sha256),
+      ...this.candidates.reachableBlobs().map(blob => blob.sha256),
+    ]);
     return this.cas.garbageCollect(referenced, options);
   }
 
