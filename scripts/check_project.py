@@ -145,6 +145,11 @@ def main() -> int:
         (sys.executable, ROOT / "scripts/check_native_boundaries.py"),
         (sys.executable, ROOT / "scripts/check_pi_source.py"),
     ]
+    # The P0 baseline gate needs ffmpeg and real generated media, so it runs in
+    # the media-kernel job rather than here. Only its presence is checked.
+    baseline = ROOT / "scripts/check_project_baseline.py"
+    if not baseline.is_file():
+        fail(errors, "缺少 P0 基准校验 scripts/check_project_baseline.py")
     for binary, script in gates:
         if not shutil.which(binary) or not script.is_file():
             fail(errors, f"缺少校验依赖 {binary} 或 {script.relative_to(ROOT)}")

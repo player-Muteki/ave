@@ -51,6 +51,8 @@ jobs:
           for kernel in media_timebase sampling_map protected_composite scene_cuts vace_canvas; do
             .tools/worker-test/bin/python -B "scripts/check_${kernel}.py"
           done
+      - name: Check the P0 project baseline tables
+        run: python3 scripts/check_project_baseline.py
       - name: Verify the encrypted relay
         working-directory: services/relay
         run: |

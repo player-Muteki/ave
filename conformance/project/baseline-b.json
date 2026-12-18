@@ -1,0 +1,1595 @@
+{
+  "name": "baseline-b",
+  "description": "P0 基准 B：同一素材两次放置、倒放、加速、透明标题、非整数帧率、变帧率、非零起始 PTS、旋转竖片、44.1 kHz 重采样与一小时虚拟时间线。每个用例要么给出明确预期，要么给出失败分类。",
+  "rules": [
+    "序列帧从零开始，区间统一左闭右开 [start, end)。",
+    "源时间以资产时基的整数 tick 表达；时基单独声明。不得用平均帧率乘秒数反推帧号。",
+    "以源帧覆盖目标时刻决定取帧：取满足 pts <= t < pts + duration 的源帧。",
+    "序列采样位置从绝对帧计算：roundHalfUp(frame * audioRate * fps.den / fps.num)。邻段共享同一结果。",
+    "缺口不拉伸前一帧；未覆盖就是未覆盖。重复 PTS、越界、末帧各有失败分类。",
+    "首版未实现的能力必须可识别、可拒绝，不得静默降级。"
+  ],
+  "cases": [
+    {
+      "id": "same-asset-twice",
+      "description": "同一素材放两次，各自独立裁切。裁切第二个片段不影响第一个。",
+      "classification": "expect",
+      "asset": {
+        "id": "X",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "clips": [
+        {
+          "id": "one",
+          "assetId": "X",
+          "sourcePts": [
+            0,
+            20
+          ],
+          "frames": [
+            0,
+            20
+          ]
+        },
+        {
+          "id": "two",
+          "assetId": "X",
+          "sourcePts": [
+            40,
+            60
+          ],
+          "frames": [
+            20,
+            40
+          ]
+        }
+      ],
+      "expect": {
+        "totalFrames": 40,
+        "frameIdentity": [
+          {
+            "frame": 0,
+            "asset": "X",
+            "sourceFrame": 0
+          },
+          {
+            "frame": 19,
+            "asset": "X",
+            "sourceFrame": 19
+          },
+          {
+            "frame": 20,
+            "asset": "X",
+            "sourceFrame": 40
+          },
+          {
+            "frame": 39,
+            "asset": "X",
+            "sourceFrame": 59
+          }
+        ],
+        "independentTrim": {
+          "trimClip": "two",
+          "newSourcePts": [
+            45,
+            60
+          ],
+          "oneUnchanged": {
+            "sourcePts": [
+              0,
+              20
+            ],
+            "frames": [
+              0,
+              20
+            ]
+          },
+          "twoAfter": {
+            "frames": [
+              20,
+              35
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "reverse",
+      "description": "倒放。输出第 k 帧显示源区间 [end-(k+1)*step, end-k*step)，取覆盖其左边界的源帧；step=1 时即 end-1-k。",
+      "classification": "expect",
+      "asset": {
+        "id": "X",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "clips": [
+        {
+          "id": "rev",
+          "assetId": "X",
+          "sourcePts": [
+            10,
+            30
+          ],
+          "frames": [
+            0,
+            20
+          ],
+          "reverse": true
+        }
+      ],
+      "expect": {
+        "totalFrames": 20,
+        "frameIdentity": [
+          {
+            "frame": 0,
+            "asset": "X",
+            "sourceFrame": 29
+          },
+          {
+            "frame": 1,
+            "asset": "X",
+            "sourceFrame": 28
+          },
+          {
+            "frame": 19,
+            "asset": "X",
+            "sourceFrame": 10
+          }
+        ]
+      },
+      "derivation": [
+        "源区间 [10,30) 倒放，输出 20 帧，step = 1 tick。",
+        "输出第 k 帧的源左边界 = 30 - (k+1) = 29 - k。",
+        "k=0 取源帧 29；k=19 取源帧 10。源区间首尾恰好用尽，不重复也不遗漏。"
+      ]
+    },
+    {
+      "id": "speed-up",
+      "description": "常数倍加速。输出第 k 帧的源左边界 = start + k * speed，speed 为有理数。",
+      "classification": "expect",
+      "asset": {
+        "id": "X",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "clips": [
+        {
+          "id": "fast",
+          "assetId": "X",
+          "sourcePts": [
+            10,
+            30
+          ],
+          "frames": [
+            0,
+            10
+          ],
+          "speed": [
+            2,
+            1
+          ]
+        }
+      ],
+      "expect": {
+        "totalFrames": 10,
+        "frameIdentity": [
+          {
+            "frame": 0,
+            "asset": "X",
+            "sourceFrame": 10
+          },
+          {
+            "frame": 1,
+            "asset": "X",
+            "sourceFrame": 12
+          },
+          {
+            "frame": 9,
+            "asset": "X",
+            "sourceFrame": 28
+          }
+        ]
+      },
+      "derivation": [
+        "源区间 [10,30) 共 20 个源帧，speed 2/1，输出 20/2 = 10 帧。",
+        "输出第 k 帧覆盖源 [10+2k, 12+2k)，取左边界：k=0 → 10，k=9 → 28。",
+        "输出第 9 帧覆盖源 [28,30)，恰好到源区间末尾，不越界。"
+      ]
+    },
+    {
+      "id": "transparent-title-overlay",
+      "description": "叠加带透明度的标题图层。图层顺序显式保存；P0 只定义模型与可见区间，合成属于后续阶段。",
+      "classification": "expect",
+      "asset": {
+        "id": "X",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000,
+        "size": [
+          1920,
+          1080
+        ]
+      },
+      "clips": [
+        {
+          "id": "base",
+          "assetId": "X",
+          "sourcePts": [
+            0,
+            50
+          ],
+          "frames": [
+            0,
+            50
+          ]
+        }
+      ],
+      "layers": [
+        {
+          "id": "title",
+          "kind": "graphic",
+          "frames": [
+            10,
+            40
+          ],
+          "opacity": [
+            1,
+            2
+          ],
+          "anchor": [
+            1,
+            2
+          ],
+          "order": 1
+        }
+      ],
+      "expect": {
+        "totalFrames": 50,
+        "layerVisible": [
+          {
+            "frame": 9,
+            "id": "title",
+            "visible": false
+          },
+          {
+            "frame": 10,
+            "id": "title",
+            "visible": true
+          },
+          {
+            "frame": 39,
+            "id": "title",
+            "visible": true
+          },
+          {
+            "frame": 40,
+            "id": "title",
+            "visible": false
+          }
+        ],
+        "layerOrder": [
+          "base",
+          "title"
+        ],
+        "opacityRational": {
+          "value": [
+            1,
+            2
+          ],
+          "decimal": 0.5
+        }
+      },
+      "note": "合成结果（像素）不属于 P0 验收范围；P0 只要求图层顺序、可见区间与有理数参数被精确保存并可查询。"
+    },
+    {
+      "id": "timebase-24000-1001",
+      "description": "24000/1001 序列。每个序列帧对应整数个音频采样，采样边界无需舍入。",
+      "classification": "expect",
+      "asset": {
+        "id": "N",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          24000
+        ],
+        "audioRate": 48000
+      },
+      "sequence": {
+        "fps": [
+          24000,
+          1001
+        ],
+        "audioRate": 48000
+      },
+      "clips": [
+        {
+          "id": "n",
+          "assetId": "N",
+          "sourcePts": [
+            0,
+            100
+          ],
+          "frames": [
+            0,
+            100
+          ]
+        }
+      ],
+      "expect": {
+        "totalFrames": 100,
+        "samplesPerFrame": 2002,
+        "sampleBoundaries": [
+          {
+            "frame": 0,
+            "sample": 0
+          },
+          {
+            "frame": 1,
+            "sample": 2002
+          },
+          {
+            "frame": 99,
+            "sample": 198198
+          },
+          {
+            "frame": 100,
+            "sample": 200200
+          }
+        ],
+        "durationSeconds": [
+          100100,
+          24000
+        ]
+      },
+      "derivation": [
+        "samplesPerFrame = audioRate * fps.den / fps.num = 48000 * 1001 / 24000 = 2002，恰好整数。",
+        "第 f 帧的采样边界 = f * 2002；f=100 → 200200 采样。",
+        "时长 = 100 * 1001 / 24000 = 100100/24000 秒。"
+      ]
+    },
+    {
+      "id": "timebase-30000-1001",
+      "description": "30000/1001 序列。每帧采样数非整数，必须从绝对帧计算并规定舍入方式；邻段共享同一结果。",
+      "classification": "expect",
+      "asset": {
+        "id": "M",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          30000
+        ],
+        "audioRate": 48000
+      },
+      "sequence": {
+        "fps": [
+          30000,
+          1001
+        ],
+        "audioRate": 48000
+      },
+      "clips": [
+        {
+          "id": "m",
+          "assetId": "M",
+          "sourcePts": [
+            0,
+            100
+          ],
+          "frames": [
+            0,
+            100
+          ]
+        }
+      ],
+      "expect": {
+        "totalFrames": 100,
+        "samplesPerFrame": "1601.6 (非整数，必须舍入)",
+        "rounding": "roundHalfUp",
+        "sampleBoundaries": [
+          {
+            "frame": 0,
+            "sample": 0
+          },
+          {
+            "frame": 1,
+            "sample": 1602
+          },
+          {
+            "frame": 2,
+            "sample": 3203
+          },
+          {
+            "frame": 3,
+            "sample": 4805
+          },
+          {
+            "frame": 5,
+            "sample": 8008
+          },
+          {
+            "frame": 100,
+            "sample": 160160
+          }
+        ]
+      },
+      "derivation": [
+        "每帧采样 = 48000 * 1001 / 30000 = 1601.6，非整数。",
+        "从绝对帧计算：sample(f) = roundHalfUp(f * 48000 * 1001 / 30000) = roundHalfUp(f * 1601.6)。",
+        "f=1 → 1601.6 → 1602；f=2 → 3203.2 → 3203；f=3 → 4804.8 → 4805；f=5 → 8008.0 → 8008。",
+        "邻段共享同一结果：第 f 帧的结束采样恒等于第 f+1 帧的起始采样，因为两者都从同一绝对帧 f+1 计算。",
+        "反例：逐帧累加 1601.6 并各自舍入会漂移；绝对边界计算不会。"
+      ]
+    },
+    {
+      "id": "vfr-presentation",
+      "description": "变帧率源：按实际 PTS 与时长决定取帧，不得用平均帧率反推。",
+      "classification": "expect",
+      "asset": {
+        "id": "V",
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000,
+        "presentation": [
+          {
+            "pts": 50,
+            "duration": 2
+          },
+          {
+            "pts": 52,
+            "duration": 1
+          },
+          {
+            "pts": 53,
+            "duration": 1
+          },
+          {
+            "pts": 54,
+            "duration": 2
+          },
+          {
+            "pts": 56,
+            "duration": 1
+          },
+          {
+            "pts": 57,
+            "duration": 1
+          }
+        ]
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "expect": {
+        "coverage": [
+          {
+            "tick": 50,
+            "sourceFrame": 0
+          },
+          {
+            "tick": 51,
+            "sourceFrame": 0
+          },
+          {
+            "tick": 52,
+            "sourceFrame": 1
+          },
+          {
+            "tick": 53,
+            "sourceFrame": 2
+          },
+          {
+            "tick": 54,
+            "sourceFrame": 3
+          },
+          {
+            "tick": 55,
+            "sourceFrame": 3
+          },
+          {
+            "tick": 56,
+            "sourceFrame": 4
+          },
+          {
+            "tick": 57,
+            "sourceFrame": 5
+          }
+        ],
+        "uncovered": [
+          {
+            "tick": 58,
+            "classification": "uncovered",
+            "reason": "末帧时长结束后没有覆盖该时刻的源帧"
+          },
+          {
+            "tick": 49,
+            "classification": "uncovered",
+            "reason": "首帧 PTS 之前没有覆盖该时刻的源帧"
+          }
+        ],
+        "rejectsAverageRate": {
+          "naiveFrameAtTick58": 58,
+          "actual": "uncovered",
+          "reason": "平均帧率反推会给出第 58 帧，但该帧不存在；必须报告未覆盖而不是拉伸末帧。"
+        }
+      }
+    },
+    {
+      "id": "nonzero-start-pts",
+      "description": "非零起始 PTS：不得假设源时间从零开始。",
+      "classification": "expect",
+      "asset": {
+        "id": "Z",
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000,
+        "presentation": [
+          {
+            "pts": 50,
+            "duration": 2
+          },
+          {
+            "pts": 52,
+            "duration": 1
+          },
+          {
+            "pts": 53,
+            "duration": 1
+          }
+        ]
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "expect": {
+        "firstPts": 50,
+        "originSeconds": 2,
+        "coverage": [
+          {
+            "tick": 50,
+            "sourceFrame": 0
+          },
+          {
+            "tick": 52,
+            "sourceFrame": 1
+          },
+          {
+            "tick": 53,
+            "sourceFrame": 2
+          }
+        ],
+        "rejectsZeroOrigin": {
+          "tick": 0,
+          "classification": "uncovered",
+          "reason": "首帧 PTS 为 50；tick 0 没有任何源帧覆盖，不得把首帧当作零点。"
+        }
+      }
+    },
+    {
+      "id": "rotated-vertical",
+      "description": "旋转竖片：记录显示方向与像素宽高比，坐标空间按显示像素。",
+      "classification": "expect",
+      "asset": {
+        "id": "R",
+        "frames": 50,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000,
+        "codedSize": [
+          64,
+          36
+        ],
+        "rotation": 90,
+        "pixelAspect": [
+          1,
+          1
+        ]
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "expect": {
+        "displaySize": [
+          36,
+          64
+        ],
+        "codedSize": [
+          64,
+          36
+        ],
+        "rotation": 90,
+        "displayPixelsAreCoordinateSpace": true,
+        "note": "锚点与区域坐标一律按显示像素表达；不得混用编码像素。"
+      }
+    },
+    {
+      "id": "resample-44100",
+      "description": "44.1 kHz 素材放入 48 kHz 序列：源采样与序列采样分别从各自绝对边界计算。",
+      "classification": "expect",
+      "asset": {
+        "id": "S",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 44100
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "clips": [
+        {
+          "id": "s",
+          "assetId": "S",
+          "sourcePts": [
+            25,
+            75
+          ],
+          "frames": [
+            0,
+            50
+          ]
+        }
+      ],
+      "expect": {
+        "totalFrames": 50,
+        "sourceSamples": [
+          44100,
+          132300
+        ],
+        "sourceSamplesPerFrame": 1764,
+        "sequenceSamples": [
+          0,
+          96000
+        ],
+        "sequenceSamplesPerFrame": 1920,
+        "lengthConsistent": true
+      },
+      "derivation": [
+        "源每帧采样 = 44100 / 25 = 1764，整数。",
+        "源区间 [25,75) → 源采样 [25*1764, 75*1764) = [44100, 132300)。",
+        "序列每帧采样 = 48000 / 25 = 1920；50 帧 → [0, 96000)。",
+        "长度一致性：88200 源采样 × 48000 / 44100 = 96000 序列采样。"
+      ]
+    },
+    {
+      "id": "virtual-one-hour",
+      "description": "一小时虚拟时间线：只做首尾与随机区间的边界计算，不渲染整小时。",
+      "classification": "expect",
+      "asset": {
+        "id": "H",
+        "frames": 100000,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "expect": {
+        "totalFrames": 90000,
+        "durationSeconds": 3600,
+        "totalSamples": 172800000,
+        "frameIdentity": [
+          {
+            "frame": 0,
+            "sourceFrame": 0
+          },
+          {
+            "frame": 1,
+            "sourceFrame": 1
+          },
+          {
+            "frame": 44999,
+            "sourceFrame": 44999
+          },
+          {
+            "frame": 45000,
+            "sourceFrame": 45000
+          },
+          {
+            "frame": 89998,
+            "sourceFrame": 89998
+          },
+          {
+            "frame": 89999,
+            "sourceFrame": 89999
+          }
+        ],
+        "sampleBoundaries": [
+          {
+            "frame": 0,
+            "sample": 0
+          },
+          {
+            "frame": 45000,
+            "sample": 86400000
+          },
+          {
+            "frame": 89999,
+            "sample": 172798080
+          },
+          {
+            "frame": 90000,
+            "sample": 172800000
+          }
+        ],
+        "outOfRange": [
+          {
+            "frame": 90000,
+            "classification": "outOfRange",
+            "reason": "半开区间上界，帧 90000 不存在"
+          }
+        ],
+        "rendered": false
+      },
+      "derivation": [
+        "1 小时 = 3600 秒；25 fps → 3600 * 25 = 90000 帧。",
+        "总采样 = 3600 * 48000 = 172800000；每帧 1920 采样。",
+        "第 89999 帧起始采样 = 89999 * 1920 = 172798080；上界 90000 * 1920 = 172800000。",
+        "全部数值在安全整数范围内，无需十进制字符串。"
+      ]
+    },
+    {
+      "id": "one-hour-at-30000-1001",
+      "description": "30000/1001 序列无法精确表示一小时：必须报告原因，不得静默取整。",
+      "classification": "reject",
+      "sequence": {
+        "fps": [
+          30000,
+          1001
+        ],
+        "audioRate": 48000
+      },
+      "request": {
+        "durationSeconds": 3600
+      },
+      "expect": {
+        "code": "INVALID_ARGUMENT",
+        "reason": "一小时不是该帧率下的整数帧数",
+        "exactFrames": "107892107.892107892...",
+        "largestRepresentable": {
+          "frames": 107892107,
+          "durationSeconds": "3599999.9702333...",
+          "note": "仅供说明；调用方必须显式选择帧数，不能由实现静默取整。"
+        }
+      },
+      "derivation": [
+        "frames = 3600 * 30000 / 1001 = 107999999.../1001 = 107892107.892...，非整数。",
+        "107892107 帧的时长 = 107892107 * 1001 / 30000 = 3599999.9702333... 秒，略短于一小时。",
+        "实现必须拒绝并给出原因，由调用方显式决定帧数。"
+      ]
+    },
+    {
+      "id": "ticks-beyond-safe-integer",
+      "description": "呈现索引的 tick 超出安全整数范围：JSON 中必须使用十进制字符串，解析后保持精确。JavaScript 的 JSON.parse 会把 2^53 和 2^53+1 都读成 9007199254740992，两个相邻 tick 因此无法区分；十进制字符串加 bigint 运算可以区分。",
+      "classification": "expect",
+      "asset": {
+        "id": "BIG",
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000,
+        "presentation": [
+          {
+            "pts": "9007199254740992",
+            "duration": "1"
+          },
+          {
+            "pts": "9007199254740993",
+            "duration": "1"
+          }
+        ]
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "expect": {
+        "exactIntegers": true,
+        "coverage": [
+          {
+            "tick": "9007199254740992",
+            "sourceFrame": 0
+          },
+          {
+            "tick": "9007199254740993",
+            "sourceFrame": 1
+          }
+        ],
+        "rejectsNumberEncoding": {
+          "encoding": "JSON.parse(\"9007199254740992\") === JSON.parse(\"9007199254740993\")",
+          "classification": "SCHEMA_UNSUPPORTED",
+          "reason": "超出安全整数的值必须用十进制字符串；作为 JSON 数字解析时两个相邻 tick 会碰撞"
+        },
+        "adjacentTicksDiffer": true
+      },
+      "derivation": [
+        "2^53 = 9007199254740992；MAX_SAFE_INTEGER = 2^53 - 1 = 9007199254740991。",
+        "两个 tick 都超出安全整数范围，差值为 1。",
+        "JavaScript 的 JSON.parse 把 9007199254740992 和 9007199254740993 都读成 9007199254740992，",
+        "两个相邻 tick 因此碰撞，呈现区间重叠，无法判定覆盖关系。",
+        "作为十进制字符串解析并用 bigint 运算，两个 tick 保持可区分。",
+        "注意：Python 的 json 模块对大整数是精确的，不能用它证明这个问题；必须用 JavaScript 的 JSON.parse。"
+      ]
+    },
+    {
+      "id": "duplicate-pts",
+      "description": "重复 PTS：无法判定覆盖关系，必须拒绝。",
+      "classification": "reject",
+      "asset": {
+        "id": "D",
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000,
+        "presentation": [
+          {
+            "pts": 10,
+            "duration": 1
+          },
+          {
+            "pts": 10,
+            "duration": 1
+          }
+        ]
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "expect": {
+        "code": "INVALID_ARGUMENT",
+        "reason": "呈现索引含重复或非递增 PTS，无法判定某时刻的覆盖帧"
+      }
+    },
+    {
+      "id": "overlapping-pts",
+      "description": "PTS 区间重叠：必须拒绝，不得任选一帧。",
+      "classification": "reject",
+      "asset": {
+        "id": "O",
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000,
+        "presentation": [
+          {
+            "pts": 10,
+            "duration": 3
+          },
+          {
+            "pts": 11,
+            "duration": 1
+          }
+        ]
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "expect": {
+        "code": "INVALID_ARGUMENT",
+        "reason": "呈现区间重叠：tick 11 同时被两帧覆盖"
+      }
+    },
+    {
+      "id": "gap-in-presentation",
+      "description": "呈现区间之间有缺口：目标时刻落入缺口时报告未覆盖，不得拉伸前一帧。",
+      "classification": "expect",
+      "asset": {
+        "id": "G",
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000,
+        "presentation": [
+          {
+            "pts": 10,
+            "duration": 1
+          },
+          {
+            "pts": 12,
+            "duration": 1
+          }
+        ]
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "expect": {
+        "coverage": [
+          {
+            "tick": 10,
+            "sourceFrame": 0
+          },
+          {
+            "tick": 12,
+            "sourceFrame": 1
+          }
+        ],
+        "uncovered": [
+          {
+            "tick": 11,
+            "classification": "uncovered",
+            "reason": "tick 11 落入呈现缺口，不得拉伸前一帧"
+          }
+        ]
+      }
+    },
+    {
+      "id": "capability-freeze",
+      "description": "首版未实现的能力：定格必须可识别、可拒绝。",
+      "classification": "reject",
+      "asset": {
+        "id": "X",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "clips": [
+        {
+          "id": "f",
+          "assetId": "X",
+          "sourcePts": [
+            10,
+            30
+          ],
+          "frames": [
+            0,
+            20
+          ],
+          "freeze": {
+            "atFrame": 5
+          }
+        }
+      ],
+      "expect": {
+        "code": "CAPABILITY_UNAVAILABLE",
+        "capability": "clip.freeze",
+        "reason": "首版不实现定格；必须在解析阶段识别并拒绝，不得静默忽略该字段"
+      }
+    },
+    {
+      "id": "capability-transition",
+      "description": "首版未实现的能力：转场必须可识别、可拒绝。",
+      "classification": "reject",
+      "asset": {
+        "id": "X",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "clips": [
+        {
+          "id": "a",
+          "assetId": "X",
+          "sourcePts": [
+            0,
+            20
+          ],
+          "frames": [
+            0,
+            20
+          ]
+        },
+        {
+          "id": "b",
+          "assetId": "X",
+          "sourcePts": [
+            20,
+            40
+          ],
+          "frames": [
+            20,
+            40
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "t",
+          "between": [
+            "a",
+            "b"
+          ],
+          "atFrame": 20,
+          "kind": "dissolve",
+          "frames": 10
+        }
+      ],
+      "expect": {
+        "code": "CAPABILITY_UNAVAILABLE",
+        "capability": "sequence.transition",
+        "reason": "首版不实现转场；必须在解析阶段识别并拒绝"
+      }
+    },
+    {
+      "id": "capability-keyframe-curve",
+      "description": "首版未实现的能力：关键帧插值曲线必须可识别、可拒绝。",
+      "classification": "reject",
+      "asset": {
+        "id": "X",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "clips": [
+        {
+          "id": "k",
+          "assetId": "X",
+          "sourcePts": [
+            0,
+            20
+          ],
+          "frames": [
+            0,
+            20
+          ]
+        }
+      ],
+      "keyframes": [
+        {
+          "clipId": "k",
+          "parameter": "position.x",
+          "points": [
+            {
+              "frame": 0,
+              "value": [
+                0,
+                1
+              ]
+            },
+            {
+              "frame": 19,
+              "value": [
+                1,
+                1
+              ]
+            }
+          ],
+          "interpolation": "cubic"
+        }
+      ],
+      "expect": {
+        "code": "CAPABILITY_UNAVAILABLE",
+        "capability": "keyframe.interpolation",
+        "reason": "首版不实现关键帧插值曲线；必须在解析阶段识别并拒绝"
+      }
+    },
+    {
+      "id": "capability-hdr",
+      "description": "首版只公布已验证的 SDR 输出规格：HDR 组合必须给出错误。",
+      "classification": "reject",
+      "asset": {
+        "id": "X",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000,
+        "color": {
+          "transfer": "smpte2084",
+          "primaries": "bt2020"
+        }
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "clips": [
+        {
+          "id": "h",
+          "assetId": "X",
+          "sourcePts": [
+            0,
+            20
+          ],
+          "frames": [
+            0,
+            20
+          ]
+        }
+      ],
+      "expect": {
+        "code": "CAPABILITY_UNAVAILABLE",
+        "capability": "color.hdr",
+        "reason": "首版限定明确的 SDR 输出规格；未支持的 HDR 组合必须报错，不得静默转换"
+      }
+    },
+    {
+      "id": "portability-host-path",
+      "description": "可移植性：快照不得含宿主路径。",
+      "classification": "reject",
+      "snapshot": {
+        "format": "ave",
+        "schemaVersion": 1,
+        "assets": [
+          {
+            "id": "X",
+            "sha256": "<generated:source-a>",
+            "videoTimeBase": [
+              1,
+              25
+            ],
+            "audioRate": 48000,
+            "sourcePath": "/home/user/movies/a.mov"
+          }
+        ]
+      },
+      "expect": {
+        "code": "SCHEMA_UNSUPPORTED",
+        "reason": "快照只引用稳定资源；禁止宿主路径、可执行字段与外部 URL"
+      }
+    },
+    {
+      "id": "portability-external-url",
+      "description": "可移植性：快照不得含外部 URL。",
+      "classification": "reject",
+      "snapshot": {
+        "format": "ave",
+        "schemaVersion": 1,
+        "assets": [
+          {
+            "id": "X",
+            "sha256": "<generated:source-a>",
+            "videoTimeBase": [
+              1,
+              25
+            ],
+            "audioRate": 48000,
+            "origin": "https://example.org/a.mov"
+          }
+        ]
+      },
+      "expect": {
+        "code": "SCHEMA_UNSUPPORTED",
+        "reason": "快照只引用稳定资源；禁止外部 URL"
+      }
+    },
+    {
+      "id": "portability-executable-field",
+      "description": "可移植性：快照不得含脚本执行入口。",
+      "classification": "reject",
+      "snapshot": {
+        "format": "ave",
+        "schemaVersion": 1,
+        "assets": [
+          {
+            "id": "X",
+            "sha256": "<generated:source-a>",
+            "videoTimeBase": [
+              1,
+              25
+            ],
+            "audioRate": 48000
+          }
+        ],
+        "sequence": {
+          "id": "seq-1",
+          "size": [
+            1920,
+            1080
+          ],
+          "fps": [
+            25,
+            1
+          ],
+          "audioRate": 48000,
+          "onLoad": "require('fs')",
+          "tracks": []
+        }
+      },
+      "expect": {
+        "code": "SCHEMA_UNSUPPORTED",
+        "reason": "工程本身不包含脚本执行入口"
+      }
+    },
+    {
+      "id": "unreduced-fps",
+      "description": "帧率必须约分：未约分的正整数分数必须拒绝。",
+      "classification": "reject",
+      "sequence": {
+        "fps": [
+          50,
+          2
+        ],
+        "audioRate": 48000
+      },
+      "expect": {
+        "code": "INVALID_ARGUMENT",
+        "reason": "帧率必须是约分后的正整数分数；[50,2] 等价于 [25,1]，但写法不唯一，会破坏规范化哈希"
+      }
+    },
+    {
+      "id": "implicit-track-overlap",
+      "description": "同轨重叠：初版拒绝隐式重叠，必须给出明确合成规则或拒绝。",
+      "classification": "reject",
+      "asset": {
+        "id": "X",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "clips": [
+        {
+          "id": "a",
+          "assetId": "X",
+          "sourcePts": [
+            0,
+            30
+          ],
+          "frames": [
+            0,
+            30
+          ]
+        },
+        {
+          "id": "b",
+          "assetId": "X",
+          "sourcePts": [
+            20,
+            50
+          ],
+          "frames": [
+            20,
+            50
+          ]
+        }
+      ],
+      "expect": {
+        "code": "INVALID_ARGUMENT",
+        "reason": "同轨片段 [0,30) 与 [20,50) 隐式重叠；首版拒绝，跨轨顺序必须显式保存"
+      }
+    },
+    {
+      "id": "anchor-content-vs-output",
+      "description": "锚定语义：区分随内容走的保护与按输出位置的保护。",
+      "classification": "expect",
+      "asset": {
+        "id": "X",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "clips": [
+        {
+          "id": "take-1",
+          "assetId": "X",
+          "sourcePts": [
+            0,
+            50
+          ],
+          "frames": [
+            0,
+            50
+          ]
+        },
+        {
+          "id": "take-2",
+          "assetId": "X",
+          "sourcePts": [
+            50,
+            100
+          ],
+          "frames": [
+            50,
+            100
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "id": "c1",
+          "kind": "protectContent",
+          "clipId": "take-2",
+          "sourcePts": [
+            60,
+            80
+          ]
+        },
+        {
+          "id": "c2",
+          "kind": "protectOutput",
+          "frames": [
+            0,
+            125
+          ]
+        }
+      ],
+      "ripple": {
+        "op": "rippleDelete",
+        "clipId": "take-1",
+        "frames": [
+          0,
+          10
+        ]
+      },
+      "expect": {
+        "afterRipple": {
+          "take-1": {
+            "sourcePts": [
+              10,
+              50
+            ],
+            "frames": [
+              0,
+              40
+            ]
+          },
+          "take-2": {
+            "sourcePts": [
+              50,
+              100
+            ],
+            "frames": [
+              40,
+              90
+            ]
+          }
+        },
+        "c1StillCovers": {
+          "clipId": "take-2",
+          "sourcePts": [
+            60,
+            80
+          ],
+          "outputFrames": [
+            50,
+            70
+          ]
+        },
+        "c2Violated": {
+          "id": "c2",
+          "reason": "波纹删除把成片缩短到 90 帧，按输出位置保护的前 125 帧不再完整存在",
+          "classification": "INVALID_ARGUMENT"
+        }
+      },
+      "derivation": [
+        "波纹删除 take-1 的 [0,10) 后，take-1 剩源 [10,50) 放在 [0,40)；take-2 整体前移到 [40,90)。",
+        "c1 随内容走：仍绑定 take-2 的源 [60,80)，输出位置变为 [50,70)，保护依然成立。",
+        "c2 按输出位置约束：成片只剩 90 帧，前 125 帧不再完整，波纹移动触及保护范围，必须整批拒绝。"
+      ]
+    },
+    {
+      "id": "annotation-relocation",
+      "description": "批注失去对应关系时显示需要重新定位，不得猜测绑定。",
+      "classification": "expect",
+      "asset": {
+        "id": "X",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "clips": [
+        {
+          "id": "take-1",
+          "assetId": "X",
+          "sourcePts": [
+            0,
+            50
+          ],
+          "frames": [
+            0,
+            50
+          ]
+        }
+      ],
+      "annotations": [
+        {
+          "id": "note-1",
+          "anchor": {
+            "kind": "content",
+            "clipId": "take-1",
+            "sourcePts": [
+              10,
+              20
+            ]
+          },
+          "text": "这里太暗"
+        }
+      ],
+      "afterEdit": {
+        "clips": [],
+        "note": "take-1 已被删除"
+      },
+      "expect": {
+        "code": "NEEDS_RECONCILIATION",
+        "annotation": "note-1",
+        "reason": "锚定的片段已不存在，失去对应关系时显示需要重新定位，不得猜测绑定到其他片段或时间"
+      }
+    },
+    {
+      "id": "missing-font",
+      "description": "字体缺失：报告具体依赖，不允许静默换字体交付。",
+      "classification": "reject",
+      "asset": {
+        "id": "X",
+        "frames": 100,
+        "videoTimeBase": [
+          1,
+          25
+        ],
+        "audioRate": 48000
+      },
+      "sequence": {
+        "fps": [
+          25,
+          1
+        ],
+        "audioRate": 48000
+      },
+      "cues": [
+        {
+          "id": "line-1",
+          "frames": [
+            0,
+            20
+          ],
+          "text": "字幕",
+          "fontId": "font-missing"
+        }
+      ],
+      "expect": {
+        "code": "ASSET_NOT_FOUND",
+        "missing": [
+          "font-missing"
+        ],
+        "reason": "字体缺失应报告具体依赖，不允许静默换字体交付"
+      }
+    }
+  ]
+}
