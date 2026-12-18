@@ -21,6 +21,14 @@ import { NativeOperationSchema } from "@ave/contracts";
 import { z } from "zod";
 import type { NativeProjectService } from "../native/service.js";
 import type { Candidate } from "../native/candidates.js";
+import {
+  objectsOf,
+  paginate,
+  protectionsOf,
+  TurnContextSchema,
+  type Cursor,
+} from "../native/context.js";
+import { sequenceFrames } from "@ave/project-model";
 
 /** The tools this module registers. The gate keeps this list in step. */
 export const NATIVE_TOOLS = ["native_inspect", "native_edit"] as const;
@@ -33,6 +41,16 @@ export interface NativeToolContext {
   readonly candidateId: string;
   /** Monotonic version of the candidate as this turn last saw it. */
   candidateVersion: number;
+  /** What the user asked for, as the turn began. */
+  readonly goal?: string;
+  /** Objects the user selected before the turn started. */
+  readonly selection?: readonly string[];
+  /** Opinions that have not been resolved yet. */
+  readonly openNotes?: readonly { id: string; text: string; subject?: string; round: number }[];
+  /** What this turn may still spend. */
+  readonly budget?: { operations: number; renderSeconds: number; candidates: number; evidenceFrames: number };
+  /** Changes a human made since the candidate was created. */
+  manualChanges?: readonly { revision: string; label: string; at: number; objects: readonly string[] }[];
 }
 
 const text = (value: unknown) => ({ type: "text" as const, text: JSON.stringify(value) });
@@ -82,16 +100,85 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
     name: "native_inspect",
     label: "检查原生工程",
     description:
-      "kind state (working version: project, branches, head revision, undo/redo) | candidate (the assigned candidate and its own version) | " +
+      "kind context (the bounded per-turn view: goal, version, manual changes, selection, protections, open notes, budget) | " +
+      "state (working version: project, branches, head revision, undo/redo) | candidate (the assigned candidate and its own version) | " +
       "status (how the candidate compares with the working version now: stale or current, what each side changed, which objects both touched) | " +
-      "revisions (the working revision chain). Read-only: it never changes anything.",
+      "objects (one page of every positioned object, with a cursor bound to the revision) | " +
+      "revisions (the working revision chain). Read-only: it never changes anything. " +
+      "A cursor from an older revision is refused: the project moved, so the page would no longer describe it.",
     parameters: Type.Object({
       kind: Type.String(),
       offset: Type.Optional(Type.Integer({ minimum: 0 })),
+      cursor: Type.Optional(Type.Object({
+        revision: Type.String(),
+        offset: Type.Integer({ minimum: 0 }),
+        scope: Type.String({ maxLength: 64 }),
+      })),
+      size: Type.Optional(Type.Integer({ minimum: 1, maximum: 4096 })),
     }, { additionalProperties: false }),
     async execute(_id, input) {
       const service = ctx.service;
       switch (input.kind) {
+        case "context": {
+          const view = await service.get(ctx.projectId);
+          const snapshot = await service.snapshot(ctx.projectId);
+          const candidate = service.getCandidate(ctx.projectId, ctx.candidateId);
+          const status = await service.candidateStatus(ctx.projectId, ctx.candidateId);
+          const objects = objectsOf(snapshot);
+          // A turn without a goal cannot be given a context: there would be
+          // nothing to judge the work against. Say so plainly rather than
+          // letting the schema reject an empty string downstream.
+          if (!ctx.goal) {
+            editorFailure("INVALID_ARGUMENT", "本轮没有目标，无法给出工程上下文");
+          }
+          // The context is built as data and validated, so a turn cannot be
+          // handed something that does not match the schema it was written for.
+          const context = TurnContextSchema.parse({
+            goal: { text: ctx.goal, mode: ctx.mode },
+            project: {
+              id: view.project.id,
+              name: view.project.name,
+              version: view.project.version,
+              revision: view.head.id,
+              frames: sequenceFrames(snapshot).toString(),
+              fps: [snapshot.sequence.fps[0], snapshot.sequence.fps[1]],
+              audioRate: snapshot.sequence.audioRate,
+            },
+            candidate: {
+              id: candidate.id,
+              version: candidate.version,
+              head: candidate.head,
+              baseRevision: candidate.baseRevision,
+              stale: status.stale,
+            },
+            manualChanges: ctx.manualChanges ?? [],
+            selection: ctx.selection ?? [],
+            protections: protectionsOf(snapshot),
+            openNotes: ctx.openNotes ?? [],
+            budget: ctx.budget ?? { operations: 64, renderSeconds: 600, candidates: 1, evidenceFrames: 48 },
+            objectCount: objects.length,
+          });
+          return info({
+            ...context,
+            next: "Use kind=objects with a cursor to page through the project. "
+              + "Everything here names where it came from; cite those ids rather than describing them.",
+          });
+        }
+        case "objects": {
+          const snapshot = await service.snapshot(ctx.projectId);
+          const revision = (await service.get(ctx.projectId)).head.id;
+          const page = paginate(
+            objectsOf(snapshot), revision, "objects",
+            input.cursor as Cursor | undefined, input.size ?? 64,
+          );
+          return info({
+            items: page.items,
+            total: page.total,
+            revision: page.revision,
+            ...(page.next ? { next: page.next } : {}),
+            ...(page.next ? {} : { next: "This was the last page." }),
+          });
+        }
         case "state": {
           const view = await service.get(ctx.projectId);
           return info({
@@ -137,7 +224,7 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
             chain.push({ id: revision.id, parent: revision.parent, label: revision.label });
             id = revision.parent;
           }
-          return info({ revisions: chain, offset: input.offset ?? 0 });
+          return info({ revisions: chain });
         }
         default:
           editorFailure("INVALID_ARGUMENT", "未知的原生工程检查操作");

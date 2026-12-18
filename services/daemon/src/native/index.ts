@@ -101,3 +101,20 @@ export {
 } from "./replay.js";
 
 export { CandidateOperationsSchema } from "./candidates.js";
+
+export {
+  makeCursor,
+  assertCursor,
+  paginate,
+  objectsOf,
+  protectionsOf,
+  TurnContextSchema,
+  CursorSchema,
+  type TurnContext,
+  type Cursor,
+  type Page,
+  type Protection,
+  type ManualChange,
+  type OpenNote,
+  type Budget,
+} from "./context.js";
