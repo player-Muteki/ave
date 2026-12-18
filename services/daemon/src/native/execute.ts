@@ -23,7 +23,7 @@ import { open, stat } from "node:fs/promises";
 import type { RenderPlan, EncodingProfile, FrameSource } from "@ave/ave-engine";
 import { editorFailure } from "@ave/contracts";
 import type { ContentAddressedStore } from "@ave/cas";
-import { binaries, run } from "../process.js";
+import { runIsolated } from "./isolated.js";
 import { mediaInput } from "../media.js";
 import { guardMemory } from "../resource-budget.js";
 import type { Staging } from "./staging.js";
@@ -189,16 +189,24 @@ async function decodeRaw(
   if (bytesPerFrame > RENDER_LIMITS.maxFrameBytes) {
     editorFailure("RESOURCE_EXHAUSTED", "单帧解码尺寸超过上限");
   }
-  await run(binaries.ffmpeg, [
-    ...INPUT_GUARD,
-    "-threads", String(RENDER_LIMITS.threads),
-    "-i", file,
-    "-map", "0:v:0",
-    "-fps_mode", "passthrough",
-    "-pix_fmt", "rgb24",
-    "-f", "rawvideo",
-    "-y", target,
-  ], { signal, timeout: RENDER_LIMITS.maxDurationMs });
+  // The decoder may read this one source and write into the staging directory.
+  await runIsolated({
+    program: "ffmpeg",
+    stage: dirname(target),
+    inputs: [file],
+    args: [
+      ...INPUT_GUARD,
+      "-threads", String(RENDER_LIMITS.threads),
+      "-i", file,
+      "-map", "0:v:0",
+      "-fps_mode", "passthrough",
+      "-pix_fmt", "rgb24",
+      "-f", "rawvideo",
+      "-y", target,
+    ],
+    signal,
+    timeout: RENDER_LIMITS.maxDurationMs,
+  });
   const info = await stat(target);
   if (!info.isFile() || info.size % bytesPerFrame !== 0) {
     editorFailure("QA_FAILED", "解码结果不是整数个完整帧");
@@ -241,14 +249,21 @@ async function assembleAudio(
     const rate = assetRates.get(assetId);
     if (!rate) editorFailure("INVALID_ARGUMENT", `素材 ${assetId} 没有登记音频采样率`);
     const file = join(directory, `audio-${assetId}.s16`);
-    await run(binaries.ffmpeg, [
-      ...INPUT_GUARD,
-      "-threads", String(RENDER_LIMITS.threads),
-      "-i", sources.get(assetId)!,
-      "-map", "0:a:0",
-      "-f", "s16le", "-ac", "1", "-ar", String(rate),
-      "-y", file,
-    ], { signal, timeout: RENDER_LIMITS.maxDurationMs });
+    await runIsolated({
+      program: "ffmpeg",
+      stage: directory,
+      inputs: [sources.get(assetId)!],
+      args: [
+        ...INPUT_GUARD,
+        "-threads", String(RENDER_LIMITS.threads),
+        "-i", sources.get(assetId)!,
+        "-map", "0:a:0",
+        "-f", "s16le", "-ac", "1", "-ar", String(rate),
+        "-y", file,
+      ],
+      signal,
+      timeout: RENDER_LIMITS.maxDurationMs,
+    });
     decoded.set(assetId, file);
   }
 
@@ -432,7 +447,14 @@ export async function executePlan(options: ExecuteOptions): Promise<ExecuteResul
 
     const estimate = options.memoryEstimate ?? 256 * 1024 * 1024;
     let diagnostics = "";
-    await guardMemory(estimate, signal, child => run(binaries.ffmpeg, args, {
+    // The encoder reads only the working streams this process just wrote and
+    // writes only its output, all inside the staging directory.
+    const encoderInputs = [working, ...(wantsAudio && renderPlan.audio.length ? [audioWorking] : [])];
+    await guardMemory(estimate, signal, child => runIsolated({
+      program: "ffmpeg",
+      stage: directory,
+      inputs: encoderInputs,
+      args,
       signal: child,
       timeout: RENDER_LIMITS.maxDurationMs,
       limit: RENDER_LIMITS.maxOutputBytes,

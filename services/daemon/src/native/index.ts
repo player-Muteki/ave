@@ -193,6 +193,13 @@ export {
 } from "./interchange.js";
 
 export {
+  runIsolated,
+  isolationAvailable,
+  type Isolation,
+  type IsolatedOptions,
+} from "./isolated.js";
+
+export {
   migrateLegacy,
   readSequence,
   compareWithEngine,

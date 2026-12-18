@@ -26,8 +26,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * started directly, it is the argument of the isolation wrapper. Replacing
  * `run` is not enough either, because the legacy adapter calls it from inside
  * the module it lives in. So a call that reaches the engine is refused here,
- * the way it would be on a machine that never installed it, and the run also
- * points at an engine directory that holds FFmpeg and no FilmCraft.
+ * the way it would be on a machine that never installed it.
+ *
+ * What counts as reaching the engine is the program the isolation wrapper is
+ * told to execute, not any argument that happens to name it: the native chain
+ * runs FFmpeg through the same wrapper, and the wrapper's own path is not a
+ * legacy start. Getting this wrong would refuse the native chain and call that
+ * a passing run.
  */
 const started: string[] = [];
 vi.mock("../src/process.js", async original => {
@@ -37,7 +42,11 @@ vi.mock("../src/process.js", async original => {
     run: (file: string, args: string[], options?: unknown) => {
       const line = [file, ...args].join(" ");
       started.push(line);
-      if (/filmcraft/i.test(line)) {
+      // The isolation wrapper separates its own arguments from the program it
+      // runs with `--`; the program is the first argument after it.
+      const separator = args.indexOf("--");
+      const program = separator >= 0 ? args[separator + 1] : file;
+      if (/filmcraft/i.test(program ?? "")) {
         return Promise.reject(new Error("legacy engine is not installed"));
       }
       return actual.run(file, args, options as never);
@@ -147,6 +156,9 @@ async function enginesWithoutFilmCraft(): Promise<string> {
       join(engines, "ffmpeg-9.1", "bin", tool),
     );
   }
+  // The isolation program is not FilmCraft: the native chain needs it to bound
+  // the media processes it runs, so a machine without FilmCraft still has it.
+  await cp(join(process.cwd(), ".tools", "ave-guard"), join(engines, "ave-guard"));
   return engines;
 }
 

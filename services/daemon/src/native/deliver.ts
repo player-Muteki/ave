@@ -17,7 +17,8 @@ import { sha256Bytes } from "@ave/cas";
 import { canonicalBytes } from "@ave/project-model";
 import { editorFailure, type QualityReport } from "@ave/contracts";
 import type { ContentAddressedStore } from "@ave/cas";
-import { binaries, run } from "../process.js";
+import { dirname } from "node:path";
+import { runIsolated } from "./isolated.js";
 import { mediaInput, probe } from "../media.js";
 import { DecodeTiming, timingOptions, type Expected } from "../decode-timing.js";
 import { measureProgram } from "../loudness.js";
@@ -144,10 +145,20 @@ export async function verifyOutput(
   try {
     const info = await probe(file, signal);
     const timing = new DecodeTiming(info, expected);
-    await run(binaries.ffmpeg, [
-      "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode", ...mediaInput,
-      "-i", file, "-map", "0", "-fps_mode", "passthrough", ...timingOptions, "-f", "null", "-",
-    ], { signal, timeout: decodeTimeout, onOutput: chunk => timing.accept(chunk) });
+    // The independent decode reads the produced file and writes nothing, so it
+    // runs under the same boundary the render did.
+    await runIsolated({
+      program: "ffmpeg",
+      stage: dirname(file),
+      inputs: [file],
+      args: [
+        "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode", ...mediaInput,
+        "-i", file, "-map", "0", "-fps_mode", "passthrough", ...timingOptions, "-f", "null", "-",
+      ],
+      signal,
+      timeout: decodeTimeout,
+      onOutput: (chunk: Buffer) => timing.accept(chunk),
+    });
     const report = timing.finish();
     if (report.audio) report.loudness = await measureProgram(file, signal);
     return report;
