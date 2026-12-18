@@ -28,6 +28,22 @@ export interface StoredSnapshot {
 export class SnapshotStore {
   constructor(private readonly cas: ContentAddressedStore) {}
 
+  /**
+   * Every snapshot content this store has published, by content hash.
+   *
+   * A collector may only consider content it knows it published. Original media
+   * lives in the same store and is never published through here, so this is
+   * what keeps a collector from treating a project's source material as an
+   * orphan. It is persisted, because an orphan left by an interrupted
+   * transaction is exactly what a restart has to be able to collect.
+   */
+  private readonly publishedHashes = new Set<string>();
+
+  /** Record a published hash so a later collection may consider it. */
+  notePublished(hash: string): void {
+    this.publishedHashes.add(hash);
+  }
+
   /** Canonical bytes of a snapshot. Two equal works produce equal bytes. */
   canonical(snapshot: Snapshot): Uint8Array {
     return canonicalBytes(snapshot);
@@ -55,7 +71,13 @@ export class SnapshotStore {
     if (!await this.cas.verifyBlob(blob)) {
       editorFailure("ARTIFACT_HASH_MISMATCH", "快照未通过完整性校验");
     }
+    this.notePublished(hash);
     return { hash, bytes: bytes.byteLength, blob };
+  }
+
+  /** The snapshot content this store published, for a collector's candidates. */
+  published(): string[] {
+    return [...this.publishedHashes];
   }
 
   /** Read a published snapshot back, verifying it against its hash. */

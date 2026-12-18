@@ -143,6 +143,9 @@ export class NativeProjectStore {
       CREATE TABLE IF NOT EXISTS native_redo (
         branch TEXT PRIMARY KEY REFERENCES native_branches(id), doc TEXT NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS native_published_snapshots (
+        hash TEXT PRIMARY KEY
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS native_idempotency (
         request_id TEXT NOT NULL, target TEXT NOT NULL, doc TEXT NOT NULL,
         PRIMARY KEY (request_id, target)
@@ -353,6 +356,23 @@ export class NativeProjectStore {
   reachableSnapshotBlobs(): BlobRef[] {
     const rows = this.db.prepare("SELECT doc FROM native_revisions").all() as { doc: string }[];
     return rows.map(row => NativeRevisionSchema.parse(JSON.parse(row.doc)).blob);
+  }
+
+  /**
+   * Record a snapshot this service published.
+   *
+   * It is persisted so a restart can still collect an orphan an interrupted
+   * transaction left behind, and still knows which objects are snapshots rather
+   * than a project's source material.
+   */
+  notePublished(hash: string): void {
+    this.db.prepare("INSERT OR IGNORE INTO native_published_snapshots VALUES(?)").run(hash);
+  }
+
+  /** Every snapshot this service published, for a collector's candidates. */
+  publishedSnapshots(): string[] {
+    return (this.db.prepare("SELECT hash FROM native_published_snapshots").all() as { hash: string }[])
+      .map(row => row.hash);
   }
 
   /** Every blob a single project's revisions reference. */

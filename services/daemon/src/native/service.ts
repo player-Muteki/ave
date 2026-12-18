@@ -235,6 +235,7 @@ export class NativeProjectService {
         operations: input.operations as EditRequest["operations"],
       });
       const stored = await this.snapshots.publish(result.snapshot);
+    this.notePublished(stored.hash);
       const now = Date.now();
       const revision: NativeRevision = {
         id: randomUUID(),
@@ -344,6 +345,7 @@ export class NativeProjectService {
         own?.blob ?? this.projects.revision(projectId, candidate.head).blob,
       );
       const stored = await this.snapshots.publish(snapshot);
+    this.notePublished(stored.hash);
       const now = Date.now();
       const revision: NativeRevision = {
         id: randomUUID(),
@@ -425,6 +427,7 @@ export class NativeProjectService {
       };
       this.candidates.create(replayedCandidate);
       const stored = await this.snapshots.publish(result.snapshot);
+    this.notePublished(stored.hash);
       const revision: NativeRevision = {
         id: randomUUID(),
         project: projectId,
@@ -708,6 +711,12 @@ export class NativeProjectService {
     }
   }
 
+  /** Record a published snapshot so a later collection may consider it. */
+  private notePublished(hash: string): void {
+    this.snapshots.notePublished(hash);
+    this.projects.notePublished(hash);
+  }
+
   async create(input: CreateNativeProject): Promise<NativeProjectView> {
     // Validate before anything is written, so a rejected project leaves nothing.
     const snapshot = parseSnapshot(input.snapshot);
@@ -716,6 +725,7 @@ export class NativeProjectService {
     const branchId = randomUUID();
     const revisionId = randomUUID();
     const stored = await this.snapshots.publish(snapshot);
+    this.notePublished(stored.hash);
 
     const project: NativeProject = {
       id: projectId,
@@ -890,6 +900,7 @@ export class NativeProjectService {
 
       // Publish content before anything references it.
       const stored = await this.snapshots.publish(result.snapshot);
+    this.notePublished(stored.hash);
       const now = Date.now();
       const revision: NativeRevision = {
         id: randomUUID(),
@@ -1029,11 +1040,18 @@ export class NativeProjectService {
    */
   async collectOrphans(options: { dryRun?: boolean } = {}): Promise<{ removedBlobs: number; reclaimedBytes: bigint }> {
     await this.writers.drain();
-    const referenced = new Set([
+    const reachable = [
       ...this.projects.reachableSnapshotBlobs().map(blob => blob.sha256),
       ...this.candidates.reachableBlobs().map(blob => blob.sha256),
-    ]);
-    return this.cas.garbageCollect(referenced, options);
+    ];
+    const referenced = new Set(reachable);
+    // Only snapshots this service published are candidates. Original media is
+    // referenced by a project document rather than by a snapshot blob, so it
+    // never appears in the reference set above and must not be inferred to be
+    // collectable: a project's source material is not this collector's to
+    // remove.
+    const candidates = this.projects.publishedSnapshots();
+    return this.cas.garbageCollect(referenced, { ...options, candidates });
   }
 
   /** Close the write lock. */

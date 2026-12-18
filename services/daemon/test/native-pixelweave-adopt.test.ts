@@ -279,8 +279,11 @@ describe("adopting a verified result", () => {
     const bytes = await readFile(job.edited!);
     const blob = await cas.putBytes(bytes, "image/png");
     // The result was never placed, so nothing references it. Collection must
-    // be able to reclaim it rather than leave it forever.
-    const before = await cas.garbageCollect(new Set(), { dryRun: true });
+    // be able to reclaim it rather than leave it forever. The caller names it
+    // as a candidate: a collector that removed whatever it did not recognise
+    // would delete a project's original media, which is referenced by a
+    // document rather than by a snapshot.
+    const before = await cas.garbageCollect(new Set(), { dryRun: true, candidates: [blob.sha256] });
     expect(before.removedBlobs).toBeGreaterThan(0);
     expect(sha256Bytes(bytes)).toBe(blob.sha256);
   }, 180_000);

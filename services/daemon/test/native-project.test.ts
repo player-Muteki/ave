@@ -6,7 +6,7 @@
  * and a temporary content store, so they stay valid in an environment where
  * the legacy engine is not installed.
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -653,6 +653,36 @@ describe("crash injection", () => {
     // The project is still readable after collection.
     expect((await reopened.service.snapshot(created.project.id)).sequence.tracks).toHaveLength(2);
     reopened.lease.release();
+  });
+
+  it("collection never removes a project's original media", async () => {
+    // Original media is referenced by a project document, not by a snapshot
+    // blob, so it never appears in a snapshot's reference set. A collector that
+    // removed whatever it did not recognise would delete the source material.
+    const dir = await mkdtemp(join(tmpdir(), "ave-collect-media-"));
+    directories.push(dir);
+    const store = new ContentAddressedStore(join(dir, "cas"));
+    await store.initialize();
+    // Media goes straight into the store: what matters is that an object a
+    // project references by document, not by snapshot, survives collection.
+    const asset = await store.putBytes(
+      new TextEncoder().encode("original media bytes that must survive"), "video/mp4",
+    );
+    const opened = NativeProjectService.open(dir, store);
+    await opened.service.create({
+      name: "带素材",
+      snapshot: {
+        ...baselineSnapshot(),
+        // The project references the real media by its content hash.
+        assets: baselineSnapshot().assets.map(entry =>
+          entry.id === "A" ? { ...entry, sha256: asset.sha256 } : entry),
+      },
+    });
+    const collected = await opened.service.collectOrphans();
+    expect(collected.removedBlobs).toBe(0);
+    // The stored media is still there, byte for byte.
+    expect(await store.verifyBlob({ sha256: asset.sha256, bytes: asset.bytes, mediaType: asset.mediaType })).toBe(true);
+    opened.lease.release();
   });
 
   it("collection keeps a revision that is only reachable through undo", async () => {
