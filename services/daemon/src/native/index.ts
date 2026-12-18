@@ -25,3 +25,26 @@ export type {
   IdempotencyRecord,
 } from "./project-store.js";
 export type { StoredSnapshot } from "./snapshot-store.js";
+
+export {
+  migrate,
+  canMigrate,
+  verifySteps,
+  declaredVersion,
+  readableVersions,
+  migrationSteps,
+  ManifestEntrySchema,
+  type MigrationStep,
+  type MigrationResult,
+  type StepRegistry,
+  type ManifestEntry,
+} from "./migrate.js";
+
+export {
+  exportPortable,
+  importPortable,
+  verifyResources,
+  PortablePackageSchema,
+  type PortablePackage,
+  type ImportReport,
+} from "./portable.js";
