@@ -124,9 +124,30 @@ export const CaptionCueSchema = z.strictObject({
 /** One step of a layer's transform. Order matters: scale then rotate differs from rotate then scale. */
 export const TransformStepSchema = z.enum(["translate", "rotate", "scale", "opacity"]);
 
+/**
+ * Where a layer's picture came from, when it came from an asset rather than
+ * being drawn by the engine.
+ *
+ * The asset is referenced by content hash and stored in the project's own
+ * content store, so an adopted layer keeps working after the tool that made it
+ * is gone. Nothing in a layer refers back to that tool.
+ */
+export const LayerSourceSchema = z.strictObject({
+  /** The asset this layer shows, referenced by its stable id. */
+  assetId: IdentifierSchema,
+  /** The revision this layer was produced for, for traceability. */
+  sourceRevision: IdentifierSchema.optional(),
+  /** The source frame the picture came from. */
+  sourceFrame: ExactIntegerSchema.optional(),
+  /** The area of the source this picture covers, in the source's pixels. */
+  sourceBounds: z.tuple([ExactIntegerSchema, ExactIntegerSchema, ExactIntegerSchema, ExactIntegerSchema]).optional(),
+});
+
 export const GraphicLayerSchema = z.strictObject({
   id: IdentifierSchema,
   frames: IntervalSchema,
+  /** The picture this layer shows, when it comes from an asset. */
+  source: LayerSourceSchema.optional(),
   /** Opacity as an exact ratio in `[0, 1]`. */
   opacity: RatioSchema.default([1, 1]),
   /** Anchor as an exact ratio within the output frame. */
@@ -226,6 +247,7 @@ export type TransformStep = z.infer<typeof TransformStepSchema>;
 export type ClipTransform = z.infer<typeof ClipTransformSchema>;
 export type Clip = z.infer<typeof ClipSchema>;
 export type CaptionCue = z.infer<typeof CaptionCueSchema>;
+export type LayerSource = z.infer<typeof LayerSourceSchema>;
 export type GraphicLayer = z.infer<typeof GraphicLayerSchema>;
 export type Track = z.infer<typeof TrackSchema>;
 export type Sequence = z.infer<typeof SequenceSchema>;

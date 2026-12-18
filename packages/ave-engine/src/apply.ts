@@ -432,6 +432,42 @@ function applyOne(mutable: Mutable, operation: Operation, index: number, options
       mutable.affected.push({ start, end, reason: `字幕 ${after.id}` });
       return;
     }
+    case "layer.place": {
+      const tracks = snapshot.sequence.tracks.filter(t => t.kind === "graphic");
+      const track = operation.trackId
+        ? tracks.find(t => t.id === operation.trackId)
+        : tracks[0];
+      if (!track) throw new ModelError("INVALID_ARGUMENT", "工程没有可放置图层的轨道");
+      const id = operation.layerId ?? derivedId(options.requestId, index, "layer");
+      assertUnusedId(snapshot, id);
+      if (!snapshot.assets.some(asset => asset.id === operation.assetId)) {
+        // Placing a layer whose asset is not in the project would produce a
+        // layer that renders nothing and explains nothing.
+        throw new ModelError("ASSET_NOT_FOUND", `图层素材 ${operation.assetId} 不在工程中`);
+      }
+      const layer: GraphicLayer = {
+        id,
+        frames: operation.frames,
+        source: {
+          assetId: operation.assetId,
+          ...(operation.sourceRevision ? { sourceRevision: operation.sourceRevision } : {}),
+          ...(operation.sourceFrame !== undefined ? { sourceFrame: operation.sourceFrame } : {}),
+          ...(operation.sourceBounds ? { sourceBounds: operation.sourceBounds } : {}),
+        },
+        opacity: operation.opacity ?? [1, 1],
+        anchor: operation.anchor ?? [1, 2],
+        transformOrder: ["translate", "rotate", "scale", "opacity"],
+        order: operation.order ?? 0,
+      };
+      mutable.snapshot = withTrack(snapshot, track.id, t =>
+        t.kind === "graphic" ? { ...t, layers: [...t.layers, layer] } : t);
+      mutable.created.push(id);
+      mutable.diff.push({ type: "add", kind: "layer", id, trackId: track.id });
+      mutable.anchors.push({ id, kind: "layer", after: { frames: layer.frames } });
+      const { start, end } = intervalOf(layer.frames);
+      mutable.affected.push({ start, end, reason: `图层 ${id}` });
+      return;
+    }
     case "layer.transform": {
       const track = snapshot.sequence.tracks.find(
         t => t.kind === "graphic" && t.layers.some(l => l.id === operation.layerId),

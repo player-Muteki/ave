@@ -102,6 +102,24 @@ export const CaptionEditOperationSchema = z.strictObject({
   text: z.string().min(1).max(4096),
 });
 
+export const LayerPlaceOperationSchema = z.strictObject({
+  op: z.literal("layer.place"),
+  layerId: newClipId,
+  trackId: IdentifierSchema.optional(),
+  frames: IntervalSchema,
+  /** The asset this layer shows. It must already be in the project. */
+  assetId: IdentifierSchema,
+  /** Where the picture came from, for traceability. */
+  sourceRevision: IdentifierSchema.optional(),
+  sourceFrame: ExactIntegerSchema.optional(),
+  sourceBounds: z.tuple([
+    ExactIntegerSchema, ExactIntegerSchema, ExactIntegerSchema, ExactIntegerSchema,
+  ]).optional(),
+  opacity: RatioSchema.optional(),
+  anchor: RatioSchema.optional(),
+  order: z.int().optional(),
+});
+
 export const LayerTransformOperationSchema = z.strictObject({
   op: z.literal("layer.transform"),
   layerId: IdentifierSchema,
@@ -128,6 +146,7 @@ export const OperationSchema = z.discriminatedUnion("op", [
   CaptionAddOperationSchema,
   CaptionMoveOperationSchema,
   CaptionEditOperationSchema,
+  LayerPlaceOperationSchema,
   LayerTransformOperationSchema,
   GainOperationSchema,
 ]);

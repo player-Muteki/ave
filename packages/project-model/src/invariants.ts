@@ -136,6 +136,11 @@ export function checkInvariants(snapshot: Snapshot): void {
       for (const layer of track.layers) {
         if (layerIds.has(layer.id)) throw new ModelError("INVALID_ARGUMENT", `图层 ID ${layer.id} 跨轨重复`);
         layerIds.add(layer.id);
+        if (layer.source && !assetIds.has(layer.source.assetId)) {
+          // A layer that names a missing asset would render nothing and say
+          // nothing about why.
+          throw new ModelError("ASSET_NOT_FOUND", `图层 ${layer.id} 引用的素材 ${layer.source.assetId} 不存在`);
+        }
         const opacity = Ratio.reduced(layer.opacity[0] as number, layer.opacity[1] as number);
         if (opacity.compare(Ratio.of(0)) < 0 || opacity.compare(Ratio.of(1)) > 0) {
           throw new ModelError("INVALID_ARGUMENT", `图层 ${layer.id} 的不透明度超出 [0,1]`);

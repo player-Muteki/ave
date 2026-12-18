@@ -15,6 +15,8 @@ import { join } from "node:path";
 import { editorFailure } from "@ave/contracts";
 
 export class WriterLease {
+  private released = false;
+
   private constructor(private readonly lease: DatabaseSync) {}
 
   /**
@@ -34,6 +36,7 @@ export class WriterLease {
 
   /** Whether this process still holds the lease. */
   get held(): boolean {
+    if (this.released) return false;
     try {
       this.lease.exec("SELECT 1");
       return true;
@@ -42,8 +45,16 @@ export class WriterLease {
     }
   }
 
-  /** Release the lease. Safe to call more than once. */
+  /**
+   * Release the lease. Safe to call more than once.
+   *
+   * Closing a connection that is already closed throws, so the second call
+   * must not reach it. A caller that releases in a cleanup path and again in
+   * a shutdown path should not have to track which one ran.
+   */
   release(): void {
+    if (this.released) return;
+    this.released = true;
     try {
       this.lease.exec("ROLLBACK");
     } catch {
