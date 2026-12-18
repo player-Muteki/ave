@@ -1,17 +1,20 @@
 /**
- * P7: migrating the real legacy samples this repository holds.
+ * P7: migrating a real legacy project end to end.
  *
- * The plan requires using legacy samples to exercise a migration and its
- * recovery. These are projects the legacy engine itself wrote, with their real
- * media files beside them, so the run is a real migration rather than a
- * migration of a hand-written fixture.
+ * The plan requires using legacy samples to exercise a migration. The document
+ * here is one the legacy engine itself wrote, kept beside what that engine
+ * reported for it, so the run is a real migration rather than a migration of a
+ * hand-written fixture.
  *
- * Each sample is registered by content hash out of the real file, migrated
- * without the legacy engine, rendered by the native chain and decoded back, and
- * the frames it produced are compared with what the legacy engine reports for
- * the same document.
+ * The media is produced by this test rather than read from the working tree:
+ * a test that needs a file the repository does not carry passes on one machine
+ * and fails on a clean one, which is exactly what a clean install would catch.
+ *
+ * The document is registered by content hash, migrated without the legacy
+ * engine, rendered by the native chain and decoded back, and every output frame
+ * is compared with the source frame the plan says it shows.
  */
-import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -32,15 +35,9 @@ const SIZE = WIDTH * HEIGHT * 3;
 const TICKS_PER_FRAME = 1001;
 const FRAMES = 48;
 
-/**
- * A real sample and the legacy item its media is bound to. `media` is the file
- * beside the document, which the migration registers by hash.
- */
-const SAMPLES = [
-  { document: ".tools/refactor/cut.fcproj", media: ".tools/refactor/synth.mp4" },
-  { document: ".tools/refactor/synth.fcproj", media: ".tools/refactor/synth.mp4" },
-  { document: ".tools/refactor/bridge/result.fcproj", media: ".tools/refactor/synth.mp4" },
-] as const;
+/** The committed document the legacy engine wrote, and what it reported. */
+const DOCUMENT = new URL("./fixtures/legacy-retimed.fcproj", import.meta.url);
+const TRUTH = new URL("./fixtures/legacy-retimed.engine.json", import.meta.url);
 
 const directories: string[] = [];
 let root: string;
@@ -54,6 +51,43 @@ afterEach(async () => {
   while (directories.length) await rm(directories.pop()!, { recursive: true, force: true });
 });
 
+/** Media at the fixture's own rate and size: 320x180 at 24000/1001, 48 frames. */
+async function makeSource(): Promise<string> {
+  const raw = join(root, "source.rgb");
+  const frames = Array.from({ length: FRAMES }, (_, ordinal) => {
+    const buffer = Buffer.alloc(SIZE);
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < WIDTH; x++) {
+        const offset = (y * WIDTH + x) * 3;
+        if (y < 16 && x < 16) {
+          buffer[offset] = (ordinal >> 16) & 255;
+          buffer[offset + 1] = (ordinal >> 8) & 255;
+          buffer[offset + 2] = ordinal & 255;
+        } else {
+          buffer[offset] = Math.floor((x * 255) / WIDTH);
+          buffer[offset + 1] = Math.floor((y * 255) / HEIGHT);
+          buffer[offset + 2] = ordinal % 256;
+        }
+      }
+    }
+    return buffer;
+  });
+  await writeFile(raw, Buffer.concat(frames));
+  const output = join(root, "source.mov");
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn("ffmpeg", [
+      "-nostdin", "-v", "error", "-xerror",
+      "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${WIDTH}x${HEIGHT}`,
+      "-framerate", "24000/1001", "-i", raw,
+      "-c:v", "ffv1", "-pix_fmt", "bgr0", "-video_track_timescale", "24000",
+      output,
+    ], { stdio: "ignore" });
+    child.on("error", reject);
+    child.on("close", code => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited ${code}`))));
+  });
+  return output;
+}
+
 /** The media items a document references, and the item each is bound to. */
 function mediaItems(document: unknown): { item: number; path: string }[] {
   const items = (document as { project: { items: Record<string, any> } }).project.items;
@@ -62,13 +96,12 @@ function mediaItems(document: unknown): { item: number; path: string }[] {
     .map(item => ({ item: item.id, path: item.kind.Media.media.File.path as string }));
 }
 
-describe("migrating the real legacy samples", () => {
-  for (const sample of SAMPLES) {
-    it(`migrates ${sample.document}, renders it and reads the frames back`, async () => {
-      const document = new Uint8Array(await readFile(sample.document));
+describe("migrating a real legacy project", () => {
+  it("migrates it, renders it and reads the frames back", async () => {
+      const document = new Uint8Array(await readFile(DOCUMENT));
       const cas = new ContentAddressedStore(join(root, "cas"));
       await cas.initialize();
-      const asset = await registerMedia(cas, sample.media, { id: "A", mediaType: "video/mp4" });
+      const asset = await registerMedia(cas, await makeSource(), { id: "A", mediaType: "video/quicktime" });
 
       // Every media item the document names must have a registered asset, or
       // the migration stops rather than dropping it.
@@ -148,8 +181,18 @@ describe("migrating the real legacy samples", () => {
         expect(produced.equals(expected), `输出帧 ${frame} 应等于源帧 ${resolved.sourceFrame}`).toBe(true);
       }
       await staging.release(rendered.directory);
-    }, 300_000);
-  }
+  }, 300_000);
+
+  it("agrees with what the legacy engine reported for the same document", async () => {
+    const document = new Uint8Array(await readFile(DOCUMENT));
+    const inspection = JSON.parse(await readFile(TRUTH, "utf8")).sequence;
+    const { compareWithEngine } = await import("../src/native/legacy-execute.js");
+    const result = compareWithEngine(document, inspection);
+    // The migration reads the document itself, so the engine's own report for
+    // that document is the check on it.
+    expect(result.differences).toEqual([]);
+    expect(result.clips).toBe(4);
+  });
 
   it("registers through the service entry point as well", async () => {
     // The same run through the real dispatcher, with the daemon reading the
@@ -157,18 +200,17 @@ describe("migrating the real legacy samples", () => {
     const { nativeDispatcher } = await import("../src/native-rpc.js");
     const { readLegacyAssets, documentOf } = await import("../src/native/legacy-migration-service.js");
     const { randomUUID } = await import("node:crypto");
-    const sample = SAMPLES[0]!;
     const cas = new ContentAddressedStore(join(root, "cas"));
     await cas.initialize();
-    const asset = await registerMedia(cas, sample.media, { id: "A", mediaType: "video/mp4" });
+    const asset = await registerMedia(cas, await makeSource(), { id: "A", mediaType: "video/quicktime" });
     const { DatabaseSync } = await import("node:sqlite");
     const service = new NativeProjectService(new DatabaseSync(join(root, "ave.sqlite")), cas, root);
-    const document = await documentOf(sample.document);
+    const document = await documentOf(DOCUMENT.pathname);
     const dispatch = nativeDispatcher(service, async () => ({
       document,
       hash: sha256Bytes(document),
       assets: await readLegacyAssets(cas, [{
-        id: "A", item: 1, name: "synth.mp4",
+        id: "A", item: 8, name: "source.mov",
         source: { sha256: asset.sha256, bytes: asset.bytes, mediaType: asset.mediaType },
         info: {
           format: "", duration: 0, frames: FRAMES, width: WIDTH, height: HEIGHT,
@@ -182,7 +224,7 @@ describe("migrating the real legacy samples", () => {
     );
     const value = result.value as { nativeFrames: number; resumed: boolean };
     expect(value.resumed).toBe(false);
-    expect(value.nativeFrames).toBe(48);
+    expect(value.nativeFrames).toBe(40);
     await service.drain();
   }, 300_000);
 });
