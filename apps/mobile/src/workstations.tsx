@@ -1,6 +1,7 @@
+import * as SecureStore from "expo-secure-store";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, BackHandler, FlatList, Keyboard, Modal, Pressable, StyleSheet, Text, TextInput, View, type ListRenderItemInfo } from "react-native";
-import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, Ellipsis, Film, ListFilter, Monitor, ScanLine, Search, Timer, X } from "lucide-react-native";
+import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, Pin, SquarePen, Ellipsis, Film, ListFilter, Monitor, ScanLine, Search, Timer, X } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { statusText } from "@ave/client-sdk";
 import { Button, type Run } from "./controls.js";
@@ -85,7 +86,9 @@ const ProjectItem = memo(function ProjectItem({ project, host, status, open }: I
   </Pressable>;
 });
 
-export function Workstations({ hosts, fleet, run, open, loading }: {
+export function Workstations({ hosts, fleet, run, open, loading, current, visible, close, autoLoad, toggleAutoLoad }: {
+  autoLoad?: boolean; toggleAutoLoad?(): void;
+  current?: string; visible?: boolean; close?(): void;
   hosts: HostRow[]; fleet: Fleet; run: Run; open: OpenProject; loading: boolean;
 }) {
   const [pairing, pair] = useState<"scan" | "code">();
@@ -93,27 +96,80 @@ export function Workstations({ hosts, fleet, run, open, loading }: {
   const [query, search] = useState("");
   const [searching, setSearching] = useState(false);
   const [filter, select] = useState<Filter>("全部项目");
+  const [pins, setPins] = useState<string[]>([]);
+  const [editing, edit] = useState<{ host: string; item?: Item }>();
+  const [name, setName] = useState("");
+  const [saving, save] = useState(false);
+  const [failure, fail] = useState("");
+  const operators = hosts.filter(h => h.connected && h.role === "operator");
+  useEffect(() => {
+    const stored = SecureStore.getItem("ave.pins");
+    if (stored) setPins(JSON.parse(stored));
+  }, []);
+  function submit() {
+    if (!editing || !name.trim() || saving) return;
+    save(true);
+    fail("");
+    const { host, item } = editing;
+    run(async () => {
+      try {
+        const session = fleet.session(host);
+        const p = item ? await session.call("project.rename", {
+          project: item.project.id, version: item.project.version, name: name.trim(),
+        }) : await session.call("project.create", { name: name.trim() });
+        session.library.refresh();
+        edit(undefined);
+        open(host, p.id);
+      } catch (error) {
+        fail((error instanceof Error ? error.message : "操作失败") + " · 请确认电脑端已更新并授予操作员权限");
+      } finally { save(false); }
+    });
+  }
   const endSearch = useCallback(() => {
     search("");
     setSearching(false);
   }, []);
   useEffect(() => {
-    if (!searching && filter === "全部项目") return;
+    if (!visible) return;
     const listener = BackHandler.addEventListener("hardwareBackPress", () => {
       if (searching) endSearch();
-      else select("全部项目");
+      else if (filter !== "全部项目") select("全部项目");
+      else close?.();
       return true;
     });
     return () => listener.remove();
-  }, [searching, filter, endSearch]);
+  }, [searching, filter, endSearch, visible, close]);
   const rows = useMemo(() => projects(hosts, query, filter), [hosts, query, filter]);
-  const render = useCallback(({ item }: ListRenderItemInfo<Row>) => {
+  const list = useMemo(() => {
+    const pinned = rows.filter(r => "project" in r && pins.includes(r.key));
+    if (!pinned.length) return rows;
+    const rest = rows.filter(r => !pinned.includes(r));
+    return [{ key: "pins", heading: "已置顶" } as const, ...pinned,
+      ...rest.filter((r, i) => !("heading" in r) || "project" in (rest[i + 1] ?? {}))];
+  }, [rows, pins]);
+  const render = useCallback(({ item }: ListRenderItemInfo<Row | { key: string; heading: "已置顶" }>) => {
     if ("heading" in item) return <Text accessibilityRole="header" style={styles.group}>{item.heading}</Text>;
     if ("more" in item) return <Button kind="link" onPress={() => run(() => fleet.session(item.more.key).library.more("rows"))}>
       {"加载更多 · " + item.more.name}
     </Button>;
-    return <ProjectItem project={item.project} host={item.host} status={item.status} open={open}/>;
-  }, [fleet, run, open]);
+    const fixed = pins.includes(item.key);
+    return <View style={[ui.row, current === item.key && { backgroundColor: theme.raised, borderRadius: 14 }]}>
+      <View style={ui.grow}><ProjectItem project={item.project} host={item.host} status={item.status} open={open}/></View>
+      <IconButton icon={fixed ? Pin : Ellipsis} label={item.project.name + "选项"} onPress={() => {
+        Alert.alert(item.project.name, item.host.name, [
+          { text: fixed ? "取消置顶" : "置顶项目", onPress: () => {
+            const next = fixed ? pins.filter(k => k !== item.key) : [item.key, ...pins].slice(0, 16);
+            SecureStore.setItem("ave.pins", JSON.stringify(next));
+            setPins(next);
+          } },
+          ...(item.host.role === "operator" && item.host.connected ? [{ text: "重命名", onPress: () => {
+            fail(""); setName(item.project.name); edit({ host: item.host.key, item });
+          } }] : []),
+          { text: "取消", style: "cancel" },
+        ]);
+      }}/>
+    </View>;
+  }, [fleet, run, open, pins, current]);
   const online = hosts.filter(h => h.connected).length;
   const problem = hosts.find(h => h.library.error || h.problem);
   const syncing = hosts.some(h => !h.library.loaded && !h.problem && !h.library.error);
@@ -129,26 +185,39 @@ export function Workstations({ hosts, fleet, run, open, loading }: {
         </> : <>
           <Pressable accessibilityRole="button" accessibilityLabel="筛选项目" style={[ui.row, ui.grow, styles.filter]}
             onPress={() => setMenu("filter")}>
-            <Text style={ui.title}>{filter}</Text>
+            <Text style={ui.title}>{filter === "全部项目" ? "AVE" : filter}</Text>
             <ChevronDown size={17} color={theme.secondary}/>
           </Pressable>
           <IconButton icon={Search} label="搜索项目" onPress={() => setSearching(true)}/>
           <IconButton icon={ScanLine} label="连接新电脑" onPress={() => pair("scan")}/>
         </>}
       </View>
-      <FlatList data={rows} keyExtractor={row => row.key} renderItem={render}
+      <FlatList data={list} keyExtractor={row => row.key} renderItem={render}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.list}
         ListEmptyComponent={<View style={ui.center}>
           {syncing ? <ActivityIndicator color={theme.accent}/> : <>
             <Text style={ui.text}>{query ? "没有匹配的项目" : filter !== "全部项目" ? "这里暂时没有项目"
-              : problem ? "暂时无法获取项目" : "请先在电脑端创建项目"}</Text>
+              : problem ? "暂时无法获取项目" : "还没有项目"}</Text>
             {(!!query || filter !== "全部项目") && <Button kind="link"
               onPress={() => { endSearch(); select("全部项目"); }}>查看全部项目</Button>}
           </>}
         </View>}/>
+      {!!operators.length && <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
+        <Button kind="primary" icon={SquarePen} onPress={() => {
+          fail(""); setName(""); edit({ host: operators[0].key });
+        }}>新建项目</Button>
+      </View>}
+      {editing && <BottomSheet title={editing.item ? "重命名项目" : "新建项目"} locked={saving} close={() => edit(undefined)}>
+        {!editing.item && operators.map(h => <MenuItem key={h.key} icon={Monitor} label={h.name}
+          disabled={saving} selected={editing.host === h.key} onPress={() => edit({ host: h.key })}/>)}
+        <TextInput autoFocus placeholder="项目名称" placeholderTextColor={theme.secondary} style={ui.input} value={name}
+          editable={!saving} onChangeText={setName} onSubmitEditing={submit}/>
+        {!!failure && <Text style={ui.error}>{failure}</Text>}
+        <Button kind="primary" disabled={saving || !name.trim()} onPress={submit}>{saving ? "正在保存…" : "确定"}</Button>
+      </BottomSheet>}
       <Pressable accessibilityRole="button" accessibilityLabel="管理工作站" style={styles.footer} onPress={() => setMenu("hosts")}>
         <Monitor size={19} color={theme.secondary}/>
-        <Text style={[ui.text, ui.grow]}>工作站</Text>
+        <Text style={[ui.text, ui.grow]}>工作站与设置</Text>
         <View style={[styles.dot, online === hosts.length && !problem && styles.connected]}/>
         <Text style={ui.small}>{problem ? "查看连接" : online + " / " + hosts.length + " 在线"}</Text>
         <ChevronRight size={17} color={theme.secondary}/>
@@ -162,8 +231,12 @@ export function Workstations({ hosts, fleet, run, open, loading }: {
     {menu === "hosts" && <Modal visible onRequestClose={() => setMenu(undefined)}>
       <SafeAreaView style={ui.page}>
         <View style={styles.header}>
-          <Text style={[ui.title, ui.grow]}>工作站</Text>
+          <Text style={[ui.title, ui.grow]}>工作站与设置</Text>
           <IconButton icon={X} label="关闭工作站" onPress={() => setMenu(undefined)}/>
+        </View>
+        <View style={ui.pad}>
+          <MenuItem icon={Film} selected={autoLoad} label="进入审片时自动加载已有预览" onPress={() => toggleAutoLoad?.()}/>
+          <Text style={ui.small}>开启后会通过当前网络下载预览，可能消耗移动流量。</Text>
         </View>
         <FlatList data={hosts} keyExtractor={h => h.key} contentContainerStyle={styles.list}
           renderItem={({ item }) => <Station host={item} fleet={fleet} run={run}/>}/>

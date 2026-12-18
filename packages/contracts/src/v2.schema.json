@@ -29,6 +29,7 @@
     },
     "project.create": {
       "roles": [
+        "operator",
         "owner"
       ],
       "input": "urn:ave:v2:CreateProject",
@@ -36,6 +37,7 @@
     },
     "project.rename": {
       "roles": [
+        "operator",
         "owner"
       ],
       "input": "urn:ave:v2:project.rename.input",

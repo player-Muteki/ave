@@ -6,12 +6,12 @@
   ],
   "pairedOnly": ["notification.subscribe"],
   "operator": [
-    "chat.ask", "chat.steer", "chat.stop", "review.decide",
+    "project.create", "project.rename", "chat.ask", "chat.steer", "chat.stop", "review.decide",
     "job.proxy", "job.preview", "job.approve", "job.cancel", "voice.transcribe",
     "upload.begin", "upload.chunk", "upload.abort", "upload.finish"
   ],
   "owner": [
-    "workstation.activity", "project.create", "project.rename", "project.archive", "project.notify", "project.run", "project.navigate", "branch.fork", "branch.switch", "branch.archive",
+    "workstation.activity", "project.archive", "project.notify", "project.run", "project.navigate", "branch.fork", "branch.switch", "branch.archive",
     "cut.enter", "cut.current", "cut.save", "cut.discard", "job.export", "job.document", "device.invite", "device.list", "device.revoke",
     "worker.list", "model.catalog", "model.prefer", "model.login", "model.cancel", "model.logout"
   ]
