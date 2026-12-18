@@ -118,3 +118,10 @@ export {
   type OpenNote,
   type Budget,
 } from "./context.js";
+
+export {
+  Scheduler,
+  SCHEDULER_LIMITS,
+  type Priority,
+  type TaskOptions,
+} from "./scheduler.js";
