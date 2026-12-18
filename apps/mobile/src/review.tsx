@@ -1,3 +1,4 @@
+import { Reply } from "./reply.js";
 import { useEffect, useRef, useState, type RefObject, type ReactNode } from "react";
 import { BackHandler, FlatList, Image, Modal, Keyboard, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { ArrowDown, ArrowUp, Check, ChevronDown, Menu, ChevronLeft, ChevronRight, Clapperboard, Clock3, ListChecks, MessageSquarePlus, Play, Wrench, X } from "lucide-react-native";
@@ -330,7 +331,7 @@ function ClipPlayer({ uri, close, quote }: { uri: string; close(): void; quote?:
   </Modal>;
 }
 
-function Message({ message, children }: { message: ChatMessage; children?: ReactNode }) {
+function Message({ message, children, timeline, jump }: { timeline: Project["timeline"]; jump(frame: number): void; message: ChatMessage; children?: ReactNode }) {
   const [expand, toggle] = useState(false);
   const tool = message.kind === "tool";
   const user = message.kind === "user";
@@ -352,7 +353,9 @@ function Message({ message, children }: { message: ChatMessage; children?: React
     </View>}
     {(!tool || expand) && <>
       {tool && !!message.tool && <Text selectable style={ui.mono}>{message.tool}</Text>}
-      {!!message.text && <Text selectable style={tool ? ui.small : ui.text}>{message.text}</Text>}
+      {!!message.text && (message.kind === "assistant"
+        ? <Reply text={message.text} running={message.status === "running"} frames={timeline.frames} rate={timeline.fps} jump={jump}/>
+        : <Text selectable style={tool ? ui.small : ui.text}>{message.text}</Text>)}
       {!!message.frames?.length && <Text style={ui.mono}>{"查看帧 " + message.frames.join(" · ")}</Text>}
       {children}
     </>}
@@ -511,7 +514,7 @@ export function ReviewScreen(props: Props) {
         ListHeaderComponent={conversation.more ? <Button kind="link" onPress={() => run(() => session.library.more("chat"))}>
           加载早前对话
         </Button> : undefined}
-        renderItem={({ item }) => <View style={{ gap: 3 }}><Message message={item}>{sheetButton(reviewEvidence(item, state.reviews))}</Message>{videoMessage(item)}</View>}
+        renderItem={({ item }) => <View style={{ gap: 3 }}><Message message={item} timeline={p.timeline} jump={review}>{sheetButton(reviewEvidence(item, state.reviews))}</Message>{videoMessage(item)}</View>}
         ListEmptyComponent={<View style={ui.center}>
           <Text style={ui.heading}>{operator ? "想怎么剪这段视频？" : "还没有对话"}</Text>
           {operator && <Text style={ui.small}>{p.timeline.frames ? "可以先让 AVE 看看哪些镜头适合做开场。" : "点下方加号，从相册添加素材或直接拍摄。"}</Text>}
