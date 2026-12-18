@@ -2816,8 +2816,7 @@
             "type",
             "role",
             "device",
-            "latest",
-            "protocol"
+            "latest"
           ],
           "additionalProperties": false
         },

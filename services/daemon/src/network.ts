@@ -172,7 +172,13 @@ export async function listen(studio: Studio, options: ListenOptions = {}) {
           // A client that declares nothing is version 2, which is what every
           // client built before the native backend sends.
           peer.protocol = auth.protocol === 3 ? 3 : 2;
-          send({ type: "ready", ...peer.actor, latest, protocol: peer.protocol });
+          // A client that declared nothing is version 2 and parses this message
+          // strictly, so it is not told a field it would refuse. A client that
+          // declared a version is told which one settled.
+          send({
+            type: "ready", ...peer.actor, latest,
+            ...(auth.protocol === undefined ? {} : { protocol: peer.protocol }),
+          });
           unsubscribe = studio.subscribe(pump);
           pump();
           return;

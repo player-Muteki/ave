@@ -7,6 +7,7 @@
  * that declares version 3 reaches the native surface as well.
  */
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { AuthSchema, ResponseSchema, isMethod, isNativeMethod, operations } from "@ave/contracts";
 
 describe("the handshake declares a protocol", () => {
@@ -49,18 +50,52 @@ describe("the handshake declares a protocol", () => {
 });
 
 describe("the ready message names the settled protocol", () => {
-  it("carries the protocol back", () => {
+  it("carries the protocol back to a client that declared one", () => {
     const parsed = ResponseSchema.safeParse({
       type: "ready", role: "owner", device: "00000000-0000-4000-8000-000000000000",
       latest: 0, protocol: 3,
     });
     expect(parsed.success).toBe(true);
+    expect(parsed.data!.protocol).toBe(3);
   });
 
-  it("refuses a ready message without a protocol", () => {
-    expect(ResponseSchema.safeParse({
+  it("accepts a ready message without a protocol", () => {
+    // A client built before the native backend parses this message strictly and
+    // refuses an unknown key. So a client that declared nothing is not told a
+    // field it would refuse: the daemon omits it, and the client keeps working.
+    const parsed = ResponseSchema.safeParse({
       type: "ready", role: "owner", device: "00000000-0000-4000-8000-000000000000", latest: 0,
-    }).success).toBe(false);
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data!.protocol).toBeUndefined();
+  });
+
+  it("refuses a protocol it does not speak", () => {
+    for (const protocol of [1, 4, 0, -1]) {
+      expect(ResponseSchema.safeParse({
+        type: "ready", role: "owner", device: "00000000-0000-4000-8000-000000000000",
+        latest: 0, protocol,
+      }).success, `protocol ${protocol}`).toBe(false);
+    }
+  });
+
+  it("is parsed by a client built before the native backend", () => {
+    // The exact shape an old client shipped with: a strict ready message with
+    // no protocol. What the daemon sends such a client must parse under it.
+    const seq = z.int().nonnegative();
+    const old = z.discriminatedUnion("type", [
+      z.strictObject({
+        type: z.literal("ready"), role: z.enum(["owner", "operator", "viewer"]),
+        device: z.string(), latest: seq,
+      }),
+      z.strictObject({ type: z.literal("ok"), id: z.int().positive(), result: z.unknown() }),
+    ]);
+    const sent = {
+      type: "ready", role: "owner", device: "00000000-0000-4000-8000-000000000000", latest: 0,
+    };
+    expect(old.safeParse(sent).success).toBe(true);
+    // The version this daemon would have sent before the fix disconnects it.
+    expect(old.safeParse({ ...sent, protocol: 2 }).success).toBe(false);
   });
 });
 

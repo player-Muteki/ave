@@ -48,7 +48,15 @@ export const RequestSchema = z.discriminatedUnion("type", [
 export const ResponseSchema = z.discriminatedUnion("type", [
   // The ready message names the protocol the connection settled on, so a
   // client can tell which surface it is talking to.
-  z.strictObject({ type: z.literal("ready"), role: RoleSchema, device: IdSchema, latest: seq, protocol: z.int().min(2).max(3) }),
+  //
+  // It is optional on purpose. A client built before the native backend parses
+  // this message strictly and refuses an unknown key, so sending the field to a
+  // client that never asked for a version would disconnect the very clients
+  // version negotiation exists to keep working.
+  z.strictObject({
+    type: z.literal("ready"), role: RoleSchema, device: IdSchema, latest: seq,
+    protocol: z.int().min(2).max(3).optional(),
+  }),
   z.strictObject({ type: z.literal("events"), events: z.array(EventSchema).min(1).max(128) }),
   z.strictObject({ type: z.literal("ok"), id: z.int().positive(), result: z.unknown() }),
   z.strictObject({ type: z.literal("error"), id: seq, code: z.string(), retryable: z.boolean(), sanitizedDetail: z.string() }),
