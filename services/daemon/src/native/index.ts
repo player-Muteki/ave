@@ -162,3 +162,14 @@ export {
   type MigrationCategory,
   type ReportEntry,
 } from "./legacy-report.js";
+
+export {
+  DELIVERY_FORMATS,
+  FormatAccountSchema,
+  maySwitch,
+  accountFor,
+  blockingFormats,
+  alternativeFormats,
+  type FormatAccount,
+  type DeliverySupport,
+} from "./delivery-formats.js";
