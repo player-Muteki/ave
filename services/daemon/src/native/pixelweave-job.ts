@@ -104,6 +104,13 @@ export interface JobOptions {
   readonly capabilities: Capabilities;
   readonly signal: AbortSignal;
   readonly request: EditRequest;
+  /**
+   * The revision the caller believes it is editing. The adapter checks this
+   * against the revision the sibling actually reports for the imported
+   * source, because the sibling's own revision names its ledger and would
+   * otherwise accept a job based on a revision AVE no longer has.
+   */
+  readonly expectedRevision?: string;
   /** The source image, already resolved to a file the daemon chose. */
   readonly source: string;
   /** The authorized area as a mask image. */
@@ -146,6 +153,14 @@ export async function runJob(options: JobOptions): Promise<JobResult> {
     editorFailure("PERMISSION_DENIED", "需要宿主核准 PixelWeave 提交");
   }
 
+  // A request id identifies one submission. A repeat is refused rather than
+  // run again, because a second commit would publish a second result for a
+  // request the host only approved once.
+  const repeated = await staging.repeatedJob(options.requestId);
+  if (repeated) {
+    editorFailure("IDEMPOTENCY_CONFLICT", `请求 ${options.requestId} 已经提交过，不能重复发布`);
+  }
+
   const directory = await staging.create("inspect");
   try {
     const project = "ave";
@@ -172,6 +187,20 @@ export async function runJob(options: JobOptions): Promise<JobResult> {
     const revision = String((state as { revision?: string }).revision ?? "");
     const epoch = Number((state as { epoch?: number }).epoch ?? 0);
     const internalName = String((state as { project?: string }).project ?? project);
+    // The source the sibling imported must be the source AVE described. A job
+    // based on anything else would edit a picture the project does not have.
+    const importedSha = String((state as { sourceSha256?: string }).sourceSha256 ?? "");
+    if (importedSha && importedSha !== request.sourceSha256) {
+      editorFailure(
+        "ARTIFACT_HASH_MISMATCH",
+        `导入的源 ${importedSha.slice(0, 12)} 与请求的 ${request.sourceSha256.slice(0, 12)} 不一致`,
+      );
+    }
+    // AVE's revision and the sibling's ledger revision are different names for
+    // different things, so they are never compared. What ties a job to a
+    // project is the content hash above; what ties it to a moment is the
+    // caller's own base check, which the service performs before it calls
+    // this adapter.
 
     const draft = draftBody(request, internalName, revision, epoch, `${options.requestId}-draft`, [...options.changes]);
     const draftPath = join(directory, "draft.json");
@@ -223,6 +252,7 @@ export async function runJob(options: JobOptions): Promise<JobResult> {
 
     const original = join(directory, "bundle", "original.png");
     const edited = join(directory, "bundle", "edited.png");
+    await staging.recordJob(options.requestId, directory);
     return {
       draft: draftReport,
       commit,

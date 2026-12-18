@@ -25,6 +25,19 @@ async function identity(path: string) {
 export class Staging {
   constructor(private readonly root: string, private readonly db: DatabaseSync) {
     db.exec("CREATE TABLE IF NOT EXISTS native_staging (name TEXT PRIMARY KEY, identity TEXT NOT NULL) STRICT");
+    // A job request id is recorded once it has published, so a repeat can be
+    // refused instead of publishing a second result for one approval.
+    db.exec("CREATE TABLE IF NOT EXISTS native_jobs (request_id TEXT PRIMARY KEY, directory TEXT NOT NULL) STRICT");
+  }
+
+  /** Whether this request id has already published. */
+  async repeatedJob(requestId: string): Promise<boolean> {
+    return !!this.db.prepare("SELECT 1 FROM native_jobs WHERE request_id=?").get(requestId);
+  }
+
+  /** Record that a request id published. */
+  async recordJob(requestId: string, directory: string): Promise<void> {
+    this.db.prepare("INSERT OR IGNORE INTO native_jobs VALUES(?,?)").run(requestId, directory);
   }
 
   async create(kind: Work) {

@@ -18,6 +18,7 @@ import { deflateSync } from "node:zlib";
 import { probeCapabilities, assertSupported, type Capabilities } from "../src/native/pixelweave.js";
 import { runJob, verifyRegions } from "../src/native/pixelweave-job.js";
 import { Staging } from "../src/native/staging.js";
+import { sha256Bytes } from "@ave/cas";
 
 const EXECUTABLE = process.env.AVE_PIXELWEAVE ?? "/home/kys/code/pixelweave/build/pixelweave";
 const WIDTH = 64;
@@ -94,14 +95,17 @@ async function fixtures() {
   const source = join(root, "source.png");
   const mask = join(root, "mask.png");
   const protect = join(root, "protect.png");
-  await writeFile(source, png(WIDTH, HEIGHT, (x, y) => [(x * 4) & 255, (y * 5) & 255, 128] as [number, number, number]));
+  const sourceBytes = png(WIDTH, HEIGHT, (x, y) => [(x * 4) & 255, (y * 5) & 255, 128] as [number, number, number]);
+  await writeFile(source, sourceBytes);
   await writeFile(mask, png(WIDTH, HEIGHT, (x, y) =>
     x >= AUTHORIZED.x && x < AUTHORIZED.x + AUTHORIZED.width &&
     y >= AUTHORIZED.y && y < AUTHORIZED.y + AUTHORIZED.height ? 255 : 0));
   await writeFile(protect, png(WIDTH, HEIGHT, (x, y) =>
     x >= PROTECTED.x && x < PROTECTED.x + PROTECTED.width &&
     y >= PROTECTED.y && y < PROTECTED.y + PROTECTED.height ? 255 : 0));
-  return { source, mask, protect };
+  // The request names the content it is editing, so a job cannot be applied
+  // to a picture the project does not hold.
+  return { source, mask, protect, sourceSha256: sha256Bytes(sourceBytes) };
 }
 
 /** Run a case only when the sibling is actually present. */
@@ -152,11 +156,11 @@ describe("capability probing", () => {
 
 describe("a job", () => {
   itIf("refuses to run without host authorization", async () => {
-    const { source, mask, protect } = await fixtures();
+    const { source, mask, protect, sourceSha256 } = await fixtures();
     await expect(runJob({
       executable: EXECUTABLE, staging, capabilities,
       signal: new AbortController().signal,
-      request: { sourceSha256: "a".repeat(64), revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "画一个标记" },
+      request: { sourceSha256: sourceSha256, revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "画一个标记" },
       source, mask, protect,
       changes: [],
       requestId: "job-1", decisionRef: "dec-1", authorized: false,
@@ -164,11 +168,11 @@ describe("a job", () => {
   });
 
   itIf("drafts, prepares, authorizes and commits", async () => {
-    const { source, mask, protect } = await fixtures();
+    const { source, mask, protect, sourceSha256 } = await fixtures();
     const result = await runJob({
       executable: EXECUTABLE, staging, capabilities,
       signal: new AbortController().signal,
-      request: { sourceSha256: "a".repeat(64), revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "画一个标记" },
+      request: { sourceSha256: sourceSha256, revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "画一个标记" },
       source, mask, protect,
       changes: [{
         id: "c1", kind: "vector",
@@ -189,11 +193,11 @@ describe("a job", () => {
   }, 120_000);
 
   itIf("changes nothing outside the authorized area or inside the protected area", async () => {
-    const { source, mask, protect } = await fixtures();
+    const { source, mask, protect, sourceSha256 } = await fixtures();
     const result = await runJob({
       executable: EXECUTABLE, staging, capabilities,
       signal: new AbortController().signal,
-      request: { sourceSha256: "a".repeat(64), revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "画一个标记" },
+      request: { sourceSha256: sourceSha256, revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "画一个标记" },
       source, mask, protect,
       changes: [{
         id: "c1", kind: "vector",
@@ -215,12 +219,12 @@ describe("a job", () => {
   }, 120_000);
 
   itIf("refuses a change that reaches outside the authorized area", async () => {
-    const { source, mask, protect } = await fixtures();
+    const { source, mask, protect, sourceSha256 } = await fixtures();
     // A shape that covers the whole image, far beyond the authorized area.
     await expect(runJob({
       executable: EXECUTABLE, staging, capabilities,
       signal: new AbortController().signal,
-      request: { sourceSha256: "a".repeat(64), revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "越界修改" },
+      request: { sourceSha256: sourceSha256, revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "越界修改" },
       source, mask, protect,
       changes: [{
         id: "c1", kind: "vector",
@@ -235,11 +239,11 @@ describe("a job", () => {
   }, 120_000);
 
   itIf("releases the job directory when a job fails", async () => {
-    const { source, mask, protect } = await fixtures();
+    const { source, mask, protect, sourceSha256 } = await fixtures();
     await expect(runJob({
       executable: EXECUTABLE, staging, capabilities,
       signal: new AbortController().signal,
-      request: { sourceSha256: "a".repeat(64), revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "坏请求" },
+      request: { sourceSha256: sourceSha256, revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "坏请求" },
       source, mask, protect,
       // A change kind the contract does not define.
       changes: [{ id: "c1", kind: "not-a-kind", guide: {} }],
@@ -263,4 +267,120 @@ describe("the adapter's boundary", () => {
       expect(text.includes(siblingField), siblingField).toBe(false);
     }
   });
+});
+
+describe("the plan's acceptance cases", () => {
+  /** A job that draws one rectangle, used as the base for several cases. */
+  async function draw(requestId: string, svg: string) {
+    const { source, mask, protect, sourceSha256 } = await fixtures();
+    return runJob({
+      executable: EXECUTABLE, staging, capabilities,
+      signal: new AbortController().signal,
+      request: { sourceSha256: sourceSha256, revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "画一个标记" },
+      source, mask, protect,
+      changes: [{ id: "c1", kind: "vector", guide: { svg, opacity: 1 } }],
+      requestId, decisionRef: `dec-${requestId}`, authorized: true,
+    });
+  }
+
+  const rect = (x: number, y: number, w: number, h: number, fill: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}">` +
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/></svg>`;
+
+  itIf("a static annotation changes only what it drew", async () => {
+    const result = await draw("static-1", rect(18, 14, 20, 16, "#ff0000"));
+    const regions = await verifyRegions(result, AUTHORIZED, PROTECTED);
+    expect(regions.passed).toBe(true);
+    expect(regions.authorizedChanged).toBeGreaterThan(0);
+    // The candidate reports the area it changed, so a reviewer knows where to look.
+    expect(result.draft.candidates[0]!.changedBounds).toEqual([18, 14, 20, 16]);
+    await staging.release(result.directory);
+  }, 120_000);
+
+  itIf("a moving stroke changes a different area in a second frame", async () => {
+    // Two frames of the same stroke at different positions. Each is its own
+    // job, because AVE places a layer per frame it can verify.
+    const first = await draw("stroke-1", rect(18, 14, 6, 6, "#00ff00"));
+    const second = await draw("stroke-2", rect(30, 20, 6, 6, "#00ff00"));
+    const firstRegions = await verifyRegions(first, AUTHORIZED, PROTECTED);
+    const secondRegions = await verifyRegions(second, AUTHORIZED, PROTECTED);
+    expect(firstRegions.passed).toBe(true);
+    expect(secondRegions.passed).toBe(true);
+    // The two frames changed different places, which is what a moving stroke is.
+    expect(first.draft.candidates[0]!.changedBounds).not.toEqual(second.draft.candidates[0]!.changedBounds);
+    await staging.release(first.directory);
+    await staging.release(second.directory);
+  }, 180_000);
+
+  itIf("a stroke that crosses the protected area changes nothing inside it", async () => {
+    // The stroke spans the protected area, so it must be clipped rather than
+    // painted over it.
+    const result = await draw("occlusion-1", rect(14, 12, 24, 20, "#0000ff"));
+    const regions = await verifyRegions(result, AUTHORIZED, PROTECTED);
+    expect(regions.protectedChanged).toBe(0);
+    expect(regions.outsideChanged).toBe(0);
+    expect(regions.passed).toBe(true);
+    await staging.release(result.directory);
+  }, 120_000);
+
+  itIf("a selection that reaches beyond the authorized area is refused", async () => {
+    const { source, mask, protect, sourceSha256 } = await fixtures();
+    await expect(runJob({
+      executable: EXECUTABLE, staging, capabilities,
+      signal: new AbortController().signal,
+      request: { sourceSha256: "a".repeat(64), revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "越界" },
+      source, mask, protect,
+      changes: [{ id: "c1", kind: "vector", guide: { svg: rect(0, 0, WIDTH, HEIGHT, "#00ff00"), opacity: 1 } }],
+      requestId: "overreach-1", decisionRef: "dec-overreach", authorized: true,
+    })).rejects.toThrow();
+  }, 120_000);
+
+  itIf("a job for a source the project does not have is refused", async () => {
+    const { source, mask, protect, sourceSha256 } = await fixtures();
+    // The request names a source hash that is not what was imported. Editing
+    // a different picture than the project holds would produce a layer that
+    // does not belong to it.
+    await expect(runJob({
+      executable: EXECUTABLE, staging, capabilities,
+      signal: new AbortController().signal,
+      request: { sourceSha256: "b".repeat(64), revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "错误源" },
+      source, mask, protect,
+      changes: [{ id: "c1", kind: "vector", guide: { svg: rect(18, 14, 8, 8, "#ff0000"), opacity: 1 } }],
+      requestId: "wrong-source", decisionRef: "dec-wrong", authorized: true,
+    })).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+  }, 120_000);
+
+  itIf("a repeated submission does not publish twice", async () => {
+    const { source, mask, protect, sourceSha256 } = await fixtures();
+    const options = {
+      executable: EXECUTABLE, staging, capabilities,
+      signal: new AbortController().signal,
+      request: { sourceSha256: sourceSha256, revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "重复提交" },
+      source, mask, protect,
+      changes: [{ id: "c1", kind: "vector", guide: { svg: rect(18, 14, 8, 8, "#ff0000"), opacity: 1 } }],
+      requestId: "repeat-1", decisionRef: "dec-repeat", authorized: true,
+    };
+    const first = await runJob(options);
+    // The same request id again. The sibling binds a request id to its
+    // content, so a repeat must not produce a second commit.
+    await expect(runJob(options)).rejects.toThrow();
+    await staging.release(first.directory);
+  }, 180_000);
+
+  it("a job abandoned mid-flight leaves nothing behind", async () => {
+    const { source, mask, protect, sourceSha256 } = await fixtures();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(runJob({
+      executable: EXECUTABLE, staging, capabilities,
+      signal: controller.signal,
+      request: { sourceSha256: sourceSha256, revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "中途退出" },
+      source, mask, protect,
+      changes: [{ id: "c1", kind: "vector", guide: { svg: rect(18, 14, 8, 8, "#ff0000"), opacity: 1 } }],
+      requestId: "abort-1", decisionRef: "dec-abort", authorized: true,
+    })).rejects.toThrow();
+    const { readdir } = await import("node:fs/promises");
+    const remaining = (await readdir(root)).filter(name => name.startsWith("inspect-"));
+    expect(remaining).toHaveLength(0);
+  }, 120_000);
 });
