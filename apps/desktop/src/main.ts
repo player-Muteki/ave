@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
   workspaceFiles, workspaceVideo, EditorError, IdSchema, VersionRefSchema, describeEditorError, editorFailure, isMethod, operations, type StudioEvent,
 } from "@ave/contracts";
+import { stageUpload } from "@ave/client-sdk";
 import { Host } from "./host.js";
 import { entry, handle, loginDestination } from "./protocol.js";
 import { Files, filmExtension } from "./files.js";
@@ -87,6 +88,15 @@ function bind(channel: string, action: (...args: any[]) => unknown) {
   });
 }
 function installActions() {
+  bind("capture", async (params, bytes) => {
+    const data = operations["version.capture"].input.omit({ media: true }).parse(params);
+    if (!(bytes instanceof Uint8Array) || !bytes.length) editorFailure("INVALID_ARGUMENT", "没有可暂存的画面");
+    const client = host.connection();
+    const media = await stageUpload(client, { project: data.project, version: data.version }, {
+      name: "timeline.webm", bytes: bytes.length, read: async (offset, length) => bytes.subarray(offset, offset + length),
+    }, { place: false });
+    return client.call("version.capture", { ...data, media });
+  });
   bind("status", () => host.status);
   bind("lan", enabled => host.setLan(enabled));
   bind("call", (method: string, params: unknown) => {

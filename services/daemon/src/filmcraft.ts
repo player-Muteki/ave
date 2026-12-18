@@ -187,6 +187,15 @@ export class FilmCraft {
     return join(this.mediaRoot(project), asset.id, name);
   }
 
+  // Retain source IDs for existing chat links and annotations when rebuilding a composition.
+  async reuse(project: string, parent: Revision, source: Asset) {
+    const path = this.assetPath(project, source);
+    if (!await verifyMedia(this.cas, source, path))
+      editorFailure("ARTIFACT_HASH_MISMATCH", "原片校验失败");
+    const { item, aliases, ...asset } = source;
+    return this.stage(project, parent, "导入 " + asset.name, [], { asset, place: false, path });
+  }
+
   async add(project: string, parent: Revision, asset: Omit<Asset, "item">, place: boolean) {
     const path = this.assetPath(project, asset);
     const dir = join(path, "..");

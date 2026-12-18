@@ -8,7 +8,7 @@ import { library } from "./library.js";
 import { VersionBadge } from "./cut/versions.jsx";
 import { IconButton, type Run } from "./ui.js";
 
-export type Clip = { historyOpen?:number; name: string; url: string; id?: string; filter?: string; revision?: string; startFrame?: number };
+export type Clip = { historyOpen?:number; reference?: {asset:string;revision:string}|{job:string}; name: string; url: string; id?: string; filter?: string; revision?: string; startFrame?: number };
 export type OpenClip = (clip: Clip, trigger: HTMLButtonElement) => void;
 
 function Link({ clip, open }: { clip: Clip; open: OpenClip }) {
@@ -31,7 +31,7 @@ export function VideoText({ text, project, open }: { text: string; project?: Pro
   return text.split(new RegExp("(" + pattern.join("|") + ")", "gi")).map((part,i) => {
     if (!(i % 2)) return part;
     const asset = names.find(a => a.name === part);
-    if (project && asset) return <Link key={i} open={open} clip={{ id: asset.id, name: asset.name, url: window.ave.media({
+    if (project && asset) return <Link key={i} open={open} clip={{ reference:{asset:asset.id,revision:project.revision}, id: asset.id, name: asset.name, url: window.ave.media({
       kind:"source", project:project.id, revision:project.revision, asset:asset.id, rendition:"edit"
     }) }}/>;
     if (!/^https?:\/\//i.test(part)) return part;
@@ -71,7 +71,7 @@ function ProgramLink({ preview, state, open, run }: {
   const ext = job?.result?.blob.mediaType === "video/quicktime" ? ".mov" : ".mp4";
   const name = p.name + (preview.delivery ? " · 导出成片 v" : " · 修改版 v") + preview.version + ext;
   if (job?.status === "succeeded" && job.result?.qa && !job.result.qa.still) {
-    return <Link open={open} clip={{ name, id:"preview:"+job.id, revision:job.revision, startFrame:range?.start,
+    return <Link open={open} clip={{ reference:{job:job.id}, name, id:"preview:"+job.id, revision:job.revision, startFrame:range?.start,
       url:window.ave.media({kind:"job", id:job.id}) }}/>;
   }
   if (id && !missing && (!job || ["running","queued"].includes(job.status)))
@@ -91,7 +91,7 @@ export function VideoAttachment({ item, open, state, preview, run }: {
 }) {
   const source = item.sourceVideo;
   const clip = source && state.project ? {
-    id:source.asset, name:source.name, url:window.ave.media({kind:"source",project:state.project.id,
+    reference:{asset:source.asset,revision:source.revision}, id:source.asset, name:source.name, url:window.ave.media({kind:"source",project:state.project.id,
       revision:source.revision,asset:source.asset,rendition:"edit"})
   } : (item as ChatMessage & { video?: Clip }).video;
   if (preview && state.project) return <div className="clip-attachment">
@@ -121,7 +121,7 @@ export function VideoPanel({ clip, close, project, model, quote, open }: { open:
     {clip.url ? <ClipReview quote={quote} clip={clip} project={project} model={model} closePanel={close} openClip={open}/> : <>
       <header><strong>选择视频</strong><span/><IconButton className="compact-close" icon={PanelRight} label="收起视频" onClick={close}/></header>
       <div className="scroll video-picker"><p>点击对话中的视频，或选择项目素材</p>
-        {project.assets.filter(a=>a.info.video && !isStill(a)).map(a=><Link key={a.id} open={open} clip={{id:a.id,name:a.name,url:window.ave.media({kind:"source",project:project.id,revision:project.revision,asset:a.id,rendition:"edit"})}}/>)}
+        {project.assets.filter(a=>a.info.video && !isStill(a)).map(a=><Link key={a.id} open={open} clip={{reference:{asset:a.id,revision:project.revision},id:a.id,name:a.name,url:window.ave.media({kind:"source",project:project.id,revision:project.revision,asset:a.id,rendition:"edit"})}}/>)}
       </div></>}
   </aside></>;
 }

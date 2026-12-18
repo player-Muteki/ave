@@ -31,3 +31,4 @@
 .v-details {padding:6px;background:var(--rail);border-radius:8px}
 .v-details canvas {width:100%}
 .v-details .actions button:last-child {width:40px}
+.version-actions .sync-error {position:absolute;top:46px;right:12px;max-width:90%;white-space:normal;z-index:8;background:var(--raised);color:var(--warn)}

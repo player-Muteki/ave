@@ -48,6 +48,17 @@ export const ResponseSchema = z.discriminatedUnion("type", [
 
 export const ProjectRefSchema = z.strictObject({ project: IdSchema });
 export const VersionRefSchema = ProjectRefSchema.extend({ version: z.int().positive() });
+export const VideoVersionSchema = z.strictObject({
+  id: IdSchema, parents: z.array(IdSchema), series: IdSchema, number: z.int().positive(),
+  kind: z.enum(["original", "edit", "merge", "legacy"]), label: z.string(), createdAt: z.int(),
+  branch: IdSchema.nullable(),
+});
+export type VideoVersion = z.infer<typeof VideoVersionSchema>;
+const versions = z.strictObject({
+  nodes: z.array(VideoVersionSchema), next: z.int().nullable(), branch: IdSchema,
+  revision: IdSchema, parents: z.array(IdSchema), dirty: z.boolean(),
+  drafts: z.array(z.array(IdSchema)),
+});
 const thread = ProjectRefSchema.extend({ branch: IdSchema });
 const offset = seq.optional();
 const job = z.strictObject({ job: IdSchema });
@@ -88,7 +99,24 @@ function op<R extends Role, I extends z.ZodType, O extends z.ZodType>(role: R, i
   return { role, input, output };
 }
 
+const panel = thread.extend({
+  source: z.union([z.strictObject({ asset: IdSchema, revision: IdSchema }), job]),
+});
+const documentText = z.string().min(2).max(512_000);
+const panelWrite = panel.extend({
+  parent: IdSchema, document: documentText, expected: IdSchema.nullable(),
+});
 export const operations = {
+  "version.panel": op("owner", panel.extend({ offset }), z.strictObject({
+    base: IdSchema, number: z.int(), latest: IdSchema.nullable(), draft: documentText.nullable(),
+    history: z.array(z.strictObject({ id: IdSchema, number: z.int(), document: documentText })),
+    next: z.int().nullable(),
+  })),
+  "version.draft": op("owner", panelWrite, z.null()),
+  "version.capture": op("owner", panelWrite.extend({
+    version: z.int().positive(), label: NameSchema,
+    media: upload.extend({ sha256: HashSchema }).optional(),
+  }), z.strictObject({ project: ProjectSchema, node: VideoVersionSchema })),
   "workstation.activity": op("owner", empty, z.strictObject({ jobs: seq, approvals: seq, turns: seq, phones: seq })),
   "project.list": op("viewer", z.strictObject({ offset }), z.array(ProjectRowSchema)),
   "project.get": op("viewer", ProjectRefSchema, ProjectSchema),
@@ -96,6 +124,11 @@ export const operations = {
   "project.rename": op("owner", VersionRefSchema.extend({ name: NameSchema }), ProjectSchema),
   "project.archive": op("owner", VersionRefSchema, z.null()),
   "project.notify": op("owner", VersionRefSchema.extend({ enabled: z.boolean() }), ProjectSchema),
+  "version.list": op("viewer", ProjectRefSchema.extend({ offset: z.int().nonnegative().optional() }), versions),
+  "version.checkout": op("owner", VersionRefSchema.extend({ node: IdSchema }), ProjectSchema),
+  "version.merge": op("owner", VersionRefSchema.extend({ nodes: z.array(IdSchema).min(2).max(16) }), ProjectSchema),
+  "version.commit": op("owner", VersionRefSchema.extend({ label: NameSchema.optional() }), ProjectSchema),
+  "version.sync": op("owner", ProjectRefSchema, z.strictObject({ added: z.int(), incomplete: z.boolean() })),
   "project.run": op("owner", VersionRefSchema.extend({ commands: BatchSchema, label: NameSchema.optional() }), ProjectSchema),
   "project.navigate": op("owner", VersionRefSchema.extend({ direction: z.enum(["undo", "redo"]) }), ProjectSchema),
   "branch.fork": op("owner", VersionRefSchema.extend({ name: NameSchema, from: IdSchema.optional(), fresh: z.boolean().optional() }), ProjectSchema),

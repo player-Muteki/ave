@@ -81,7 +81,7 @@ export function Shelf({manual,assets,clip,project,session,time,seek,setManual,im
   const items=useMemo(()=>assets.map(a=>{
     const kind=isStill(a)?"image":a.info.video?"video":"audio";
     const length=kind==="image"?3:a.info.duration;
-    return {id:a.id,name:a.name,kind,length,from:0,to:length,audio:a.info.audio,
+    return {reference:{asset:a.id,revision:project.revision},id:a.id,name:a.name,kind,length,from:0,to:length,audio:a.info.audio,
       url:window.ave.media({kind:"source",project:project.id,revision:project.revision,asset:a.id,rendition:"edit"})};
   }),[assets,project.id,project.revision]);
   return <>
