@@ -160,6 +160,92 @@ describe("the migrated project shows the frames the legacy one showed", () => {
   });
 });
 
+describe("a clip the user rendered in the legacy environment", () => {
+  /** How the report names the transition the fixture does not carry. */
+  const TRANSITION = "序列 7 视频轨 1 转场 dissolve";
+
+  /** The fixture with a transition, which the native model cannot represent. */
+  function withTransition() {
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    seq.video_tracks[0].transitions = [{ effect: "dissolve" }];
+    return new TextEncoder().encode(JSON.stringify(raw));
+  }
+
+  it("is placed from the rendered asset, and the transition no longer stops the migration", () => {
+    const bytes = withTransition();
+    const result = migrateLegacy({
+      document: bytes, sourceSha256: sha256Bytes(bytes),
+      assets: [...assets, { id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const }],
+      prerendered: [{
+        legacyClip: 10, subject: TRANSITION, assetId: "R", sourcePts: [0, 20], frames: [0, 20],
+        lostEditability: "溶解转场已烘焙进画面，无法再调整时长或替换为其他转场",
+      }],
+    });
+    const clips = clipsOf(result.snapshot);
+    const first = clips.find(clip => clip.id === "legacy-10")!;
+    // The picture comes from the rendered asset, not from the legacy source.
+    expect(first.assetId).toBe("R");
+    expect(first.frames).toEqual([0, 20]);
+    expect(first.sourcePts).toEqual([0, 20]);
+    // The other clip still comes from the legacy source.
+    expect(clips.find(clip => clip.id === "legacy-13")!.assetId).toBe("A");
+  });
+
+  it("states what became uneditable", () => {
+    const bytes = withTransition();
+    const result = migrateLegacy({
+      document: bytes, sourceSha256: sha256Bytes(bytes),
+      assets: [...assets, { id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const }],
+      prerendered: [{
+        legacyClip: 10, subject: TRANSITION, assetId: "R", sourcePts: [0, 20], frames: [0, 20],
+        lostEditability: "溶解转场已烘焙进画面",
+      }],
+    });
+    // The plan requires the lost editability to be stated, not hidden.
+    expect(result.lostEditability).toEqual([
+      { subject: "片段 10", lost: "溶解转场已烘焙进画面" },
+    ]);
+  });
+
+  it("still refuses when the report names something no decision covers", () => {
+    const bytes = withTransition();
+    // A decision for a different clip leaves the transition undecided.
+    expect(() => migrateLegacy({
+      document: bytes, sourceSha256: sha256Bytes(bytes),
+      assets: [...assets, { id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const }],
+      prerendered: [{
+        legacyClip: 13, subject: "序列 7 视频轨 1 视频片段 13", assetId: "R",
+        sourcePts: [0, 20020], frames: [20, 40], lostEditability: "无",
+      }],
+    })).toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses a decision for a clip the report never mentioned", () => {
+    // Replacing a clip nothing said was a problem would change the work.
+    expect(() => migrateLegacy({
+      document, sourceSha256: sha256,
+      assets: [...assets, { id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const }],
+      prerendered: [{
+        legacyClip: 777, subject: "报告里没有这一项", assetId: "R",
+        sourcePts: [0, 1001], frames: [0, 1], lostEditability: "无",
+      }],
+    })).toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses a rendered asset the caller never registered", () => {
+    const bytes = withTransition();
+    expect(() => migrateLegacy({
+      document: bytes, sourceSha256: sha256Bytes(bytes),
+      assets,
+      prerendered: [{
+        legacyClip: 10, subject: TRANSITION, assetId: "R",
+        sourcePts: [0, 20], frames: [0, 20], lostEditability: "无",
+      }],
+    })).toThrowError(expect.objectContaining({ code: "ASSET_NOT_FOUND" }));
+  });
+});
+
 describe("a migration refuses to lose anything", () => {
   it("refuses when a feature cannot be represented", () => {
     const raw = JSON.parse(new TextDecoder().decode(document));

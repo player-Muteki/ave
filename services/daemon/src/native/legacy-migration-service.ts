@@ -16,7 +16,7 @@ import { sha256Bytes, type ContentAddressedStore } from "@ave/cas";
 import type { Asset } from "@ave/contracts";
 import { probeAsset } from "../media.js";
 import { analyseLegacy, type MigrationReport } from "./legacy-report.js";
-import { migrateLegacy, type MigrateResult } from "./legacy-execute.js";
+import { migrateLegacy, type MigrateResult, type PrerenderedClip } from "./legacy-execute.js";
 
 /** How the legacy project is addressed, without any filesystem path. */
 export interface LegacyRevisionSource {
@@ -79,9 +79,15 @@ export function reportFor(source: LegacyRevisionSource): MigrationReport {
  * carries the frame counts and cut points the plan requires a migration to
  * compare.
  */
-export async function migrateRevision(source: LegacyRevisionSource): Promise<MigrateResult> {
+export async function migrateRevision(
+  source: LegacyRevisionSource,
+  prerendered?: readonly PrerenderedClip[],
+): Promise<MigrateResult> {
   const document = await readLegacyDocument(source);
-  return migrateLegacy({ document, sourceSha256: source.hash, assets: source.assets });
+  return migrateLegacy({
+    document, sourceSha256: source.hash, assets: source.assets,
+    ...(prerendered ? { prerendered } : {}),
+  });
 }
 
 /**

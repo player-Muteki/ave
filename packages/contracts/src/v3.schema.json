@@ -882,6 +882,13 @@
           "minLength": 1,
           "maxLength": 180,
           "pattern": "^[^\\u0000-\\u001f]+$"
+        },
+        "prerendered": {
+          "maxItems": 65536,
+          "type": "array",
+          "items": {
+            "$ref": "urn:ave:v3:NativePrerenderedClip"
+          }
         }
       },
       "required": [
@@ -1137,6 +1144,30 @@
         },
         "resumed": {
           "type": "boolean"
+        },
+        "lostEditability": {
+          "maxItems": 65536,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "subject": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "lost": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              }
+            },
+            "required": [
+              "subject",
+              "lost"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
@@ -1150,7 +1181,8 @@
         "legacySamples",
         "nativeSamples",
         "mapped",
-        "resumed"
+        "resumed",
+        "lostEditability"
       ],
       "additionalProperties": false
     },
@@ -1724,6 +1756,78 @@
           "additionalProperties": false
         }
       ]
+    },
+    "NativePrerenderedClip": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v3:NativePrerenderedClip",
+      "type": "object",
+      "properties": {
+        "legacyClip": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "assetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sourcePts": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "frames": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "lostEditability": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "legacyClip",
+        "subject",
+        "assetId",
+        "sourcePts",
+        "frames",
+        "lostEditability"
+      ],
+      "additionalProperties": false
     },
     "NativeProject": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -246,9 +246,10 @@ export function nativeDispatcher(service: NativeProjectService, legacy?: LegacyR
           nativeSamples: previous.nativeSamples,
           mapped: previous.mapping.length,
           resumed: true,
+          lostEditability: previous.lostEditability,
         } as never;
       }
-      const migrated = await migrateRevision(source);
+      const migrated = await migrateRevision(source, p.prerendered);
       const created = await service.create({
         name: p.name,
         snapshot: migrated.snapshot,
@@ -268,6 +269,8 @@ export function nativeDispatcher(service: NativeProjectService, legacy?: LegacyR
           nativeCuts: migrated.nativeCuts,
           legacySamples: migrated.legacySamples,
           nativeSamples: migrated.nativeSamples,
+          lostEditability: migrated.lostEditability,
+          ...(p.prerendered ? { prerendered: p.prerendered } : {}),
         },
       });
       return {
@@ -282,6 +285,7 @@ export function nativeDispatcher(service: NativeProjectService, legacy?: LegacyR
         nativeSamples: migrated.nativeSamples,
         mapped: migrated.mapping.length,
         resumed: false,
+        lostEditability: migrated.lostEditability,
       } as never;
     },
     // The legacy tool history is shown, never copied into the native project.

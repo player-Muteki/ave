@@ -356,6 +356,42 @@ describe("executing a migration creates a native project", () => {
     expect(record).not.toContain("verdict");
   });
 
+  it("places a clip the user rendered in the legacy environment", async () => {
+    // The transition the native model cannot represent, rendered in the old
+    // environment into media the user registered. The migration places that
+    // result and states what became uneditable.
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    seq.video_tracks[0].transitions = [{ effect: "dissolve" }];
+    const changed = new TextEncoder().encode(JSON.stringify(raw));
+    const withPrerender = nativeDispatcher(service, async () => ({
+      document: changed, hash: sha256Bytes(changed),
+      assets: [...ASSETS, { id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const }],
+    }));
+    const result = await withPrerender(owner(), "native.migration.execute", {
+      project: PROJECT, name: "预渲染",
+      prerendered: [{
+        legacyClip: 10, subject: "序列 7 视频轨 1 转场 dissolve", assetId: "R",
+        sourcePts: [0, 20], frames: [0, 20],
+        lostEditability: "溶解转场已烘焙进画面，无法再调整",
+      }],
+    });
+    const value = result.value as { lostEditability: { subject: string; lost: string }[] };
+    expect(value.lostEditability).toEqual([
+      { subject: "片段 10", lost: "溶解转场已烘焙进画面，无法再调整" },
+    ]);
+  });
+
+  it("refuses a prerender decision for a subject the report never raised", async () => {
+    await expect(dispatch(owner(), "native.migration.execute", {
+      project: PROJECT, name: "无依据",
+      prerendered: [{
+        legacyClip: 10, subject: "报告里没有这一项", assetId: "A",
+        sourcePts: [0, 20], frames: [0, 20], lostEditability: "无",
+      }],
+    })).rejects.toMatchObject({ code: "NEEDS_RECONCILIATION" });
+  });
+
   it("refuses media the caller never registered", async () => {
     const unregistered = nativeDispatcher(service, async () => ({
       document, hash: sha256Bytes(document), assets: [],

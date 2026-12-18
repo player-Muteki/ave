@@ -38,6 +38,15 @@ export const MigrationRecordSchema = z.strictObject({
   /** Audio length on each side, in samples at the sequence's own rate. */
   legacySamples: z.int().nonnegative(),
   nativeSamples: z.int().nonnegative(),
+  /**
+   * What each clip the user rendered in the legacy environment can no longer
+   * do. It is stored with the record so a resumed migration reports the same
+   * loss the first run did.
+   */
+  lostEditability: z.array(z.strictObject({
+    subject: z.string().min(1).max(512),
+    lost: z.string().min(1).max(2048),
+  })).max(65536).default([]),
   createdAt: z.int(),
 });
 

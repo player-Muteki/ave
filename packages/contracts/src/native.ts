@@ -328,9 +328,34 @@ export const NativeMigrationReportSchema = z.strictObject({
   entries: z.array(NativeMigrationEntrySchema).max(1_000_000),
 });
 
+/**
+ * A clip the user had rendered in the legacy environment.
+ *
+ * The plan allows an effect that cannot be converted losslessly to be rendered
+ * in the old environment into media that carries its original source. The
+ * rendering happens there and is the user's decision; what the migration does is
+ * place the result and record what became uneditable.
+ */
+export const NativePrerenderedClipSchema = z.strictObject({
+  /** The legacy clip this stands in for. */
+  legacyClip: z.int().positive(),
+  /** The report subject this decision answers, exactly as the report named it. */
+  subject: z.string().min(1).max(512),
+  /** The registered asset that shows the rendered result. */
+  assetId: z.string().min(1).max(128),
+  /** Source interval in the asset's own time base. */
+  sourcePts: z.tuple([z.int().nonnegative(), z.int().positive()]),
+  /** Output interval in sequence frames. */
+  frames: z.tuple([z.int().nonnegative(), z.int().positive()]),
+  /** What was lost, in the user's terms. */
+  lostEditability: z.string().min(1).max(2048),
+});
+
 export const NativeMigrationExecuteSchema = NativeMigrationRefSchema.extend({
   /** The name the migrated project gets. */
   name: z.string().trim().min(1).max(180).regex(/^[^\u0000-\u001f]+$/),
+  /** The clips the user had rendered in the legacy environment. */
+  prerendered: z.array(NativePrerenderedClipSchema).max(65536).optional(),
 });
 
 export const NativeMigrationResultSchema = z.strictObject({
@@ -351,6 +376,11 @@ export const NativeMigrationResultSchema = z.strictObject({
   mapped: z.int().nonnegative(),
   /** True when an earlier run of the same migration already produced this project. */
   resumed: z.boolean(),
+  /** What each prerendered clip can no longer do. */
+  lostEditability: z.array(z.strictObject({
+    subject: z.string().min(1).max(512),
+    lost: z.string().min(1).max(2048),
+  })).max(65536),
 });
 
 /**

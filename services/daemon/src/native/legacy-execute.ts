@@ -93,6 +93,37 @@ const engineSequence = z.looseObject({
   audio: z.array(engineTrack),
 });
 
+/**
+ * A clip the user had rendered in the legacy environment because it could not
+ * be carried across.
+ *
+ * The plan allows this: an effect that cannot be converted losslessly may be
+ * rendered in the old environment into media that carries its original source.
+ * The rendering is the user's decision and happens there; what this migration
+ * does is place the result and record, per clip, what became uneditable.
+ */
+export interface PrerenderedClip {
+  /** The legacy clip this stands in for. */
+  readonly legacyClip: number;
+  /**
+   * The report subject this decision answers, exactly as the report named it.
+   *
+   * A transition is reported against the track it sits on, not against a clip,
+   * so which clip a rendering stands in for cannot be inferred from the subject.
+   * Naming the subject here keeps the decision tied to what the report said
+   * cannot be carried, rather than to a clip number that happened to be nearby.
+   */
+  readonly subject: string;
+  /** The registered asset that shows the rendered result. */
+  readonly assetId: string;
+  /** Source interval in the asset's own time base. */
+  readonly sourcePts: readonly [number, number];
+  /** Output interval in sequence frames. */
+  readonly frames: readonly [number, number];
+  /** What was lost, in the user's terms. */
+  readonly lostEditability: string;
+}
+
 export interface MigrateOptions {
   /** The legacy document, read from a copy. */
   readonly document: Uint8Array;
@@ -106,6 +137,13 @@ export interface MigrateOptions {
     videoTimeBase: readonly [number, number];
     audioRate?: number;
   }[];
+  /**
+   * Clips the user had rendered in the legacy environment, keyed by the
+   * subject the report named. An entry here is the user's decision for that
+   * subject; a subject the report calls unsupported and that has no entry here
+   * still stops the migration.
+   */
+  readonly prerendered?: readonly PrerenderedClip[];
 }
 
 export interface MigrateResult {
@@ -126,6 +164,11 @@ export interface MigrateResult {
    */
   readonly legacySamples: number;
   readonly nativeSamples: number;
+  /**
+   * What each clip the user rendered in the legacy environment can no longer
+   * do. The plan requires the lost editability to be stated, not hidden.
+   */
+  readonly lostEditability: readonly { subject: string; lost: string }[];
 }
 
 /**
@@ -230,11 +273,29 @@ function pairClips(sequence: LegacySequence): { video: LegacyClip; audio?: Legac
  */
 export function migrateLegacy(options: MigrateOptions): MigrateResult {
   const report = analyseLegacy(options.document, options.sourceSha256);
-  if (report.counts.unsupported > 0) {
+  // A subject the user rendered in the legacy environment is their decision for
+  // that subject. Everything the report still calls unsupported has no decision
+  // behind it and stops the migration, because dropping it would be silent.
+  const decided = new Set((options.prerendered ?? []).map(clip => clip.subject));
+  const undecided = report.entries.filter(entry =>
+    entry.category === "unsupported" && !decided.has(entry.subject));
+  if (undecided.length) {
     editorFailure(
       "NEEDS_RECONCILIATION",
-      `迁移会丢弃 ${report.counts.unsupported} 项无法转换的内容；未选择时保留旧工程，禁止静默丢弃`,
+      `迁移会丢弃 ${undecided.length} 项无法转换的内容；未选择时保留旧工程，禁止静默丢弃：` +
+        undecided.map(entry => entry.subject).join("、"),
     );
+  }
+  // A decision that answers a subject the report never raised is refused rather
+  // than applied: it would replace a clip nothing said was a problem.
+  const reported = new Set(report.entries.map(entry => entry.subject));
+  for (const clip of options.prerendered ?? []) {
+    if (!reported.has(clip.subject)) {
+      editorFailure(
+        "NEEDS_RECONCILIATION",
+        `预渲染决定指向的报告项「${clip.subject}」不存在；没有依据的替换会改变成片`,
+      );
+    }
   }
   // Two kinds of entry the report calls "needs a decision" are resolved by
   // this migration itself rather than by the user:
@@ -269,7 +330,31 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
 
   const clips: unknown[] = [];
   const legacyCuts: number[] = [];
+  const prerendered = new Map((options.prerendered ?? []).map(clip => [clip.legacyClip, clip]));
+  /** What each prerendered clip can no longer do, so a reviewer can see it. */
+  const losses: { subject: string; lost: string }[] = [];
   for (const { video } of pairs) {
+    const stand = prerendered.get(video.id);
+    if (stand) {
+      // The user rendered this clip in the legacy environment. Its picture and
+      // sound come from that rendering, so the native clip shows the asset
+      // instead of the legacy source, and what became uneditable is recorded.
+      const asset = options.assets.find(candidate => candidate.id === stand.assetId);
+      if (!asset) {
+        editorFailure("ASSET_NOT_FOUND", `预渲染片段 ${video.id} 引用的素材 ${stand.assetId} 未登记`);
+      }
+      const [from, to] = stand.sourcePts;
+      const [start, end] = stand.frames;
+      clips.push({
+        id: `legacy-${video.id}`,
+        assetId: asset.id,
+        sourcePts: [formatExactInteger(BigInt(from)), formatExactInteger(BigInt(to))],
+        frames: [start, end],
+      });
+      losses.push({ subject: `片段 ${video.id}`, lost: stand.lostEditability });
+      if (start > 0) legacyCuts.push(start);
+      continue;
+    }
     const asset = byLegacyItem.get(video.item);
     if (!asset) {
       editorFailure("ASSET_NOT_FOUND", `旧工程片段 ${video.id} 引用的素材 ${video.item} 未登记`);
@@ -373,6 +458,7 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
     nativeCuts: [...new Set(nativeCuts)],
     legacySamples,
     nativeSamples,
+    lostEditability: losses,
   };
 }
 
