@@ -254,6 +254,28 @@ def check() -> list[str]:
     for field, value in {"sandbox": "true", "contextIsolation": "true", "nodeIntegration": "false"}.items():
         if set(re.findall(rf"\b{field}:\s*(\w+)", desktop)) != {value}:
             errors.append(f"Insecure Electron setting {field}")
+
+    # The plan forbids dual writing: a legacy project and a native one keep
+    # separate tables and neither side writes the other's. The two stores are
+    # told apart by the table names they use, so a statement in the wrong module
+    # is the thing to catch.
+    native_tables = ("native_projects", "native_branches", "native_revisions", "native_candidates",
+                     "native_idempotency", "native_redo", "native_migrations", "native_staging", "native_jobs")
+    legacy_tables = ("projects", "revisions", "archived_projects", "turns", "messages", "self_review", "events", "jobs")
+    for path in sorted((ROOT / "services/daemon/src/native").rglob("*.ts")):
+        text = path.read_text()
+        for table in legacy_tables:
+            # A statement that writes a legacy table from the native backend.
+            if re.search(rf"(?:INSERT INTO|UPDATE|DELETE FROM)\s+{table}\b", text):
+                errors.append(f"{path.relative_to(ROOT)}: the native backend writes the legacy table {table}")
+    for name in ("filmcraft.ts", "cut.ts", "store.ts", "studio.ts", "delivery.ts", "export-document.ts"):
+        path = ROOT / "services/daemon/src" / name
+        if not path.is_file():
+            continue
+        text = path.read_text()
+        for table in native_tables:
+            if re.search(rf"(?:INSERT INTO|UPDATE|DELETE FROM)\s+{table}\b", text):
+                errors.append(f"{path.relative_to(ROOT)}: the legacy path writes the native table {table}")
     return errors
 
 
