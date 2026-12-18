@@ -240,7 +240,6 @@ main[data-pane="review"] .work .chat { display: none }
 }
 .clip-link svg { flex: none }
 .work:has(> .clip-panel) { container: clip-work / inline-size; position: relative; --split:clamp(320px,var(--chat-width,54%),100% - 380px); grid-template-columns:var(--split) minmax(0,1fr) }
-.work:has(> .clip-panel[data-wide=true]) { --split:max(360px,36%) }
 .clip-panel {
   container: review / inline-size;
   display: grid; grid-template-rows: 46px minmax(0,1fr); min-width: 0;
@@ -312,7 +311,6 @@ main[data-pane="review"] .work .chat { display: none }
   .work:has(> .clip-panel) > .chat { grid-column: 1/-1; visibility: hidden }
   .clip-panel { position: absolute; inset: 0; z-index: 1; border: none }
   .clip-panel > header { padding-inline: 50px }
-  .clip-panel > header button:last-child { visibility: hidden }
 }
 
 .pin-hint { display:block; padding:4px 8px 12px; color:var(--muted) }

@@ -1,10 +1,10 @@
 import {useEffect,useState} from "react";
-import {Lock,LockOpen,History,Save,Play,Download,X,Check} from "lucide-react";
+import {Lock,LockOpen,Play,Download,X,Check} from "lucide-react";
 import {IconButton,Modal} from "../ui.js";
 import {without} from "./cut-session.js";
 import {renderRange} from "./range-export.js";
 
-function ExportDialog({clip,base,range,close,stamp}) {
+export function ExportDialog({clip,base,range,close,stamp}) {
   const [result,set]=useState(null);
   const [error,warn]=useState("");
   useEffect(()=>{
@@ -25,9 +25,7 @@ function ExportDialog({clip,base,range,close,stamp}) {
 
 export function Collaboration({session,base,range,stamp,seek,preview,editing}) {
   const [panel,open]=useState("");
-  const {candidate,compare,versions}=session.read();
-  const versionIndex=versions.indexOf(base);
-  const dirty=versionIndex<0;
+  const {candidate,compare}=session.read();
   const [a,b]=range;
   const locked=!without([range],base.locks).length;
   const close=()=>open("");
@@ -48,10 +46,6 @@ export function Collaboration({session,base,range,stamp,seek,preview,editing}) {
       <IconButton label="导出选区" icon={Download} disabled={editing || !!candidate}
         onClick={()=>{seek(a);open("export");}}/>
       <span className="grow"/>
-      <button type="button" aria-label="版本历史" title="版本历史" disabled={editing || !!candidate}
-        onClick={()=>open("history")}><History/>{dirty ? "草稿" : "v"+(versions.length-versionIndex)}</button>
-      <button type="button" className={dirty ? "primary" : undefined} disabled={!dirty || editing || !!candidate}
-        onClick={()=>session.checkpoint()}><Save/>暂存</button>
     </div>
     {candidate && <div className="cut-decision">
       <div><b>AI 候选 · {candidate.label}</b>{candidate.skipped && <small>已跳过保护区间</small>}
@@ -66,13 +60,6 @@ export function Collaboration({session,base,range,stamp,seek,preview,editing}) {
         <button className="primary" onClick={()=>session.save(candidate.patch,"AI · "+candidate.label)}><Check/>采纳</button>
       </div>
     </div>}
-    {panel==="history" && <Modal title="版本历史" close={close}><div className="cut-versions">
-      {versions.map((v,i)=><div key={versions.length-i}><b>v{versions.length-i}</b><span>{v.label}</span>
-        <small>{v.parts.length} 段 · {v.captions.length} 条字幕</small>
-        {v===base ? <small>当前</small> : <button onClick={()=>{
-          session.save(v,"恢复自 v"+(versions.length-i));seek(v.parts[0][0]);close();
-        }}>恢复</button>}</div>)}
-    </div></Modal>}
     {panel==="export" && <ExportDialog {...{base,clip:session.clip,range,close,stamp}}/>}
   </div>;
 }

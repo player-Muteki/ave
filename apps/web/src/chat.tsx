@@ -1,7 +1,7 @@
 import { previousPreviews, type PreviewRef } from "./chat-preview.js";
 import { VideoText, VideoAttachment, VideoPanel, type Clip, type OpenClip } from "./chat-video.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Activity, Aperture, ArrowUp, Bot, Check, Ellipsis, X, ChevronDown, Clapperboard, ShieldAlert, ShieldCheck, Plus,
+import { PanelRight, Activity, Aperture, ArrowUp, Bot, Check, Ellipsis, X, ChevronDown, Clapperboard, ShieldAlert, ShieldCheck, Plus,
   Square, Terminal, Copy, Reply } from "lucide-react";
 import { ReviewFrames } from "./review.jsx";
 import { terminal, type ChatMessage, type Job, type Project, type Prompt, type Review, type Result } from "@ave/contracts";
@@ -107,8 +107,9 @@ export function Chat({ closeLast, active, p, state, run, send, settings, fork, j
   catalog?: Result<"model.catalog">; model: string; setModel(id: string): void;
 }) {
   const [clip, setClip] = useState<Clip>();
+  const [lastClip, rememberClip] = useState<Clip | undefined>(clip);
   const trigger = useRef<HTMLButtonElement | null>(null);
-  const open: OpenClip = (video, button) => { trigger.current = button; setClip(video); };
+  const open: OpenClip = (video, button) => { trigger.current = button; rememberClip({...video,historyOpen:undefined}); setClip(video); };
   const close = useCallback(() => { setClip(undefined); trigger.current?.focus({preventScroll:true}); }, []);
   useEffect(() => { if (!active) setClip(undefined); }, [active]);
   const models = catalog?.models ?? [];
@@ -228,6 +229,8 @@ export function Chat({ closeLast, active, p, state, run, send, settings, fork, j
       </nav>
         <IconButton icon={Plus} label="新建分支" disabled={busy} onClick={fork}/>
         <IconButton icon={Ellipsis} label="所有对话" popoverTarget="branch-list" aria-haspopup="true"/>
+        <IconButton icon={PanelRight} label={clip?"收起视频侧栏":"展开视频侧栏"} aria-expanded={!!clip}
+          onClick={()=>clip ? close() : lastClip ? setClip(lastClip) : setClip({name:"",url:""})}/>
         <div id="branch-list" ref={branchMenu} popover="auto">
           {p.branches.map(b => <button key={b.id} disabled={busy} onClick={() => selectBranch(b.id)}>
             <span className="truncate">{b.name}</span>{b.id === p.activeBranch && <Check aria-hidden/>}
@@ -313,6 +316,6 @@ export function Chat({ closeLast, active, p, state, run, send, settings, fork, j
       </div>
     </form>
   </section>
-  {active && clip && <VideoPanel key={clip.url + clip.name} clip={clip} close={close} quote={reply} project={p} model={model}/>}
+  {active && clip && <VideoPanel key={clip.url + clip.name + (clip.historyOpen??0)} open={open} clip={clip} close={close} quote={reply} project={p} model={model}/>}
   </>;
 }

@@ -226,8 +226,10 @@ function installActions() {
 async function run() {
   const web = join(root, "apps/web/dist");
   protocol.handle("ave", request => handle(request, web, () => host.connection(), home));
-  session.defaultSession.setPermissionRequestHandler((_web, _permission, decide) => decide(false));
-  session.defaultSession.setPermissionCheckHandler(() => false);
+  session.defaultSession.setPermissionRequestHandler((web, permission, decide, details) =>
+    decide(permission === "fullscreen" && web === main?.webContents && web.getURL() === entry && details.isMainFrame));
+  session.defaultSession.setPermissionCheckHandler((web, permission) =>
+    permission === "fullscreen" && !!web && web === main?.webContents && web.getURL() === entry);
   session.defaultSession.on("will-download", (event, item, sender) => {
     const name = basename(item.getFilename());
     const preview = name.endsWith(".webm") && item.getMimeType() === "video/webm";
