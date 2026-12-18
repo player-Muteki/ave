@@ -129,4 +129,25 @@ AVE_TEST_NATIVE=1 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" node_mod
 AVE_SMOKE_CRASH=1 bash scripts/helpers/desktop-x11.sh
 ```
 
+### 旧工程迁移
+
+迁移不需要 FilmCraft：`.fcproj` 文档自带片段的位置、源区间、变速与倒放，迁移直接读文档并采用旧引擎同一套换算。两条协议版本 3 的方法经 Daemon 暴露：
+
+| 方法 | 角色 | 作用 |
+| --- | --- | --- |
+| `native.migration.report` | viewer | 在副本上逐对象列出可精确迁移、需用户选择与暂不支持的内容，不写任何东西 |
+| `native.migration.execute` | owner | 执行迁移并新建原生工程；旧工程只读 |
+
+- 方法按工程与修订编号引用旧工程，**不接受宿主路径**；素材按修订已登记的内容哈希读取，原片不会被打开或修改。
+- 迁移结果随新工程保存原件哈希、迁移器版本与对象映射。同一源哈希与迁移器版本再次执行时返回已提交的工程，不会产生第二个。
+- 报告拒绝的内容包括：字幕、蒙版、关键帧、非默认效果值、生成素材、尺寸与序列不同的素材、轨道音量与静音、时间线间隙、转场，以及倒放且变速的片段。这些不会静默丢弃。
+- 迁移能精确携带的内容、拒绝原因与等价性证据见 [P7 验收记录](research/acceptance/p7.md)。
+
+```sh
+npx vitest run services/daemon/test/native-legacy-report.test.ts     # 报告逐对象分类
+npx vitest run services/daemon/test/native-legacy-execute.test.ts    # 执行与引擎等价性
+npx vitest run services/daemon/test/native-legacy-render.test.ts     # 渲染后逐帧读回
+npx vitest run services/daemon/test/native-migration-rpc.test.ts     # 入口权限与恢复
+```
+
 用 `python3 -I -B scripts/check_keyring.py` 可在隔离的 Secret Service 下测试凭据生命周期。默认单元测试不会自动下载模型。真实设备、GPU、在线账号、推送及发行签名需单独验收。桌面包产物在 `dist/release/`，各平台构建和校验见[安装包流程](.github/workflows/native-installers.yml)。
