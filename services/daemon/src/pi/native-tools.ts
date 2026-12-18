@@ -268,7 +268,7 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
         tailClipId: Type.Optional(Type.String()),
       }), { minItems: 1, maxItems: 4096 }),
     }, { additionalProperties: false }),
-    async execute(_id, input) {
+    async execute(_id, input, signal) {
       // The permission hook refuses a foreign candidate and plan mode before
       // the tool runs. The body checks again, because a tool body that trusts
       // its caller is one refactor away from being reachable directly.
@@ -278,6 +278,9 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
       if (input.candidate !== ctx.candidateId) {
         editorFailure("PERMISSION_DENIED", "只能修改本轮被分配的候选");
       }
+      // A cancelled turn must not still write. Checking here means a batch
+      // that was abandoned mid-flight leaves the candidate where it was.
+      signal?.throwIfAborted();
       const operations = OperationList.parse(input.operations);
       const result = await ctx.service.editCandidate({
         project: ctx.projectId,
@@ -286,6 +289,7 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
         expectedVersion: ctx.candidateVersion,
         ...(input.label ? { label: input.label } : {}),
         operations,
+        signal,
       });
       // The turn's view of the candidate moves with it, so the next batch is
       // based on what this one produced.

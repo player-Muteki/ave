@@ -131,12 +131,37 @@ export class NativeProjectService {
     expectedVersion: number;
     label?: string;
     operations: unknown;
-  }): Promise<{ candidate: Candidate; apply: ApplyResult }> {
+    signal?: AbortSignal;
+  }): Promise<{ candidate: Candidate; apply: ApplyResult; replayed: boolean }> {
     return this.writers.run(`${input.project}:candidate:${input.candidate}`, async () => {
       const candidate = this.candidates.get(input.project, input.candidate);
       if (candidate.status !== "open") {
         editorFailure("WORKFLOW_STATE", `候选已是 ${candidate.status} 状态，不能再修改`);
       }
+      // The key identifies the request by its operations only. A retry arrives
+      // with a newer expected version, because the first attempt moved the
+      // candidate, so including the version would make every retry look like
+      // a different request and defeat the whole point.
+      const requestHash = sha256Json({ operations: input.operations });
+      // A repeated request id returns what it already produced. A model repeats
+      // a call when a reply is lost, and applying it twice would advance the
+      // candidate for a request the user only made once.
+      const previous = this.candidates.idempotency(input.requestId, candidate.id);
+      if (previous) {
+        if (previous.requestHash !== requestHash) {
+          editorFailure("IDEMPOTENCY_CONFLICT", "同一请求编号不能用于不同的操作内容");
+        }
+        const committed = this.candidates.revision(candidate.id, previous.revision);
+        if (committed) {
+          const after = await this.snapshots.read(committed.blob);
+          return {
+            candidate: this.candidates.get(input.project, input.candidate),
+            apply: { snapshot: after, diff: [], affected: [], anchorMap: [], created: [] },
+            replayed: true,
+          };
+        }
+      }
+      input.signal?.throwIfAborted();
       const baseRevision = this.candidates.revision(candidate.id, candidate.head);
       const before = await this.snapshots.read(
         baseRevision?.blob ?? this.projects.revision(input.project, candidate.head).blob,
@@ -179,7 +204,8 @@ export class NativeProjectService {
       const next = this.candidates.append(
         candidate, revision, input.expectedVersion, input.operations as unknown[],
       );
-      return { candidate: next, apply: result };
+      this.candidates.recordIdempotency(input.requestId, candidate.id, requestHash, revision.id);
+      return { candidate: next, apply: result, replayed: false };
     });
   }
 

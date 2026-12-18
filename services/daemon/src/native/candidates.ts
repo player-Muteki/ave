@@ -93,6 +93,11 @@ export class CandidateStore {
       -- do not collide over a copy of the same revision.
       CREATE INDEX IF NOT EXISTS native_candidate_revisions_by_candidate
         ON native_candidate_revisions(candidate, created);
+      CREATE TABLE IF NOT EXISTS native_candidate_idempotency (
+        request_id TEXT NOT NULL, candidate TEXT NOT NULL REFERENCES native_candidates(id),
+        request_hash TEXT NOT NULL, revision TEXT NOT NULL,
+        PRIMARY KEY (request_id, candidate)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS native_candidate_operations (
         revision TEXT PRIMARY KEY REFERENCES native_candidate_revisions(id),
         candidate TEXT NOT NULL REFERENCES native_candidates(id),
@@ -240,6 +245,25 @@ export class CandidateStore {
     const rows = this.db.prepare("SELECT id FROM native_candidate_revisions WHERE candidate=? ORDER BY created, rowid")
       .all(candidate.id) as { id: string }[];
     return rows.map(row => row.id);
+  }
+
+  /**
+   * The revision a request id already produced, if any.
+   *
+   * A model repeats a call when a reply is lost. Without this the same batch
+   * would be applied twice, and the candidate would advance for a request the
+   * user only made once.
+   */
+  idempotency(requestId: string, candidate: string): { requestHash: string; revision: string } | undefined {
+    const row = this.db.prepare(
+      "SELECT request_hash, revision FROM native_candidate_idempotency WHERE request_id=? AND candidate=?",
+    ).get(requestId, candidate) as { request_hash: string; revision: string } | undefined;
+    return row ? { requestHash: row.request_hash, revision: row.revision } : undefined;
+  }
+
+  recordIdempotency(requestId: string, candidate: string, requestHash: string, revision: string): void {
+    this.db.prepare("INSERT OR REPLACE INTO native_candidate_idempotency VALUES(?,?,?,?)")
+      .run(requestId, candidate, requestHash, revision);
   }
 
   /** Every revision blob a candidate references, so collection keeps an open candidate. */
