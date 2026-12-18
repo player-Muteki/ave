@@ -7,17 +7,19 @@
  * the backup with the real legacy engine and checks it is a real picture rather
  * than a placeholder.
  */
-import { mkdtemp, cp, readFile, rm } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ContentAddressedStore, sha256Bytes } from "@ave/cas";
 import { backupLegacyProject } from "../src/native/legacy-backup.js";
+import { binaries } from "../src/process.js";
 
 const FIXTURE = new URL("./fixtures/legacy-retimed.fcproj", import.meta.url).pathname;
-const MEDIA = ".tools/refactor/synth.mp4";
-const ENGINE = ".tools/filmcraft-0.21.1-linux-x86_64/bin/filmcraft-cli";
+const WIDTH = 320;
+const HEIGHT = 180;
+const FRAMES = 48;
 
 const directories: string[] = [];
 let root: string;
@@ -31,9 +33,47 @@ afterEach(async () => {
   while (directories.length) await rm(directories.pop()!, { recursive: true, force: true });
 });
 
+/**
+ * Media the fixture's document names, produced here rather than read from the
+ * working tree: a test that needs a file the repository does not carry passes
+ * on one machine and fails on a clean one.
+ */
+async function makeMedia(file: string): Promise<void> {
+  const raw = join(file, "..", "source.rgb");
+  const frames = Array.from({ length: FRAMES }, (_, ordinal) => {
+    const buffer = Buffer.alloc(WIDTH * HEIGHT * 3);
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < WIDTH; x++) {
+        const offset = (y * WIDTH + x) * 3;
+        // A per-pixel varied picture, so a real frame is distinguishable from
+        // the flat offline slate the engine renders when media is missing.
+        // A smooth gradient would survive scaling as only a few hundred
+        // colours and look like the slate.
+        const noise = (x * 73856093) ^ (y * 19349663) ^ (ordinal * 83492791);
+        buffer[offset] = noise & 255;
+        buffer[offset + 1] = (noise >> 8) & 255;
+        buffer[offset + 2] = (noise >> 16) & 255;
+      }
+    }
+    return buffer;
+  });
+  await writeFile(raw, Buffer.concat(frames));
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(binaries.ffmpeg, [
+      "-nostdin", "-v", "error", "-xerror",
+      "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${WIDTH}x${HEIGHT}`,
+      "-framerate", "24000/1001", "-i", raw,
+      "-c:v", "ffv1", "-pix_fmt", "bgr0", "-video_track_timescale", "24000",
+      "-y", file,
+    ], { stdio: "ignore" });
+    child.on("error", reject);
+    child.on("close", code => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited ${code}`))));
+  });
+}
+
 /** Render one program frame with the real legacy engine. */
 function renderFrame(project: string, dataDir: string, out: string): Uint8Array {
-  execFileSync(ENGINE, [
+  execFileSync(binaries.filmcraft, [
     "--compact", "--data-dir", dataDir, "--project", project,
     "exec", "file.exportFrame",
     JSON.stringify({ format: "png", target: "program", depth: 8, path: out, time: 0 }),
@@ -43,18 +83,10 @@ function renderFrame(project: string, dataDir: string, out: string): Uint8Array 
 
 /** The frame's pixels, so a comparison is about the picture and not the file. */
 function decode(file: string): Uint8Array {
-  return execFileSync(".tools/ffmpeg-9.1/bin/ffmpeg", [
+  return execFileSync(binaries.ffmpeg, [
     "-nostdin", "-v", "error", "-i", file, "-frames:v", "1",
     "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
   ], { maxBuffer: 64 * 1024 * 1024 });
-}
-
-function distinctColours(pixels: Uint8Array): number {
-  const seen = new Set<string>();
-  for (let i = 0; i + 2 < pixels.length; i += 3) {
-    seen.add(`${pixels[i]},${pixels[i + 1]},${pixels[i + 2]}`);
-  }
-  return seen.size;
 }
 
 describe("the legacy engine opens a backup", () => {
@@ -63,7 +95,7 @@ describe("the legacy engine opens a backup", () => {
     await cas.initialize();
     const document = new Uint8Array(await readFile(FIXTURE));
     const source = join(root, "synth.mp4");
-    await cp(MEDIA, source);
+    await makeMedia(source);
     const blob = await cas.importFile(source, "video/mp4");
 
     const taken = await backupLegacyProject({
@@ -81,7 +113,7 @@ describe("the legacy engine opens a backup", () => {
     expect(taken.media).toBe(1);
 
     // The engine reads the backup and reports the same clips the document has.
-    const inspected = execFileSync(ENGINE, [
+    const inspected = execFileSync(binaries.filmcraft, [
       "--compact", "--data-dir", join(root, "data"),
       "--project", join(taken.directory, "project.fcproj"), "run", "-",
     ], { input: JSON.stringify({ id: "sequence.inspect" }) + "\n", encoding: "utf8", timeout: 180_000 });
@@ -91,12 +123,26 @@ describe("the legacy engine opens a backup", () => {
       .map((clip: Record<string, number>) => [clip.clip, clip.item, clip.startFrame, clip.endFrame]);
     expect(clips).toEqual([[10, 8, 0, 20], [13, 8, 20, 40]]);
 
-    // The frame it renders is the source picture. The same project without its
-    // media beside it renders the offline slate, which is flat: so a backup that
-    // lost its media would show far fewer colours than the real frame does.
-    const fromBackup = renderFrame(join(taken.directory, "project.fcproj"), join(root, "data"), join(root, "backup.png"));
-    const offline = renderFrame(FIXTURE, join(root, "data2"), join(root, "offline.png"));
-    expect(fromBackup.length).toBe(offline.length);
-    expect(distinctColours(fromBackup)).toBeGreaterThan(distinctColours(offline) * 4);
+    // The frame the backup renders is the frame the same project renders when
+    // the media sits beside it. That is the real test: a backup that lost its
+    // media renders the offline slate instead, which differs pixel for pixel.
+    const fromBackup = renderFrame(
+      join(taken.directory, "project.fcproj"), join(root, "data"), join(root, "backup.png"),
+    );
+    // The same document with the same media beside it, which is what the
+    // original project looked like before any migration.
+    const beside = join(root, "beside");
+    await mkdir(beside, { recursive: true });
+    await writeFile(join(beside, "project.fcproj"), document);
+    await link(source, join(beside, "synth.mp4"));
+    const fromOriginal = renderFrame(
+      join(beside, "project.fcproj"), join(root, "data2"), join(root, "original.png"),
+    );
+    expect(fromBackup.length).toBe(fromOriginal.length);
+    expect(Buffer.compare(Buffer.from(fromBackup), Buffer.from(fromOriginal))).toBe(0);
+    // And it is a real picture, not the flat offline slate the engine renders
+    // for a clip whose media is missing.
+    const offline = renderFrame(FIXTURE, join(root, "data3"), join(root, "offline.png"));
+    expect(Buffer.compare(Buffer.from(fromBackup), Buffer.from(offline))).not.toBe(0);
   }, 300_000);
 });
