@@ -1,31 +1,33 @@
 import * as SecureStore from "expo-secure-store";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, BackHandler, FlatList, Keyboard, Modal, Pressable, StyleSheet, Text, TextInput, View, type ListRenderItemInfo } from "react-native";
-import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, Pin, SquarePen, Ellipsis, Film, ListFilter, Monitor, ScanLine, Search, Timer, X } from "lucide-react-native";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, BackHandler, FlatList, Keyboard, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ChevronDown, ArrowLeft, Folder, MessageCircle, Pin, SquarePen, Ellipsis, Film,  Monitor, ScanLine, Search,  X } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { statusText } from "@ave/client-sdk";
+import { EditorError, type Project, type ProjectRow } from "@ave/contracts";
 import { Button, type Run } from "./controls.js";
 import type { Fleet, HostRow } from "./fleet.js";
-import { groups, projects, type Filter, type Item, type Row } from "./home.js";
+import { projects } from "./home.js";
 import { register } from "./notifications.js";
 import { Pair, Welcome } from "./pairing.js";
 import { BottomSheet, IconButton, MenuItem } from "./surface.js";
 import { theme, ui } from "./theme.js";
+
+function summary({ id, name, version, activeBranch, branches }: Pick<Project, "id" | "name" | "version" | "activeBranch" | "branches">) {
+  return { id, name, version, activeBranch, branches };
+}
 
 type OpenProject = (key: string, id: string) => void;
 function Station({ host, fleet, run }: { host: HostRow; fleet: Fleet; run: Run }) {
   const [show, toggle] = useState(false);
   const [updating, update] = useState(false);
   const subscribed = host.subscribed;
+  const [confirm, setConfirm] = useState(false);
   function forget() {
-    Alert.alert("从本机移除 " + host.name + "？", "手机将清除连接信息。工作站上的设备授权可在电脑端吊销。", [
-      { text: "取消", style: "cancel" },
-      { text: "移除", style: "destructive", onPress: () => run(async () => {
-        const session = fleet.session(host.key);
-        if (host.connected && subscribed) await session.notifications(null).catch(() => {});
-        await fleet.remove(host.key);
-      }) },
-    ]);
+    run(async () => {
+      const session = fleet.session(host.key);
+      if (host.connected && subscribed) await session.notifications(null).catch(() => {});
+      await fleet.remove(host.key);
+    });
   }
   const connection = host.problem || (host.connected ? "已连接" : "连接中");
   return <>
@@ -47,7 +49,12 @@ function Station({ host, fleet, run }: { host: HostRow; fleet: Fleet; run: Run }
           finally { update(false); }
         })}>{subscribed ? "关闭锁屏通知" : "开启锁屏通知"}</Button>
         {!host.connected && <Button onPress={() => fleet.resume()}>重连</Button>}
-        <Button kind="danger" onPress={forget}>从本机移除</Button>
+        <Button kind="danger" onPress={() => setConfirm(true)}>从本机移除</Button>
+        {confirm && <View style={ui.pad}>
+          <Text style={ui.text}>移除后需要重新扫码连接这台电脑。</Text>
+          <Button kind="danger" onPress={forget}>确认移除</Button>
+          <Button onPress={() => setConfirm(false)}>取消</Button>
+        </View>}
       </View>
     </BottomSheet>}
     {!!host.library.error && <Text style={ui.error}>{host.library.error}</Text>}
@@ -56,182 +63,194 @@ function Station({ host, fleet, run }: { host: HostRow; fleet: Fleet; run: Run }
   </>;
 }
 
-const ProjectItem = memo(function ProjectItem({ project, host, status, open }: Item & { open: OpenProject }) {
-  const date = new Date(project.updatedAt);
-  const when = date.toDateString() === new Date().toDateString()
-    ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
-    : date.toLocaleDateString([], { month: "short", day: "numeric" });
-  const { value, detail } = status;
-  const color = value === "waiting" ? theme.warn : value === "running" || value === "queued" ? theme.accent
-    : value === "failed" ? theme.danger : value === "succeeded" ? theme.ok : theme.secondary;
-  const Icon = value === "waiting" || value === "failed" ? CircleAlert : value === "running" || value === "queued"
-    ? Timer : value === "succeeded" ? CircleCheck : Film;
-  const label = detail || (value && statusText[value]);
-  return <Pressable accessibilityRole="button" style={({ pressed }) => [styles.project, pressed && styles.pressed]}
-    onPress={() => { Keyboard.dismiss(); open(host.key, project.id); }}>
-    <View style={[styles.mark, { backgroundColor: color + "14" }]}>
-      <Icon size={19} color={color} strokeWidth={1.7}/>
-    </View>
-    <View style={ui.grow}>
-      <View style={ui.row}>
-        <Text style={[ui.heading, ui.grow]} numberOfLines={1}>{project.name}</Text>
-        <Text style={ui.small}>{when}</Text>
-      </View>
-      <View style={styles.meta}>
-        <Text numberOfLines={1} style={[ui.small, styles.hostName]}>{host.name} · v{project.version}</Text>
-        {!host.connected ? <Text style={ui.warning}>重连中</Text> : !!label &&
-          <Text numberOfLines={1} style={[ui.small, styles.detail, { color }]}>{label}</Text>}
-      </View>
-    </View>
-  </Pressable>;
-});
-
 export function Workstations({ hosts, fleet, run, open, loading, current, visible, close, autoLoad, toggleAutoLoad }: {
   autoLoad?: boolean; toggleAutoLoad?(): void;
   current?: string; visible?: boolean; close?(): void;
   hosts: HostRow[]; fleet: Fleet; run: Run; open: OpenProject; loading: boolean;
 }) {
   const [pairing, pair] = useState<"scan" | "code">();
-  const [menu, setMenu] = useState<"hosts" | "filter">();
-  const [query, search] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [filter, select] = useState<Filter>("全部项目");
-  const [pins, setPins] = useState<string[]>([]);
-  const [editing, edit] = useState<{ host: string; item?: Item }>();
+  const [menu, setMenu] = useState<"hosts" | "switch">();
+  const [device, setDevice] = useState<string>();
+  const host = hosts.find(h => h.connected && h.key === device)
+    ?? hosts.find(h => h.connected && current?.startsWith(h.key + "/"))
+    ?? hosts.find(h => h.connected);
+  const [folder, browse] = useState<string>();
+  const [options, showOptions] = useState<ProjectRow>();
+  const [editing, edit] = useState<"project" | "chat" | ProjectRow>();
   const [name, setName] = useState("");
+  const [query, search] = useState("");
   const [saving, save] = useState(false);
   const [failure, fail] = useState("");
-  const operators = hosts.filter(h => h.connected && h.role === "operator");
-  useEffect(() => {
-    const stored = SecureStore.getItem("ave.pins");
-    if (stored) setPins(JSON.parse(stored));
-  }, []);
-  function submit() {
-    if (!editing || !name.trim() || saving) return;
-    save(true);
-    fail("");
-    const { host, item } = editing;
-    run(async () => {
-      try {
-        const session = fleet.session(host);
-        const p = item ? await session.call("project.rename", {
-          project: item.project.id, version: item.project.version, name: name.trim(),
-        }) : await session.call("project.create", { name: name.trim() });
-        session.library.refresh();
-        edit(undefined);
-        open(host, p.id);
-      } catch (error) {
-        fail((error instanceof Error ? error.message : "操作失败") + " · 请确认电脑端已更新并授予操作员权限");
-      } finally { save(false); }
-    });
+  const [pins, setPins] = useState<string[]>(() => JSON.parse(SecureStore.getItem("ave.pins") || "[]"));
+  const [cache, update] = useState<Record<string, ReturnType<typeof summary>>>({});
+  const [retry, reload] = useState(0);
+  const term = query.trim().toLowerCase();
+  const rows = host?.library.rows ?? [];
+  const index = rows.map(r => r.id + ":" + r.version).join(",");
+  const folderRow = rows.find(r => r.id === folder);
+  const key = host?.key;
+  const operator = host?.role === "operator";
+  function reset() {
+    Keyboard.dismiss(); search(""); fail(""); browse(undefined);
   }
-  const endSearch = useCallback(() => {
-    search("");
-    setSearching(false);
-  }, []);
+  useEffect(() => {
+    reset(); update({}); edit(undefined); showOptions(undefined);
+  }, [key]);
   useEffect(() => {
     if (!visible) return;
     const listener = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (searching) endSearch();
-      else if (filter !== "全部项目") select("全部项目");
+      if (query) search("");
+      else if (folder) reset();
       else close?.();
       return true;
     });
     return () => listener.remove();
-  }, [searching, filter, endSearch, visible, close]);
-  const rows = useMemo(() => projects(hosts, query, filter), [hosts, query, filter]);
-  const list = useMemo(() => {
-    const pinned = rows.filter(r => "project" in r && pins.includes(r.key));
-    if (!pinned.length) return rows;
-    const rest = rows.filter(r => !pinned.includes(r));
-    return [{ key: "pins", heading: "已置顶" } as const, ...pinned,
-      ...rest.filter((r, i) => !("heading" in r) || "project" in (rest[i + 1] ?? {}))];
-  }, [rows, pins]);
-  const render = useCallback(({ item }: ListRenderItemInfo<Row | { key: string; heading: "已置顶" }>) => {
-    if ("heading" in item) return <Text accessibilityRole="header" style={styles.group}>{item.heading}</Text>;
-    if ("more" in item) return <Button kind="link" onPress={() => run(() => fleet.session(item.more.key).library.more("rows"))}>
-      {"加载更多 · " + item.more.name}
-    </Button>;
-    const fixed = pins.includes(item.key);
-    return <View style={[ui.row, current === item.key && { backgroundColor: theme.raised, borderRadius: 14 }]}>
-      <View style={ui.grow}><ProjectItem project={item.project} host={item.host} status={item.status} open={open}/></View>
-      <IconButton icon={fixed ? Pin : Ellipsis} label={item.project.name + "选项"} onPress={() => {
-        Alert.alert(item.project.name, item.host.name, [
-          { text: fixed ? "取消置顶" : "置顶项目", onPress: () => {
-            const next = fixed ? pins.filter(k => k !== item.key) : [item.key, ...pins].slice(0, 16);
-            SecureStore.setItem("ave.pins", JSON.stringify(next));
-            setPins(next);
-          } },
-          ...(item.host.role === "operator" && item.host.connected ? [{ text: "重命名", onPress: () => {
-            fail(""); setName(item.project.name); edit({ host: item.host.key, item });
-          } }] : []),
-          { text: "取消", style: "cancel" },
-        ]);
-      }}/>
-    </View>;
-  }, [fleet, run, open, pins, current]);
-  const online = hosts.filter(h => h.connected).length;
-  const problem = hosts.find(h => h.library.error || h.problem);
-  const syncing = hosts.some(h => !h.library.loaded && !h.problem && !h.library.error);
+  }, [visible, query, folder, close]);
+
+  // Read-only navigation. Fetch full project details only on demand.
+  useEffect(() => {
+    if (!key || !visible || (!folder && !term)) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      for (const row of rows) {
+        if (cancelled) return;
+        if ((folder && row.id !== folder) || cache[row.id]?.version === row.version) continue;
+        try {
+          const project = await fleet.session(key).call("project.get", { project: row.id });
+          if (!cancelled) update(old => ({ ...old, [project.id]: summary(project) }));
+        } catch (error) {
+          if (!cancelled) fail(error instanceof Error ? error.message : "读取对话失败");
+          return;
+        }
+      }
+    }, folder ? 0 : 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [key, visible, folder, !!term, index, retry, fleet]);
+
+  function start(value: NonNullable<typeof editing>) {
+    showOptions(undefined); fail(""); setName(typeof value === "string" ? "" : value.name); edit(value);
+  }
+  function submit(branch?: string) {
+    if (!host || saving || (!branch && (!editing || !name.trim()))) return;
+    const session = fleet.session(host.key);
+    save(true); fail(""); Keyboard.dismiss();
+    run(async () => {
+      try {
+        let p: ReturnType<typeof summary>;
+        if (branch || editing === "chat") {
+          const project = cache[folder!];
+          if (!project) throw new Error("请重新打开项目");
+          const ref = { project: project.id, version: project.version };
+          p = branch ? branch === project.activeBranch ? project
+            : await session.call("branch.switch", { ...ref, branch })
+            : await session.call("branch.fork", { ...ref, fresh: true, name: name.trim() });
+        } else if (editing && typeof editing !== "string") {
+          p = await session.call("project.rename", { project: editing.id, version: editing.version, name: name.trim() });
+        } else {
+          p = await session.call("project.create", { name: name.trim() });
+        }
+        session.library.refresh();
+        update(old => ({ ...old, [p.id]: summary(p) }));
+        edit(undefined); search("");
+        if (branch || editing === "chat") open(host.key, p.id);
+        else if (editing === "project") browse(p.id);
+      } catch (error) {
+        session.library.refresh();
+        fail(error instanceof EditorError && error.code === "PERMISSION_DENIED"
+          ? "电脑拒绝了操作，请检查操作员授权和电脑端版本。"
+          : error instanceof Error ? error.message : "操作失败，请重试");
+      } finally { save(false); }
+    });
+  }
+  const project = folder ? cache[folder] : undefined;
+  const stale = !!folderRow && !!project && folderRow.version > project.version;
+  const pinKey = (id: string) => key + "/" + id;
+  const matches = (label: string) => label.toLowerCase().includes(term);
+  const list = projects(host ? [host] : [], "", "全部项目")
+    .flatMap(row => "project" in row ? [row.project] : [])
+    .filter(row => matches(row.name) || cache[row.id]?.branches.some(b => matches(b.name)))
+    .sort((a,b) => Number(pins.includes(pinKey(b.id))) - Number(pins.includes(pinKey(a.id))));
+  const pinned = options && pins.includes(pinKey(options.id));
   if (loading && !hosts.length) return <View style={ui.center}><ActivityIndicator color={theme.accent}/></View>;
   return <>
-    {!hosts.length ? <Welcome pair={pair}/> : <>
-      <View style={styles.header}>
-        {searching ? <>
-          <Search size={20} color={theme.secondary}/>
-          <TextInput autoFocus accessibilityLabel="搜索项目或工作站" style={[ui.grow, ui.text, styles.searchInput]}
-            placeholder={filter === "全部项目" ? "搜索项目或电脑" : "在「" + filter + "」中搜索"} autoCorrect={false} placeholderTextColor={theme.secondary} value={query} onChangeText={search}/>
-          <IconButton label="结束搜索" icon={X} onPress={endSearch}/>
-        </> : <>
-          <Pressable accessibilityRole="button" accessibilityLabel="筛选项目" style={[ui.row, ui.grow, styles.filter]}
-            onPress={() => setMenu("filter")}>
-            <Text style={ui.title}>{filter === "全部项目" ? "AVE" : filter}</Text>
-            <ChevronDown size={17} color={theme.secondary}/>
-          </Pressable>
-          <IconButton icon={Search} label="搜索项目" onPress={() => setSearching(true)}/>
-          <IconButton icon={ScanLine} label="连接新电脑" onPress={() => pair("scan")}/>
-        </>}
-      </View>
-      <FlatList data={list} keyExtractor={row => row.key} renderItem={render}
-        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.list}
-        ListEmptyComponent={<View style={ui.center}>
-          {syncing ? <ActivityIndicator color={theme.accent}/> : <>
-            <Text style={ui.text}>{query ? "没有匹配的项目" : filter !== "全部项目" ? "这里暂时没有项目"
-              : problem ? "暂时无法获取项目" : "还没有项目"}</Text>
-            {(!!query || filter !== "全部项目") && <Button kind="link"
-              onPress={() => { endSearch(); select("全部项目"); }}>查看全部项目</Button>}
-          </>}
-        </View>}/>
-      {!!operators.length && <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
-        <Button kind="primary" icon={SquarePen} onPress={() => {
-          fail(""); setName(""); edit({ host: operators[0].key });
-        }}>新建项目</Button>
+    {!host ? <>
+      <Welcome pair={pair}/>
+      {!!hosts.length && <View style={ui.pad}>
+        <Text style={ui.small}>{hosts.some(h => h.problem) ? "电脑暂时离线，正在自动重连" : "正在连接已配对的电脑…"}</Text>
+        <View style={ui.row}>
+          <Button onPress={() => fleet.resume()}>重新连接</Button>
+          <Button kind="link" onPress={() => setMenu("hosts")}>管理已配对电脑</Button>
+        </View>
       </View>}
-      {editing && <BottomSheet title={editing.item ? "重命名项目" : "新建项目"} locked={saving} close={() => edit(undefined)}>
-        {!editing.item && operators.map(h => <MenuItem key={h.key} icon={Monitor} label={h.name}
-          disabled={saving} selected={editing.host === h.key} onPress={() => edit({ host: h.key })}/>)}
-        <TextInput autoFocus placeholder="项目名称" placeholderTextColor={theme.secondary} style={ui.input} value={name}
-          editable={!saving} onChangeText={setName} onSubmitEditing={submit}/>
-        {!!failure && <Text style={ui.error}>{failure}</Text>}
-        <Button kind="primary" disabled={saving || !name.trim()} onPress={submit}>{saving ? "正在保存…" : "确定"}</Button>
-      </BottomSheet>}
-      <Pressable accessibilityRole="button" accessibilityLabel="管理工作站" style={styles.footer} onPress={() => setMenu("hosts")}>
-        <Monitor size={19} color={theme.secondary}/>
-        <Text style={[ui.text, ui.grow]}>工作站与设置</Text>
-        <View style={[styles.dot, online === hosts.length && !problem && styles.connected]}/>
-        <Text style={ui.small}>{problem ? "查看连接" : online + " / " + hosts.length + " 在线"}</Text>
-        <ChevronRight size={17} color={theme.secondary}/>
+    </> : <>
+      <View style={styles.header}>
+        <IconButton icon={ArrowLeft} label={folder ? "返回项目" : "关闭侧栏"} onPress={() => folder ? reset() : close?.()}/>
+        <Text style={[ui.heading, ui.grow, {textAlign:"center"}]} numberOfLines={1}>{folderRow?.name ?? project?.name ?? "AVE"}</Text>
+        <IconButton icon={Ellipsis} label="设备管理" onPress={() => setMenu("hosts")}/>
+      </View>
+      <Pressable style={[ui.row, {paddingHorizontal:20, minHeight:48}]} onPress={() => setMenu("switch")}>
+        <View style={[styles.dot, styles.connected]}/>
+        <Monitor size={18} color={theme.ink}/>
+        <Text numberOfLines={1} style={[ui.text, {flexShrink:1}]}>{host.name}</Text>
+        <ChevronDown size={16} color={theme.secondary}/>
       </Pressable>
+      <Text style={[ui.heading,{marginHorizontal:20, marginTop:22, marginBottom:10}]}>{folder ? "历史对话" : "项目"}</Text>
+      {!editing && !!(failure || host.library.error) && <View style={ui.pad}>
+        <Text style={ui.error}>{failure || host.library.error}</Text>
+        <Button kind="link" onPress={() => { fail(""); reload(n => n+1); fleet.session(host.key).library.refresh(); }}>重新加载</Button>
+      </View>}
+      {folder ? <FlatList style={ui.grow} contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled"
+        data={project?.branches.filter(b => matches(b.name)) ?? []} keyExtractor={b => b.id}
+        ListEmptyComponent={!project && !failure ? <ActivityIndicator/> : <Text style={ui.small}>没有匹配的对话</Text>}
+        renderItem={({item}) => <MenuItem icon={MessageCircle} label={item.name} selected={item.id === project?.activeBranch}
+          disabled={saving || stale || (!operator && item.id !== project?.activeBranch)} onPress={() => submit(item.id)}/>}/>
+        : <FlatList style={ui.grow} contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled"
+          data={list} keyExtractor={r => r.id}
+          ListEmptyComponent={!host.library.loaded ? <ActivityIndicator/> : <Text style={ui.small}>{term ? "没有匹配的项目" : "还没有项目"}</Text>}
+          ListFooterComponent={host.library.moreRows ? <Button kind="link" onPress={() => run(() => fleet.session(host.key).library.more("rows"))}>加载更多</Button> : undefined}
+          renderItem={({item}) => <View style={[ui.row, current === pinKey(item.id) && styles.selected]}>
+            <Pressable style={({pressed}) => [ui.grow, styles.project, pressed && styles.selected]}
+              onLongPress={() => showOptions(item)} onPress={() => { Keyboard.dismiss(); fail(""); browse(item.id); if (matches(item.name)) search(""); }}>
+              <Folder size={21} strokeWidth={1.8} color={theme.ink}/>
+              <Text style={[ui.grow,ui.text]} numberOfLines={1}>{item.name}</Text>
+            </Pressable>
+            <IconButton icon={pins.includes(pinKey(item.id)) ? Pin : Ellipsis} label={item.name+"选项"} onPress={() => showOptions(item)}/>
+          </View>}/>}
+      <View style={[ui.row,{padding:14}]}>
+        <View style={[ui.row, ui.grow, styles.search]}>
+          <Search size={19} color={theme.secondary}/>
+          <TextInput style={[ui.grow, ui.text]} placeholder={folder ? "搜索聊天" : "搜索项目或聊天"} value={query}
+            autoCorrect={false} onChangeText={search} placeholderTextColor={theme.secondary}/>
+          {!!query && <IconButton icon={X} label="清空搜索" onPress={() => search("")}/>}
+        </View>
+        {operator && <IconButton filled icon={SquarePen} label={folder ? "新建对话" : "新建项目"}
+          disabled={saving || stale || (!!folder && !project)} onPress={() => start(folder ? "chat" : "project")}/>}
+      </View>
+      {options && <BottomSheet title={options.name} close={() => showOptions(undefined)}>
+        <MenuItem icon={Pin} label={pinned ? "取消置顶" : "置顶项目"} onPress={() => {
+          const id = pinKey(options.id);
+          const next = pinned ? pins.filter(k => k !== id) : [id, ...pins].slice(0,16);
+          SecureStore.setItem("ave.pins", JSON.stringify(next)); setPins(next); showOptions(undefined);
+        }}/>
+        {operator && <MenuItem icon={SquarePen} label="重命名" onPress={() => start(options)}/>}
+      </BottomSheet>}
+      {editing && <BottomSheet title={editing === "chat" ? "新建对话" : editing === "project" ? "新建项目" : "重命名项目"}
+        locked={saving} close={() => { fail(""); edit(undefined); }}>
+        <TextInput autoFocus placeholder={editing === "chat" ? "对话名称" : "项目名称"} placeholderTextColor={theme.secondary}
+          style={ui.input} value={name} editable={!saving} onChangeText={setName} onSubmitEditing={() => submit()}/>
+        {!!failure && <Text style={ui.error}>{failure}</Text>}
+        <Button kind="primary" disabled={saving || !name.trim()} onPress={() => submit()}>{saving ? "正在保存…" : "确定"}</Button>
+      </BottomSheet>}
+      {menu === "switch" && <BottomSheet title="选择电脑" close={() => setMenu(undefined)}>
+        {hosts.filter(h => h.connected).map(h => <MenuItem key={h.key} icon={Monitor} label={h.name} selected={key === h.key}
+          onPress={() => { setDevice(h.key); setMenu(undefined); }}/>)}
+        <MenuItem icon={ScanLine} label="连接新电脑" onPress={() => { setMenu(undefined); pair("scan"); }}/>
+      </BottomSheet>}
     </>}
-    {menu === "filter" && <BottomSheet title="筛选项目" close={() => setMenu(undefined)}>
-      {(["全部项目", ...groups] as const).map(name => <MenuItem key={name} label={name} selected={name === filter}
-        icon={name === "待处理" ? CircleAlert : name === "进行中" ? Timer : ListFilter}
-        onPress={() => { select(name); setMenu(undefined); }}/>)}
-    </BottomSheet>}
     {menu === "hosts" && <Modal visible onRequestClose={() => setMenu(undefined)}>
       <SafeAreaView style={ui.page}>
         <View style={styles.header}>
-          <Text style={[ui.title, ui.grow]}>工作站与设置</Text>
+          <Text style={[ui.title, ui.grow]}>设备管理</Text>
           <IconButton icon={X} label="关闭工作站" onPress={() => setMenu(undefined)}/>
         </View>
         <View style={ui.pad}>
@@ -251,20 +270,11 @@ export function Workstations({ hosts, fleet, run, open, loading, current, visibl
 
 const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", minHeight: 64, paddingLeft: 21, paddingRight: 8, gap: 4 },
-  filter: { minHeight: 48 },
-  searchInput: { minHeight: 48, marginLeft: 6 },
   list: { paddingHorizontal: 14, paddingBottom: 20, flexGrow: 1 },
   host: { flexDirection: "row", alignItems: "center", gap: 9, minHeight: 56, paddingHorizontal: 6 },
-  footer: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 62, paddingHorizontal: 20,
-    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: theme.warn },
-  connected: { backgroundColor: theme.ok },
-  group: { marginLeft: 7, marginTop: 21, marginBottom: 5, fontSize: 13, lineHeight: 21, color: theme.secondary },
-  project: { minHeight: 73, flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 6,
-    paddingVertical: 12, borderRadius: 12 },
-  mark: { width: 38, height: 38, borderRadius: 13, alignItems: "center", justifyContent: "center" },
-  meta: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 3 },
-  hostName: { flexShrink: 1 },
-  detail: { maxWidth: "48%" },
-  pressed: { backgroundColor: theme.panel },
+  dot: {width:7,height:7,borderRadius:4},
+  connected: {backgroundColor:theme.ok},
+  selected: {backgroundColor:theme.panel,borderRadius:14},
+  project: {flexDirection:"row",alignItems:"center",minHeight:54,gap:14,paddingHorizontal:6},
+  search: {backgroundColor:theme.panel,borderRadius:26,minHeight:50,paddingLeft:15,paddingRight:5},
 });

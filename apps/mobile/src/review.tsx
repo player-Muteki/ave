@@ -18,7 +18,6 @@ import { theme, ui } from "./theme.js";
 interface Props {
   autoLoad: boolean;
   drawer: boolean;
-  host: string;
   leave(): void;
   drafts: Drafts;
   draftKey: string;
@@ -381,7 +380,7 @@ type Section = "对话" | "审片" | "任务";
 type Item = { key: string } & ({ change: Change } | { review: Review });
 
 export function ReviewScreen(props: Props) {
-  const { state, session, p, operator, busy, run, transfer, online, leave, host } = props;
+  const { state, session, p, operator, busy, run, transfer, online, leave } = props;
   const { conversation, jobs } = state;
   const [clip, setClip] = useState<{ uri: string; name: string }>();
   const [quote, setQuote] = useState("");
@@ -424,12 +423,9 @@ export function ReviewScreen(props: Props) {
     ...p.changes.map((change, i) => ({ change, key: "change-" + i })),
     ...state.reviews.filter(r => r.revision === p.revision).map(review => ({ review, key: review.id })),
   ];
-  const branch = p.branches.find(b => b.id === p.activeBranch)?.name;
   const isChat = section === "对话";
   const isReview = section === "审片";
   const taskCount = waiting.length;
-  const subtitle = [p.name, branch, "v" + p.version, host];
-  if (!operator) subtitle.push("只读");
 
   function back() {
     Keyboard.dismiss();
@@ -494,7 +490,6 @@ export function ReviewScreen(props: Props) {
         {(!!taskCount || jobs.some(j => !terminal(j.status))) && <View pointerEvents="none"
           style={[styles.dot, { backgroundColor: taskCount ? theme.warn : theme.ok }]}/>}</View>}
     </View>
-    <Text style={[ui.small, styles.caption]} numberOfLines={1}>{subtitle.filter(Boolean).join(" · ")}</Text>
     {clip && <ClipPlayer uri={clip.uri} close={() => setClip(undefined)} quote={!operator ? undefined : seconds => {
       setQuote("「" + clip.name + " · " + seconds.toFixed(2) + " 秒」");
       setClip(undefined);
@@ -587,7 +582,6 @@ const styles = StyleSheet.create({
   tab: { minHeight: 42, paddingHorizontal: 19, justifyContent: "center", borderRadius: 22 },
   active: { backgroundColor: theme.rail },
   dot: { width: 9, height: 9, borderRadius: 5, position: "absolute", top: 8, right: 6 },
-  caption: { textAlign: "center", marginHorizontal: 15, marginBottom: 8 },
   hidden: { display: "none" },
   thread: { flexGrow: 1, paddingTop: 10, paddingBottom: 16 },
   bubble: { alignSelf: "flex-end", marginRight: 16, marginVertical: 10, maxWidth: "85%", backgroundColor: theme.raised,

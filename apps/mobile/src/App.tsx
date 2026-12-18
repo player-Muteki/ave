@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Animated, Keyboard, PanResponder, Pressable, StyleSheet, useWindowDimensions, ActivityIndicator, AppState, BackHandler, StatusBar, Text, View } from "react-native";
+import { Animated, KeyboardAvoidingView, Keyboard, PanResponder, Pressable, StyleSheet, useWindowDimensions, ActivityIndicator, AppState, BackHandler, StatusBar, Text, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { Menu } from "lucide-react-native";
 import { IconButton } from "./surface.js";
@@ -38,13 +38,14 @@ function Inbox() {
     Animated.timing(slide, { toValue: value ? 1 : 0, duration: 210, useNativeDriver: true }).start();
   }, [slide]);
   const gesture = PanResponder.create({
-    onMoveShouldSetPanResponderCapture: (event, g) => rows.length > 0 && Math.abs(g.dx) > 12 &&
+    onMoveShouldSetPanResponderCapture: (event, g) => online && Math.abs(g.dx) > 12 &&
       Math.abs(g.dx) > Math.abs(g.dy) * 2 && (expanded ? g.dx < 0 : event.nativeEvent.pageX - g.dx < 44 && g.dx > 0),
     onPanResponderMove: (_, g) => slide.setValue(Math.min(1, Math.max(0, (expanded ? 1 : 0) + g.dx / width))),
     onPanResponderRelease: (_, g) => show((expanded ? width : 0) + g.dx + g.vx * 130 > width * .5),
     onPanResponderTerminate: () => show(expanded),
   });
-  const active = rows.find(h => h.key === key);
+  const online = rows.some(h => h.connected);
+  const active = rows.find(h => h.key === key && h.connected);
   const response = useLastNotificationResponse();
   const drafts = useRef<Drafts>(new Map());
   const lastHosts = useRef<string[]>([]);
@@ -90,7 +91,7 @@ function Inbox() {
   }, [key, fleet, cancel]);
   const open = useCallback((host: string, id: string) => {
     show(false);
-    if (host === key && fleet.session(host).library.get().selected === id) return;
+    if (host === key && fleet.session(host).library.get().selected === id) { fleet.session(host).library.refresh(); return; }
     leave();
     fleet.session(host).library.select(id);
     select(host);
@@ -117,13 +118,13 @@ function Inbox() {
       try { clearMedia(removed); } catch { setProblem("无法清理预览缓存"); }
     }
     lastHosts.current = keys;
-    if (key && !active) { select(undefined); setProblem("已与工作站断开配对"); }
+    if (key && !keys.includes(key)) { select(undefined); setProblem("已与工作站断开配对"); }
   }, [rows, key, active, cancel]);
   useEffect(() => {
     if (!response || loading) return;
     clearLastNotificationResponse();
     const target = destination(response);
-    if (target && fleet.get().some(h => h.key === target.key)) open(target.key, target.project);
+    if (target && fleet.get().some(h => h.key === target.key && h.connected)) open(target.key, target.project);
   }, [response, loading, fleet, open]);
   const p = active?.library.project;
   useEffect(() => {
@@ -134,29 +135,17 @@ function Inbox() {
     });
     return () => listener.remove();
   }, [key, leave, p]);
-  const initial = useRef(false);
   useEffect(() => {
-    if (loading || !rows.length || key || initial.current || response) return;
-    const first = rows.filter(h => h.connected).flatMap(h => h.library.rows.map(row => ({ h, row })))
-      .sort((a, b) => b.row.updatedAt - a.row.updatedAt)[0];
-    if (first) {
-      initial.current = true;
-      open(first.h.key, first.row.id);
-    } else if (rows.every(h => h.library.loaded || h.problem)) {
-      initial.current = true;
-      show(true);
-    }
-  }, [loading, rows, key, open, response, show]);
-  useEffect(() => {
-    if (!rows.length) { initial.current = false; show(false); }
-  }, [rows.length, show]);
+    if (!online) show(false);
+    else if (!active && !loading) show(true);
+  }, [online, active?.key, loading, show]);
   const error = problem || active?.problem || active?.library.error;
   return <SafeAreaView style={ui.page}>
     <StatusBar barStyle="light-content"/>
-    <View style={[ui.grow, { overflow: "hidden", backgroundColor: theme.rail }]} {...gesture.panHandlers}>
+    <KeyboardAvoidingView behavior="height" style={[ui.grow, { overflow: "hidden", backgroundColor: theme.rail }]} {...gesture.panHandlers}>
       <Animated.View accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"}
         style={[StyleSheet.absoluteFill, { width, transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [-width, 0] }) }] }]}>
-        {!!rows.length && <Workstations loading={loading} hosts={rows} fleet={fleet} run={run} open={open}
+        {online && <Workstations loading={loading} hosts={rows} fleet={fleet} run={run} open={open}
           autoLoad={autoLoad} toggleAutoLoad={() => {
             SecureStore.setItem("ave.autoLoad", autoLoad ? "no" : "yes");
             setAutoLoad(!autoLoad);
@@ -182,19 +171,19 @@ function Inbox() {
           {progress.percent === undefined ? "…" : " · " + progress.percent + "%"}</Text>
         <Button kind="link" onPress={cancel}>取消</Button>
       </View>}
-      {!rows.length ? <Workstations loading={loading} hosts={rows} fleet={fleet} run={run} open={open}/>
+      {!online ? <Workstations loading={loading} hosts={rows} fleet={fleet} run={run} open={open}/>
         : !active ? <View style={ui.center}>
           <Text style={ui.title}>AVE</Text>
           <Button icon={Menu} onPress={() => show(true)}>打开项目</Button>
         </View> : !p ? <View style={ui.center}>{!error && <ActivityIndicator color={theme.accent}/>}</View>
         : <ReviewScreen key={active.key + p.id + p.activeBranch} p={p} session={fleet.session(active.key)} state={active.library}
-          host={active.name} autoLoad={autoLoad} drawer={expanded} leave={() => show(true)} drafts={drafts.current} draftKey={[active.key, p.id, p.activeBranch].join("/")}
+          autoLoad={autoLoad} drawer={expanded} leave={() => show(true)} drafts={drafts.current} draftKey={[active.key, p.id, p.activeBranch].join("/")}
           operator={active.role === "operator"} online={active.connected} busy={!!progress}
           run={run} transfer={transfer}/>}
       {expanded && <Pressable accessibilityLabel="收起项目栏" onPress={() => show(false)}
         style={[StyleSheet.absoluteFill, { backgroundColor: "#0008" }]}/>}
       </Animated.View>
-    </View>
+    </KeyboardAvoidingView>
   </SafeAreaView>;
 }
 

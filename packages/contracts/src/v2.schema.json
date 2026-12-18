@@ -131,6 +131,7 @@
     },
     "branch.fork": {
       "roles": [
+        "operator",
         "owner"
       ],
       "input": "urn:ave:v2:branch.fork.input",
@@ -145,6 +146,7 @@
     },
     "branch.switch": {
       "roles": [
+        "operator",
         "owner"
       ],
       "input": "urn:ave:v2:branch.switch.input",
