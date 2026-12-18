@@ -182,6 +182,22 @@ describe("executing a migration creates a native project", () => {
     expect(record!.nativeSamples).toBe(80080);
   });
 
+  it("carries no approval and no review conclusion", async () => {
+    const result = await dispatch(owner(), "native.migration.execute", {
+      project: PROJECT, name: "不继承",
+    });
+    const value = result.value as { project: { id: string } };
+    // A legacy approval or a passed self-review says nothing about a native
+    // project, which has different objects and a different revision chain.
+    const record = JSON.stringify(service.migrationOf(value.project.id));
+    for (const word of ["approval", "granted", "verdict", "selfReview"]) {
+      expect(record, word).not.toContain(word);
+    }
+    const head = await service.get(value.project.id);
+    expect(head.head.actor).toBe("owner");
+    expect(JSON.stringify(head)).not.toContain("approval");
+  });
+
   it("returns the project an interrupted migration already produced", async () => {
     const first = await dispatch(owner(), "native.migration.execute", {
       project: PROJECT, name: "第一次",
