@@ -140,6 +140,12 @@ def check() -> list[str]:
     # import the native backend, because that is what they adapt, but nothing
     # on the default path may import them.
     entries.add("services/daemon/src/pi/native-tools.ts")
+    # The daemon-backed sidebar session and its operation mapping are the P3
+    # replacement for the browser-only session. They are declared here so the
+    # gate accounts for them; the sidebar UI still offers the preview session
+    # until the native project has a desktop entry to render.
+    entries.add("apps/web/src/cut/daemon-session.js")
+    entries.add("apps/web/src/cut/operations.js")
     for removed in ("cut-frame.ts", "cut-view.tsx", "cut.html", "editor.ts"):
         if (ROOT / "apps/web/src" / removed).exists():
             errors.append(f"Embedded editor must not ship: {removed}")
