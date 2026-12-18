@@ -1,94 +1,110 @@
 /**
  * Executing a legacy migration.
  *
- * A legacy document stores only which item a clip shows. Where that clip sits
- * on the timeline, which part of the source it uses, and whether it is sped up
- * or reversed all live in the legacy engine's own inspect output. So an exact
- * migration has to ask the engine, and this module is the only place that
- * does.
+ * A legacy document stores where each clip sits, which part of its source it
+ * uses and whether it is retimed or reversed. The legacy engine's inspect
+ * output is not a second source of that information: it is the same numbers
+ * projected to frames by a documented conversion. So this module reads the
+ * document and applies that conversion itself, and the engine is not needed to
+ * migrate a project.
  *
- * That is why the legacy engine is kept until migrations are done: a migration
- * that guessed the frame positions would produce a project that looks
- * migrated and is not.
+ * The conversion is the one the legacy engine uses, not an approximation of
+ * it: a frame index is the floor of `tick * fps / TICKS_PER_SECOND`, and a
+ * source position is the same tick expressed in the asset's own time base. A
+ * migration that rounded instead of flooring would place a cut one frame away
+ * from where the legacy project had it.
+ *
+ * `compareWithEngine` exists so that claim is checked against a real engine
+ * rather than asserted: given what the engine reported for the same document,
+ * it reports every position the two disagree on.
  */
 import { z } from "zod";
 import { editorFailure } from "@ave/contracts";
-import { parseSnapshot, type Snapshot } from "@ave/project-model";
+import { gcd, parseSnapshot, formatExactInteger, type Snapshot } from "@ave/project-model";
 import { analyseLegacy } from "./legacy-report.js";
 import { MIGRATOR_VERSION, type ObjectMapping } from "./legacy-migrate.js";
 
-/** What the legacy engine reports for a sequence. */
+/** How the legacy engine expresses time: ticks per second. */
+export const LEGACY_TICKS_PER_SECOND = 254_016_000_000n;
+
+/** The clips and markers this module reads out of a legacy document. */
 const legacyClip = z.looseObject({
-  clip: z.int(),
+  id: z.int(),
   item: z.int(),
-  name: z.string().optional(),
-  startFrame: z.int(),
-  endFrame: z.int(),
-  enabled: z.boolean().optional(),
-  sourceIn: z.int(),
-  sourceOut: z.int(),
-  speed: z.number().optional(),
+  start: z.int(),
+  duration: z.int(),
+  source_in: z.int(),
+  speed: z.number(),
   reverse: z.boolean().optional(),
+  enabled: z.boolean().optional(),
+  link: z.number().nullable().optional(),
 });
 const legacyTrack = z.looseObject({
   id: z.int(),
-  name: z.string().optional(),
-  locked: z.boolean().optional(),
-  muted: z.boolean().optional(),
+  kind: z.string().optional(),
   items: z.array(legacyClip),
 });
 const legacySequence = z.looseObject({
-  id: z.int(),
   settings: z.looseObject({
     width: z.int().positive(),
     height: z.int().positive(),
     frame_rate: z.looseObject({ num: z.int().positive(), den: z.int().positive() }),
   }),
-  durationFrames: z.int().nonnegative(),
-  video: z.array(legacyTrack),
-  audio: z.array(legacyTrack),
+  video_tracks: z.array(legacyTrack).optional(),
+  audio_tracks: z.array(legacyTrack).optional(),
+  markers: z.array(z.looseObject({
+    id: z.union([z.int(), z.string()]),
+    name: z.string().optional(),
+    start: z.int(),
+    duration: z.int().optional(),
+  })).nullable().optional(),
+});
+const legacyDocument = z.looseObject({
+  format: z.literal("filmcraft.project"),
+  project: z.looseObject({
+    items: z.record(z.string(), z.looseObject({
+      id: z.int(),
+      kind: z.looseObject({ Sequence: legacySequence.optional() }).optional(),
+    })),
+  }),
 });
 
-const legacyCaption = z.looseObject({
-  id: z.union([z.int(), z.string()]),
-  text: z.string(),
-  start: z.int(),
-  end: z.int(),
+export type LegacySequence = z.infer<typeof legacySequence> & { readonly id: number };
+export type LegacyClip = z.infer<typeof legacyClip>;
+
+/** What the legacy engine reports for a sequence, when a caller has it. */
+const engineClip = z.looseObject({
+  clip: z.int(),
+  item: z.int(),
+  startFrame: z.int(),
+  endFrame: z.int(),
+  sourceIn: z.int(),
+  sourceOut: z.int(),
+  speed: z.number().optional(),
+  reverse: z.boolean().optional(),
 });
-const legacyCaptions = z.looseObject({
-  tracks: z.array(z.looseObject({ id: z.int(), label: z.string(), captions: z.array(legacyCaption) })),
+const engineTrack = z.looseObject({ id: z.int(), items: z.array(engineClip) });
+const engineSequence = z.looseObject({
+  settings: z.looseObject({ frame_rate: z.looseObject({ num: z.int(), den: z.int() }) }),
+  duration: z.int(),
+  durationFrames: z.int(),
+  video: z.array(engineTrack),
+  audio: z.array(engineTrack),
 });
-
-const legacyMarker = z.looseObject({ id: z.int(), name: z.string(), start: z.int(), duration: z.int() });
-const legacyMarkers = z.array(legacyMarker);
-
-/** How the legacy engine expresses time: ticks per second. */
-export const LEGACY_TICKS_PER_SECOND = 254_016_000_000;
-
-export interface LegacyInspection {
-  readonly sequence: z.infer<typeof legacySequence>;
-  readonly captions: z.infer<typeof legacyCaptions>;
-  readonly markers: z.infer<typeof legacyMarker>[];
-}
 
 export interface MigrateOptions {
   /** The legacy document, read from a copy. */
   readonly document: Uint8Array;
   readonly sourceSha256: string;
-  /** What the legacy engine reports for this project. */
-  readonly inspection: LegacyInspection;
   /** Every asset the legacy project referenced, already registered by hash. */
   readonly assets: readonly {
     id: string;
     sha256: string;
     /** The legacy item number this asset is bound to. */
     legacyItem: number;
-    videoTimeBase?: readonly [number, number];
+    videoTimeBase: readonly [number, number];
     audioRate?: number;
   }[];
-  /** The font an imported caption uses. */
-  readonly fontId: string;
-  readonly fontSha256: string;
 }
 
 export interface MigrateResult {
@@ -106,13 +122,95 @@ export interface MigrateResult {
 }
 
 /**
- * Convert a legacy tick position to a frame at the sequence rate.
- *
- * The legacy engine measures in ticks and rounds to the nearest frame, which
- * is the same conversion its own projection uses.
+ * The frame the legacy engine shows at a tick: the floor of the exact
+ * position, computed on integers so a long timeline cannot drift.
  */
-function frameOf(tick: number, num: number, den: number): number {
-  return Math.round((tick / LEGACY_TICKS_PER_SECOND) * num / den);
+export function frameOf(tick: bigint | number, num: number, den: number): number {
+  const value = BigInt(tick) * BigInt(num);
+  const divisor = LEGACY_TICKS_PER_SECOND * BigInt(den);
+  return Number(value / divisor);
+}
+
+/**
+ * A tick expressed in an asset's own time base.
+ *
+ * The source interval has to be exact: a position that does not land on a
+ * whole number of asset ticks is refused rather than rounded, because rounding
+ * would move the source frame the clip shows.
+ */
+export function assetTicks(
+  tick: bigint | number,
+  timeBase: readonly [number, number],
+  what: string,
+): bigint {
+  const value = BigInt(tick) * BigInt(timeBase[1]);
+  const divisor = LEGACY_TICKS_PER_SECOND * BigInt(timeBase[0]);
+  const quotient = value / divisor;
+  if (quotient * divisor !== value) {
+    editorFailure(
+      "NEEDS_RECONCILIATION",
+      `${what} 无法精确换算到素材时基 ${timeBase[0]}/${timeBase[1]}；` +
+      "原生工程按素材时基记录源位置，舍入会改变取帧",
+    );
+  }
+  return quotient;
+}
+
+/** The media tick a legacy clip consumes from its source, as the engine counts it. */
+function sourceOutOf(clip: LegacyClip): number {
+  // The engine rounds the scaled duration, so a retimed clip consumes a whole
+  // number of source ticks.
+  return clip.source_in + Math.round(clip.duration * Math.abs(clip.speed));
+}
+
+/**
+ * Read the one sequence a legacy document is migrated from.
+ *
+ * A sequence's identifier is the project item that holds it, not a field
+ * inside the sequence itself, so the two are read together.
+ */
+export function readSequence(document: Uint8Array): LegacySequence {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(document));
+  } catch {
+    editorFailure("INVALID_ARGUMENT", "无效的旧工程文档");
+  }
+  const parsed = legacyDocument.safeParse(raw);
+  if (!parsed.success) editorFailure("SCHEMA_UNSUPPORTED", "旧工程版本不受支持");
+  const sequences = Object.values(parsed.data.project.items)
+    .flatMap(item => (item.kind?.Sequence ? [{ ...item.kind.Sequence, id: item.id }] : []));
+  if (sequences.length !== 1) {
+    editorFailure(
+      "NEEDS_RECONCILIATION",
+      `旧工程含 ${sequences.length} 个序列；迁移一次只处理一个序列`,
+    );
+  }
+  return sequences[0]!;
+}
+
+/** The picture clips of a sequence, and the sound clips paired with each. */
+function pairClips(sequence: LegacySequence): { video: LegacyClip; audio?: LegacyClip }[] {
+  const video = (sequence.video_tracks ?? []).flatMap(track => track.items);
+  const audio = (sequence.audio_tracks ?? []).flatMap(track => track.items);
+  const byLink = new Map<number, LegacyClip>();
+  for (const clip of audio) {
+    if (clip.link === null || clip.link === undefined) continue;
+    byLink.set(clip.link, clip);
+  }
+  return video.map(clip => {
+    const partner = clip.link === null || clip.link === undefined ? undefined : byLink.get(clip.link);
+    if (!partner) return { video: clip };
+    // A paired sound must sit exactly where its picture does, or merging the
+    // two would move one of them. The report refuses a mismatch; this is the
+    // same check, made where the merge actually happens.
+    if (partner.item !== clip.item || partner.start !== clip.start ||
+        partner.duration !== clip.duration || partner.source_in !== clip.source_in ||
+        partner.speed !== clip.speed || (partner.reverse ?? false) !== (clip.reverse ?? false)) {
+      editorFailure("NEEDS_RECONCILIATION", `片段 ${clip.id} 与 ${partner.id} 的位置或取帧不一致，无法合并`);
+    }
+    return { video: clip, audio: partner };
+  });
 }
 
 /**
@@ -120,8 +218,8 @@ function frameOf(tick: number, num: number, den: number): number {
  *
  * The report decides what may be carried: anything that needs a decision or
  * that cannot be represented stops the migration rather than being dropped.
- * What is carried is carried from the engine's own positions, so the native
- * project shows the same frames the legacy one did.
+ * What is carried is carried exactly, so the native project shows the same
+ * frames the legacy one did.
  */
 export function migrateLegacy(options: MigrateOptions): MigrateResult {
   const report = analyseLegacy(options.document, options.sourceSha256);
@@ -145,7 +243,6 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
     if (entry.category !== "needs_choice") return false;
     if (entry.kind === "precision") return false;
     if (entry.kind === "media") {
-      // Every media entry must have a registered asset behind it.
       const id = Number(/媒体 (\d+)/.exec(entry.subject)?.[1] ?? Number.NaN);
       return !registered.has(id);
     }
@@ -158,64 +255,61 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
     );
   }
 
-  const { sequence, captions, markers } = options.inspection;
+  const sequence = readSequence(options.document);
   const { num, den } = sequence.settings.frame_rate;
   const byLegacyItem = new Map(options.assets.map(asset => [asset.legacyItem, asset]));
+  const pairs = pairClips(sequence);
 
   const clips: unknown[] = [];
   const legacyCuts: number[] = [];
-  for (const track of [...sequence.video, ...sequence.audio]) {
-    for (const clip of track.items) {
-      if (clip.enabled === false) continue;
-      const asset = byLegacyItem.get(clip.item);
-      if (!asset) {
-        editorFailure("ASSET_NOT_FOUND", `旧工程片段 ${clip.clip} 引用的素材 ${clip.item} 未登记`);
-      }
-      // The source interval is in the asset's own time base, so a source tick
-      // becomes a frame at that base rather than at the sequence rate.
-      const timeBase = asset.videoTimeBase ?? [1, num / den];
-      const sourceStart = Math.round(clip.sourceIn / LEGACY_TICKS_PER_SECOND / Number(timeBase[0]) * Number(timeBase[1]));
-      const sourceEnd = Math.round(clip.sourceOut / LEGACY_TICKS_PER_SECOND / Number(timeBase[0]) * Number(timeBase[1]));
-      const entry: Record<string, unknown> = {
-        id: `legacy-${clip.clip}`,
-        assetId: asset.id,
-        sourcePts: [sourceStart, sourceEnd],
-        frames: [clip.startFrame, clip.endFrame],
-      };
-      // A retimed clip must say so: an absent mapping means one source frame
-      // per output frame, and the invariants check that.
-      const speed = clip.speed ?? 1;
-      if (speed !== 1) {
-        // The legacy speed is a decimal; the native model wants a ratio.
-        const [whole, fraction] = String(speed).split(".");
-        const denominator = fraction ? 10 ** fraction.length : 1;
-        const numerator = Number(whole) * denominator + Number(fraction ?? 0);
-        entry.speed = [numerator, denominator];
-      }
-      if (clip.reverse === true) entry.reverse = true;
-      clips.push(entry);
-      if (clip.startFrame > 0) legacyCuts.push(clip.startFrame);
+  for (const { video } of pairs) {
+    const asset = byLegacyItem.get(video.item);
+    if (!asset) {
+      editorFailure("ASSET_NOT_FOUND", `旧工程片段 ${video.id} 引用的素材 ${video.item} 未登记`);
     }
+    const what = `片段 ${video.id} 的源区间`;
+    const sourceStart = assetTicks(video.source_in, asset.videoTimeBase, `${what}起点`);
+    const sourceEnd = assetTicks(sourceOutOf(video), asset.videoTimeBase, `${what}终点`);
+    const outputStart = frameOf(video.start, num, den);
+    const outputEnd = frameOf(video.start + video.duration, num, den);
+    // The native model requires a retimed clip to consume its source interval
+    // exactly. The legacy engine rounds a scaled duration to whole source
+    // ticks, so the real step is the source length over the output length,
+    // which is an exact ratio and needs no decimal conversion.
+    const sourceLength = sourceEnd - sourceStart;
+    const outputLength = BigInt(outputEnd - outputStart);
+    const entry: Record<string, unknown> = {
+      id: `legacy-${video.id}`,
+      assetId: asset.id,
+      sourcePts: [formatExactInteger(sourceStart), formatExactInteger(sourceEnd)],
+      frames: [outputStart, outputEnd],
+    };
+    if (sourceLength !== outputLength) {
+      const divisor = gcd(sourceLength, outputLength);
+      entry.speed = [Number(sourceLength / divisor), Number(outputLength / divisor)];
+    }
+    if (video.reverse === true) entry.reverse = true;
+    clips.push(entry);
+    if (outputStart > 0) legacyCuts.push(outputStart);
   }
 
-  const cues = captions.tracks.flatMap(track => track.captions).map(caption => ({
-    id: `legacy-caption-${caption.id}`,
-    frames: [
-      frameOf(caption.start, num, den),
-      frameOf(caption.end, num, den),
-    ] as [number, number],
-    text: caption.text,
-    fontId: options.fontId,
-  })).filter(cue => cue.frames[1] > cue.frames[0]);
-
-  const nativeMarkers = markers.map(marker => ({
+  const markers = (sequence.markers ?? []).map(marker => ({
     id: `legacy-marker-${marker.id}`,
     name: marker.name || "未命名标记",
     frames: [
       frameOf(marker.start, num, den),
-      frameOf(marker.start + marker.duration, num, den),
+      frameOf(marker.start + (marker.duration ?? 0), num, den),
     ] as [number, number],
   })).filter(marker => marker.frames[1] > marker.frames[0]);
+
+  const nativeFrames = clips.reduce<number>((end, clip) => {
+    const frames = (clip as { frames: [number, number] }).frames;
+    return Math.max(end, frames[1]);
+  }, 0);
+  // The legacy sequence runs to the end of its last clip and renders the rest
+  // as black. The native model has no such tail, so the two only agree when
+  // the clips already reach the sequence end; the report refuses a gap.
+  const legacyFrames = Math.max(nativeFrames, markers.reduce((end, m) => Math.max(end, m.frames[1]), 0));
 
   const snapshot = parseSnapshot({
     format: "ave",
@@ -223,28 +317,25 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
     assets: options.assets.map(asset => ({
       id: asset.id,
       sha256: asset.sha256,
-      ...(asset.videoTimeBase ? { videoTimeBase: asset.videoTimeBase } : {}),
+      videoTimeBase: asset.videoTimeBase,
       ...(asset.audioRate ? { audioRate: asset.audioRate } : {}),
     })),
-    fonts: [{ id: options.fontId, sha256: options.fontSha256 }],
+    fonts: [],
     sequence: {
       id: `legacy-seq-${sequence.id}`,
       size: [sequence.settings.width, sequence.settings.height],
       fps: [num, den],
       audioRate: options.assets.find(asset => asset.audioRate)?.audioRate ?? 48000,
-      tracks: [
-        { id: "legacy-main", kind: "linked-av", clips },
-        { id: "legacy-captions", kind: "caption", cues },
-      ],
+      tracks: [{ id: "legacy-main", kind: "linked-av", clips }],
     },
     constraints: [],
     annotations: [],
-    markers: nativeMarkers,
+    markers,
   });
 
   const nativeCuts = clips
-    .map(clip => Number((clip as { frames: [number, number] }).frames[0]))
-    .filter((start): start is number => Number.isFinite(start) && start > 0)
+    .map(clip => (clip as { frames: [number, number] }).frames[0])
+    .filter(start => start > 0)
     .sort((a, b) => a - b);
 
   return {
@@ -252,23 +343,90 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
     mapping: report.entries.map(entry => ({ legacy: entry.subject, kind: entry.kind, native: entry.subject })),
     migratorVersion: MIGRATOR_VERSION,
     sourceSha256: options.sourceSha256,
-    legacyFrames: sequence.durationFrames,
-    nativeFrames: clips.reduce<number>((end, clip) => {
-      const frames = (clip as { frames: [number, number] }).frames;
-      return Math.max(end, Number(frames[1]));
-    }, 0),
+    legacyFrames,
+    nativeFrames,
     legacyCuts: [...new Set(legacyCuts)].sort((a, b) => a - b),
     nativeCuts: [...new Set(nativeCuts)],
   };
 }
 
-/** Parse what the legacy engine reported, refusing a shape it does not know. */
-export function parseInspection(sequence: unknown, captionList: unknown, markerList: unknown): LegacyInspection {
-  return {
-    sequence: legacySequence.parse(sequence),
-    captions: legacyCaptions.parse(captionList),
-    markers: legacyMarkers.parse(markerList),
-  };
-}
+/**
+ * Compare what this module read out of a document with what the legacy engine
+ * reported for the same document.
+ *
+ * An empty list means the two agree on every position. A non-empty list names
+ * each disagreement, so the claim that the engine is not needed is checked
+ * against the engine rather than believed.
+ */
+export function compareWithEngine(
+  document: Uint8Array,
+  inspection: unknown,
+): { readonly differences: readonly string[]; readonly clips: number; readonly frames: number } {
+  const sequence = readSequence(document);
+  const reported = engineSequence.parse(inspection);
+  const { num, den } = sequence.settings.frame_rate;
+  const differences: string[] = [];
 
-export { frameOf };
+  if (reported.settings.frame_rate.num !== num || reported.settings.frame_rate.den !== den) {
+    differences.push(
+      `帧率：文档 ${num}/${den}，引擎 ${reported.settings.frame_rate.num}/${reported.settings.frame_rate.den}`,
+    );
+  }
+
+  const derived = new Map<number, { start: number; end: number; sourceIn: number; sourceOut: number; speed: number; reverse: boolean; item: number }>();
+  for (const track of [...(sequence.video_tracks ?? []), ...(sequence.audio_tracks ?? [])]) {
+    for (const clip of track.items) {
+      derived.set(clip.id, {
+        start: frameOf(clip.start, num, den),
+        end: frameOf(clip.start + clip.duration, num, den),
+        sourceIn: clip.source_in,
+        sourceOut: sourceOutOf(clip),
+        speed: clip.speed,
+        reverse: clip.reverse ?? false,
+        item: clip.item,
+      });
+    }
+  }
+
+  let clips = 0;
+  for (const track of [...reported.video, ...reported.audio]) {
+    for (const clip of track.items) {
+      clips++;
+      const mine = derived.get(clip.clip);
+      if (!mine) {
+        differences.push(`引擎报告了文档里没有的片段 ${clip.clip}`);
+        continue;
+      }
+      derived.delete(clip.clip);
+      const theirs = {
+        start: clip.startFrame, end: clip.endFrame,
+        sourceIn: clip.sourceIn, sourceOut: clip.sourceOut,
+        speed: clip.speed ?? 1, reverse: clip.reverse ?? false, item: clip.item,
+      };
+      if (mine.start !== theirs.start || mine.end !== theirs.end) {
+        differences.push(`片段 ${clip.clip} 的输出区间：文档 [${mine.start},${mine.end})，引擎 [${theirs.start},${theirs.end})`);
+      }
+      if (mine.sourceIn !== theirs.sourceIn || mine.sourceOut !== theirs.sourceOut) {
+        differences.push(`片段 ${clip.clip} 的源区间：文档 [${mine.sourceIn},${mine.sourceOut})，引擎 [${theirs.sourceIn},${theirs.sourceOut})`);
+      }
+      if (mine.item !== theirs.item || mine.speed !== theirs.speed || mine.reverse !== theirs.reverse) {
+        differences.push(`片段 ${clip.clip} 的素材、变速或倒放不一致`);
+      }
+    }
+  }
+  for (const id of derived.keys()) differences.push(`文档里的片段 ${id} 引擎没有报告`);
+
+  const ends = [...(sequence.video_tracks ?? []), ...(sequence.audio_tracks ?? [])]
+    .flatMap(track => track.items)
+    .map(clip => clip.start + clip.duration);
+  const duration = ends.length ? Math.max(...ends) : 0;
+  const frames = frameOf(duration > 0 ? duration - 1 : 0, num, den) + (duration > 0 ? 1 : 0);
+  if (frames !== reported.durationFrames) {
+    differences.push(`序列总帧数：文档 ${frames}，引擎 ${reported.durationFrames}`);
+  }
+  if (duration !== reported.duration) {
+    differences.push(`序列时长：文档 ${duration}，引擎 ${reported.duration}`);
+  }
+
+  return { differences, clips, frames };
+}

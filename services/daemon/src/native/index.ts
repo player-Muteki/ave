@@ -194,10 +194,13 @@ export {
 
 export {
   migrateLegacy,
-  parseInspection,
+  readSequence,
+  compareWithEngine,
   frameOf,
+  assetTicks,
   LEGACY_TICKS_PER_SECOND,
-  type LegacyInspection,
+  type LegacySequence,
+  type LegacyClip,
   type MigrateOptions,
   type MigrateResult,
 } from "./legacy-execute.js";

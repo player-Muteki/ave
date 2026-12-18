@@ -4,269 +4,243 @@
  * The plan requires comparing total frames, cut points, frame selection, audio
  * length and caption boundaries between the legacy project and the native one,
  * and requires that a feature which cannot be carried across is not silently
- * dropped. This runs the migration against the real legacy engine.
+ * dropped.
+ *
+ * The fixture is a document the real legacy engine wrote, kept beside what that
+ * engine reported for it. So the equivalence is checked against the engine's
+ * own numbers without running the engine.
  */
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { sha256Bytes } from "@ave/cas";
-import { migrateLegacy, parseInspection } from "../src/native/legacy-execute.js";
+import { PresentationIndex, Ratio, resolveFrame, clipMappings } from "@ave/project-model";
+import { compareWithEngine, frameOf, migrateLegacy } from "../src/native/legacy-execute.js";
 
-const FONT = "b".repeat(64);
+const FIXTURE = new URL("./fixtures/legacy-retimed.fcproj", import.meta.url);
+const TRUTH = new URL("./fixtures/legacy-retimed.engine.json", import.meta.url);
+const document = new Uint8Array(readFileSync(FIXTURE));
+const sha256 = sha256Bytes(document);
+/** What the legacy engine reported for this document. */
+const inspection = JSON.parse(readFileSync(TRUTH, "utf8")).sequence;
 
-/** What the legacy engine reports for a two-clip sequence with a caption. */
-function inspection() {
-  return parseInspection(
-    {
-      id: 1,
-      settings: { width: 1920, height: 1080, frame_rate: { num: 25, den: 1 } },
-      durationFrames: 75,
-      video: [{
-        id: 10, name: "V1",
-        items: [
-          { clip: 100, item: 1, name: "A", startFrame: 0, endFrame: 50, sourceIn: 254016000000, sourceOut: 762048000000 },
-          { clip: 101, item: 2, name: "B", startFrame: 50, endFrame: 75, sourceIn: 508032000000, sourceOut: 762048000000 },
-        ],
-      }],
-      audio: [],
-    },
-    { tracks: [{ id: 20, label: "C1", captions: [{ id: 5, text: "早安", start: 1016064000000, end: 1270080000000 }] }] },
-    [{ id: 7, name: "证据", start: 304819200000, duration: 101606400000 }],
-  );
+/** The one media item the fixture references: `synth.mp4`, time base 1/24000. */
+const assets = [{
+  id: "A", sha256: "a".repeat(64), legacyItem: 8,
+  videoTimeBase: [1, 24000] as const, audioRate: 48000,
+}];
+
+/** `synth.mp4` presents frame i at 1001*i ticks of a 1/24000 time base. */
+function presentationIndex(frames: number) {
+  const spans = Array.from({ length: frames }, (_, i) => ({ pts: BigInt(1001 * i), duration: 1001n }));
+  return new Map([["A", PresentationIndex.of(spans, Ratio.reduced(1, 24000))]]);
 }
 
-const document = new TextEncoder().encode(JSON.stringify({
-  format: "filmcraft.project",
-  generator: "FilmCraft 0.21.1",
-  schema_version: 19,
-  project: {
-    items: {
-      "1": { id: 1, kind: { Media: { media: { File: { path: "../media/a.mov" } } } } },
-      "2": { id: 2, kind: { Media: { media: { File: { path: "../media/b.mov" } } } } },
-      "3": { id: 3, kind: { Sequence: { video_tracks: [{ id: 10, items: [{ id: 100, item: 1 }, { id: 101, item: 2 }], transitions: [] }], audio_tracks: [] } } },
-    },
-    settings: { ingest: { enabled: false }, scratch: {} },
-  },
-}));
+const migrated = () => migrateLegacy({ document, sourceSha256: sha256, assets });
+const clipsOf = (snapshot: ReturnType<typeof migrated>["snapshot"]) =>
+  snapshot.sequence.tracks.flatMap(track => (track.kind === "linked-av" ? track.clips : []));
 
-const assets = [
-  { id: "A", sha256: "a".repeat(64), legacyItem: 1, videoTimeBase: [1, 25] as const, audioRate: 48000 },
-  { id: "B", sha256: "c".repeat(64), legacyItem: 2, videoTimeBase: [1, 25] as const, audioRate: 48000 },
-];
+describe("the document alone reproduces what the legacy engine reported", () => {
+  it("agrees with the engine on every position, cut and interval", () => {
+    const result = compareWithEngine(document, inspection);
+    // A difference here would mean the engine is required, or the engine is wrong.
+    expect(result.differences).toEqual([]);
+    expect(result.clips).toBe(4);
+    expect(result.frames).toBe(inspection.durationFrames);
+  });
+
+  it("reads the same frame the engine would show at a non-aligned tick", () => {
+    // 408540032000 ticks is not a whole frame at 24000/1001: the engine floors.
+    const tick = 408540032000;
+    const exact = (tick * 24000) / (254016000000 * 1001);
+    expect(Number.isInteger(exact)).toBe(false);
+    expect(frameOf(tick, 24000, 1001)).toBe(Math.floor(exact));
+    // Rounding would have moved this cut one frame later.
+    expect(Math.round(exact)).not.toBe(Math.floor(exact));
+  });
+});
 
 describe("carrying a legacy project across", () => {
-  it("produces a native snapshot from the engine's own positions", () => {
-    const result = migrateLegacy({
-      document, sourceSha256: sha256Bytes(document), inspection: inspection(),
-      assets, fontId: "font", fontSha256: FONT,
-    });
+  it("produces a native snapshot whose positions come from the document", () => {
+    const result = migrated();
     expect(result.migratorVersion).toBe("1");
-    expect(result.sourceSha256).toBe(sha256Bytes(document));
-    const clips = result.snapshot.sequence.tracks.flatMap(track =>
-      track.kind === "linked-av" ? track.clips : []);
+    expect(result.sourceSha256).toBe(sha256);
+    const clips = clipsOf(result.snapshot);
+    // Two pictures, each with its paired sound merged into one native clip.
     expect(clips).toHaveLength(2);
-    // The output positions come from the engine, not from an assumption.
-    expect(clips[0]!.frames).toEqual([0, 50]);
-    expect(clips[1]!.frames).toEqual([50, 75]);
+    expect(clips[0]!.frames).toEqual([0, 20]);
+    expect(clips[1]!.frames).toEqual([20, 40]);
   });
 
-  it("converts source ticks into the asset's own frames", () => {
-    const result = migrateLegacy({
-      document, sourceSha256: sha256Bytes(document), inspection: inspection(),
-      assets, fontId: "font", fontSha256: FONT,
-    });
-    const clips = result.snapshot.sequence.tracks.flatMap(track =>
-      track.kind === "linked-av" ? track.clips : []);
-    // 254016000000 ticks is one second, which at 25 fps is frame 25.
-    expect(clips[0]!.sourcePts).toEqual([25, 75]);
-    // 508032000000 ticks is two seconds: frame 50 to frame 75.
-    expect(clips[1]!.sourcePts).toEqual([50, 75]);
+  it("carries a reversal", () => {
+    const clips = clipsOf(migrated().snapshot);
+    expect(clips[0]!.reverse).toBe(true);
+    expect(clips[1]!.reverse).toBeUndefined();
   });
 
-  it("carries captions and markers at their frame positions", () => {
-    const result = migrateLegacy({
-      document, sourceSha256: sha256Bytes(document), inspection: inspection(),
-      assets, fontId: "font", fontSha256: FONT,
-    });
-    const cues = result.snapshot.sequence.tracks.flatMap(track =>
-      track.kind === "caption" ? track.cues : []);
-    expect(cues).toHaveLength(1);
-    expect(cues[0]!.text).toBe("早安");
-    // 1016064000000 ticks is four seconds: frame 100 to frame 125 at 25 fps.
-    expect(cues[0]!.frames).toEqual([100, 125]);
-    expect(result.snapshot.markers).toHaveLength(1);
-    expect(result.snapshot.markers[0]!.name).toBe("证据");
+  it("carries a speed as an exact ratio, never a rounded decimal", () => {
+    const clip = clipsOf(migrated().snapshot)[1]!;
+    // The step is the source length over the output length, computed on
+    // integers: no decimal was produced or parsed. In the asset's own time
+    // base 20 output frames consume 40 source frames of 1001 ticks each.
+    expect(clip.speed).toEqual([2002, 1]);
+    const source = BigInt(clip.sourcePts[1]) - BigInt(clip.sourcePts[0]);
+    const output = BigInt(clip.frames[1]) - BigInt(clip.frames[0]);
+    expect(source).toBe(2002n * output);
+  });
+
+  it("carries a marker at its frame position", () => {
+    const markers = migrated().snapshot.markers;
+    expect(markers).toHaveLength(1);
+    expect(markers[0]!.name).toBe("审阅点");
+    expect(markers[0]!.frames).toEqual([1, 3]);
   });
 
   it("reports the comparison the plan requires", () => {
-    const result = migrateLegacy({
-      document, sourceSha256: sha256Bytes(document), inspection: inspection(),
-      assets, fontId: "font", fontSha256: FONT,
-    });
-    // The legacy project had 75 frames and one cut at 50; the native one must
-    // agree, or the migration changed the work.
-    expect(result.legacyFrames).toBe(75);
-    expect(result.nativeFrames).toBe(75);
-    expect(result.legacyCuts).toEqual([50]);
-    expect(result.nativeCuts).toEqual([50]);
+    const result = migrated();
+    expect(result.legacyFrames).toBe(inspection.durationFrames);
+    expect(result.nativeFrames).toBe(inspection.durationFrames);
+    expect(result.legacyCuts).toEqual([20]);
+    expect(result.nativeCuts).toEqual([20]);
   });
 
   it("records the mapping for every object it looked at", () => {
-    const result = migrateLegacy({
-      document, sourceSha256: sha256Bytes(document), inspection: inspection(),
-      assets, fontId: "font", fontSha256: FONT,
-    });
+    const result = migrated();
     expect(result.mapping.length).toBeGreaterThan(0);
     expect(result.mapping.every(entry => entry.legacy.length > 0)).toBe(true);
   });
 });
 
-describe("a migration refuses to lose anything", () => {
-  it("refuses when a feature cannot be represented", () => {
-    const withTransition = new TextEncoder().encode(JSON.stringify({
-      ...JSON.parse(new TextDecoder().decode(document)),
-      project: {
-        ...JSON.parse(new TextDecoder().decode(document)).project,
-        items: {
-          ...JSON.parse(new TextDecoder().decode(document)).project.items,
-          "3": { id: 3, kind: { Sequence: {
-            video_tracks: [{ id: 10, items: [{ id: 100, item: 1 }], transitions: [{ effect: "dissolve" }] }],
-            audio_tracks: [],
-          } } },
-        },
-      },
-    }));
-    expect(() => migrateLegacy({
-      document: withTransition, sourceSha256: sha256Bytes(withTransition),
-      inspection: inspection(), assets, fontId: "font", fontSha256: FONT,
-    })).toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+describe("the migrated project shows the frames the legacy one showed", () => {
+  it("selects the same source frame for every output frame", () => {
+    const snapshot = migrated().snapshot;
+    const index = presentationIndex(48);
+    const selected: number[] = [];
+    for (let frame = 0n; frame < BigInt(inspection.durationFrames); frame++) {
+      const resolved = resolveFrame(snapshot, frame, index);
+      expect(resolved.kind, `帧 ${frame}`).toBe("frame");
+      if (resolved.kind === "frame") selected.push(resolved.sourceFrame);
+    }
+    // The legacy project plays source frames 29..10 in reverse, then source
+    // frames 0..39 at 200%, which shows every second one.
+    const first = Array.from({ length: 20 }, (_, i) => 29 - i);
+    const second = Array.from({ length: 20 }, (_, i) => i * 2);
+    expect(selected).toEqual([...first, ...second]);
   });
 
-  it("carries media whose asset was registered, and refuses one that was not", () => {
-    // Media has to be re-registered by hash. Supplying the registered assets
-    // is that decision, so the migration proceeds.
-    expect(() => migrateLegacy({
-      document, sourceSha256: sha256Bytes(document), inspection: inspection(),
-      assets, fontId: "font", fontSha256: FONT,
-    })).not.toThrow();
-    // An asset the caller did not register is still a decision: the report
-    // sees a media item with nothing registered behind it and stops before
-    // any clip is read.
-    expect(() => migrateLegacy({
-      document, sourceSha256: sha256Bytes(document), inspection: inspection(),
-      assets: [assets[0]!], fontId: "font", fontSha256: FONT,
-    })).toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
-  });
-
-  it("refuses an item whose id disagrees with its key", () => {
-    const report = JSON.parse(new TextDecoder().decode(document));
-    report.project.items["9"] = { id: 42, kind: {} };
-    const extra = new TextEncoder().encode(JSON.stringify(report));
-    expect(() => migrateLegacy({
-      document: extra, sourceSha256: sha256Bytes(extra), inspection: inspection(),
-      assets, fontId: "font", fontSha256: FONT,
-    })).toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
-  });
-
-  it("refuses a clip whose asset the caller never registered", () => {
-    // The inspection names item 2, which the caller did not register.
-    const sparse = parseInspection(
-      {
-        id: 1,
-        settings: { width: 1920, height: 1080, frame_rate: { num: 25, den: 1 } },
-        durationFrames: 50,
-        video: [{
-          id: 10,
-          items: [{ clip: 100, item: 2, startFrame: 0, endFrame: 50, sourceIn: 0, sourceOut: 508032000000 }],
-        }],
-        audio: [],
-      },
-      { tracks: [] },
-      [],
-    );
-    const single = new TextEncoder().encode(JSON.stringify({
-      ...JSON.parse(new TextDecoder().decode(document)),
-      project: {
-        items: {
-          "1": { id: 1, kind: { Media: { media: { File: { path: "../media/a.mov" } } } } },
-          "3": { id: 3, kind: { Sequence: { video_tracks: [{ id: 10, items: [{ id: 100, item: 2 }], transitions: [] }], audio_tracks: [] } } },
-        },
-        settings: { ingest: { enabled: false }, scratch: {} },
-      },
-    }));
-    expect(() => migrateLegacy({
-      document: single, sourceSha256: sha256Bytes(single), inspection: sparse,
-      assets: [assets[0]!], fontId: "font", fontSha256: FONT,
-    })).toThrowError(expect.objectContaining({ code: "ASSET_NOT_FOUND" }));
+  it("keeps each clip's source interval inside the asset", () => {
+    const snapshot = migrated().snapshot;
+    for (const mapping of clipMappings(snapshot)) {
+      // The source holds 48 frames of 1001 ticks each.
+      expect(mapping.source.start >= 0n).toBe(true);
+      expect(mapping.source.end <= 48n * 1001n).toBe(true);
+    }
   });
 });
 
-describe("retimed clips", () => {
-  it("carries a speed as an exact ratio", () => {
-    const sped = parseInspection(
-      {
-        id: 1,
-        settings: { width: 1920, height: 1080, frame_rate: { num: 25, den: 1 } },
-        durationFrames: 25,
-        video: [{
-          id: 10,
-          items: [{ clip: 100, item: 1, startFrame: 0, endFrame: 25, sourceIn: 0, sourceOut: 508032000000, speed: 2 }],
-        }],
-        audio: [],
-      },
-      { tracks: [] },
-      [],
-    );
-    const single = new TextEncoder().encode(JSON.stringify({
-      ...JSON.parse(new TextDecoder().decode(document)),
-      project: {
-        items: {
-          "1": { id: 1, kind: { Media: { media: { File: { path: "../media/a.mov" } } } } },
-          "3": { id: 3, kind: { Sequence: { video_tracks: [{ id: 10, items: [{ id: 100, item: 1 }], transitions: [] }], audio_tracks: [] } } },
-        },
-        settings: { ingest: { enabled: false }, scratch: {} },
-      },
-    }));
-    const result = migrateLegacy({
-      document: single, sourceSha256: sha256Bytes(single), inspection: sped,
-      assets: [assets[0]!], fontId: "font", fontSha256: FONT,
-    });
-    const clip = result.snapshot.sequence.tracks.flatMap(track =>
-      track.kind === "linked-av" ? track.clips : [])[0]!;
-    expect(clip.speed).toEqual([2, 1]);
-    // Two source frames per output frame: 50 source frames make 25 output.
-    expect(clip.frames).toEqual([0, 25]);
+describe("a migration refuses to lose anything", () => {
+  it("refuses when a feature cannot be represented", () => {
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    seq.video_tracks[0].transitions = [{ effect: "dissolve" }];
+    const bytes = new TextEncoder().encode(JSON.stringify(raw));
+    expect(() => migrateLegacy({ document: bytes, sourceSha256: sha256Bytes(bytes), assets }))
+      .toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
   });
 
-  it("carries a reversal", () => {
-    const reversed = parseInspection(
-      {
-        id: 1,
-        settings: { width: 1920, height: 1080, frame_rate: { num: 25, den: 1 } },
-        durationFrames: 25,
-        video: [{
-          id: 10,
-          items: [{ clip: 100, item: 1, startFrame: 0, endFrame: 25, sourceIn: 0, sourceOut: 254016000000, reverse: true }],
-        }],
-        audio: [],
-      },
-      { tracks: [] },
-      [],
-    );
-    const single = new TextEncoder().encode(JSON.stringify({
-      ...JSON.parse(new TextDecoder().decode(document)),
-      project: {
-        items: {
-          "1": { id: 1, kind: { Media: { media: { File: { path: "../media/a.mov" } } } } },
-          "3": { id: 3, kind: { Sequence: { video_tracks: [{ id: 10, items: [{ id: 100, item: 1 }], transitions: [] }], audio_tracks: [] } } },
-        },
-        settings: { ingest: { enabled: false }, scratch: {} },
-      },
-    }));
-    const result = migrateLegacy({
-      document: single, sourceSha256: sha256Bytes(single), inspection: reversed,
-      assets: [assets[0]!], fontId: "font", fontSha256: FONT,
-    });
-    const clip = result.snapshot.sequence.tracks.flatMap(track =>
-      track.kind === "linked-av" ? track.clips : [])[0]!;
-    expect(clip.reverse).toBe(true);
+  it("refuses an effect whose value is not the default", () => {
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    const clip = seq.video_tracks[0].items[0];
+    clip.effects.find((e: any) => e.effect === "opacity").params.opacity.value = { Float: 50 };
+    const bytes = new TextEncoder().encode(JSON.stringify(raw));
+    expect(() => migrateLegacy({ document: bytes, sourceSha256: sha256Bytes(bytes), assets }))
+      .toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses a caption, because the native render draws none", () => {
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    seq.caption_tracks = [{ id: 90, name: "C1", captions: [{ id: 91, text: "字幕", start: 0, duration: 1000 }] }];
+    const bytes = new TextEncoder().encode(JSON.stringify(raw));
+    expect(() => migrateLegacy({ document: bytes, sourceSha256: sha256Bytes(bytes), assets }))
+      .toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses media the caller did not register", () => {
+    // A media item the caller has nothing behind is still a decision.
+    expect(() => migrateLegacy({ document, sourceSha256: sha256, assets: [] }))
+      .toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses a clip whose asset the caller never registered", () => {
+    // The report sees a clip pointing at a media item the caller registered
+    // nothing for, and stops before any clip is read.
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    raw.project.items["77"] = { id: 77, kind: { Media: { media: { File: { path: "other.mov" } } } } };
+    seq.video_tracks[0].items[0].item = 77;
+    const bytes = new TextEncoder().encode(JSON.stringify(raw));
+    expect(() => migrateLegacy({ document: bytes, sourceSha256: sha256Bytes(bytes), assets }))
+      .toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses a clip pointing at an item that does not exist", () => {
+    // The report sees a clip whose media is not in the document at all: there
+    // is nothing to register, so it stops before any clip is read.
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    seq.video_tracks[0].items[0].item = 999;
+    const bytes = new TextEncoder().encode(JSON.stringify(raw));
+    expect(() => migrateLegacy({ document: bytes, sourceSha256: sha256Bytes(bytes), assets }))
+      .toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses an item whose id disagrees with its key", () => {
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    raw.project.items["9"] = { id: 42, kind: {} };
+    const bytes = new TextEncoder().encode(JSON.stringify(raw));
+    expect(() => migrateLegacy({ document: bytes, sourceSha256: sha256Bytes(bytes), assets }))
+      .toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses a reversed clip that is also retimed", () => {
+    // The legacy engine reads a reversed clip from the last tick of its source
+    // range; the native model from the first tick of each output frame's
+    // interval. At 100% both land on the same source frame; at any other speed
+    // they differ by one source frame on every output frame.
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    for (const track of [seq.video_tracks, seq.audio_tracks]) {
+      for (const t of track) for (const c of t.items) {
+        if (c.reverse === true) c.speed = 2;
+      }
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify(raw));
+    expect(() => migrateLegacy({ document: bytes, sourceSha256: sha256Bytes(bytes), assets }))
+      .toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses a source position that does not land on a whole asset tick", () => {
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    // One tick past a frame boundary in the asset's own time base.
+    seq.video_tracks[0].items[0].source_in = 1;
+    const bytes = new TextEncoder().encode(JSON.stringify(raw));
+    expect(() => migrateLegacy({ document: bytes, sourceSha256: sha256Bytes(bytes), assets }))
+      .toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses a timeline with a gap, because the legacy engine renders black there", () => {
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    for (const track of [seq.video_tracks, seq.audio_tracks]) {
+      for (const t of track) for (const c of t.items) {
+        c.start += 10594584000;
+        c.duration -= 10594584000;
+      }
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify(raw));
+    expect(() => migrateLegacy({ document: bytes, sourceSha256: sha256Bytes(bytes), assets }))
+      .toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
   });
 });

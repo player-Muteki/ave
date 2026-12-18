@@ -6,36 +6,30 @@
  * that nothing is written into the legacy directory, and that an interrupted
  * migration can be resumed.
  */
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { sha256Bytes } from "@ave/cas";
 import { analyseLegacy } from "../src/native/legacy-report.js";
 import { assertMigratable, canResume, planMigration, MIGRATOR_VERSION } from "../src/native/legacy-migrate.js";
 
-function legacy() {
-  return {
-    format: "filmcraft.project",
-    generator: "FilmCraft 0.21.1",
-    schema_version: 19,
-    project: {
-      items: {
-        "1": { id: 1, kind: { Media: { media: { File: { path: "../media/a.mov" } } } } },
-        "2": {
-          id: 2,
-          kind: {
-            Sequence: {
-              video_tracks: [{ id: 10, items: [{ id: 100, item: 1 }], transitions: [{ effect: "dissolve" }] }],
-              audio_tracks: [],
-              caption_tracks: [{ captions: [{ id: 5 }] }],
-            },
-          },
-        },
-      },
-      settings: { ingest: { enabled: false }, scratch: {} },
-    },
-  };
-}
+/**
+ * The real document the legacy engine wrote. A plan is only meaningful against
+ * a project that actually exists, so the tests change one thing about this
+ * rather than inventing a shape the engine would never write.
+ */
+const fixture = new Uint8Array(readFileSync(new URL("./fixtures/legacy-retimed.fcproj", import.meta.url)));
+const legacy = () => JSON.parse(new TextDecoder().decode(fixture)) as Record<string, any>;
+const sequenceOf = (document: Record<string, any>) =>
+  Object.values<any>(document.project.items).find(item => item?.kind?.Sequence).kind.Sequence;
 
 const bytesOf = (document: unknown) => Buffer.from(JSON.stringify(document), "utf8");
+
+/** The fixture plus one transition, so a plan has something it must record. */
+function withTransition() {
+  const document = legacy();
+  sequenceOf(document).video_tracks[0].transitions = [{ effect: "dissolve" }];
+  return document;
+}
 
 describe("a migration is planned before anything is written", () => {
   it("records the source hash and the migrator version", () => {
@@ -59,11 +53,19 @@ describe("a migration is planned before anything is written", () => {
     expect(clip!.native).toBe(clip!.legacy);
     expect(clip!.reason).toBeUndefined();
   });
+
+  it("plans a migration of the real fixture without dropping anything", () => {
+    const bytes = bytesOf(legacy());
+    const result = planMigration(bytes, sha256Bytes(bytes));
+    expect(result.dropped).toEqual([]);
+    // Media still has to be registered, so the plan is not complete yet.
+    expect(result.complete).toBe(false);
+  });
 });
 
 describe("nothing is dropped silently", () => {
   it("records an unsupported feature instead of dropping it", () => {
-    const bytes = bytesOf(legacy());
+    const bytes = bytesOf(withTransition());
     const result = planMigration(bytes, sha256Bytes(bytes));
     // The transition the native model cannot represent is recorded, not lost.
     const transition = result.mapping.find(item => item.kind === "transition");
@@ -73,13 +75,13 @@ describe("nothing is dropped silently", () => {
   });
 
   it("is not complete while something would be dropped", () => {
-    const bytes = bytesOf(legacy());
+    const bytes = bytesOf(withTransition());
     const result = planMigration(bytes, sha256Bytes(bytes));
     expect(result.complete).toBe(false);
   });
 
   it("refuses to proceed while something would be dropped", () => {
-    const bytes = bytesOf(legacy());
+    const bytes = bytesOf(withTransition());
     const result = planMigration(bytes, sha256Bytes(bytes));
     expect(() => assertMigratable(result)).toThrowError(
       expect.objectContaining({ code: "NEEDS_RECONCILIATION" }),
@@ -99,9 +101,7 @@ describe("nothing is dropped silently", () => {
 
   it("refuses to proceed while a decision is pending", () => {
     // A project with no unsupported feature still needs the media decision.
-    const document = legacy() as Record<string, any>;
-    document.project.items["2"].kind.Sequence.video_tracks[0].transitions = [];
-    const bytes = bytesOf(document);
+    const bytes = bytesOf(legacy());
     const result = planMigration(bytes, sha256Bytes(bytes));
     expect(result.dropped).toHaveLength(0);
     expect(result.pending.length).toBeGreaterThan(0);
