@@ -115,12 +115,16 @@ export function expectedOf(renderPlan: RenderPlan): Expected {
     : renderPlan.encoding.kind === "lossless"
       ? renderPlan.encoding.audio === "pcm"
       : renderPlan.encoding.kind === "pcm";
+  // A pure audio encoding produces no picture, so expecting frames there would
+  // fail a correct render.
+  const audioOnly = renderPlan.encoding.kind === "pcm"
+    || renderPlan.encoding.kind === "wav"
+    || renderPlan.encoding.kind === "flac";
   return {
-    frames,
+    frames: audioOnly ? 0 : frames,
     duration: (frames * fps[1]) / fps[0],
     audio: wantsAudio && renderPlan.audio.length > 0,
-    width: profile.width,
-    height: profile.height,
+    ...(audioOnly ? {} : { width: profile.width, height: profile.height }),
   };
 }
 

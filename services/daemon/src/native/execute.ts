@@ -18,7 +18,7 @@
  * staging directory. The directory is only kept alive when the caller asks for
  * it, because the output lives there.
  */
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { open, stat } from "node:fs/promises";
 import type { RenderPlan, EncodingProfile, FrameSource } from "@ave/ave-engine";
 import { editorFailure } from "@ave/contracts";
@@ -46,6 +46,10 @@ export interface ExecuteOptions {
   readonly sources: ReadonlyMap<string, string>;
   /** Decoded frame geometry per asset id, from the recorded asset. */
   readonly geometry: ReadonlyMap<string, { width: number; height: number }>;
+  /** Audio sample rate per asset id, for the assets that have sound. */
+  readonly assetRates?: ReadonlyMap<string, number>;
+  /** The sequence's audio sample rate. */
+  readonly sampleRate?: number;
   readonly signal: AbortSignal;
   /** Extra memory the render is expected to need, in bytes. */
   readonly memoryEstimate?: number;
@@ -101,31 +105,58 @@ function encodingArgs(encoding: EncodingProfile): string[] {
     }
     return ["-c:v", "png", "-pix_fmt", encoding.depth === 16 ? "rgb48be" : "rgb24"];
   }
-  if (encoding.kind === "pcm") {
+  if (encoding.kind === "pcm" || encoding.kind === "wav" || encoding.kind === "flac") {
     if (!Number.isInteger(encoding.rate) || encoding.rate < 8000 || encoding.rate > 192000) {
       editorFailure("INVALID_ARGUMENT", "音频采样率超出允许范围");
     }
-    return ["-c:a", "pcm_s16le", "-ar", String(encoding.rate)];
+    const codec = encoding.kind === "flac" ? "flac" : "pcm_s16le";
+    return ["-c:a", codec, "-ar", String(encoding.rate)];
   }
   if (encoding.kind === "lossless") {
     // FFV1 keeps every pixel, so a render can be compared against the plan.
     return ["-c:v", "ffv1", "-pix_fmt", "bgr0"];
+  }
+  if (encoding.kind === "prores") {
+    // The profile index is fixed by the named profile, so a caller cannot
+    // reach an encoder configuration nobody verified.
+    const profiles = { proxy: 0, lt: 1, standard: 2, hq: 3 } as const;
+    const index = profiles[encoding.profile];
+    if (index === undefined) editorFailure("INVALID_ARGUMENT", "未知的 ProRes 档位");
+    const args = [
+      "-c:v", "prores_ks", "-profile:v", String(index),
+      "-pix_fmt", "yuv422p10le", "-vendor", "apl0",
+    ];
+    if (encoding.audio === "pcm") args.push("-c:a", "pcm_s16le");
+    else args.push("-an");
+    return args;
   }
   if (!Number.isInteger(encoding.quality) || encoding.quality < 0 || encoding.quality > 100) {
     editorFailure("INVALID_ARGUMENT", "编码质量超出 0 到 100");
   }
   // Quality maps to a bounded CRF, so a caller cannot pick an arbitrary rate.
   const crf = Math.round(51 - (encoding.quality / 100) * 41);
-  const args = ["-c:v", "libx264", "-preset", "medium", "-crf", String(crf), "-pix_fmt", "yuv420p"];
+  const encoder = encoding.kind === "hevc" ? "libx265" : "libx264";
+  const args = ["-c:v", encoder, "-preset", "medium", "-crf", String(crf), "-pix_fmt", "yuv420p"];
   if (encoding.audio === "aac") args.push("-c:a", "aac", "-b:a", "192k");
   else args.push("-an");
   return args;
 }
 
+/** The container an encoding belongs in, or undefined to let FFmpeg choose. */
+function containerOf(encoding: EncodingProfile): string | undefined {
+  if (encoding.kind === "lossless") return "matroska";
+  if (encoding.kind === "prores") return "mov";
+  if (encoding.kind === "wav" || encoding.kind === "pcm") return "wav";
+  if (encoding.kind === "flac") return "flac";
+  return undefined;
+}
+
 /** The extension follows the encoding, never the caller. */
 function outputName(encoding: EncodingProfile): string {
   if (encoding.kind === "png") return "frame.png";
-  if (encoding.kind === "pcm") return "audio.wav";
+  if (encoding.kind === "pcm" || encoding.kind === "wav") return "audio.wav";
+  if (encoding.kind === "flac") return "audio.flac";
+  if (encoding.kind === "prores") return "program.mov";
   if (encoding.kind === "lossless") return "reference.mkv";
   return "program.mp4";
 }
@@ -182,6 +213,101 @@ async function decodeRaw(
  * rate source and a constant one are handled the same way and the cut points
  * land exactly where the plan says.
  */
+/**
+ * Build the audio working stream the plan describes.
+ *
+ * Each operation names a source sample interval and the output interval it
+ * lands on, so the mix is assembled by placing source samples at their output
+ * positions rather than by trusting a decoder's own timeline. Silence fills
+ * any position no operation covers, so a gap stays a gap.
+ */
+async function assembleAudio(
+  renderPlan: RenderPlan,
+  sources: ReadonlyMap<string, string>,
+  assetRates: ReadonlyMap<string, number>,
+  sampleRate: number,
+  target: string,
+  signal: AbortSignal,
+): Promise<void> {
+  if (!renderPlan.audio.length) return;
+  const [startText, endText] = renderPlan.sampleRange;
+  const total = Number(endText) - Number(startText);
+  if (total <= 0) return;
+
+  // One decoded stream per asset, so a clip that appears twice is read once.
+  const decoded = new Map<string, string>();
+  const directory = dirname(target);
+  for (const assetId of new Set(renderPlan.audio.map(op => op.assetId))) {
+    const rate = assetRates.get(assetId);
+    if (!rate) editorFailure("INVALID_ARGUMENT", `素材 ${assetId} 没有登记音频采样率`);
+    const file = join(directory, `audio-${assetId}.s16`);
+    await run(binaries.ffmpeg, [
+      ...INPUT_GUARD,
+      "-threads", String(RENDER_LIMITS.threads),
+      "-i", sources.get(assetId)!,
+      "-map", "0:a:0",
+      "-f", "s16le", "-ac", "1", "-ar", String(rate),
+      "-y", file,
+    ], { signal, timeout: RENDER_LIMITS.maxDurationMs });
+    decoded.set(assetId, file);
+  }
+
+  const output = Buffer.alloc(total * 2);
+  const handles = new Map<string, Awaited<ReturnType<typeof open>>>();
+  try {
+    for (const [assetId, file] of decoded) handles.set(assetId, await open(file, "r"));
+    for (const op of renderPlan.audio) {
+      if (signal.aborted) editorFailure("CANCELLED", "渲染已取消");
+      const [fromText, toText] = op.sourceSamples;
+      const [outFromText, outToText] = op.outputSamples;
+      const from = Number(fromText);
+      const to = Number(toText);
+      const outFrom = Number(outFromText) - Number(startText);
+      const outTo = Number(outToText) - Number(startText);
+      const length = Math.min(to - from, outTo - outFrom);
+      if (length <= 0) continue;
+      const handle = handles.get(op.assetId)!;
+      const sourceRate = assetRates.get(op.assetId)!;
+      // The operation's source interval is in the source's own samples, so the
+      // number of source samples to read follows the source rate.
+      const sourceLength = Math.round((length * sourceRate) / sampleRate);
+      const chunk = Buffer.alloc(sourceLength * 2);
+      const { bytesRead } = await handle.read(chunk, 0, sourceLength * 2, from * 2);
+      if (bytesRead !== sourceLength * 2) {
+        editorFailure("QA_FAILED", `音频区间 [${from},${to}) 读取不完整`);
+      }
+      // A clip that lands partly outside the rendered range is clipped rather
+      // than allowed to write past the end of the output.
+      const writable = Math.min(length, total - outFrom);
+      if (writable <= 0) continue;
+      if (sourceRate === sampleRate) {
+        chunk.copy(output, outFrom * 2, 0, writable * 2);
+        continue;
+      }
+      // Resampling is linear between neighbouring source samples. The output
+      // position is derived from the absolute output sample, so two adjacent
+      // clips that meet at a sample still meet at exactly one sample.
+      for (let i = 0; i < writable; i++) {
+        const position = (i * sourceRate) / sampleRate;
+        const lower = Math.floor(position);
+        const upper = Math.min(sourceLength - 1, lower + 1);
+        const fraction = position - lower;
+        const a = chunk.readInt16LE(lower * 2);
+        const b = chunk.readInt16LE(upper * 2);
+        output.writeInt16LE(Math.round(a + (b - a) * fraction), (outFrom + i) * 2);
+      }
+    }
+  } finally {
+    for (const handle of handles.values()) await handle.close();
+  }
+  const handle = await open(target, "wx", 0o600);
+  try {
+    await handle.write(output);
+  } finally {
+    await handle.close();
+  }
+}
+
 async function assembleWorking(
   renderPlan: RenderPlan,
   decoded: ReadonlyMap<string, { file: string; frames: number; bytesPerFrame: number }>,
@@ -228,6 +354,8 @@ async function assembleWorking(
  */
 export async function executePlan(options: ExecuteOptions): Promise<ExecuteResult & { directory: string }> {
   const { plan: renderPlan, staging, sources, geometry, signal } = options;
+  const assetRates = options.assetRates ?? new Map<string, number>();
+  const sampleRate = options.sampleRate ?? 48000;
   const frames = renderPlan.frames[1] - renderPlan.frames[0];
   if (frames <= 0 || frames > RENDER_LIMITS.maxFrames) {
     editorFailure("INVALID_ARGUMENT", `渲染帧数 ${frames} 超出允许范围`);
@@ -262,6 +390,20 @@ export async function executePlan(options: ExecuteOptions): Promise<ExecuteResul
     const working = join(directory, "working.rgb");
     await assembleWorking(renderPlan, decoded, working, signal);
 
+    // Audio is assembled from the plan's sample intervals when the encoding
+    // asks for sound. An encoding that wants no sound produces no track.
+    const wantsAudio = renderPlan.encoding.kind === "h264" || renderPlan.encoding.kind === "hevc"
+      ? renderPlan.encoding.audio === "aac"
+      : renderPlan.encoding.kind === "prores" || renderPlan.encoding.kind === "lossless"
+        ? renderPlan.encoding.audio === "pcm"
+        : renderPlan.encoding.kind === "pcm" || renderPlan.encoding.kind === "wav" || renderPlan.encoding.kind === "flac";
+    const audioWorking = join(directory, "working.s16");
+    if (wantsAudio && renderPlan.audio.length) {
+      await assembleAudio(
+        renderPlan, sources, assetRates, sampleRate, audioWorking, signal,
+      );
+    }
+
     const { profile } = renderPlan;
     const size = { width: profile.width, height: profile.height };
     const output = join(directory, outputName(renderPlan.encoding));
@@ -272,13 +414,21 @@ export async function executePlan(options: ExecuteOptions): Promise<ExecuteResul
       "-s", `${size.width}x${size.height}`,
       "-framerate", workingRate(renderPlan),
       "-i", working,
+      // The audio working stream is an input of its own, so the picture and
+      // the sound are muxed from what the plan described rather than from
+      // whatever a decoder would have produced.
+      ...(wantsAudio && renderPlan.audio.length
+        ? ["-f", "s16le", "-ar", String(sampleRate), "-ac", "1", "-i", audioWorking]
+        : []),
       "-vf", scaleFilter(size.width, size.height),
       ...encodingArgs(renderPlan.encoding),
       "-y", output,
     ];
-    // The container follows the encoding, so a lossless reference is written
-    // into a format that keeps it lossless.
-    if (renderPlan.encoding.kind === "lossless") args.splice(args.length - 2, 0, "-f", "matroska");
+    // The container follows the encoding. A lossless reference goes into a
+    // container that keeps it lossless, ProRes into QuickTime, and audio into
+    // the container its codec belongs to.
+    const container = containerOf(renderPlan.encoding);
+    if (container) args.splice(args.length - 2, 0, "-f", container);
 
     const estimate = options.memoryEstimate ?? 256 * 1024 * 1024;
     let diagnostics = "";

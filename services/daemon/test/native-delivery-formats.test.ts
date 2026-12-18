@@ -74,16 +74,26 @@ describe("what blocks the switch", () => {
   it("names the formats that cannot be served at all", () => {
     const blocked = blockingFormats().map(account => account.format);
     // These carry project structure or an editing role that a media file
-    // cannot stand in for.
-    expect(blocked).toContain("prores");
+    // cannot stand in for. The encoding formats are not among them: the
+    // locked toolchain provides every one of them.
     expect(blocked).toContain("interchange");
     expect(blocked).toContain("lut");
     expect(blocked).toContain("markers");
+    expect(blocked).not.toContain("prores");
+    expect(blocked).not.toContain("flac");
+    expect(blocked).not.toContain("hevc");
   });
 
   it("names the formats served by an alternative", () => {
     const alternatives = alternativeFormats().map(account => account.format);
-    expect(alternatives).toContain("hevc");
     expect(alternatives).toContain("captions");
+  });
+
+  it("serves every encoding format the legacy engine offered", () => {
+    // Each of these was measured against the locked toolchain rather than
+    // assumed from a list of supported codecs.
+    for (const format of ["h264", "hevc", "prores", "png", "wav", "flac"]) {
+      expect(maySwitch(format), format).toBe(true);
+    }
   });
 });

@@ -37,8 +37,17 @@ export type OutputProfile =
 
 export type EncodingProfile =
   | { readonly kind: "h264"; readonly quality: number; readonly audio: "aac" | "none" }
+  | { readonly kind: "hevc"; readonly quality: number; readonly audio: "aac" | "none" }
+  /**
+   * ProRes, for a workflow that hands the result to a finishing system. The
+   * profile is named rather than free, so a caller cannot pick an arbitrary
+   * encoder configuration.
+   */
+  | { readonly kind: "prores"; readonly profile: "proxy" | "lt" | "standard" | "hq"; readonly audio: "pcm" | "none" }
   | { readonly kind: "png"; readonly depth: 8 | 16 }
   | { readonly kind: "pcm"; readonly rate: number }
+  | { readonly kind: "wav"; readonly rate: number }
+  | { readonly kind: "flac"; readonly rate: number }
   /**
    * A lossless reference. Used to check that a render shows the frames the
    * plan names, because a lossy codec changes pixel values and cannot be
