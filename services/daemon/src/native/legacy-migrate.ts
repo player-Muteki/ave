@@ -31,7 +31,7 @@ export const ObjectMappingSchema = z.strictObject({
 });
 export type ObjectMapping = z.infer<typeof ObjectMappingSchema>;
 
-export interface MigrationResult {
+export interface LegacyMigrationResult {
   readonly sourceSha256: string;
   readonly migratorVersion: string;
   readonly mapping: readonly ObjectMapping[];
@@ -51,7 +51,7 @@ export interface MigrationResult {
  * This does not write a project. It decides what a migration would do, so a
  * user can see what they would lose before anything is created.
  */
-export function planMigration(bytes: Uint8Array, sourceSha256: string): MigrationResult {
+export function planMigration(bytes: Uint8Array, sourceSha256: string): LegacyMigrationResult {
   const report: MigrationReport = analyseLegacy(bytes, sourceSha256);
   const mapping: ObjectMapping[] = [];
   const pending: string[] = [];
@@ -94,7 +94,7 @@ export function planMigration(bytes: Uint8Array, sourceSha256: string): Migratio
  * A migration that would drop a feature or needs a decision does not proceed
  * on its own. The user either chooses, or keeps the legacy project.
  */
-export function assertMigratable(result: MigrationResult): void {
+export function assertMigratable(result: LegacyMigrationResult): void {
   if (result.dropped.length) {
     editorFailure(
       "NEEDS_RECONCILIATION",

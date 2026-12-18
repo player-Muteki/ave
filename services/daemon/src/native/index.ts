@@ -180,6 +180,6 @@ export {
   canResume,
   MIGRATOR_VERSION,
   ObjectMappingSchema,
-  type MigrationResult,
+  type LegacyMigrationResult,
   type ObjectMapping,
 } from "./legacy-migrate.js";
