@@ -1,0 +1,376 @@
+/**
+ * A Pixelweave job, from AVE's point of view.
+ *
+ * The sibling's protocol is its own. This module describes a job in AVE's
+ * terms and translates it into whatever the sibling accepts, so no sibling
+ * field name reaches the AVE protocol or the model's tool schema.
+ *
+ * The order of operations is not negotiable, because each step exists to catch
+ * something the previous one cannot:
+ *
+ * 1. Draft writes nothing to the ledger and produces a comparison image, so a
+ *    change can be looked at before it is judged.
+ * 2. Prepare runs the sibling's diagnostics against the candidate.
+ * 3. The host authorizes. A model cannot authorize its own edit.
+ * 4. Commit publishes atomically and carries the sibling's own audit.
+ *
+ * After the commit, AVE checks the result itself rather than trusting the
+ * report: pixels outside the authorized area and inside the protected area
+ * must be identical to the original. That check is done here, in AVE, with a
+ * decoder AVE controls.
+ */
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { join } from "node:path";
+import { z } from "zod";
+import { editorFailure } from "@ave/contracts";
+import { sha256Bytes } from "@ave/cas";
+import type { Staging } from "./staging.js";
+import { assertSupported, type Bounds, type Capabilities, type EditRequest } from "./pixelweave.js";
+
+const run = promisify(execFile);
+
+/** What the sibling reports for a candidate. */
+export interface CandidateReport {
+  readonly candidate: string;
+  readonly changedBounds: readonly [number, number, number, number];
+  readonly changedPixels: number;
+  /** A digest binding the candidate to the prepared request. */
+  readonly bindingDigest?: string;
+  readonly diagnostics?: {
+    readonly checkCount: number;
+    readonly budgetExceeded: boolean;
+    readonly checks: readonly { name: string; status: string; reason?: string }[];
+  };
+}
+
+export interface DraftResult {
+  readonly status: string;
+  readonly candidates: readonly CandidateReport[];
+  readonly previews: readonly { name: string; bytes: number; width: number; height: number; zoom?: number }[];
+  readonly base: { project: string; revision: string; epoch: number };
+}
+
+export interface CommitResult {
+  readonly status: string;
+  readonly revision: string;
+  readonly epoch: number;
+  readonly precision?: string;
+  readonly format?: string;
+  /** The sibling's own audit of what it published. */
+  readonly audit?: { status?: string; originalSvgAudit?: { status?: string; changedPixels?: number } };
+  readonly delivery?: { edited?: string; original?: string };
+}
+
+/** The request as the sibling's draft phase takes it. */
+function draftBody(request: EditRequest, project: string, revision: string, epoch: number, requestId: string, changes: unknown[]) {
+  return {
+    schema: "pixelweave/direct-edit/0.4",
+    phase: "draft",
+    requestId,
+    base: { project, revision, epoch },
+    intent: request.intent,
+    // The sibling takes bounds as [x, y, width, height]. This is the sibling's
+    // shape and stays inside this module.
+    selection: { bounds: [request.bounds.x, request.bounds.y, request.bounds.width, request.bounds.height], mask: "ave-mask", protect: "ave-protect" },
+    changes,
+    output: { format: "png", ...(request.precision ? { precision: request.precision } : { precision: "srgb8-derived" }) },
+    preview: { includeContext: true },
+  };
+}
+
+function prepareBody(draft: Record<string, unknown>, requestId: string) {
+  return { ...draft, phase: "prepare", requestId, candidates: 1 };
+}
+
+function commitBody(project: string, revision: string, epoch: number, requestId: string, preparedRequestId: string, candidate: string, decisionRef: string) {
+  return {
+    schema: "pixelweave/direct-edit/0.4",
+    phase: "commit",
+    requestId,
+    base: { project, revision, epoch },
+    preparedRequestId,
+    candidate,
+    decisionRef,
+    deliverDir: "bundle",
+  };
+}
+
+const ReportSchema = z.looseObject({ status: z.string() });
+
+export interface JobOptions {
+  readonly executable: string;
+  readonly staging: Staging;
+  readonly capabilities: Capabilities;
+  readonly signal: AbortSignal;
+  readonly request: EditRequest;
+  /** The source image, already resolved to a file the daemon chose. */
+  readonly source: string;
+  /** The authorized area as a mask image. */
+  readonly mask: string;
+  /** The protected area as a mask image. */
+  readonly protect: string;
+  /** The changes to apply, in AVE's vocabulary. */
+  readonly changes: readonly unknown[];
+  /** Identifiers the daemon assigns. A caller never supplies a path. */
+  readonly requestId: string;
+  /** The host's decision reference. A model cannot supply this. */
+  readonly decisionRef: string;
+  /** Whether the host authorized this commit. */
+  readonly authorized: boolean;
+}
+
+export interface JobResult {
+  readonly draft: DraftResult;
+  readonly commit?: CommitResult;
+  /** Paths inside the job directory, for AVE's own verification. */
+  readonly directory: string;
+  readonly edited?: string;
+  readonly original?: string;
+  readonly epoch: number;
+}
+
+/**
+ * Run one job.
+ *
+ * The job gets its own directory, so a job can never reach another job's
+ * files or a path a caller chose.
+ */
+export async function runJob(options: JobOptions): Promise<JobResult> {
+  const { request, capabilities, staging, executable } = options;
+  assertSupported(request, capabilities);
+  if (!capabilities.hostAuthorization) {
+    editorFailure("CAPABILITY_UNAVAILABLE", "该版本不要求宿主授权，适配器无法保证提交边界");
+  }
+  if (!options.authorized) {
+    editorFailure("PERMISSION_DENIED", "需要宿主核准 PixelWeave 提交");
+  }
+
+  const directory = await staging.create("inspect");
+  try {
+    const project = "ave";
+    const env = { timeout: 120_000, maxBuffer: 8 << 20, signal: options.signal };
+
+    // The source is imported into the sibling's own ledger, so the edit is
+    // bound to the bytes AVE hashed rather than to a path that could change.
+    const imported = ReportSchema.parse(JSON.parse((await run(executable, [
+      "import", options.source, "--project", join(directory, project),
+    ], env)).stdout));
+    if (imported.status !== "ok") {
+      editorFailure("WORKER_FAILED", `PixelWeave 导入失败：${imported.status}`);
+    }
+    for (const [name, file] of [["ave-mask", options.mask], ["ave-protect", options.protect]] as const) {
+      const masked = ReportSchema.parse(JSON.parse((await run(executable, [
+        "mask", file, "--project", join(directory, project), "--name", name,
+      ], env)).stdout));
+      if (masked.status !== "ok") editorFailure("WORKER_FAILED", `PixelWeave 登记蒙版失败：${masked.status}`);
+    }
+
+    const state = ReportSchema.parse(JSON.parse((await run(executable, [
+      "show", "--project", join(directory, project),
+    ], env)).stdout));
+    const revision = String((state as { revision?: string }).revision ?? "");
+    const epoch = Number((state as { epoch?: number }).epoch ?? 0);
+    const internalName = String((state as { project?: string }).project ?? project);
+
+    const draft = draftBody(request, internalName, revision, epoch, `${options.requestId}-draft`, [...options.changes]);
+    const draftPath = join(directory, "draft.json");
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(draftPath, JSON.stringify(draft));
+
+    const draftReport = JSON.parse((await run(executable, [
+      "edit", draftPath, "--root", directory, "--preview-dir", join(directory, "preview"),
+    ], env)).stdout) as DraftResult;
+    if (draftReport.status !== "drafted") {
+      editorFailure("WORKER_FAILED", `PixelWeave 草稿失败：${draftReport.status}`);
+    }
+    const candidate = draftReport.candidates[0]?.candidate;
+    if (!candidate) editorFailure("WORKER_FAILED", "PixelWeave 没有产出候选");
+
+    const preparedId = `${options.requestId}-prepare`;
+    const preparePath = join(directory, "prepare.json");
+    await writeFile(preparePath, JSON.stringify(prepareBody(draft as unknown as Record<string, unknown>, preparedId)));
+    const prepared = JSON.parse((await run(executable, [
+      "edit", preparePath, "--root", directory,
+    ], env)).stdout) as DraftResult;
+    if (prepared.status !== "prepared") {
+      editorFailure("WORKER_FAILED", `PixelWeave 准备失败：${prepared.status}`);
+    }
+    if (prepared.candidates[0]?.diagnostics?.budgetExceeded) {
+      editorFailure("RESOURCE_EXHAUSTED", "PixelWeave 诊断超出预算");
+    }
+
+    // The host authorizes here. A model cannot reach this step.
+    const authorized = ReportSchema.parse(JSON.parse((await run(executable, [
+      "authorize", "--project", join(directory, project),
+      "--prepared", preparedId, "--candidate", candidate,
+      "--decision-ref", options.decisionRef, "--reason", "AVE 宿主核准",
+    ], env)).stdout));
+    if (authorized.status !== "authorized") {
+      editorFailure("PERMISSION_DENIED", `PixelWeave 授权失败：${authorized.status}`);
+    }
+
+    const commitPath = join(directory, "commit.json");
+    await writeFile(commitPath, JSON.stringify(
+      commitBody(internalName, revision, epoch, `${options.requestId}-commit`, preparedId, candidate, options.decisionRef),
+    ));
+    const commit = JSON.parse((await run(executable, [
+      "edit", commitPath, "--root", directory, "--deliver-dir", join(directory, "bundle"),
+    ], env)).stdout) as CommitResult;
+    if (commit.status !== "published") {
+      editorFailure("WORKER_FAILED", `PixelWeave 提交失败：${commit.status}`);
+    }
+
+    const original = join(directory, "bundle", "original.png");
+    const edited = join(directory, "bundle", "edited.png");
+    return {
+      draft: draftReport,
+      commit,
+      directory,
+      original,
+      edited,
+      epoch: Number(commit.epoch ?? epoch),
+    };
+  } catch (error) {
+    await staging.release(directory);
+    throw error;
+  }
+}
+
+/**
+ * Compare a published result with its original.
+ *
+ * Pixels outside the authorized area and inside the protected area must be
+ * identical. This is checked by AVE rather than taken from the sibling's
+ * report, because the constraint that matters is AVE's: the authorized area
+ * and the protected area are the ones AVE described.
+ */
+export async function verifyRegions(
+  result: JobResult,
+  bounds: Bounds,
+  protect: Bounds,
+): Promise<{ outsideChanged: number; protectedChanged: number; authorizedChanged: number; passed: boolean }> {
+  if (!result.edited || !result.original) {
+    editorFailure("QA_FAILED", "提交没有产出可核对的图像");
+  }
+  const original = await readPng(result.original);
+  const edited = await readPng(result.edited);
+  if (original.width !== edited.width || original.height !== edited.height) {
+    editorFailure("QA_FAILED", "编辑前后的尺寸不一致");
+  }
+  const inBounds = (x: number, y: number, area: Bounds) =>
+    x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height;
+
+  let outsideChanged = 0;
+  let protectedChanged = 0;
+  let authorizedChanged = 0;
+  for (let y = 0; y < original.height; y++) {
+    for (let x = 0; x < original.width; x++) {
+      // Compare the colour channels. The two files may differ in whether they
+      // carry alpha, which is not a pixel change.
+      const before = original.pixel(x, y);
+      const after = edited.pixel(x, y);
+      if (before === after) continue;
+      const authorized = inBounds(x, y, bounds);
+      const guarded = inBounds(x, y, protect);
+      if (!authorized) outsideChanged++;
+      if (guarded) protectedChanged++;
+      if (authorized && !guarded) authorizedChanged++;
+    }
+  }
+  return {
+    outsideChanged,
+    protectedChanged,
+    authorizedChanged,
+    passed: outsideChanged === 0 && protectedChanged === 0,
+  };
+}
+
+interface DecodedImage {
+  readonly width: number;
+  readonly height: number;
+  /** The colour of one pixel as a comparable string. */
+  pixel(x: number, y: number): string;
+}
+
+/**
+ * Decode a PNG far enough to compare pixels.
+ *
+ * The decoder is AVE's own and supports the two colour types the sibling
+ * publishes, with every filter the format allows. An unsupported image is
+ * refused rather than compared approximately.
+ */
+async function readPng(file: string): Promise<DecodedImage> {
+  const { readFile } = await import("node:fs/promises");
+  const data = await readFile(file);
+  if (data.subarray(0, 8).toString("binary") !== "\x89PNG\r\n\x1a\n") {
+    editorFailure("QA_FAILED", "产物不是 PNG");
+  }
+  let position = 8;
+  let width = 0;
+  let height = 0;
+  let colourType = 0;
+  let bitDepth = 0;
+  const idat: Buffer[] = [];
+  while (position < data.length) {
+    const length = data.readUInt32BE(position);
+    const type = data.subarray(position + 4, position + 8).toString("ascii");
+    const body = data.subarray(position + 8, position + 8 + length);
+    if (type === "IHDR") {
+      width = body.readUInt32BE(0);
+      height = body.readUInt32BE(4);
+      bitDepth = body[8];
+      colourType = body[9];
+    } else if (type === "IDAT") {
+      idat.push(body);
+    } else if (type === "IEND") {
+      break;
+    }
+    position += 12 + length;
+  }
+  if (bitDepth !== 8 || (colourType !== 2 && colourType !== 6)) {
+    editorFailure("QA_FAILED", `不支持的 PNG 格式：位深 ${bitDepth}，颜色类型 ${colourType}`);
+  }
+  const channels = colourType === 2 ? 3 : 4;
+  const stride = width * channels;
+  const { inflateSync } = await import("node:zlib");
+  const raw = inflateSync(Buffer.concat(idat));
+  const rows: Buffer[] = [];
+  let previous = Buffer.alloc(stride);
+  let offset = 0;
+  for (let y = 0; y < height; y++) {
+    const filter = raw[offset++];
+    const line = Buffer.from(raw.subarray(offset, offset + stride));
+    offset += stride;
+    for (let i = 0; i < stride; i++) {
+      const a = i >= channels ? line[i - channels]! : 0;
+      const b = previous[i]!;
+      const c = i >= channels ? previous[i - channels]! : 0;
+      let value = line[i]!;
+      if (filter === 1) value += a;
+      else if (filter === 2) value += b;
+      else if (filter === 3) value += (a + b) >> 1;
+      else if (filter === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        value += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      line[i] = value & 255;
+    }
+    rows.push(line);
+    previous = line;
+  }
+  return {
+    width,
+    height,
+    pixel(x: number, y: number) {
+      const row = rows[y]!;
+      const at = x * channels;
+      return `${row[at]},${row[at + 1]},${row[at + 2]}`;
+    },
+  };
+}
+
+export { sha256Bytes };

@@ -125,3 +125,24 @@ export {
   type Priority,
   type TaskOptions,
 } from "./scheduler.js";
+
+export {
+  probeCapabilities,
+  assertSupported,
+  isReadOnly,
+  EditRequestSchema,
+  type Capabilities,
+  type EditRequest,
+  type Bounds,
+  type PixelweaveOperation,
+} from "./pixelweave.js";
+
+export {
+  runJob,
+  verifyRegions,
+  type JobOptions,
+  type JobResult,
+  type DraftResult,
+  type CommitResult,
+  type CandidateReport,
+} from "./pixelweave-job.js";
