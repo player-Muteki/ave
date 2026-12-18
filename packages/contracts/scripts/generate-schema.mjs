@@ -11,8 +11,12 @@ function reference(id, schema) {
   if (!registry.has(schema)) registry.add(schema, { id });
   return uri(registry.get(schema).id);
 }
+// Only the definitions version 2 uses belong in this bundle. A native
+// definition would otherwise be published to a client that can never call it,
+// and the two protocols would stop being separable by looking at the bundle.
+const NATIVE_DEFINITION = /^Native/;
 for (const [name, schema] of Object.entries(contracts)) {
-  if (name.endsWith("Schema") && schema instanceof z.ZodType)
+  if (name.endsWith("Schema") && schema instanceof z.ZodType && !NATIVE_DEFINITION.test(name))
     reference(name.slice(0, -"Schema".length), schema);
 }
 
