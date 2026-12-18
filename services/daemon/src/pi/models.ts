@@ -1,5 +1,6 @@
 import { createServer } from "node:net";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { AuthEvent, AuthOperationOptions, Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { CredentialEntry } from "../credential-entry.js";
 import { sha256Bytes } from "@ave/cas";
@@ -13,7 +14,7 @@ type Credentials = Record<string, Credential>;
 // or a model outside the configured, currently available providers.
 const piDefaults = new Map([
   ["openai-codex", "gpt-6.2-sol"], ["openai", "gpt-6.2-sol"],
-  ["anthropic", "claude-opus-5-5"], ["google", "gemini-4-argon"],
+  ["anthropic", "claude-opus-5-5"], ["google", "gemini-4-argon"], ["deepseek", "deepseek-flash"],
 ]);
 
 /** Pi performs token refresh inside modify(). All processes for a data directory
@@ -174,6 +175,11 @@ export class PiModels {
       automatic: automatic ? automatic.provider + "/" + automatic.id : null,
       models: available.map(m => ({
         id: m.provider + "/" + m.id, label: m.name, provider: m.provider, vision: m.input.includes("image"),
+        // Hide aliases such as minimal → low when the native level is available.
+        thinkingLevels: m.reasoning ? getSupportedThinkingLevels(m).filter((level, _, levels) => {
+          const mapped = m.thinkingLevelMap?.[level];
+          return !levels.some(other => other !== level && other === mapped);
+        }) : [],
       })),
       subscription: runtime.isUsingSubscription("openai-codex"), preferred: this.preferences.preferredModel,
     });
@@ -246,7 +252,7 @@ export class PiModels {
   }
 
   // Called only by the local non-renderer command line.
-  async setKey(provider: "anthropic" | "google" | "openai", key: string | null) {
+  async setKey(provider: "anthropic" | "google" | "openai" | "deepseek", key: string | null) {
     if (key === null) await this.credentials.delete(provider);
     else {
       if (!key.trim() || key.trim().startsWith("!")) editorFailure("INVALID_ARGUMENT", "无效的凭据");

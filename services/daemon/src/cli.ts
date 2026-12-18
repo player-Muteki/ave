@@ -62,7 +62,7 @@ async function main() {
     }
     if (command === "logout") { await studio.models.logout(); return; }
     if (command === "key" || command === "key-forget") {
-      const name = z.enum(["openai", "anthropic", "google"]).parse(provider);
+      const name = z.enum(["openai", "anthropic", "google", "deepseek"]).parse(provider);
       await studio.models.setKey(name, command === "key" ? await readKey() : null);
       return;
     }

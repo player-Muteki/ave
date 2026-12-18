@@ -173,8 +173,15 @@ function Player({ project, video, chat, model, clip, quote, closePanel, openClip
   const viewport=useRef(null), idle=useRef(), pendingNote=useRef();
   const [visible,show]=useState(false),[full,fullscreen]=useState(false);
   const session=clip&&duration>0&&Number.isFinite(duration)?cutSession(project.active,clip,duration):null;
-  function wake(){
-    show(true);clearTimeout(idle.current);idle.current=setTimeout(()=>show(false),1500);
+  function wake(event){
+    show(true);
+    clearTimeout(idle.current);
+    // The first move can target the annotation surface before the controls appear.
+    const x=event?.clientX, y=event?.clientY;
+    idle.current=setTimeout(()=>{
+      const hit=x == null ? null : document.elementFromPoint(x,y);
+      if (!viewport.current?.contains(hit) || !hit?.closest(".transport-row > div")) show(false);
+    },1500);
   }
   function expand(){
     clearTimeout(pendingNote.current);
@@ -183,8 +190,21 @@ function Player({ project, video, chat, model, clip, quote, closePanel, openClip
   useEffect(()=>{
     if(!clip)return;
     const sync=()=>{fullscreen(document.fullscreenElement===viewport.current);wake()};
+    // The manual editor portals its canvas here, outside the player's React event tree.
+    const el=viewport.current;
+    const hide=()=>{clearTimeout(idle.current);show(false)};
+    el.addEventListener("pointermove",wake);
+    el.addEventListener("pointerenter",wake);
+    el.addEventListener("pointerleave",hide);
     document.addEventListener("fullscreenchange",sync);
-    return ()=>{clearTimeout(idle.current);clearTimeout(pendingNote.current);document.removeEventListener("fullscreenchange",sync)};
+    return ()=>{
+      clearTimeout(idle.current);
+      clearTimeout(pendingNote.current);
+      el.removeEventListener("pointermove",wake);
+      el.removeEventListener("pointerenter",wake);
+      el.removeEventListener("pointerleave",hide);
+      document.removeEventListener("fullscreenchange",sync);
+    };
   },[clip]);
   async function importFiles(){
     try {
@@ -256,7 +276,7 @@ function Player({ project, video, chat, model, clip, quote, closePanel, openClip
       </div>
     </header>}
     <div className="rv-layout" data-manual={manual}>
-    <div className="rv-player" ref={viewport} onMouseMove={clip?wake:undefined} onPointerEnter={clip?wake:undefined} onPointerLeave={()=>show(false)}>
+    <div className="rv-player" ref={viewport}>
       <div className="rv-stage" onDoubleClick={e=>{if(clip&&!e.target.closest("button"))expand()}}>
         {clip&&(<div className="transport-row" data-show={visible&&!origin.current&&!box}>
           <div>

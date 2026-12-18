@@ -1,7 +1,7 @@
 import { previousPreviews, type PreviewRef } from "./chat-preview.js";
 import { VideoText, VideoAttachment, VideoPanel, type Clip, type OpenClip } from "./chat-video.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PanelRight, Activity, Aperture, ArrowUp, Bot, Check, Ellipsis, X, ChevronDown, Clapperboard, ShieldAlert, ShieldCheck, Plus,
+import { PanelRight, Activity, Aperture, ArrowUp, Bot, Check, Ellipsis, X, ChevronDown, Clapperboard, Atom, ChevronRight, Plus,
   Square, Terminal, Copy, Reply } from "lucide-react";
 import { ReviewFrames } from "./review.jsx";
 import { terminal, type ChatMessage, type Job, type Project, type Prompt, type Review, type Result } from "@ave/contracts";
@@ -101,6 +101,37 @@ export function Approval({ job, stale, run }: { job: Job; stale: boolean; run: R
   </div>;
 }
 
+type Effort = NonNullable<Prompt["thinking"]>;
+const effortLabels: Record<Effort, string> = {
+  off: "关闭", minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "超高", max: "最高",
+};
+
+function EffortMenu({ levels, value, choose }: {
+  levels: Effort[]; value: Effort | undefined; choose(level: Effort | undefined): void;
+}) {
+  const [position, setPosition] = useState<"left" | "above">();
+  function show(element: HTMLElement) {
+    setPosition(element.getBoundingClientRect().left > 160 ? "left" : "above");
+  }
+  return <div className="effort" onPointerEnter={e => {
+    if (e.pointerType === "mouse") show(e.currentTarget);
+  }} onPointerLeave={e => {
+    if (e.pointerType === "mouse" && !e.currentTarget.contains(document.activeElement)) setPosition(undefined);
+  }} onBlur={e => {
+    if (!e.currentTarget.contains(e.relatedTarget)) setPosition(undefined);
+  }}>
+    <button type="button" aria-expanded={!!position} onClick={e => show(e.currentTarget)}>
+      <Atom/>推理强度<span>{value ? effortLabels[value] : "自动"}</span><ChevronRight/>
+    </button>
+    {position && <div className={"compose-menu efforts " + position} role="group" aria-label="推理强度">
+      {[undefined, ...levels].map(level => <button type="button" key={level ?? "auto"}
+        aria-pressed={level === value} onClick={() => choose(level)}>
+        {level ? effortLabels[level] : "自动"}{level === value && <Check/>}
+      </button>)}
+    </div>}
+  </div>;
+}
+
 export function Chat({ closeLast, active, p, state, run, send, settings, fork, jump, catalog, model, setModel, busy }: {
   active: boolean; p: Project; state: LibraryState; run: Run; busy: boolean;
   send(prompt: Prompt, source?: Project): Promise<void>; closeLast(): void; settings(): void; fork(): void; jump?(frame: number): void;
@@ -115,6 +146,9 @@ export function Chat({ closeLast, active, p, state, run, send, settings, fork, j
   const models = catalog?.models ?? [];
   const preferred = catalog?.preferred;
   const selected = models.find(m => m.id === (model || preferred || catalog?.automatic));
+  const [efforts, setEfforts] = useState<Record<string, Effort | undefined>>({});
+  const levels = selected?.thinkingLevels ?? [];
+  const thinking = levels.find(level => level === efforts[selected?.id ?? ""]);
   const provider = brand(selected?.provider, selected?.label);
   const sample = selected && providers?.[selected.provider];
   const remaining = catalog?.subscription ? sample?.remaining ??
@@ -131,8 +165,7 @@ export function Chat({ closeLast, active, p, state, run, send, settings, fork, j
     field.current?.focus();
   }
   const modeKey = "ave.mode." + p.activeBranch;
-  const [mode, setMode] = useState<Prompt["mode"]>(() =>
-    sessionStorage.getItem(modeKey) === "plan" ? "plan" : "edit");
+  const mode = sessionStorage.getItem(modeKey) === "plan" ? "plan" : "edit";
   const [sending, setSending] = useState(false);
   const feed = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -166,8 +199,7 @@ export function Chat({ closeLast, active, p, state, run, send, settings, fork, j
   const waiting = state.jobs.find(j => j.status === "waiting" && j.branch === p.activeBranch);
   const files = useComposerFiles(p, run, busy || sending || running);
   const canSubmit = (draft.trim() || files.hasFiles) && !sending && !busy;
-  const permission = (running ? turn.mode : mode) === "edit";
-  const [menu, setMenu] = useState<"access" | "model" | "usage">();
+  const [menu, setMenu] = useState<"model" | "usage">();
   const controls = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menu) return;
@@ -200,7 +232,7 @@ export function Chat({ closeLast, active, p, state, run, send, settings, fork, j
       try {
         const text = files.text(quote ? "> " + quote.replaceAll("\n", "\n> ") + "\n\n" + draft : draft);
         if (running) await window.ave.call("chat.steer", { turn: turn.id, text });
-        else await send({ text, mode, model: model || undefined, thinking: files.thinking }, await files.prepare?.());
+        else await send({ text, mode, model: model || undefined, ...(thinking ? { thinking } : {}) }, await files.prepare?.());
         files.clear();
         reply("");
         stick.current = true;
@@ -271,29 +303,27 @@ export function Chat({ closeLast, active, p, state, run, send, settings, fork, j
         }
       }}>
         {files.picker}
-        <IconButton label="访问权限" title={permission ? "允许编辑" : "仅查看"} disabled={running}
-          icon={permission ? ShieldCheck : ShieldAlert} aria-expanded={menu === "access"}
-          onClick={() => setMenu(menu === "access" ? undefined : "access")}/>
-        {menu === "access" && <div className="compose-menu access">
-          {(["plan", "edit"] as const).map(value => <button type="button" key={value} aria-pressed={mode === value}
-            onClick={() => { setMode(value); sessionStorage.setItem(modeKey, value); setMenu(undefined); field.current?.focus(); }}>
-            {value === "edit" ? <><ShieldCheck/>允许编辑</> : <><ShieldAlert/>仅查看</>}
-            {mode === value && <Check/>}
-          </button>)}
-        </div>}
+        {(running ? turn.mode : mode) === "plan" && <span>仅查看</span>}
         <span className="grow"/>
         <button className="model" type="button" aria-label="模型" disabled={running} aria-expanded={menu === "model"}
           onClick={() => models.length ? setMenu(menu === "model" ? undefined : "model") : settings()}>
           <ModelIcon provider={selected?.provider} label={selected?.label}/><span className="truncate">{selected?.label ?? "选择模型"}</span>
-          {files.strength && <span>{files.strength}</span>}<ChevronDown/>
+          {levels.length > 0 && <span>{thinking ? effortLabels[thinking] : "自动"}</span>}<ChevronDown/>
         </button>
         {menu === "model" && <div className="compose-menu models">
-          {[{ id: "", label: "自动" }, ...models].map(m => <button type="button" key={m.id} aria-pressed={model === m.id}
-            onClick={() => { setModel(m.id); setMenu(undefined); field.current?.focus(); }}>
-            <ModelIcon label={m.label} provider={"provider" in m ? m.provider : catalog?.models.find(item => item.id === catalog.automatic)?.provider}/>
-            <span className="truncate">{m.label}</span>{model === m.id && <Check/>}
-          </button>)}
-          {files.extra}
+          <div className="model-list">
+            {[{ id: "", label: "自动" }, ...models].map(m => <button type="button" key={m.id} aria-pressed={model === m.id}
+              onClick={() => { setModel(m.id); setMenu(undefined); field.current?.focus(); }}>
+              <ModelIcon label={m.label} provider={"provider" in m ? m.provider : catalog?.models.find(item => item.id === catalog.automatic)?.provider}/>
+              <span className="truncate">{m.label}</span>{model === m.id && <Check/>}
+            </button>)}
+          </div>
+          {selected && levels.length > 0 && <EffortMenu key={selected.id} levels={levels} value={thinking}
+            choose={level => {
+              setEfforts(previous => ({ ...previous, [selected.id]: level }));
+              setMenu(undefined);
+              field.current?.focus();
+            }}/>}
         </div>}
         <button type="button" className="usage-toggle" aria-label="账户剩余用量" aria-expanded={menu === "usage"}
           onClick={() => setMenu(menu === "usage" ? undefined : "usage")}>

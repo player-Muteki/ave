@@ -7,12 +7,10 @@ import { library } from "./library.js";
 
 type Attachment = { token: string; name: string };
 const drafts = new Map<string, Attachment[]>();
-const levels = { low: "低", medium: "中", high: "高" };
 
 export function useComposerFiles(p: Project, run: Run, disabled: boolean) {
   const key = p.activeBranch;
   const [files, setFiles] = useState(() => drafts.get(key) ?? []);
-  const [strength, setStrength] = useState<keyof typeof levels>("medium");
   function change(next: Attachment[]) {
     if (next.length) drafts.set(key, next);
     else drafts.delete(key);
@@ -47,10 +45,5 @@ export function useComposerFiles(p: Project, run: Run, disabled: boolean) {
     </div>,
     picker: <IconButton className="add-file" label="上传文件" icon={Plus} disabled={disabled} onClick={() => add(false)}/>,
     voice: <IconButton icon={Mic} label="添加语音" disabled={disabled} onClick={() => add(true)}/>,
-    strength: levels[strength], thinking: strength,
-    extra: <div className="strength" role="group" aria-label="思考强度">
-      {(Object.keys(levels) as (keyof typeof levels)[]).map(level =>
-        <button key={level} type="button" aria-pressed={level === strength} onClick={() => setStrength(level)}>{levels[level]}</button>)}
-    </div>,
   };
 }

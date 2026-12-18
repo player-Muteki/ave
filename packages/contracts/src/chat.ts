@@ -2,8 +2,10 @@ import { z } from "zod";
 import { BlobRefSchema, FrameSchema, IdSchema } from "./project.js";
 import { JobStatusSchema } from "./activity.js";
 
+const thinkingLevel = z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 export const ModelSchema = z.strictObject({
   id: z.string(), provider: z.string(), label: z.string(), vision: z.boolean(),
+  thinkingLevels: z.array(thinkingLevel).optional(),
 });
 const modelId = z.string().min(1).max(320);
 export const ModelCatalogSchema = z.strictObject({
@@ -14,7 +16,7 @@ export const PromptSchema = z.strictObject({
   text: z.string().trim().min(1).max(64_000),
   mode: z.enum(["plan", "edit"]),
   model: modelId.optional(),
-  thinking: z.enum(["low", "medium", "high"]).optional(),
+  thinking: thinkingLevel.optional(),
 });
 export type Prompt = z.infer<typeof PromptSchema>;
 export const TurnSchema = z.strictObject({

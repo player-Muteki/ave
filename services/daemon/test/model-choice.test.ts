@@ -55,3 +55,12 @@ it("uses OAuth only for ChatGPT while retaining API-key models", async () => {
     code: "CAPABILITY_UNAVAILABLE",
   });
 });
+
+it("reports only distinct reasoning levels for each configured model", async () => {
+  const models = await configured(["openai-codex", "deepseek"]);
+  const catalog = await models.catalog();
+  const levels = (id: string) => catalog.models.find(m => m.id === id)?.thinkingLevels;
+  expect(levels("openai-codex/gpt-6.2-sol")).toEqual(["low", "medium", "high", "xhigh", "max"]);
+  expect(levels("deepseek/deepseek-v4-pro")).toEqual(["off", "high", "max"]);
+  expect(levels("deepseek/deepseek-flash")).toEqual(["off", "low", "high", "max"]);
+});

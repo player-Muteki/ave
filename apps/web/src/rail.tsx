@@ -207,7 +207,7 @@ export function Rail({ state, run, open, create, expandSidebar }: {
       <button data-stay aria-expanded={showPins} onClick={()=>expandPins(!showPins)}>置顶<ChevronDown/></button>
     </div>
     {showPins && (pinned.length ? pinned.map(({row,thread})=>conversation(row,thread)) :
-      <small className="pin-hint">悬停对话，点击图钉置顶</small>)}
+      <small className="pin-hint">暂无聊天</small>)}
     <div className="section-title" id="rail-项目">
       <button data-stay aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>项目<ChevronDown/></button>
       <IconButton icon={SlidersHorizontal} label="筛选项目" data-stay aria-pressed={filter}

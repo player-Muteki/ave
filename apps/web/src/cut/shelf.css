@@ -10,9 +10,8 @@
 .rv-player .transport-row>div {background:#111a;backdrop-filter:blur(14px);border-radius:24px;padding:3px;justify-self:center}
 .rv-player .transport-row>div:first-child,.rv-player .transport-row>div:last-child {align-self:end;margin:8px;justify-self:start}
 .rv-player .transport-row>div:last-child {justify-self:end}
-.transport-row[data-show=false]:not(:focus-within) {opacity:0}
-.transport-row[data-show=true] button,.transport-row button:focus-visible {pointer-events:auto}
-.transport-row[data-show=false]:has(button:focus:not(:focus-visible)) {opacity:0}
+.transport-row[data-show=false]:not(:has(:focus-visible)) {opacity:0}
+.transport-row:is([data-show=true],:has(:focus-visible)) > div {pointer-events:auto}
 .clip-panel .clip-transport {width:100%;margin:5px 0;padding:3px 12px}
 .media-shelf {display:flex;align-items:center;gap:6px;height:62px;flex:none;overflow:auto;scrollbar-width:thin}
 .media-shelf>button {height:48px;background:var(--hover);flex:none}

@@ -2220,6 +2220,21 @@
         },
         "vision": {
           "type": "boolean"
+        },
+        "thinkingLevels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "off",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
         }
       },
       "required": [
@@ -2576,9 +2591,13 @@
         "thinking": {
           "type": "string",
           "enum": [
+            "off",
+            "minimal",
             "low",
             "medium",
-            "high"
+            "high",
+            "xhigh",
+            "max"
           ]
         }
       },
