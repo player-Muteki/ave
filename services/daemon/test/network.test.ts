@@ -83,3 +83,53 @@ it("can turn LAN access off without losing local edits or keeping an untracked r
   expect(await owner.call("project.list", {})).toEqual([]);
   expect(owner.connected).toBe(true);
 });
+
+it("settles the protocol in the handshake and reaches the native surface on version 3", async () => {
+  const service = await studio();
+  const server = await listen(service);
+  const owner = await connect(server.owner, transport);
+  onTestFinished(async () => { owner.close(); await server.close(); });
+
+  // The client declares version 3, so the daemon routes native methods to it.
+  const projects = await owner.call("native.project.list" as never, {} as never) as unknown as unknown[];
+  expect(Array.isArray(projects)).toBe(true);
+
+  // A version 2 method still works on the same connection: version 3 reaches
+  // both surfaces, it does not replace the old one.
+  expect(await owner.call("workstation.activity", {})).toMatchObject({ phones: 0 });
+});
+
+it("refuses a native method on a connection that declared version 2", async () => {
+  // A client that declares nothing is version 2, which is what every client
+  // built before the native backend sends. It must not be served a payload it
+  // cannot parse, so the daemon routes its calls to the version 2 dispatcher,
+  // which does not know the method.
+  const service = await studio();
+  const server = await listen(service);
+  onTestFinished(async () => { await server.close(); });
+
+  // The SDK now declares version 3. To speak the older handshake, the frame it
+  // sends is stripped of the protocol it would otherwise declare.
+  const { Connection } = await import("@ave/client-sdk");
+  const send = (Connection.prototype as unknown as {
+    send(header: unknown, data?: Uint8Array): void;
+  }).send;
+  const stripped: string[] = [];
+  (Connection.prototype as unknown as { send: unknown }).send = function (header: unknown, data?: Uint8Array) {
+    if (header && typeof header === "object" && (header as { type?: string }).type === "auth") {
+      const { protocol: _declared, ...rest } = header as Record<string, unknown>;
+      stripped.push(String(_declared));
+      return send.call(this, rest, data);
+    }
+    return send.call(this, header, data);
+  };
+  onTestFinished(() => { (Connection.prototype as unknown as { send: unknown }).send = send; });
+
+  const legacy = await connect(server.owner, transport);
+  onTestFinished(() => legacy.close());
+  // The frame really went out without a protocol.
+  expect(stripped).toEqual(["3"]);
+
+  await expect(legacy.call("native.project.list" as never, {} as never))
+    .rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+});

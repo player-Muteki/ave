@@ -1,8 +1,19 @@
 import {
-  AccessSchema, EditorError, InvitationSchema, ResponseSchema, operations,
+  AccessSchema, EditorError, InvitationSchema, ResponseSchema, isNativeMethod, nativeOperations, operations,
   type Access, type Auth, type EventListener, type Invitation, type Method,
   type Params, type Result, type Role,
 } from "@ave/contracts";
+
+/**
+ * The protocol this client speaks.
+ *
+ * A client that declares nothing is version 2, which is what every client built
+ * before the native backend sends. This one speaks version 3, so it reaches the
+ * native surface as well. Declaring it is what makes the native methods
+ * reachable at all: the daemon routes a native method only on a connection that
+ * said it speaks version 3.
+ */
+export const CLIENT_PROTOCOL = 3 as const;
 import { Records, initiate } from "@ave/protocol";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 
@@ -78,7 +89,10 @@ export class Connection {
           if (!this.records) {
             if (packet.length !== 48) throw new Error("Invalid NK reply");
             this.records = new Records(state.finish(packet).channel);
-            this.send({ type: "auth", token: this.access.token, afterSeq: this.seq, pair });
+            this.send({
+              type: "auth", token: this.access.token, afterSeq: this.seq, pair,
+              protocol: CLIENT_PROTOCOL,
+            });
             return;
           }
           const envelope = this.records.receive(packet);
@@ -106,7 +120,13 @@ export class Connection {
           } else {
             const request = this.take(msg.id);
             if (!request) return; // Response to a timed-out call.
-            const parsed = operations[request.method].output.safeParse(msg.result);
+            // A native method is not in the version 2 registry, so the response
+            // is parsed with the registry the method belongs to.
+            const method = request.method as string;
+            const output = isNativeMethod(method)
+              ? nativeOperations[method].output
+              : operations[method as Method].output;
+            const parsed = output.safeParse(msg.result);
             if (!parsed.success) return request.reject(new EditorError("SCHEMA_UNSUPPORTED", "工作站响应格式错误"));
             request.resolve({ result: parsed.data, body: envelope.body });
           }
