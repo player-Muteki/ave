@@ -12,7 +12,7 @@ export function Sheet({ value, close, jump }: {
 }) {
   const [error, setError] = useState(false);
   const { frames } = value.evidence;
-  return <Modal visible onRequestClose={close} supportedOrientations={["portrait", "landscape"]}>
+  return <Modal visible onRequestClose={close}>
     <SafeAreaView style={[ui.page, { backgroundColor: theme.picture }]}>
       <View style={ui.bar}>
         <Text style={[ui.heading, ui.grow]}>自审拼图 · {frames.length} 帧</Text>

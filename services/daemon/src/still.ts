@@ -49,7 +49,7 @@ export async function prepareStill(cas: ContentAddressedStore, staging: Staging,
     }
   }
 
-  // An iOS picker can retain the camera file name after converting to JPEG.
+  // A media picker can retain the camera file name after converting to JPEG.
   const codec = info.streams.find(s => s.type === "video")?.codec;
   const type = codec === "mjpeg" ? "image/jpeg" : codec === "png" ? "image/png" : source.mediaType;
   const dir = await staging.create("frame");

@@ -32,9 +32,9 @@ export function dispatcher(s: Studio, network: NetworkControl) {
     "chat.page": p => s.conversation(p.project, p.branch, p.before),
     "chat.ask": (p, actor) => {
       if (p.prompt.model && actor.role !== "owner") editorFailure("PERMISSION_DENIED", "请在工作站选择模型");
-      return s.ask(p.project, p.version, p.prompt, actor.role === "owner");
+      return s.ask(p.project, p.version, p.prompt);
     },
-    "chat.steer": (p, actor) => s.steer(p.turn, p.text, actor.role === "owner"),
+    "chat.steer": p => s.steer(p.turn, p.text),
     "chat.stop": p => s.stop(p.turn),
     "review.list": p => s.reviews(p.project, p.branch, p.offset),
     "review.current": p => s.review.decision(s.project(p.project)),

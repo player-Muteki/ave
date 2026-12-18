@@ -112,11 +112,11 @@ export class Studio {
     }, first);
   }
 
-  ask(id: string, version: number, prompt: Prompt, local = true) {
-    return this.assistant.ask(this.store.view(this.store.workspace(id, version)), prompt, local);
+  ask(id: string, version: number, prompt: Prompt) {
+    return this.assistant.ask(this.store.view(this.store.workspace(id, version)), prompt);
   }
   waitForTurn(id: string) { return this.assistant.wait(id); }
-  steer(id: string, text: string, local = true) { return this.assistant.steer(id, text, local); }
+  steer(id: string, text: string) { return this.assistant.steer(id, text); }
   stop(id: string) { return this.assistant.stop(id); }
   get models() { return this.assistant.models; }
   conversation(project: string, branch: string, before?: string) {

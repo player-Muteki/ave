@@ -28,7 +28,7 @@ async function reading<T>(file: File, name: string, action: (source: MediaSource
 export async function mediaFromPhone(session: Session, p: Project, capture: boolean, flow: Flow) {
   if (capture && !(await Picker.requestCameraPermissionsAsync()).granted) throw new Error("请在系统设置允许使用相机");
   const options: Picker.ImagePickerOptions = {
-    mediaTypes: ["images", "videos"], allowsEditing: false, quality: 1, videoExportPreset: Picker.VideoExportPreset.Passthrough,
+    mediaTypes: ["images", "videos"], allowsEditing: false, quality: 1,
   };
   const result = capture ? await Picker.launchCameraAsync(options) : await Picker.launchImageLibraryAsync(options);
   if (result.canceled) return;

@@ -1,4 +1,4 @@
-import { AppState, Platform } from "react-native";
+import { AppState } from "react-native";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
 import * as TaskManager from "expo-task-manager";
@@ -27,7 +27,7 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(task, async ({ dat
         await Notifications.scheduleNotificationAsync({
           identifier: "ave-" + sealed.recipient.slice(0, 16) + "-" + notice.seq,
           content: { title: notice.title, body: notice.body, data: { work: item.host, project: notice.project } },
-          trigger: Platform.OS === "android" ? { channelId: channel } : null,
+          trigger: { channelId: channel },
         });
       }
       return notice.seq;
@@ -41,13 +41,13 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(task, async ({ dat
 export async function register(): Promise<Omit<Subscription, "key">> {
   const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
   if (!projectId) throw new Error("当前安装包未配置推送项目。可保持应用打开接收进度。");
-  if (Platform.OS === "android") await Notifications.setNotificationChannelAsync(channel, {
+  await Notifications.setNotificationChannelAsync(channel, {
     name: "审片与审批", importance: Notifications.AndroidImportance.HIGH,
   });
   if (!(await Notifications.requestPermissionsAsync()).granted) throw new Error("请在系统设置允许通知");
   if (!await TaskManager.isTaskRegisteredAsync(task)) await Notifications.registerTaskAsync(task);
   const { data } = await Notifications.getExpoPushTokenAsync({ projectId });
-  return { to: data, platform: Platform.OS === "ios" ? "ios" : "android" };
+  return { to: data, platform: "android" };
 }
 
 export function destination(response: Notifications.NotificationResponse | null) {

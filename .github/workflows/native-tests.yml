@@ -89,6 +89,6 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build -w @ave/mobile
       - run: npm run export -w @ave/mobile -- --max-workers 2
-      - name: Generate native manifests with the installed SDK template
+      - name: Generate Android manifest with the installed SDK template
         working-directory: apps/mobile
-        run: ../../node_modules/.bin/expo prebuild --platform all --no-install --template ../../node_modules/expo/template.tgz
+        run: ../../node_modules/.bin/expo prebuild --platform android --no-install --template ../../node_modules/expo/template.tgz

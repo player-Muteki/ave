@@ -26,7 +26,6 @@ type Running = {
   abort: AbortController;
   approvals: Set<string>;
   session?: AgentSession;
-  workspace?: boolean;
   done?: Promise<Turn>;
 };
 
@@ -60,14 +59,14 @@ export class Assistant {
     await this.checkpoints.fork(branch, target, revision, from, to);
   }
 
-  ask(project: Project, value: Prompt, local: boolean) {
+  ask(project: Project, value: Prompt) {
     const input = PromptSchema.parse(value);
     const branch = project.activeBranch;
     if (this.running.has(branch)) editorFailure("WORKER_BUSY", "会话正在运行，请使用插话或暂停");
     const turn = this.log.begin(project.id, branch, input);
     const run: Running = { turn, abort: new AbortController(), approvals: new Set() };
     this.running.set(branch, run);
-    run.done = this.prompt(run, project, input, local).finally(() => this.running.delete(branch));
+    run.done = this.prompt(run, project, input).finally(() => this.running.delete(branch));
     return turn;
   }
 
@@ -77,10 +76,9 @@ export class Assistant {
     return run?.turn.id === id && run.done ? run.done : turn;
   }
 
-  async steer(id: string, text: string, local: boolean) {
+  async steer(id: string, text: string) {
     const run = this.running.get(this.log.get(id).branch);
     if (!run?.session || run.turn.id !== id) editorFailure("WORKFLOW_STATE", "当前会话没有运行");
-    if (run.workspace && !local) editorFailure("PERMISSION_DENIED", "本地文件夹会话仅允许工作站插话");
     const input = PromptSchema.parse({ text, mode: run.turn.mode });
     await run.session.steer(input.text);
     return this.log.message(run.turn, { kind: "user", text: input.text });
@@ -125,7 +123,7 @@ export class Assistant {
     }
   }
 
-  private async prompt(run: Running, project: Project, input: Prompt, local: boolean) {
+  private async prompt(run: Running, project: Project, input: Prompt) {
     const { turn, abort } = run;
     const { cwd, dir, agentDir } = this.paths(project.id, turn.branch);
     let delivery: Job | undefined;
@@ -151,8 +149,8 @@ export class Assistant {
       },
     };
     try {
-      if (local) context.workspace = await this.studio.workspace(project.id);
-      run.workspace = !!context.workspace;
+      // chat.ask and chat.steer require operator or owner at the RPC boundary.
+      context.workspace = await this.studio.workspace(project.id);
       await this.checkpoints.restore(turn.branch, context.scratch);
       const models = await this.models.resolve(input.model);
       context.vision = models.model.input.includes("image");

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, AppState, BackHandler, KeyboardAvoidingView, Platform, StatusBar, Text, View } from "react-native";
+import { ActivityIndicator, AppState, BackHandler, StatusBar, Text, View } from "react-native";
+import { ChevronLeft } from "lucide-react-native";
+import { IconButton } from "./surface.js";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { getRandomBytes } from "expo-crypto";
 import { clearLastNotificationResponse, useLastNotificationResponse } from "expo-notifications";
@@ -8,7 +10,7 @@ import { Fleet } from "./fleet.js";
 import { secrets } from "./secrets.js";
 import { destination } from "./notifications.js";
 import { clearMedia } from "./media.js";
-import { Button, type Run, type Transfer } from "./controls.js";
+import { Button, type Drafts, type Run, type Transfer } from "./controls.js";
 import { ReviewScreen } from "./review.js";
 import { Workstations } from "./workstations.js";
 import { theme, ui } from "./theme.js";
@@ -27,6 +29,7 @@ function Inbox() {
   const task = useRef<AbortController | null>(null);
   const active = rows.find(h => h.key === key);
   const response = useLastNotificationResponse();
+  const drafts = useRef<Drafts>(new Map());
   const lastHosts = useRef<string[]>([]);
   const run: Run = useCallback(action => {
     setProblem("");
@@ -89,6 +92,9 @@ function Inbox() {
     for (const removed of lastHosts.current) {
       if (keys.includes(removed)) continue;
       if (key === removed) cancel();
+      for (const id of drafts.current.keys()) {
+        if (id.startsWith(removed + "/")) drafts.current.delete(id);
+      }
       try { clearMedia(removed); } catch { setProblem("无法清理预览缓存"); }
     }
     lastHosts.current = keys;
@@ -100,26 +106,22 @@ function Inbox() {
     const target = destination(response);
     if (target && fleet.get().some(h => h.key === target.key)) open(target.key, target.project);
   }, [response, loading, fleet, open]);
+  const p = active?.library.project;
   useEffect(() => {
+    if (p) return;
     const listener = BackHandler.addEventListener("hardwareBackPress", () => {
       if (!key) return false;
       leave(); return true;
     });
     return () => listener.remove();
-  }, [key, leave]);
-  const p = active?.library.project;
+  }, [key, leave, p]);
   const error = problem || active?.problem || active?.library.error;
   return <SafeAreaView style={ui.page}>
     <StatusBar barStyle="light-content"/>
-    <KeyboardAvoidingView style={ui.grow} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      {active && <View style={ui.bar}>
-        <Button kind="link" onPress={leave}>项目</Button>
-        <View style={ui.grow}>
-          <Text numberOfLines={1} style={ui.heading}>{p?.name || "同步中…"}</Text>
-          <Text numberOfLines={1} style={ui.small}>{active.name}
-            {p ? " · " + p.branches.find(b => b.id === p.activeBranch)?.name + " · v" + p.version : ""}</Text>
-        </View>
-        <Text style={ui.small}>{active.role === "operator" ? "可操作" : "只读"}</Text>
+    <View style={ui.grow}>
+      {active && !p && <View style={ui.bar}>
+        <IconButton icon={ChevronLeft} label="返回项目列表" onPress={leave}/>
+        <Text style={ui.heading}>正在同步项目…</Text>
       </View>}
       {!!error && <View accessibilityRole="alert" style={[ui.feedback, ui.row]}>
         <Text style={[ui.error, ui.grow]}>{error}</Text>
@@ -138,9 +140,10 @@ function Inbox() {
       {!active ? <Workstations loading={loading} hosts={rows} fleet={fleet} run={run} open={open}/>
         : !p ? <View style={ui.center}>{!error && <ActivityIndicator color={theme.accent}/>}</View>
         : <ReviewScreen key={active.key + p.id + p.activeBranch} p={p} session={fleet.session(active.key)} state={active.library}
+          host={active.name} leave={leave} drafts={drafts.current} draftKey={[active.key, p.id, p.activeBranch].join("/")}
           operator={active.role === "operator"} online={active.connected} busy={!!progress}
           run={run} transfer={transfer}/>}
-    </KeyboardAvoidingView>
+    </View>
   </SafeAreaView>;
 }
 
