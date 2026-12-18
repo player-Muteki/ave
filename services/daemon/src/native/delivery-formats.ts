@@ -86,11 +86,11 @@ export const DELIVERY_FORMATS: readonly FormatAccount[] = [
   },
   {
     format: "captions",
-    support: "alternative",
+    support: "supported",
     legacy: "SRT、VTT、TTML、DFXP、SCC、MCC、STL 字幕导出",
-    native: "字幕随画面嵌入；独立字幕文件尚未开放",
-    path: "以嵌入字幕交付，或保留旧工程直到字幕导出开放",
-    loss: "独立字幕文件可被下游重新排版，嵌入字幕不能",
+    native: "SRT 与 VTT 独立字幕文件，并可随画面嵌入",
+    path: "以 SRT 或 VTT 交付；TTML、DFXP、SCC、MCC 与 STL 尚未实现",
+    loss: "仅 SRT 与 VTT 可用；需要其余字幕格式的流程仍保留旧工程",
   },
   {
     format: "interchange",

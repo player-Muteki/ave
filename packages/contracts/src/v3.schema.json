@@ -702,7 +702,9 @@
       "enum": [
         "otio",
         "edl",
-        "csv"
+        "csv",
+        "srt",
+        "vtt"
       ]
     },
     "NativeInterchangeRequest": {
@@ -722,6 +724,24 @@
         },
         "format": {
           "$ref": "urn:ave:v3:NativeInterchangeFormat"
+        },
+        "range": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
         }
       },
       "required": [

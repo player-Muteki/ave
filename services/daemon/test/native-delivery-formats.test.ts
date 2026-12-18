@@ -86,9 +86,11 @@ describe("what blocks the switch", () => {
     expect(blocked).not.toContain("interchange");
   });
 
-  it("names the formats served by an alternative", () => {
-    const alternatives = alternativeFormats().map(account => account.format);
-    expect(alternatives).toContain("captions");
+  it("serves captions as SRT and VTT", () => {
+    expect(maySwitch("captions")).toBe(true);
+    // What is not implemented is still named, rather than the whole category
+    // being claimed.
+    expect(accountFor("captions")!.path).toContain("TTML");
   });
 
   it("serves every encoding format the legacy engine offered", () => {

@@ -7,7 +7,9 @@
  */
 import { describe, expect, it } from "vitest";
 import { parseSnapshot, type Snapshot } from "@ave/project-model";
-import { coveredFrames, verifyInterchange, writeEdl, writeMarkersCsv, writeOtio } from "../src/native/interchange.js";
+import {
+  coveredFrames, verifyInterchange, writeCaptions, writeEdl, writeMarkersCsv, writeOtio,
+} from "../src/native/interchange.js";
 
 function snapshot(): Snapshot {
   return parseSnapshot({
@@ -186,5 +188,81 @@ describe("marker CSV", () => {
     const result = writeMarkersCsv(withMarkers([]));
     expect(result.clips).toBe(0);
     expect(result.text.trim()).toBe("Sequence,Marker ID,Name,Start,End,Note");
+  });
+});
+
+describe("caption files", () => {
+  function withCaptions(cues: unknown[]): Snapshot {
+    return parseSnapshot({
+      format: "ave",
+      schemaVersion: 1,
+      assets: [{ id: "A", sha256: "a".repeat(64), videoTimeBase: [1, 25], audioRate: 48000 }],
+      fonts: [{ id: "font", sha256: "b".repeat(64) }],
+      sequence: {
+        id: "seq-1", size: [1920, 1080], fps: [25, 1], audioRate: 48000,
+        tracks: [
+          { id: "main", kind: "linked-av", clips: [{ id: "take-1", assetId: "A", sourcePts: [0, 100], frames: [0, 100] }] },
+          { id: "captions", kind: "caption", cues },
+        ],
+      },
+      constraints: [],
+      annotations: [],
+    });
+  }
+
+  it("writes SRT with an index and an arrow line", () => {
+    const result = writeCaptions(withCaptions([
+      { id: "c1", frames: [25, 50], text: "第一句", fontId: "font" },
+    ]), "srt");
+    expect(result.format).toBe("srt");
+    expect(result.mediaType).toBe("application/x-subrip");
+    expect(result.clips).toBe(1);
+    const lines = result.text.trim().split("\n");
+    expect(lines[0]).toBe("1");
+    // Frame 25 at 25 fps is one second; frame 50 is two seconds.
+    expect(lines[1]).toBe("00:00:01,000 --> 00:00:02,000");
+    expect(lines[2]).toBe("第一句");
+  });
+
+  it("writes VTT with its header and a dot separator", () => {
+    const result = writeCaptions(withCaptions([
+      { id: "c1", frames: [25, 50], text: "第一句", fontId: "font" },
+    ]), "vtt");
+    expect(result.mediaType).toBe("text/vtt");
+    expect(result.text.startsWith("WEBVTT")).toBe(true);
+    expect(result.text).toContain("00:00:01.000 --> 00:00:02.000");
+    // A VTT cue has no index line.
+    expect(result.text).not.toMatch(/^\d+$/m);
+  });
+
+  it("orders cues by their start", () => {
+    const result = writeCaptions(withCaptions([
+      { id: "c2", frames: [75, 100], text: "第二句", fontId: "font" },
+      { id: "c1", frames: [25, 50], text: "第一句", fontId: "font" },
+    ]), "srt");
+    expect(result.text.indexOf("第一句")).toBeLessThan(result.text.indexOf("第二句"));
+  });
+
+  it("makes times relative to a partial range", () => {
+    const result = writeCaptions(withCaptions([
+      { id: "c1", frames: [50, 75], text: "区间内", fontId: "font" },
+    ]), "srt", [50, 100]);
+    // The cue starts at the range's first frame, so its time is zero.
+    expect(result.text).toContain("00:00:00,000 --> 00:00:01,000");
+  });
+
+  it("includes only the cues that touch the range", () => {
+    const result = writeCaptions(withCaptions([
+      { id: "c1", frames: [0, 25], text: "区间外", fontId: "font" },
+      { id: "c2", frames: [50, 75], text: "区间内", fontId: "font" },
+    ]), "srt", [50, 100]);
+    expect(result.clips).toBe(1);
+    expect(result.text).toContain("区间内");
+    expect(result.text).not.toContain("区间外");
+  });
+
+  it("writes an empty file for a project with no caption", () => {
+    expect(writeCaptions(withCaptions([]), "srt").clips).toBe(0);
+    expect(writeCaptions(withCaptions([]), "vtt").text.trim()).toBe("WEBVTT");
   });
 });

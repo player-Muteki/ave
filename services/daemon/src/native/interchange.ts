@@ -34,7 +34,7 @@ function rationalTime(seconds: number, rate: number) {
 }
 
 export interface InterchangeResult {
-  readonly format: "otio" | "edl" | "csv";
+  readonly format: "otio" | "edl" | "csv" | "srt" | "vtt";
   readonly mediaType: string;
   readonly text: string;
   /** How many clips the document describes. */
@@ -191,6 +191,65 @@ export function writeMarkersCsv(snapshot: Snapshot): InterchangeResult {
     mediaType: "text/csv",
     text: rows.join("\n") + "\n",
     clips: snapshot.markers.length,
+  };
+}
+
+/**
+ * Write captions as a subtitle file.
+ *
+ * SRT and VTT are the two formats a player and an editor both read. The cue
+ * times are derived from the sequence frame rate, so a caption that covers
+ * frames [45,60) at 25 fps becomes 00:00:01,800 to 00:00:02,400 in both.
+ */
+export function writeCaptions(
+  snapshot: Snapshot,
+  format: "srt" | "vtt",
+  range?: readonly [number, number],
+): InterchangeResult {
+  const fps = Ratio.reduced(Number(snapshot.sequence.fps[0]), Number(snapshot.sequence.fps[1]));
+  const nominal = Number(fps.num) / Number(fps.den);
+  const cues = snapshot.sequence.tracks
+    .flatMap(track => (track.kind === "caption" ? track.cues : []))
+    .filter(cue => {
+      if (!range) return true;
+      // A cue is included when any part of it falls inside the range.
+      return Number(cue.frames[0]) < range[1] && range[0] < Number(cue.frames[1]);
+    })
+    .sort((a, b) => (Number(a.frames[0]) < Number(b.frames[0]) ? -1 : 1));
+
+  const stamp = (frame: number, separator: "," | ".") => {
+    // Times are relative to the start of the range when one is given, which is
+    // what a sidecar for a partial export has to do.
+    const origin = range ? range[0] : 0;
+    const seconds = (frame - origin) / nominal;
+    const millis = Math.round(seconds * 1000);
+    const hours = Math.floor(millis / 3_600_000);
+    const minutes = Math.floor((millis % 3_600_000) / 60_000);
+    const secs = Math.floor((millis % 60_000) / 1000);
+    const ms = millis % 1000;
+    const pad = (value: number, width = 2) => String(value).padStart(width, "0");
+    return `${pad(hours)}:${pad(minutes)}:${pad(secs)}${separator}${pad(ms, 3)}`;
+  };
+
+  const lines: string[] = [];
+  if (format === "vtt") lines.push("WEBVTT", "");
+  cues.forEach((cue, index) => {
+    const start = stamp(Number(cue.frames[0]), format === "srt" ? "," : ".");
+    const end = stamp(Number(cue.frames[1]), format === "srt" ? "," : ".");
+    if (format === "srt") {
+      lines.push(String(index + 1));
+      lines.push(`${start} --> ${end}`);
+    } else {
+      lines.push(`${start} --> ${end}`);
+    }
+    lines.push(cue.text, "");
+  });
+
+  return {
+    format,
+    mediaType: format === "srt" ? "application/x-subrip" : "text/vtt",
+    text: lines.join("\n"),
+    clips: cues.length,
   };
 }
 

@@ -29,7 +29,7 @@ import {
   type Approval, type ApprovalSubject,
 } from "./deliver.js";
 import { Staging } from "./staging.js";
-import { verifyInterchange, writeEdl, writeMarkersCsv, writeOtio } from "./interchange.js";
+import { verifyInterchange, writeCaptions, writeEdl, writeMarkersCsv, writeOtio } from "./interchange.js";
 import { plan } from "@ave/ave-engine";
 import { PresentationIndex, Ratio, sequenceFrames, type FrameSpan } from "@ave/project-model";
 import { FrameIndex } from "../frame-index.js";
@@ -637,15 +637,22 @@ export class NativeProjectService {
   async interchange(
     projectId: string,
     revisionId: string,
-    format: "otio" | "edl" | "csv",
-  ): Promise<{ format: "otio" | "edl" | "csv"; mediaType: string; text: string; clips: number }> {
+    format: "otio" | "edl" | "csv" | "srt" | "vtt",
+    range?: readonly [number, number],
+  ): Promise<{ format: "otio" | "edl" | "csv" | "srt" | "vtt"; mediaType: string; text: string; clips: number }> {
     const project = this.projects.project(projectId);
     const snapshot = await this.snapshots.read(this.projects.revision(projectId, revisionId).blob);
+    if (format === "srt" || format === "vtt") {
+      const captions = writeCaptions(snapshot, format, range);
+      return { format: captions.format, mediaType: captions.mediaType, text: captions.text, clips: captions.clips };
+    }
     const result = format === "otio"
       ? writeOtio(snapshot, project.name)
       : format === "csv"
         ? writeMarkersCsv(snapshot)
         : writeEdl(snapshot, project.name);
+    // A caption file is not an interchange document, so it is not checked as
+    // one; a marker CSV carries no timeline to parse back.
     if (format !== "csv") verifyInterchange(result, clipMappings(snapshot).length);
     return { format: result.format, mediaType: result.mediaType, text: result.text, clips: result.clips };
   }

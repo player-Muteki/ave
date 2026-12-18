@@ -270,12 +270,14 @@ export const NativeExportApproveSchema = z.strictObject({
   allow: z.boolean(),
 });
 
-export const NativeInterchangeFormatSchema = z.enum(["otio", "edl", "csv"]);
+export const NativeInterchangeFormatSchema = z.enum(["otio", "edl", "csv", "srt", "vtt"]);
 
 export const NativeInterchangeRequestSchema = z.strictObject({
   project: z.uuid(),
   revision: z.uuid(),
   format: NativeInterchangeFormatSchema,
+  /** A caption export may cover part of the program; times are relative to it. */
+  range: z.tuple([z.int().nonnegative(), z.int().positive()]).optional(),
 });
 
 export const NativeInterchangeResultSchema = z.strictObject({
