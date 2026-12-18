@@ -5,7 +5,7 @@
 ## 架构红线（以 `README.md` 重构方向为准）
 
 - **单一事实源**：本地 `AVE Daemon` 独占项目数据、`.fcproj` 单写者锁、审批、后台任务队列、SQLite 与本地内容哈希库（CAS）。桌面审片端、FilmCraft 精剪视图与手机端只通过客户端协议连接 Daemon，严禁前端直连数据库或私自写工程文件。
-- **Pi 1.10 完整接入 + 极简工具原则**：完整复用 `@earendil-works/pi-coding-agent` 及其内置 4 工具（`read` / `bash` / `edit` / `write`）与 Pi `login`（ChatGPT Responses SSE）。8 个运行时包以 `1.10.0-ave.1` 私有 workspace 纳入 [`third_party/pi`](third_party/pi/UPSTREAM.md)，版本事实源为 `source.json`；SDK 定制须附 Pi 回归测试和 AVE 集成证明。扩展工具保持极简高杠杆（`media_inspect`、`filmcraft_inspect`、`filmcraft_run`、`pixelweave`、`vision_gen`），复杂剪辑套路放到 Pi Skills 中按需加载，不堆叠大量零碎窄工具。
+- **Pi 1.10 完整接入 + 极简工具原则**：完整复用 `@earendil-works/pi-coding-agent` 及其内置 4 工具（`read` / `bash` / `edit` / `write`）与 Pi `login`（ChatGPT Responses SSE）。8 个运行时包以 `1.10.0-ave.1` 私有 workspace 纳入 [`third_party/pi`](third_party/pi/UPSTREAM.md)，版本事实源为 `source.json`；SDK 定制须附 Pi 回归测试和 AVE 集成证明。扩展工具保持极简高杠杆（`media_inspect`、`filmcraft_inspect`、`filmcraft_run`、`pixelweave`、`vision_gen`、`send_video`），复杂剪辑套路放到 Pi Skills 中按需加载，不堆叠大量零碎窄工具。
 - **硬安全边界（靠钩子与服务端，不靠提示词）**：
   - 原始素材只读保护，禁止通过 `bash`/`write`/`edit` 修改或删除原片；
   - 禁止直接手改 `.fcproj` 原始文件，工程修改统一走 `filmcraft_run` 原子批处理并进入 Undo 栈；

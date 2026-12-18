@@ -6,6 +6,7 @@
     "dev": "vite --host 127.0.0.1 --port 5173"
   },
   "dependencies": {
+    "@huggingface/transformers": "^3.8.1",
     "@lobehub/icons-static-svg": "1.107.0",
     "lucide-react": "1.7.0",
     "qrcode": "1.5.4",

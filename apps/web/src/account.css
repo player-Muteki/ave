@@ -1,11 +1,15 @@
-.pane-nav > button.account-trigger {
+.pane-nav > .nav-settings {
+  display:flex; flex:none; position:sticky; bottom:0; background:color-mix(in srgb,var(--base) 50%,var(--rail));
+}
+.nav-settings .account-trigger {
+  flex:1; min-width:0; justify-content:flex-start; padding-inline:8px;
   height: 36px; min-height: 36px; gap: 7px; font-weight: 400; color: var(--muted);
 }
 .account-photo {
   --size: 19px; flex: none; display: block; width: var(--size); height: var(--size);
   border-radius: 50%; object-fit: cover; background-size: 1244.44% auto; background-position: 6.31% 56.67%;
 }
-.account-trigger svg:last-child, #account-menu kbd, #account-menu svg.lucide-chevron-right { margin-left: auto; color: var(--muted) }
+#account-menu kbd, #account-menu svg.lucide-chevron-right { margin-left: auto; color: var(--muted) }
 .pane-nav:has(#account-menu:popover-open) .account-trigger { color: var(--ink); background: var(--hover) }
 #account-menu {
   position: fixed; inset: auto; margin: 0; padding: 6px; border-radius: 17px; border: 1px solid var(--stroke);

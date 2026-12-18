@@ -217,10 +217,20 @@ function installActions() {
 
 async function run() {
   const web = join(root, "apps/web/dist");
-  protocol.handle("ave", request => handle(request, web, () => host.connection()));
+  protocol.handle("ave", request => handle(request, web, () => host.connection(), home));
   session.defaultSession.setPermissionRequestHandler((_web, _permission, decide) => decide(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
-  session.defaultSession.on("will-download", event => event.preventDefault());
+  session.defaultSession.on("will-download", (event, item, sender) => {
+    const name = basename(item.getFilename());
+    const preview = name.endsWith(".webm") && item.getMimeType() === "video/webm";
+    const subtitles = name.endsWith(".srt") && item.getMimeType().startsWith("text/plain");
+    if (sender !== main.webContents || !item.getURL().startsWith("blob:ave://studio/") || !(preview || subtitles)) {
+      event.preventDefault();
+      return;
+    }
+    item.setSaveDialogOptions({ title: preview ? "保存选区预览" : "保存字幕", defaultPath: name,
+      filters: [{ name: preview ? "WebM" : "SRT", extensions: [preview ? "webm" : "srt"] }] });
+  });
   installActions();
   Menu.setApplicationMenu(process.platform === "darwin" ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }]) : null);
   main = new BrowserWindow({

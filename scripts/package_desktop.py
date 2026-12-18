@@ -113,6 +113,11 @@ def install(app: Path, offline: bool) -> None:
     copy(ROOT / "packages/contracts/src/v2.schema.json", app / "node_modules/@ave/contracts/src/v2.schema.json")
     for name in ("index.html", "app.css", "app.js", "app.js.LEGAL.txt"):
         copy(ROOT / "apps/web/dist" / name, app / "apps/web/dist" / name)
+    speech = ROOT / "apps/web/dist/speech"
+    if speech.is_dir():
+        for file in speech.rglob("*"):
+            if file.is_file():
+                copy(file, app / "apps/web/dist/speech" / file.relative_to(speech))
     for file in (ROOT / "apps/web/assets/fonts").iterdir():
         if file.suffix in (".ttf", ".txt"):
             copy(file, app / "apps/web/dist/fonts" / file.name)

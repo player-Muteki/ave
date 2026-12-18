@@ -7,11 +7,12 @@ export const entry = "ave://studio/index.html";
 const MIME: Record<string, string> = {
   ".html": "text/html;charset=utf-8", ".js": "text/javascript;charset=utf-8",
   ".css": "text/css;charset=utf-8", ".ttf": "font/ttf",
+  ".json":"application/json", ".onnx":"application/octet-stream", ".mjs":"text/javascript",
   ".png": "image/png", ".wasm": "application/wasm",
 };
 const common = "default-src 'none'; connect-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; " +
   "style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'none'; base-uri 'none'; ";
-const studio = common + "script-src 'self'; frame-src 'none'; frame-ancestors 'none'";
+const studio = common + "script-src 'self' 'wasm-unsafe-eval'; frame-src 'none'; frame-ancestors 'none'";
 
 export function loginDestination(raw: string) {
   try {
@@ -24,21 +25,24 @@ export function route(url: string) {
   const u = new URL(url);
   if (u.protocol !== "ave:" || u.username || u.password || u.port) return null;
   const file = u.pathname.slice(1);
-  if (u.host === "studio" && /^(?:index\.html|app\.(?:js|css)|fonts\/[\w-]+\.ttf)$/.test(file))
+  const speech = /^speech\/(?:transformers\.min\.js|ort-wasm-simd-threaded\.jsep\.(?:wasm|mjs)|models\/Xenova\/whisper-tiny\/(?:(?:config|generation_config|preprocessor_config|tokenizer|tokenizer_config)\.json|onnx\/(?:encoder_model|decoder_model_merged)_quantized\.onnx))$/;
+  if (u.host === "studio" && (speech.test(file) || /^(?:index\.html|app\.(?:js|css)|fonts\/[\w-]+\.ttf)$/.test(file)))
     return { root: "web", file, policy: studio };
   return null;
 }
 
 const failure = (status: number) => new Response(null, { status });
 export async function handle(
-  request: Request, web: string, client: () => Connection,
+  request: Request, web: string, client: () => Connection, home?: string,
 ) {
   if (!["GET", "HEAD"].includes(request.method)) return failure(405);
   try {
     if (request.url.startsWith("ave://studio/media/")) return await serveMedia(request, client());
     const path = route(request.url);
     if (!path) return failure(404);
-    const bytes = await readFile(join(web, path.file));
+    const model = path.file.startsWith("speech/models/");
+    if (model && !home) return failure(404);
+    const bytes = await readFile(model ? join(home!, path.file) : join(web, path.file));
     return new Response(request.method === "HEAD" ? null : bytes, {
       headers: {
         "Content-Type": MIME[extname(path.file)], "Content-Length": String(bytes.length),

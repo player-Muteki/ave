@@ -19,7 +19,7 @@ export function useWorkbench() {
   const [quitReason, setQuitReason] = useState("");
   const [model, setModel] = useState("");
   const [catalog, setCatalog] = useState<Catalog>();
-  const [pane, setPane] = useState<"chat" | "review" | "tasks">("chat");
+  const [pane, setPane] = useState<"chat" | "review" | "tasks" | "热门素材" | "资料库" | "插件">(() => localStorage.getItem("ave.start")==="监看" ? "review" : "chat");
   const [progress, setProgress] = useState<Progress | null>(null);
   const [filePending, setFilePending] = useState(false);
   const [saved, setSaved] = useState<FileActions["saved"]>();
@@ -170,8 +170,8 @@ export function useWorkbench() {
   async function submit(data: FormData) {
     const name = String(data.get("name") ?? "").trim();
     if (dialog === "new") {
-      const [width, height] = String(data.get("size") ?? "1920×1080").split("×").map(Number);
-      const created = await window.ave.call("project.create", { name, width, height, fps: Number(data.get("fps") ?? 24) });
+      const [width, height] = String(data.get("size") ?? localStorage.getItem("ave.size") ?? "1920×1080").split("×").map(Number);
+      const created = await window.ave.call("project.create", { name, width, height, fps: Number(data.get("fps") ?? localStorage.getItem("ave.fps") ?? 24) });
       const preview = window.ave as typeof window.ave & {
         projectOptions?(id: string, folders: string[], memory: string): void;
       };

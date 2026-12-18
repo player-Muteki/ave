@@ -5,7 +5,7 @@
 }
 .help-parent > button[aria-expanded=true] { background: var(--hover) }
 dialog.prefs[open] {
-  animation: none; inset: 0; width: 100%; height: 100%; max-height: 100%; border: none; border-radius: 0;
+  animation: none; inset: 0; width: 100%; max-width:100%; height: 100%; max-height: 100%; border: none; border-radius: 0;
   display: grid; grid-template-columns: var(--sidebar) minmax(0,1fr);
   background: color-mix(in srgb, var(--base) 50%, var(--rail)); color: var(--ink);
   font-size: var(--reading-size); box-shadow: none;
@@ -13,18 +13,18 @@ dialog.prefs[open] {
  :root[data-mac] .prefs::before {
   content: ""; position: absolute; inset: 0 0 auto; height: 36px; -webkit-app-region: drag;
 }
-.prefs nav { padding: 40px 8px 22px }
+.prefs nav { font-size:16px; padding: 40px 8px 22px }
 .prefs nav button {
   width: 100%; justify-content: flex-start; padding: 0 8px; min-height: 31px; border-radius: 10px;
   gap: 9px; font-size: inherit; font-weight: 400;
 }
 .prefs nav button[aria-current] { background: color-mix(in srgb, CanvasText 7%,var(--base)) }
-.prefs nav button.pref-back { margin-bottom: 18px; font-weight: 500 }
+.prefs nav button.pref-back { position:sticky; top:0; z-index:1; background:color-mix(in srgb,var(--base) 50%,var(--rail)); margin-bottom: 18px; font-weight: 500 }
 .prefs nav button .lucide-arrow-up-right { margin-left: auto; color: var(--muted) }
 .pref-search { display:flex; align-items:center; gap:8px; padding:0 12px; border:1px solid var(--stroke); border-radius:18px }
 .pref-search:focus-within { border-color: var(--muted) }
 .pref-search svg { width:15px; height:15px; color:var(--muted); flex:none }
-.pref-search input { width:100%; min-width:0; height:31px; padding:0; border:0; outline:none; background:transparent; font-size:13px }
+.pref-search input { width:100%; min-width:0; height:31px; padding:0; border:0; outline:none; background:transparent; font-size:16px }
 .prefs nav h3 { margin: 17px 8px 6px; font-weight: 500; color: var(--muted); font-size: inherit }
 .prefs nav p { margin: 16px 8px }
 .prefs > section { background:var(--base); border:1px solid var(--hairline); border-radius:15px 0 0 15px; border-right:0; min-width:0 }
@@ -45,17 +45,11 @@ dialog.prefs[open] {
   .pref-content { width:calc(100% - 40px) }
 }
 @media(max-width:560px) {
-  dialog.prefs[open] { grid-template-columns: 100%; grid-template-rows:auto minmax(0,1fr) }
-  :root[data-mac] .prefs nav { padding-top:40px }
-  .prefs nav { padding:8px; display:flex; align-items:center; flex-wrap:wrap; gap:4px }
-  .prefs nav button.pref-back { margin:0 }
-  .prefs nav h3, .prefs nav button:has(.account-photo) { display:none }
-  .prefs nav button { width:auto; font-size:12px; gap:4px; padding:0 6px }
-  .prefs nav > div { display:contents }
-  .pref-search { flex:1; min-width:100px }
-  .prefs > section { border-radius:14px 14px 0 0 }
-  .pref-content { padding-top:28px }
-  .pref-content h2 { margin-top:26px }
+  dialog.prefs[open] { grid-template-columns: min(43vw,164px) minmax(0,1fr) }
+  .prefs nav button { white-space:normal; text-align:left; gap:4px; padding:0 4px }
+  .pref-content { width:calc(100% - 24px) }
+  .pref-row { flex-wrap:wrap }
+  .pref-row select { max-width:100% }
 }
 @media(prefers-reduced-motion:no-preference) {
   #account-help:popover-open, .pref-content { animation:slide-in .14s ease-out }

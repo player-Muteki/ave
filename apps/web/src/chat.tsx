@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { previousPreviews, type PreviewRef } from "./chat-preview.js";
+import { VideoText, VideoAttachment, VideoPanel, type Clip, type OpenClip } from "./chat-video.js";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Activity, Aperture, ArrowUp, Bot, Check, Ellipsis, X, ChevronDown, Clapperboard, ShieldAlert, ShieldCheck, Plus,
   Square, Terminal, Copy, Reply } from "lucide-react";
 import { ReviewFrames } from "./review.jsx";
@@ -39,7 +41,7 @@ function MessageActions({ item, reply, run }: { item: ChatMessage; reply(text: s
   </div>;
 }
 
-function Message({ item, state, jump, reply, run }: { reply(text: string): void; run: Run; item: ChatMessage; state: LibraryState; jump?(frame: number): void }) {
+function Message({ item, state, jump, reply, run, open, preview }: { preview?: PreviewRef; open: OpenClip; reply(text: string): void; run: Run; item: ChatMessage; state: LibraryState; jump?(frame: number): void }) {
   const { text, kind, frames, tool, elapsedMs } = item;
   if (kind === "tool" && item.status === "succeeded" && !frames?.length) return null;
   if (kind === "tool") return <details className="trace">
@@ -66,9 +68,10 @@ function Message({ item, state, jump, reply, run }: { reply(text: string): void;
   return <article className={"message " + kind} aria-label={kind === "user" ? "你" : kind === "assistant" ? "AVE" : "工作站"}>
     {kind !== "user" && kind !== "assistant" && <header><Bot/><strong>工作站</strong></header>}
     {kind === "user" && <ReviewFrames item={item}/>}
-    <div className="prose" dir="auto">{split < 0 ? text : <>
-      <blockquote>{text.slice(0, split).replace(/^> /gm, "")}</blockquote>{text.slice(split + 2)}
+    <div className="prose" dir="auto">{split < 0 ? <VideoText text={text} project={state.project} open={open}/> : <>
+      <blockquote>{text.slice(0, split).replace(/^> /gm, "")}</blockquote><VideoText text={text.slice(split + 2)} project={state.project} open={open}/>
     </>}</div>
+    <VideoAttachment item={item} open={open} state={state} preview={item.preview ?? preview} run={run}/>
     <MessageActions item={item} reply={reply} run={run}/>
   </article>;
 }
@@ -98,11 +101,16 @@ export function Approval({ job, stale, run }: { job: Job; stale: boolean; run: R
   </div>;
 }
 
-export function Chat({ p, state, run, send, settings, fork, jump, catalog, model, setModel, busy }: {
-  p: Project; state: LibraryState; run: Run; busy: boolean;
+export function Chat({ active, p, state, run, send, settings, fork, jump, catalog, model, setModel, busy }: {
+  active: boolean; p: Project; state: LibraryState; run: Run; busy: boolean;
   send(prompt: Prompt, source?: Project): Promise<void>; settings(): void; fork(): void; jump?(frame: number): void;
   catalog?: Result<"model.catalog">; model: string; setModel(id: string): void;
 }) {
+  const [clip, setClip] = useState<Clip>();
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const open: OpenClip = (video, button) => { trigger.current = button; setClip(video); };
+  const close = useCallback(() => { setClip(undefined); trigger.current?.focus({preventScroll:true}); }, []);
+  useEffect(() => { if (!active) setClip(undefined); }, [active]);
   const models = catalog?.models ?? [];
   const preferred = catalog?.preferred;
   const selected = models.find(m => m.id === (model || preferred || catalog?.automatic));
@@ -129,6 +137,7 @@ export function Chat({ p, state, run, send, settings, fork, jump, catalog, model
   const field = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
   const { turn, messages, more } = state.conversation;
+  const previous = previousPreviews(p, messages, state.reviews, state.jobs);
   const running = !!turn && !terminal(turn.status);
   const tabKey = (id: string) => "ave.tab.closed." + p.id + "." + id;
   const tabs = p.branches.filter(b => b.id === p.activeBranch || (!sessionStorage.getItem(tabKey(b.id))));
@@ -198,7 +207,7 @@ export function Chat({ p, state, run, send, settings, fork, jump, catalog, model
       } finally { setSending(false); field.current?.focus(); }
     });
   }
-  return <section className="chat column" aria-label="剪辑对话">
+  return <><section className="chat column" aria-label="剪辑对话">
     <div className="chat-tabs">
       <nav aria-label="对话标签">
         {tabs.map((branch, i) => {
@@ -232,7 +241,7 @@ export function Chat({ p, state, run, send, settings, fork, jump, catalog, model
       {!messages.length && <div className="first-message">
         <h2><span aria-hidden="true">👋</span> {p.assets.length ? "这段素材想怎么剪？" : "Hi!今天有什么好想法吗？"}</h2>
       </div>}
-      {messages.map(item => <Message key={item.id} item={item} state={state} jump={jump} run={run} reply={reply}/>)}
+      {messages.map(item => <Message open={open} preview={previous.get(item.id)} key={item.id} item={item} state={state} jump={jump} run={run} reply={reply}/>)}
       {turn?.error && <p role="alert" className="error">{turn.error}</p>}
       {state.moreReviews && <button onClick={() => run(() => library.more("reviews"))}>加载较早的回看帧</button>}
     </div>
@@ -303,5 +312,7 @@ export function Chat({ p, state, run, send, settings, fork, jump, catalog, model
         </button>
       </div>
     </form>
-  </section>;
+  </section>
+  {active && clip && <VideoPanel key={clip.url + clip.name} clip={clip} close={close} quote={reply} project={p} model={model}/>}
+  </>;
 }

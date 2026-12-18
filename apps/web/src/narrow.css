@@ -2,7 +2,8 @@
   :root { --pad: 14px }
 }
 @media (max-width: 935px) {
-  .workspace { --nav-width: min(290px, 84vw) }
+  .workspace { --default-width: 290px }
+  .workspace[data-expanded=false] .work { margin-left:var(--icon-width) }
   .pane-nav { position: absolute; inset: 0 auto 0 0; z-index: 3 }
   .sidebar-scrim { display: block; position: absolute; inset: 0; z-index: 2; border-radius: 0 }
   .sidebar-scrim, .sidebar-scrim:enabled:hover { background: color-mix(in srgb, var(--mask) 28%, transparent) }

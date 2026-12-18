@@ -60,8 +60,8 @@ export function DesktopMore({ remote }: { remote(): void }) {
   const next = new Date(Date.now() + 60000);
   const minimum = new Date(next.getTime() - next.getTimezoneOffset() * 60000).toISOString().slice(0,16);
   return <>
-    <button aria-haspopup="dialog" onClick={remote}><MonitorSmartphone/>远程</button>
-    <button aria-haspopup="dialog" onClick={() => setOpen(true)}><CalendarClock/>定时任务</button>
+    <button title="远程" aria-haspopup="dialog" onClick={remote}><MonitorSmartphone/><span>远程</span></button>
+    <button title="定时任务" aria-haspopup="dialog" onClick={() => setOpen(true)}><CalendarClock/><span>定时任务</span></button>
     {open && createPortal(<Modal title="定时任务" close={close}>
       <form onClick={e=>e.stopPropagation()} className="form" onSubmit={add}>
         {items.map(item => <div key={item.id} className="scheduled-row">

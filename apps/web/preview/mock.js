@@ -3,6 +3,7 @@ import claude from "@lobehub/icons-static-svg/icons/claude.svg?url";
 import gemini from "@lobehub/icons-static-svg/icons/gemini.svg?url";
 import deepseek from "@lobehub/icons-static-svg/icons/deepseek.svg?url";
 // Browser-only demo. Nothing here is imported by the desktop entry point.
+import { requestCut, propose } from "../src/cut/cut-session.js";
 import { library } from "../src/library.ts";
 
 const id = () => crypto.randomUUID();
@@ -85,9 +86,15 @@ fork(demo, "暖色版");
 update(demo, { filter: "sepia(.35) saturate(1.35)", changes: [
   { type: "modify", track: "V1", name: "暖色调色", start: 0, end: 150 },
 ] });
+function previewAttachment(p, branch) {
+  const asset = branch.data.assets.at(-1);
+  return asset?.info.video && asset.info.frames > 1 ? { video: { id: asset.id, sourceName: asset.name, name: asset.name.replace(/\.[^.]+$/, "") + " · " +
+    p.branches.find(t => p.versions.get(t.id) === branch).name + ".mp4",
+    url: sources.get(asset.id), filter: branch.data.filter } } : undefined;
+}
 current(demo).messages.push(message("user", "把花朵调得暖一点，保留背景细节。"),
   message("tool", "调整色温与饱和度", { tool: "画面调色", status: "succeeded", elapsedMs: 850 }),
-  message("assistant", "已调暖花朵的颜色，保留了背景细节。"));
+  message("assistant", "已调暖花朵的颜色，保留了背景细节。", previewAttachment(demo, current(demo))));
 task(demo, { kind: "preview" }, true);
 project("空白草稿", 1920, 1080, { num: 30, den: 1 });
 
@@ -105,6 +112,8 @@ current(example).messages.push(message("user", "短片开场怎么剪？"),
 
 function ask(p, { text, mode, annotations }, duration = 9000, key = p.activeBranch) {
   const b = p.versions.get(key);
+  const cut = !annotations && mode==="edit" && requestCut(key,text);
+  if (cut) duration=1300;
   const thread = p.branches.find(t => t.id === key);
   thread.updated = Date.now();
   if ((p.standalone || thread.fresh) && !b.messages.length) thread.name = text.trim().split("\n")[0].slice(0, 60);
@@ -148,6 +157,7 @@ function ask(p, { text, mode, annotations }, duration = 9000, key = p.activeBran
       if (edits.length > applied.length) answer += "已记录 " + (edits.length - applied.length) + " 条修改要求，暂未应用到画面。";
       if (edits.length !== annotations.notes.length) answer += "已整理待确认的问题，保留了对应时间和画面位置。";
     }
+    else if (cut) answer = propose(cut,prompt);
     else if (!b.data.assets.length) answer = "当前项目还没有素材。";
     else if (mode === "edit") {
       update(p, { filter, changes: [{ type: "modify", name, track: "V1", start: 0, end: b.data.timeline.frames }] }, b);
@@ -156,7 +166,7 @@ function ask(p, { text, mode, annotations }, duration = 9000, key = p.activeBran
     }
     turn.status = "succeeded";
     turn.step = answer;
-    b.messages.push(message("assistant", answer));
+    b.messages.push(message("assistant", answer, cut ? {video:cut.session.clip} : mode === "edit" && !annotations ? previewAttachment(p, b) : undefined));
     library.refresh();
   }, duration);
 }
@@ -397,6 +407,15 @@ function chooseReviewFolder() {
     input.click();
   });
 }
+function reviewVideo(project, clip) {
+  if (!reviewFiles.has(project)) reviewFiles.set(project, new Map());
+  const workspace = reviewFiles.get(project);
+  const key = clip.id ?? clip.url;
+  if (!workspace.has(key)) {
+    workspace.set(key, { id: key, name: clip.sourceName ?? clip.name, url: clip.url, notes: [], effects: [] });
+  }
+  return workspace.get(key);
+}
 export function reviewProjects() {
   return projects.filter(p => !p.standalone).map(p => {
     if (!reviewFiles.has(p.id)) reviewFiles.set(p.id, new Map());
@@ -440,4 +459,4 @@ export function sendReview(project, video, notes, destination, text) {
   library.adopt(copy(snapshot(p)));
 }
 
-window.ave.reviewAdapter = { reviewProjects, importVideos, sendReview };
+window.ave.reviewAdapter = { reviewVideo, reviewProjects, importVideos, sendReview };

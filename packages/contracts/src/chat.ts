@@ -25,6 +25,8 @@ export type Turn = z.infer<typeof TurnSchema>;
 export const MessageSchema = z.strictObject({
   id: IdSchema, turn: IdSchema, at: z.int(), kind: z.enum(["user", "assistant", "tool", "review", "notice"]),
   text: z.string(), status: JobStatusSchema.optional(), elapsedMs: z.int().optional(),
+  sourceVideo: z.strictObject({ asset: IdSchema, revision: IdSchema, name: z.string() }).optional(),
+  preview: z.strictObject({ delivery: z.literal(true).optional(), job: IdSchema, revision: IdSchema, version: z.int().positive() }).optional(),
   reviewId: IdSchema.optional(), tool: z.string().optional(), frames: z.array(FrameSchema).optional(), thumbnail: BlobRefSchema.optional(),
 });
 export type ChatMessage = z.infer<typeof MessageSchema>;

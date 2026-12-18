@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  ConversationSchema, MessageSchema, TurnSchema, editorFailure, terminal,
+  ConversationSchema, JobSchema, isVideoDelivery, MessageSchema, TurnSchema, editorFailure, terminal,
   type ChatMessage, type Prompt, type Turn,
 } from "@ave/contracts";
 import type { Store } from "../store.js";
@@ -74,6 +74,23 @@ export class Conversations {
     return message;
   }
 
+  private withDelivery(project: string, branch: string, message: ChatMessage) {
+    if (message.kind !== "assistant" || message.preview || message.status !== "succeeded") return message;
+    // Legacy replies sometimes contained only the export job UUID. Never trust
+    // model text alone to identify readable media.
+    const ids = message.text.match(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi);
+    if (!ids) return message;
+    for (const id of ids.slice(-8).reverse()) {
+      const row = this.store.db.prepare("SELECT doc FROM jobs WHERE project=? AND id=?")
+        .get(project, id.toLowerCase()) as Row | undefined;
+      if (!row) continue;
+      const job = JobSchema.parse(JSON.parse(row.doc));
+      if (job.branch === branch && isVideoDelivery(job))
+        return { ...message, preview: { delivery:true, job:job.id, revision:job.revision, version:job.version } };
+    }
+    return message;
+  }
+
   page(project: string, branch: string, before?: string): ReturnType<typeof ConversationSchema.parse> {
     const latest = this.store.db.prepare("SELECT doc FROM turns WHERE project=? AND branch=? ORDER BY rowid DESC LIMIT 1")
       .get(project, branch) as Row | undefined;
@@ -82,7 +99,7 @@ export class Conversations {
       ORDER BY rowid DESC LIMIT 61`).all(project, branch, before ?? null, before ?? null, project, branch) as Row[];
     return ConversationSchema.parse({
       turn: latest ? JSON.parse(latest.doc) : null,
-      messages: rows.slice(0, 60).reverse().map(r => JSON.parse(r.doc)), more: rows.length > 60,
+      messages: rows.slice(0, 60).reverse().map(r => this.withDelivery(project, branch, JSON.parse(r.doc))), more: rows.length > 60,
     });
   }
 }

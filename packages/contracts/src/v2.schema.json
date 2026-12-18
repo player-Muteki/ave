@@ -2023,6 +2023,52 @@
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
         },
+        "sourceVideo": {
+          "type": "object",
+          "properties": {
+            "asset": {
+              "$ref": "urn:ave:v2:Id"
+            },
+            "revision": {
+              "$ref": "urn:ave:v2:Id"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "revision",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "preview": {
+          "type": "object",
+          "properties": {
+            "delivery": {
+              "type": "boolean",
+              "const": true
+            },
+            "job": {
+              "$ref": "urn:ave:v2:Id"
+            },
+            "revision": {
+              "$ref": "urn:ave:v2:Id"
+            },
+            "version": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "job",
+            "revision",
+            "version"
+          ],
+          "additionalProperties": false
+        },
         "reviewId": {
           "$ref": "urn:ave:v2:Id"
         },
