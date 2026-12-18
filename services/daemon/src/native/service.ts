@@ -23,6 +23,7 @@ import { Serial } from "../serial.js";
 import { SnapshotStore } from "./snapshot-store.js";
 import { WriterLease } from "./writer-lease.js";
 import { CandidateStore, staleReport, type Candidate, type StaleReport } from "./candidates.js";
+import { batchesOf, replay, type ReplayResult } from "./replay.js";
 import {
   NativeProjectStore,
   type NativeProject,
@@ -175,7 +176,9 @@ export class NativeProjectService {
           created: [...result.created],
         },
       };
-      const next = this.candidates.append(candidate, revision, input.expectedVersion);
+      const next = this.candidates.append(
+        candidate, revision, input.expectedVersion, input.operations as unknown[],
+      );
       return { candidate: next, apply: result };
     });
   }
@@ -280,6 +283,80 @@ export class NativeProjectService {
       });
       const adopted = this.candidates.markAdopted(candidate.id, revision.id);
       return { view: this.projects.view(next), candidate: adopted };
+    });
+  }
+
+  /**
+   * Replay a candidate onto the working version as it is now.
+   *
+   * The candidate's operations are evaluated again against the current base,
+   * so a candidate that no longer applies is either remapped or reported. The
+   * result becomes a new candidate whose base is the working version, and the
+   * original candidate is left exactly as it was.
+   */
+  async replayCandidate(
+    projectId: string,
+    candidateId: string,
+    expectedVersion: number,
+    name: string,
+  ): Promise<{ candidate: Candidate; replay: ReplayResult }> {
+    return this.writers.run(projectId, async () => {
+      const source = this.candidates.get(projectId, candidateId);
+      const project = this.projects.project(projectId, expectedVersion);
+      const branch = this.projects.activeBranch(project);
+      const base = await this.snapshots.read(this.projects.revision(projectId, branch.head).blob);
+      const chain = this.candidates.revisionChain(source);
+      const batches = batchesOf(chain, revision => this.candidates.operationsOf(source.id, revision));
+      const result = replay({
+        base,
+        batches,
+        requestPrefix: `replay:${source.id}`,
+        expectedVersion: 1,
+      });
+      if (!result.complete || !result.snapshot) {
+        // A replay that stopped leaves no candidate behind: the user decides
+        // what to do with the operations that could not be mapped.
+        return { candidate: source, replay: result };
+      }
+      // The new candidate is created here rather than through createCandidate,
+      // which would take the same write lock this call already holds and wait
+      // for itself.
+      const now = Date.now();
+      const replayedCandidate: Candidate = {
+        id: randomUUID(),
+        project: projectId,
+        branch: branch.id,
+        name,
+        baseRevision: branch.head,
+        head: branch.head,
+        parent: null,
+        version: 1,
+        status: "open",
+        createdAt: now,
+        updatedAt: now,
+        adoptedAs: null,
+      };
+      this.candidates.create(replayedCandidate);
+      const stored = await this.snapshots.publish(result.snapshot);
+      const revision: NativeRevision = {
+        id: randomUUID(),
+        project: projectId,
+        branch: branch.id,
+        parent: branch.head,
+        contentHash: stored.hash,
+        blob: stored.blob,
+        label: `重放候选：${source.name}`,
+        createdAt: now,
+        actor: "pi",
+        requestId: `replay:${source.id}`,
+        baseRevision: branch.head,
+        result: null,
+      };
+      const next = this.candidates.append(
+        replayedCandidate, revision, replayedCandidate.version,
+        batches.flatMap(batch => batch.operations),
+      );
+      return { candidate: next, replay: result };
     });
   }
 

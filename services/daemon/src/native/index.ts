@@ -91,3 +91,13 @@ export {
   type StaleReport,
   type ObjectReader,
 } from "./candidates.js";
+
+export {
+  replay,
+  batchesOf,
+  type ReplayInput,
+  type ReplayResult,
+  type ReplayStep,
+} from "./replay.js";
+
+export { CandidateOperationsSchema } from "./candidates.js";

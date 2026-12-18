@@ -18,6 +18,15 @@ import { editorFailure } from "@ave/contracts";
 import type { DatabaseSync } from "node:sqlite";
 import type { NativeRevision } from "./project-store.js";
 
+/**
+ * The operations a candidate revision applied, in order.
+ *
+ * A replay needs the operations, not only the difference they produced: the
+ * difference describes what happened on one base, and replaying means asking
+ * what the same operations would do on a different one.
+ */
+export const CandidateOperationsSchema = z.array(z.looseObject({ op: z.string() })).min(1).max(4096);
+
 export const CandidateSchema = z.strictObject({
   id: z.uuid(),
   project: z.uuid(),
@@ -75,12 +84,20 @@ export class CandidateStore {
         id TEXT PRIMARY KEY, candidate TEXT NOT NULL REFERENCES native_candidates(id),
         created INTEGER NOT NULL, doc TEXT NOT NULL
       ) STRICT;
+      -- The operations each revision applied, so a candidate can be replayed
+      -- on a different base. Stored separately because a revision document
+      -- describes one result and a replay needs the intent behind it.
       -- A candidate's first revision is the working revision it was created
       -- from, which belongs to the project. Only revisions the candidate
       -- produces itself are recorded here, so two candidates from one base
       -- do not collide over a copy of the same revision.
       CREATE INDEX IF NOT EXISTS native_candidate_revisions_by_candidate
         ON native_candidate_revisions(candidate, created);
+      CREATE TABLE IF NOT EXISTS native_candidate_operations (
+        revision TEXT PRIMARY KEY REFERENCES native_candidate_revisions(id),
+        candidate TEXT NOT NULL REFERENCES native_candidates(id),
+        doc TEXT NOT NULL
+      ) STRICT;
     `);
   }
 
@@ -131,8 +148,18 @@ export class CandidateStore {
     return row ? (JSON.parse(row.doc) as NativeRevision) : undefined;
   }
 
-  /** Append a revision to a candidate and advance its own head and version. */
-  append(candidate: Candidate, revision: NativeRevision, expectedVersion: number): Candidate {
+  /**
+   * Append a revision to a candidate and advance its own head and version.
+   *
+   * The operations that produced the revision are recorded with it, so the
+   * candidate can later be replayed on a different working base.
+   */
+  append(
+    candidate: Candidate,
+    revision: NativeRevision,
+    expectedVersion: number,
+    operations: readonly unknown[],
+  ): Candidate {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const current = this.getById(candidate.id);
@@ -148,6 +175,8 @@ export class CandidateStore {
       };
       this.db.prepare("INSERT INTO native_candidate_revisions VALUES(?,?,?,?)")
         .run(revision.id, candidate.id, revision.createdAt, JSON.stringify(revision));
+      this.db.prepare("INSERT OR REPLACE INTO native_candidate_operations VALUES(?,?,?)")
+        .run(revision.id, candidate.id, JSON.stringify(operations));
       this.db.prepare("UPDATE native_candidates SET updated=?, doc=? WHERE id=?")
         .run(next.updatedAt, JSON.stringify(next), candidate.id);
       this.db.exec("COMMIT");
@@ -193,6 +222,24 @@ export class CandidateStore {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  /**
+   * The operations a candidate revision applied, in the order they were
+   * applied. An empty list means the revision predates operation recording,
+   * which is reported rather than treated as an empty batch.
+   */
+  operationsOf(candidate: string, revision: string): unknown[] | undefined {
+    const row = this.db.prepare("SELECT doc FROM native_candidate_operations WHERE revision=? AND candidate=?")
+      .get(revision, candidate) as { doc: string } | undefined;
+    return row ? (JSON.parse(row.doc) as unknown[]) : undefined;
+  }
+
+  /** The candidate's revisions from its base to its head, oldest first. */
+  revisionChain(candidate: Candidate): string[] {
+    const rows = this.db.prepare("SELECT id FROM native_candidate_revisions WHERE candidate=? ORDER BY created, rowid")
+      .all(candidate.id) as { id: string }[];
+    return rows.map(row => row.id);
   }
 
   /** Every revision blob a candidate references, so collection keeps an open candidate. */
