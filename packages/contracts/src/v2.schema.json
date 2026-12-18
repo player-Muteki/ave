@@ -50,6 +50,7 @@
     },
     "project.create": {
       "roles": [
+        "operator",
         "owner"
       ],
       "input": "urn:ave:v2:CreateProject",
@@ -57,6 +58,7 @@
     },
     "project.rename": {
       "roles": [
+        "operator",
         "owner"
       ],
       "input": "urn:ave:v2:project.rename.input",
@@ -129,6 +131,7 @@
     },
     "branch.fork": {
       "roles": [
+        "operator",
         "owner"
       ],
       "input": "urn:ave:v2:branch.fork.input",
@@ -143,6 +146,7 @@
     },
     "branch.switch": {
       "roles": [
+        "operator",
         "owner"
       ],
       "input": "urn:ave:v2:branch.switch.input",
@@ -2125,6 +2129,24 @@
             "revision",
             "version"
           ],
+          "additionalProperties": false
+        },
+        "trace": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "parameters": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          },
           "additionalProperties": false
         },
         "reviewId": {

@@ -37,7 +37,11 @@ export function dispatcher(s: Studio, network: NetworkControl) {
     "branch.fork": p => s.fork(p.project, p.version, p.name, p.from, p.fresh),
     "branch.archive": p => s.archiveBranch(p.project, p.version, p.branch),
     "branch.switch": p => s.switchBranch(p.project, p.version, p.branch),
-    "chat.page": p => s.conversation(p.project, p.branch, p.before),
+    "chat.page": (p, actor) => {
+      const page = s.conversation(p.project, p.branch, p.before);
+      if (actor.role === "viewer") for (const message of page.messages) delete message.trace;
+      return page;
+    },
     "chat.ask": (p, actor) => {
       if (p.prompt.model && actor.role !== "owner") editorFailure("PERMISSION_DENIED", "请在工作站选择模型");
       return s.ask(p.project, p.version, p.prompt);

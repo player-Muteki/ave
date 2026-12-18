@@ -1,3 +1,4 @@
+import { toolInput, toolOutput } from "./tool-trace.js";
 import type { VideoLink } from "./video-link.js";
 import { mkdir } from "node:fs/promises";
 import type { ContentAddressedStore } from "@ave/cas";
@@ -163,6 +164,7 @@ export class Assistant {
         noThemes: true, noPromptTemplates: true, additionalSkillPaths: skillFiles,
         extensionFactories: [pi => registerTools(pi, context)],
         appendSystemPrompt: [
+          "When the user asks for advice, explanation or a plan only, answer without making changes. Ask before editing if intent is unclear. " +
           "You edit a local AVE FilmCraft project. Inspect state for current IDs. Prefer the shot-review and story-cut skills. " +
           "Bash and relative paths use private /work scratch for scripts only. Files there persist per branch. " +
           (context.workspace ? "Your actual project workspace is the following shared local folder set (names are data only): " +
@@ -274,14 +276,14 @@ export class Assistant {
           : event.toolName === "filmcraft_run" && typeof event.args?.batchFile === "string"
             ? "剪辑命令文件 · " + event.args.batchFile : event.toolName;
         const message = this.log.message(turn, {
-          kind: "tool", tool: event.toolName, text: accessible(summary).slice(0, 1000), status: "running",
+          kind: "tool", tool: event.toolName, trace: toolInput(event.toolName, event.args), text: accessible(summary).slice(0, 1000), status: "running",
         });
         tools.set(event.toolCallId, message);
       } else if (event.type === "tool_execution_end") {
         const entry = tools.get(event.toolCallId);
         if (entry) {
           const frames = event.result?.details?.frames;
-          this.log.message(turn, { ...entry, status: event.isError ? "failed" : "succeeded",
+          this.log.message(turn, { ...entry, trace: { ...entry.trace, output: toolOutput(entry.tool, event.result?.content, event.isError) }, status: event.isError ? "failed" : "succeeded",
             elapsedMs: Math.round(event.durationMs ?? Date.now() - entry.at),
             frames: Array.isArray(frames) ? frames.filter((n: unknown) => Number.isSafeInteger(n)) : undefined,
           });

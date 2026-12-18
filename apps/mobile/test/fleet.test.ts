@@ -87,3 +87,22 @@ it("keeps two workstations independent, replays missed events and scrubs a revok
   expect(resumed.get()).toHaveLength(1);
   expect(resumed.get()[0].name).toBe("台式机");
 });
+
+it("lets a paired operator create a project, browse chats and explicitly switch", async () => {
+  const service = await studio();
+  const server = await listen(service);
+  const fleet = new Fleet(transport, memory(), vi.fn());
+  onTestFinished(async () => { await fleet.stop(); await server.close(); });
+  const key = await fleet.add(JSON.stringify(server.invite("operator")), "手机");
+  const session = fleet.session(key);
+  const p = await session.call("project.create", { name: "手机项目" });
+  const next = await session.call("branch.fork", {
+    project: p.id, version: p.version, name: "修改开场", fresh: true,
+  });
+  const view = await session.call("project.get", { project: p.id });
+  expect(view.branches).toHaveLength(2);
+  expect(view.activeBranch).toBe(next.activeBranch);
+  expect(view.activeBranch).not.toBe(p.activeBranch);
+  await session.call("branch.switch", { project: p.id, version: view.version, branch: p.activeBranch });
+  expect(service.project(p.id).activeBranch).toBe(p.activeBranch);
+});

@@ -1,9 +1,9 @@
 import { StyleSheet } from "react-native";
 
 export const theme = {
-  background: "#141516", panel: "#202224", raised: "#292c30", line: "#34373b", ink: "#f5f6f8",
-  secondary: "#a5a9af", accent: "#a9ceff", selected: "#25374e", contrast: "#11151a",
-  ok: "#80d6af", warn: "#f4bf76", danger: "#ff9997", picture: "#08090b",
+  rail: "#191919", background: "#232323", panel: "#2d2d2d", raised: "#393939", line: "#414141", ink: "#f5f5f5",
+  secondary: "#bbbbbb", accent: "#eeeeee", selected: "#414141", contrast: "#171717",
+  ok: "#85dabe", warn: "#ffce8a", danger: "#ffaaa9", picture: "#111111",
 };
 const c = theme;
 export const ui = StyleSheet.create({

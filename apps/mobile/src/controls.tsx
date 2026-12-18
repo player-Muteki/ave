@@ -2,15 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { AppState, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useAudioRecorder, RecordingPresets, setAudioModeAsync, requestRecordingPermissionsAsync } from "expo-audio";
 import { File } from "expo-file-system";
-import { terminal, type Job, type Project, type Turn, type Prompt } from "@ave/contracts";
+import { terminal, type Job, type Project, type Turn } from "@ave/contracts";
 import { statusText, versionOf, type Flow } from "@ave/client-sdk";
-import { ArrowUp, Camera, Check, ChevronDown, ClipboardList, Images, Mic, Plus, Square, WandSparkles, X, type LucideIcon } from "lucide-react-native";
+import { ArrowUp, Camera, FolderOpen, Check, Images, Mic, Plus, Square, X, type LucideIcon } from "lucide-react-native";
 import { BottomSheet, IconButton, MenuItem } from "./surface.js";
 import { theme, ui } from "./theme.js";
 import { mediaFromPhone, speech } from "./media.js";
 import type { Fleet } from "./fleet.js";
 
-export type Drafts = Map<string, Prompt>;
+export type Drafts = Map<string, { text: string }>;
 export type Session = ReturnType<Fleet["session"]>;
 export type Run = (fn: () => Promise<unknown>) => void;
 export type Transfer = (name: string, fn: (flow: Flow) => Promise<void>) => void;
@@ -35,21 +35,27 @@ export function Status({ value }: { value: Job["status"] | null | undefined }) {
     value === "succeeded" ? theme.ok : value === "running" ? theme.accent : theme.secondary }]}>{statusText[value]}</Text>;
 }
 
-export function Composer({ session, p, turn, run, transfer, busy, visible, draftKey, drafts, online }: {
+export function Composer({ quote, clearQuote, session, p, turn, run, transfer, busy, visible, draftKey, drafts, online }: {
+  quote: string; clearQuote(): void;
   session: Session; p: Project; turn: Turn | null; run: Run; transfer: Transfer; busy: boolean; visible: boolean;
   draftKey: string; drafts: Drafts; online: boolean;
 }) {
-  const [draft, change] = useState<Prompt>(() => drafts.get(draftKey) ?? { text: "", mode: "edit" });
-  const { text, mode } = draft;
-  function update(value: string, nextMode = mode) {
-    const next = { text: value, mode: nextMode };
+  const [draft, change] = useState(() => drafts.get(draftKey) ?? { text: "" });
+  const { text } = draft;
+  function update(value: string) {
+    const next = { text: value };
     if (value) drafts.set(draftKey, next);
     else drafts.delete(draftKey);
     change(next);
   }
+  useEffect(() => {
+    if (!quote) return;
+    update([text, quote].filter(Boolean).join(" ") + " ");
+    clearQuote();
+  }, [quote]);
   const [recording, setRecording] = useState(false);
   const [pending, setPending] = useState(false);
-  const [menu, setMenu] = useState<"media" | "mode">();
+  const [menu, setMenu] = useState<"media">();
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const running = !!turn && !terminal(turn.status);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -72,7 +78,7 @@ export function Composer({ session, p, turn, run, transfer, busy, visible, draft
       const words = await speech(session, p, uri, flow);
       if (alive.current) {
         const current = drafts.get(draftKey);
-        update([current?.text, words].filter(Boolean).join(" "), current?.mode ?? mode);
+        update([current?.text, words].filter(Boolean).join(" "));
       }
     });
   }
@@ -109,21 +115,17 @@ export function Composer({ session, p, turn, run, transfer, busy, visible, draft
   function send() {
     handle(async () => {
       if (running) await session.call("chat.steer", { turn: turn.id, text });
-      else await session.call("chat.ask", { ...versionOf(p), prompt: { text, mode } });
+      else await session.call("chat.ask", { ...versionOf(p), prompt: { text, mode: "edit" } });
       if (drafts.get(draftKey) === draft) update("");
       if (alive.current) Keyboard.dismiss();
     });
   }
-  function add(capture: boolean) {
+  function add(capture: boolean | "file") {
     setMenu(undefined);
     transfer("上传素材", flow => mediaFromPhone(session, p, capture, flow));
   }
   const locked = busy || pending || !online;
-  function chooseMode(next: Prompt["mode"]) {
-    update(text, next);
-    setMenu(undefined);
-  }
-  function openMenu(next: "media" | "mode") {
+  function openMenu(next: "media") {
     Keyboard.dismiss();
     setMenu(next);
   }
@@ -131,11 +133,8 @@ export function Composer({ session, p, turn, run, transfer, busy, visible, draft
   return <View style={ui.composer}>
     {menu === "media" && <BottomSheet title="添加素材" close={() => setMenu(undefined)}>
       <MenuItem icon={Images} label="从相册选择" disabled={locked} onPress={() => add(false)}/>
+      <MenuItem icon={FolderOpen} label="从文件选择" disabled={locked} onPress={() => add("file")}/>
       <MenuItem icon={Camera} label="拍摄素材" disabled={locked} onPress={() => add(true)}/>
-    </BottomSheet>}
-    {menu === "mode" && <BottomSheet title="选择剪辑方式" close={() => setMenu(undefined)}>
-      <MenuItem icon={WandSparkles} label="直接剪辑" selected={mode === "edit"} disabled={running} onPress={() => chooseMode("edit")}/>
-      <MenuItem icon={ClipboardList} label="只出方案" selected={mode === "plan"} disabled={running} onPress={() => chooseMode("plan")}/>
     </BottomSheet>}
     {recording ? <View style={styles.record}>
       <Mic size={18} color={theme.danger}/>
@@ -150,14 +149,10 @@ export function Composer({ session, p, turn, run, transfer, busy, visible, draft
         <IconButton filled icon={Check} label="结束录音并转写" disabled={locked} onPress={() => handle(voice)}/>
       </> : <>
         <IconButton icon={Plus} label="添加素材" disabled={locked} onPress={() => openMenu("media")}/>
-        {running ? <Pressable accessibilityRole="button" style={styles.mode} disabled={!online}
+        {running && <Pressable accessibilityRole="button" style={styles.stop} disabled={!online}
           onPress={() => run(() => session.call("chat.stop", { turn: turn.id }))}>
           <Square size={12} color={theme.danger} fill={theme.danger}/>
           <Text style={ui.error}>停止</Text>
-        </Pressable> : <Pressable accessibilityRole="button" accessibilityHint="选择剪辑模式"
-          style={styles.mode} onPress={() => openMenu("mode")} disabled={busy || pending}>
-          <Text style={ui.small}>{mode === "edit" ? "直接剪辑" : "只出方案"}</Text>
-          <ChevronDown size={15} color={theme.secondary}/>
         </Pressable>}
         <View style={ui.grow}/>
         <IconButton icon={Mic} label="语音输入" disabled={locked} onPress={() => handle(voice)}/>
@@ -172,7 +167,7 @@ const styles = StyleSheet.create({
     minHeight: 44, maxHeight: 116, textAlignVertical: "top" },
   record: { flexDirection: "row", alignItems: "center", gap: 8, padding: 12 },
   toolbar: { flexDirection: "row", alignItems: "center", flexWrap: "wrap" },
-  mode: { flexDirection: "row", gap: 5, minHeight: 48, alignItems: "center", paddingHorizontal: 4 },
+  stop: { flexDirection: "row", gap: 5, minHeight: 48, alignItems: "center", paddingHorizontal: 4 },
 });
 
 export function Approval({ job, session, p, run }: { job: Job; session: Session; p: Project; run: Run }) {

@@ -25,7 +25,18 @@ async function reading<T>(file: File, name: string, action: (source: MediaSource
   } finally { handle.close(); }
 }
 
-export async function mediaFromPhone(session: Session, p: Project, capture: boolean, flow: Flow) {
+export async function mediaFromPhone(session: Session, p: Project, capture: boolean | "file", flow: Flow) {
+  if (capture === "file") {
+    const picker = await import("expo-document-picker");
+    const result = await picker.getDocumentAsync({ type: ["video/*", "image/*", "audio/*"], copyToCacheDirectory: true });
+    if (result.canceled) return;
+    const file = new File(result.assets[0].uri);
+    try {
+      const next = await reading(file, cleanName(result.assets[0].name), source => session.upload(versionOf(p), source, flow));
+      if (session.library.get().selected === p.id) session.library.adopt(next);
+    } finally { if (file.exists && file.uri.startsWith(Paths.cache.uri)) file.delete(); }
+    return;
+  }
   if (capture && !(await Picker.requestCameraPermissionsAsync()).granted) throw new Error("请在系统设置允许使用相机");
   const options: Picker.ImagePickerOptions = {
     mediaTypes: ["images", "videos"], allowsEditing: false, quality: 1,
@@ -148,7 +159,7 @@ async function copyDelivery(file: File, destination: File, ref: BlobRef, signal?
   }
 }
 
-export async function saveDelivery(session: Session, job: Job, flow: Flow, to: "album" | "file" | "captions") {
+export async function saveDelivery(session: Session, job: Job, flow: Flow, to: "album" | "file" | "captions" | "share") {
   const { role, connected } = session.row();
   if (role !== "operator" || !connected) throw new Error("请使用已连接的操作员设备");
   const part = to === "captions" ? "captions" : undefined;
@@ -166,6 +177,11 @@ export async function saveDelivery(session: Session, job: Job, flow: Flow, to: "
   if (to === "album" && !(await requestPermissionsAsync(true)).granted) throw new Error("请在系统设置允许写入相册");
   const file = await fetchMedia(session, { kind: "job", id: job.id, part }, blob, flow);
   if (flow.signal?.aborted || !session.row().connected) throw new Error("已停止保存");
+  if (to === "share") {
+    const sharing = await import("expo-sharing");
+    await sharing.shareAsync(file.uri, { mimeType: blob.mediaType, dialogTitle: "分享成片" });
+    return "已打开分享菜单";
+  }
   if (to === "album") {
     await Asset.create(file.uri);
     return "已校验并保存到相册";
