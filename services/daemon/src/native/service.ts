@@ -23,7 +23,12 @@ import { Serial } from "../serial.js";
 import { SnapshotStore } from "./snapshot-store.js";
 import { WriterLease } from "./writer-lease.js";
 import { CandidateStore, staleReport, type Candidate, type StaleReport } from "./candidates.js";
+import {
+  MigrationRecordStore, resumable,
+  type MigrationRecord,
+} from "./migration-records.js";
 import { batchesOf, replay, type ReplayResult } from "./replay.js";
+import { MIGRATOR_VERSION } from "./legacy-migrate.js";
 import {
   approvalDigest, deliver,
   type Approval, type ApprovalSubject,
@@ -45,6 +50,21 @@ export interface CreateNativeProject {
   readonly name: string;
   readonly snapshot: unknown;
   readonly actor?: "owner" | "operator" | "pi";
+  /**
+   * Where this project came from, when a migration produced it. It is recorded
+   * in the same transaction as the project, so a migrated project always
+   * carries the hash of the document it was made from.
+   */
+  readonly origin?: {
+    readonly sourceSha256: string;
+    readonly legacyProject: string;
+    readonly legacyRevision: string;
+    readonly mapping: readonly { legacy: string; kind: string; native: string | null; reason?: string }[];
+    readonly legacyFrames: number;
+    readonly nativeFrames: number;
+    readonly legacyCuts: readonly number[];
+    readonly nativeCuts: readonly number[];
+  };
 }
 
 export interface NativeEdit {
@@ -71,6 +91,7 @@ export class NativeProjectService {
   private readonly snapshots: SnapshotStore;
   private readonly projects: NativeProjectStore;
   private readonly candidates: CandidateStore;
+  private readonly migrations: MigrationRecordStore;
   private readonly writers = new Serial();
   private readonly cas: ContentAddressedStore;
   private readonly staging: Staging;
@@ -102,6 +123,7 @@ export class NativeProjectService {
     this.snapshots = new SnapshotStore(cas);
     this.projects = new NativeProjectStore(db);
     this.candidates = new CandidateStore(db);
+    this.migrations = new MigrationRecordStore(db);
     this.staging = new Staging(stagingRoot, db);
     this.frameIndex = new FrameIndex(db);
   }
@@ -714,8 +736,46 @@ export class NativeProjectService {
       result: null,
     };
     const branch = { id: branchId, project: projectId, name: "主线", head: revisionId, fork: null };
-    this.projects.createProject(project, branch, revision);
+    this.projects.createProject(project, branch, revision, input.origin ? () => {
+      const record: MigrationRecord = {
+        project: projectId,
+        sourceSha256: input.origin!.sourceSha256,
+        migratorVersion: MIGRATOR_VERSION,
+        legacyProject: input.origin!.legacyProject,
+        legacyRevision: input.origin!.legacyRevision,
+        mapping: input.origin!.mapping.map(entry => ({
+          legacy: entry.legacy,
+          kind: entry.kind as MigrationRecord["mapping"][number]["kind"],
+          native: entry.native,
+          ...(entry.reason ? { reason: entry.reason } : {}),
+        })),
+        legacyFrames: input.origin!.legacyFrames,
+        nativeFrames: input.origin!.nativeFrames,
+        legacyCuts: [...input.origin!.legacyCuts],
+        nativeCuts: [...input.origin!.nativeCuts],
+        createdAt: now,
+      };
+      this.migrations.record(record);
+    } : undefined);
     return this.projects.view(project);
+  }
+
+  /** Where a native project came from, when a migration produced it. */
+  migrationOf(projectId: string): MigrationRecord | undefined {
+    return this.migrations.forProject(projectId);
+  }
+
+  /**
+   * The project a previous migration of this document produced, when the same
+   * migrator version read it. A migration that was interrupted after its
+   * project was registered returns that project instead of making a second one.
+   */
+  migratedFrom(sourceSha256: string): MigrationRecord | undefined {
+    const record = this.migrations.forSource(sourceSha256, MIGRATOR_VERSION);
+    if (!record) return undefined;
+    // A record written by another migrator version may mean something else.
+    resumable(record);
+    return record;
   }
 
   async get(projectId: string, version?: number): Promise<NativeProjectView> {

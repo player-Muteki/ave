@@ -346,4 +346,6 @@ export const NativeMigrationResultSchema = z.strictObject({
   nativeCuts: z.array(z.int().nonnegative()).max(65536),
   /** How many objects the migration looked at, and how many it carried. */
   mapped: z.int().nonnegative(),
+  /** True when an earlier run of the same migration already produced this project. */
+  resumed: z.boolean(),
 });

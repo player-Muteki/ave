@@ -213,7 +213,12 @@ export class NativeProjectStore {
    * Register a project and its first revision. The caller has already published
    * the snapshot content, so this transaction only records what references it.
    */
-  createProject(project: NativeProject, branch: NativeBranch, revision: NativeRevision): void {
+  createProject(
+    project: NativeProject,
+    branch: NativeBranch,
+    revision: NativeRevision,
+    onCommit?: (db: DatabaseSync) => void,
+  ): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare("INSERT INTO native_projects VALUES(?,?,?)")
@@ -222,6 +227,10 @@ export class NativeProjectStore {
         .run(branch.id, project.id, JSON.stringify(branch));
       this.db.prepare("INSERT INTO native_revisions VALUES(?,?,?,?,?)")
         .run(revision.id, project.id, revision.createdAt, revision.contentHash, JSON.stringify(revision));
+      // A migration record belongs to the project it describes. Writing it
+      // here, in the same transaction, means a project never exists without
+      // the record of where it came from.
+      onCommit?.(this.db);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");

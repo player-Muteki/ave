@@ -228,8 +228,44 @@ export function nativeDispatcher(service: NativeProjectService, legacy?: LegacyR
     // only read; nothing is written into the legacy project.
     "native.migration.execute": async p => {
       const source = await resolveLegacy(legacy, p.project, p.revision);
+      // A migration is identified by the source it read and the migrator that
+      // read it. An interrupted run that already registered its project
+      // returns that project instead of making a second one.
+      const previous = service.migratedFrom(source.hash);
+      if (previous) {
+        const view = await service.get(previous.project);
+        return {
+          project: projectOf(view),
+          sourceSha256: previous.sourceSha256,
+          migratorVersion: previous.migratorVersion,
+          legacyFrames: previous.legacyFrames,
+          nativeFrames: previous.nativeFrames,
+          legacyCuts: previous.legacyCuts,
+          nativeCuts: previous.nativeCuts,
+          mapped: previous.mapping.length,
+          resumed: true,
+        } as never;
+      }
       const migrated = await migrateRevision(source);
-      const created = await service.create({ name: p.name, snapshot: migrated.snapshot });
+      const created = await service.create({
+        name: p.name,
+        snapshot: migrated.snapshot,
+        // The new project records where it came from, in the same transaction
+        // that registers it.
+        origin: {
+          sourceSha256: migrated.sourceSha256,
+          legacyProject: p.project,
+          legacyRevision: p.revision ?? "active",
+          mapping: migrated.mapping.map(entry => ({
+            legacy: entry.legacy, kind: entry.kind, native: entry.native,
+            ...(entry.reason ? { reason: entry.reason } : {}),
+          })),
+          legacyFrames: migrated.legacyFrames,
+          nativeFrames: migrated.nativeFrames,
+          legacyCuts: migrated.legacyCuts,
+          nativeCuts: migrated.nativeCuts,
+        },
+      });
       return {
         project: projectOf(created),
         sourceSha256: migrated.sourceSha256,
@@ -239,6 +275,7 @@ export function nativeDispatcher(service: NativeProjectService, legacy?: LegacyR
         legacyCuts: migrated.legacyCuts,
         nativeCuts: migrated.nativeCuts,
         mapped: migrated.mapping.length,
+        resumed: false,
       } as never;
     },
   };

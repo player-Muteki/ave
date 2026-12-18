@@ -157,6 +157,89 @@ describe("executing a migration creates a native project", () => {
       .rejects.toMatchObject({ code: "NEEDS_RECONCILIATION" });
   });
 
+  it("records where the new project came from", async () => {
+    const result = await dispatch(owner(), "native.migration.execute", {
+      project: PROJECT, revision: REVISION, name: "有来源记录",
+    });
+    const value = result.value as { project: { id: string } };
+    const record = service.migrationOf(value.project.id);
+    expect(record).toBeDefined();
+    // The hash of the document that was read, and the migrator that read it.
+    expect(record!.sourceSha256).toBe(sha256Bytes(document));
+    expect(record!.migratorVersion).toBe("1");
+    // Which legacy revision it came from, and what every object became.
+    expect(record!.legacyProject).toBe(PROJECT);
+    expect(record!.legacyRevision).toBe(REVISION);
+    expect(record!.mapping.length).toBeGreaterThan(0);
+    expect(record!.mapping.every(entry => entry.legacy.length > 0)).toBe(true);
+    // The comparison the plan requires.
+    expect(record!.legacyFrames).toBe(40);
+    expect(record!.nativeFrames).toBe(40);
+    expect(record!.legacyCuts).toEqual([20]);
+    expect(record!.nativeCuts).toEqual([20]);
+  });
+
+  it("returns the project an interrupted migration already produced", async () => {
+    const first = await dispatch(owner(), "native.migration.execute", {
+      project: PROJECT, name: "第一次",
+    });
+    const firstValue = first.value as { project: { id: string }; resumed: boolean };
+    expect(firstValue.resumed).toBe(false);
+
+    // The same source and the same migrator: the migration is identified by
+    // that pair, so a repeat returns what was committed instead of making a
+    // second project.
+    const second = await dispatch(owner(), "native.migration.execute", {
+      project: PROJECT, name: "第二次",
+    });
+    const secondValue = second.value as { project: { id: string; name: string }; resumed: boolean };
+    expect(secondValue.resumed).toBe(true);
+    expect(secondValue.project.id).toBe(firstValue.project.id);
+    // The first run's name stands: a resumed migration does not rename it.
+    expect(secondValue.project.name).toBe("第一次");
+    expect(service.listProjects()).toHaveLength(1);
+  });
+
+  it("makes a new project for a document a different hash", async () => {
+    await dispatch(owner(), "native.migration.execute", { project: PROJECT, name: "A" });
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    seq.video_tracks[0].items[0].name = "改名";
+    const changed = new TextEncoder().encode(JSON.stringify(raw));
+    const other = nativeDispatcher(service, async () => ({
+      document: changed, hash: sha256Bytes(changed), assets: ASSETS,
+    }));
+    const result = await other(owner(), "native.migration.execute", { project: PROJECT, name: "B" });
+    expect((result.value as { resumed: boolean }).resumed).toBe(false);
+    expect(service.listProjects()).toHaveLength(2);
+  });
+
+  it("refuses to resume a record another migrator version wrote", async () => {
+    await dispatch(owner(), "native.migration.execute", { project: PROJECT, name: "旧版本" });
+    const { MigrationRecordStore, resumable } = await import("../src/native/migration-records.js");
+    const { DatabaseSync } = await import("node:sqlite");
+    const store = new MigrationRecordStore(new DatabaseSync(join(root, "ave.sqlite")));
+    const record = store.all()[0]!;
+    // The record this build wrote can be resumed.
+    expect(resumable(record)).toBe(true);
+    // A record another migrator version wrote may read the same document
+    // differently, so it is refused rather than reused.
+    expect(() => resumable({ ...record, migratorVersion: "999" })).toThrowError(
+      expect.objectContaining({ code: "NEEDS_RECONCILIATION" }),
+    );
+  });
+
+  it("refuses a record that names a project which does not exist", async () => {
+    // The record table references the project it describes, so a record can
+    // never point at a project that was not registered.
+    await dispatch(owner(), "native.migration.execute", { project: PROJECT, name: "有工程" });
+    const { MigrationRecordStore } = await import("../src/native/migration-records.js");
+    const { DatabaseSync } = await import("node:sqlite");
+    const store = new MigrationRecordStore(new DatabaseSync(join(root, "ave.sqlite")));
+    const record = store.all()[0]!;
+    expect(() => store.record({ ...record, project: randomUUID() })).toThrow(/FOREIGN KEY/);
+  });
+
   it("refuses media the caller never registered", async () => {
     const unregistered = nativeDispatcher(service, async () => ({
       document, hash: sha256Bytes(document), assets: [],
