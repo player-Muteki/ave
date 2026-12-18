@@ -7,3 +7,5 @@ export * from "./chat.js";
 export * from "./review.js";
 export * from "./rpc.js";
 export * from "./workspace.js";
+export * from "./native.js";
+export * from "./native-rpc.js";

@@ -141,6 +141,7 @@ def main() -> int:
     # are required locally and in CI, including when a script was removed.
     gates = [
         ("node", ROOT / "packages/contracts/scripts/generate-schema.mjs"),
+        ("node", ROOT / "packages/contracts/scripts/generate-native-schema.mjs"),
         (sys.executable, ROOT / "scripts/check_native_rpc_surface.py"),
         (sys.executable, ROOT / "scripts/check_native_boundaries.py"),
         (sys.executable, ROOT / "scripts/check_pi_source.py"),

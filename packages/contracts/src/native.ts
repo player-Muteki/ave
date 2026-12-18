@@ -1,0 +1,209 @@
+/**
+ * Native project protocol payloads.
+ *
+ * These describe the `.ave` backend: a project, its revisions, its candidates
+ * and the difference between two versions. They are separate from the legacy
+ * payloads on purpose, so a native operation can never be expressed as a
+ * legacy command string.
+ *
+ * Nothing here is reachable from protocol version 2. The native methods live
+ * in version 3, and an old client keeps talking version 2 and never sees a
+ * payload it cannot parse.
+ */
+import { z } from "zod";
+
+/**
+ * A half-open `[start, end)` interval over frames or source ticks.
+ *
+ * The contract rejects an empty or inverted interval itself, so an illegal
+ * range never reaches the engine.
+ */
+const halfOpen = z
+  .tuple([z.int().nonnegative(), z.int().nonnegative()])
+  .refine(([start, end]) => end > start, "必须是非空的左闭右开区间");
+
+/** A positive fraction written as `[numerator, denominator]`. Not an interval. */
+const ratio = z.tuple([z.int().positive(), z.int().positive()]);
+
+export const NativeOperationSchema = z.discriminatedUnion("op", [
+  z.strictObject({
+    op: z.literal("clip.place"),
+    assetId: z.string().min(1).max(128),
+    sourcePts: halfOpen,
+    atFrame: z.int().nonnegative(),
+    trackId: z.string().min(1).max(128).optional(),
+    clipId: z.string().min(1).max(128).optional(),
+  }),
+  z.strictObject({
+    op: z.literal("clip.trim"),
+    clipId: z.string().min(1).max(128),
+    sourcePts: halfOpen,
+    frames: halfOpen,
+  }),
+  z.strictObject({
+    op: z.literal("clip.split"),
+    clipId: z.string().min(1).max(128),
+    atSourcePts: z.int().nonnegative(),
+    headClipId: z.string().min(1).max(128).optional(),
+    tailClipId: z.string().min(1).max(128).optional(),
+  }),
+  z.strictObject({
+    op: z.literal("clip.move"),
+    clipId: z.string().min(1).max(128),
+    frames: halfOpen,
+  }),
+  z.strictObject({ op: z.literal("clip.delete"), clipId: z.string().min(1).max(128) }),
+  z.strictObject({
+    op: z.literal("clip.rippleDelete"),
+    clipId: z.string().min(1).max(128),
+    frames: halfOpen,
+  }),
+  z.strictObject({
+    op: z.literal("clip.retime"),
+    clipId: z.string().min(1).max(128),
+    speed: ratio.optional(),
+    reverse: z.boolean().optional(),
+    frames: halfOpen,
+  }),
+  z.strictObject({
+    op: z.literal("clip.transform"),
+    clipId: z.string().min(1).max(128),
+    scale: ratio.optional(),
+    opacity: ratio.optional(),
+  }),
+  z.strictObject({
+    op: z.literal("caption.add"),
+    cueId: z.string().min(1).max(128).optional(),
+    trackId: z.string().min(1).max(128).optional(),
+    frames: halfOpen,
+    text: z.string().min(1).max(4096),
+    fontId: z.string().min(1).max(128),
+  }),
+  z.strictObject({
+    op: z.literal("caption.move"),
+    cueId: z.string().min(1).max(128),
+    frames: halfOpen,
+  }),
+  z.strictObject({
+    op: z.literal("caption.edit"),
+    cueId: z.string().min(1).max(128),
+    text: z.string().min(1).max(4096),
+  }),
+  z.strictObject({
+    op: z.literal("layer.transform"),
+    layerId: z.string().min(1).max(128),
+    opacity: ratio.optional(),
+    anchor: ratio.optional(),
+  }),
+  z.strictObject({
+    op: z.literal("audio.gain"),
+    clipId: z.string().min(1).max(128),
+    gain: ratio,
+  }),
+]);
+
+export type NativeOperation = z.infer<typeof NativeOperationSchema>;
+
+const interval = halfOpen;
+
+export const NativeDiffEntrySchema = z.strictObject({
+  type: z.enum(["add", "remove", "modify"]),
+  kind: z.enum(["clip", "caption", "layer", "track"]),
+  id: z.string().min(1).max(128),
+  trackId: z.string().min(1).max(128),
+});
+
+export const NativeAffectedRangeSchema = z.strictObject({
+  start: z.string().regex(/^-?(?:0|[1-9]\d*)$/),
+  end: z.string().regex(/^-?(?:0|[1-9]\d*)$/),
+  reason: z.string().max(512),
+});
+
+export const NativeRevisionSchema = z.strictObject({
+  id: z.uuid(),
+  parent: z.uuid().nullable(),
+  contentHash: z.string().regex(/^[a-f0-9]{64}$/),
+  label: z.string().max(180),
+  createdAt: z.int(),
+  actor: z.enum(["owner", "operator", "pi"]),
+});
+
+export const NativeBranchSchema = z.strictObject({
+  id: z.uuid(),
+  name: z.string().min(1).max(180),
+  head: z.uuid(),
+  fork: z.uuid().nullable(),
+});
+
+export const NativeProjectSchema = z.strictObject({
+  id: z.uuid(),
+  name: z.string().min(1).max(180),
+  version: z.int().positive(),
+  activeBranch: z.uuid(),
+  branches: z.array(NativeBranchSchema).max(4096),
+  revision: NativeRevisionSchema,
+  canUndo: z.boolean(),
+  canRedo: z.boolean(),
+});
+
+export const NativeCandidateSchema = z.strictObject({
+  id: z.uuid(),
+  name: z.string().min(1).max(180),
+  baseRevision: z.uuid(),
+  head: z.uuid(),
+  version: z.int().positive(),
+  status: z.enum(["open", "adopted", "discarded"]),
+  adoptedAs: z.uuid().nullable(),
+});
+
+export const NativeStaleReportSchema = z.strictObject({
+  stale: z.boolean(),
+  baseRevision: z.uuid(),
+  workingRevision: z.uuid(),
+  workingChanges: z.array(z.strictObject({ id: z.string(), frames: interval })).max(65536),
+  candidateChanges: z.array(z.strictObject({ id: z.string(), frames: interval })).max(65536),
+  conflicts: z.array(z.string()).max(65536),
+});
+
+export const NativeEditResultSchema = z.strictObject({
+  project: NativeProjectSchema,
+  diff: z.array(NativeDiffEntrySchema).max(65536),
+  affected: z.array(NativeAffectedRangeSchema).max(65536),
+  created: z.array(z.string()).max(65536),
+  replayed: z.boolean(),
+});
+
+export const NativeEditRequestSchema = z.strictObject({
+  project: z.uuid(),
+  branch: z.uuid().optional(),
+  requestId: z.string().min(1).max(128),
+  baseRevision: z.uuid(),
+  expectedVersion: z.int().positive(),
+  label: z.string().min(1).max(180).optional(),
+  operations: z.array(NativeOperationSchema).min(1).max(4096),
+});
+
+export const NativeCandidateEditRequestSchema = z.strictObject({
+  project: z.uuid(),
+  candidate: z.uuid(),
+  requestId: z.string().min(1).max(128),
+  expectedVersion: z.int().positive(),
+  label: z.string().min(1).max(180).optional(),
+  operations: z.array(NativeOperationSchema).min(1).max(4096),
+});
+
+export const NativeCreateProjectSchema = z.strictObject({
+  name: z.string().trim().min(1).max(180),
+  /** The snapshot as JSON text, so its bytes survive transport unchanged. */
+  snapshot: z.string().min(1).max(64 * 1024 * 1024),
+});
+
+export const NativeVersionRefSchema = z.strictObject({
+  project: z.uuid(),
+  version: z.int().positive(),
+});
+
+export const NativeCandidateRefSchema = z.strictObject({
+  project: z.uuid(),
+  candidate: z.uuid(),
+});

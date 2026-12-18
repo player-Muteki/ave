@@ -1,0 +1,21 @@
+{
+  "protocol": 3,
+  "viewer": [
+    "native.project.list",
+    "native.project.get",
+    "native.project.snapshot",
+    "native.project.revisions",
+    "native.candidate.list",
+    "native.candidate.status"
+  ],
+  "operator": [],
+  "owner": [
+    "native.project.create",
+    "native.project.edit",
+    "native.project.navigate",
+    "native.candidate.create",
+    "native.candidate.edit",
+    "native.candidate.adopt",
+    "native.candidate.discard"
+  ]
+}
