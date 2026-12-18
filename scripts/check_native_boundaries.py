@@ -146,6 +146,10 @@ def check() -> list[str]:
     # until the native project has a desktop entry to render.
     entries.add("apps/web/src/cut/daemon-session.js")
     entries.add("apps/web/src/cut/operations.js")
+    # The phone's native review view is in the same position: the data layer
+    # exists and is tested, and the screen that renders it comes with the
+    # native project entry on the phone.
+    entries.add("apps/mobile/src/native.ts")
     for removed in ("cut-frame.ts", "cut-view.tsx", "cut.html", "editor.ts"):
         if (ROOT / "apps/web/src" / removed).exists():
             errors.append(f"Embedded editor must not ship: {removed}")
