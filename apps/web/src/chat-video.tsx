@@ -106,12 +106,61 @@ export function VideoPanel({ clip, close, project, model, quote }: { quote(text:
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
   }, [close]);
-  return <aside className="clip-panel" aria-label="视频预览" ref={panel} data-wide={wide}>
+  return <><PreviewDivider resetWide={()=>setWide(false)}/><aside className="clip-panel" aria-label="视频预览" ref={panel} data-wide={wide}>
     <header>
       <IconButton icon={X} label="关闭预览" onClick={close}/>
       <strong className="truncate">{clip.name}</strong>
       <IconButton icon={wide ? Minimize2 : Maximize2} label={wide ? "还原预览" : "放大预览"} onClick={() => setWide(!wide)}/>
     </header>
     <ClipReview quote={quote} clip={clip} project={project} model={model}/>
-  </aside>;
+  </aside></>;
+}
+
+const splitKey = "ave.preview.chatPercent";
+function PreviewDivider({resetWide}:{resetWide():void}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const drag = useRef(0);
+  useEffect(()=>{
+    const el = ref.current!;
+    const work = el.parentElement!;
+    const saved = Number(localStorage.getItem(splitKey));
+    if (saved > 0 && saved < 100) work.style.setProperty("--chat-width", saved+"%");
+    const observer = new ResizeObserver(()=>{
+      if (work.clientWidth) el.setAttribute("aria-valuenow", String(Math.round(el.previousElementSibling!.clientWidth/work.clientWidth*100)));
+    });
+    observer.observe(el.previousElementSibling!);
+    return ()=>{ observer.disconnect(); work.style.removeProperty("--chat-width"); };
+  },[]);
+  function resize(x:number) {
+    const work = ref.current!.parentElement!.getBoundingClientRect();
+    const percent = Math.max(320,Math.min(work.width-380,x-work.left))/work.width*100;
+    resetWide();
+    ref.current!.parentElement!.style.setProperty("--chat-width",percent+"%");
+    return percent;
+  }
+  return <div className="preview-divider" ref={ref} role="separator" tabIndex={0}
+    aria-label="对话与视频宽度" aria-orientation="vertical" title="拖动调整对话和视频宽度，双击恢复默认"
+    onPointerDown={e=>{
+      if (!e.isPrimary || e.button!==0) return;
+      drag.current=e.clientX-e.currentTarget.getBoundingClientRect().left-5;
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }}
+    onPointerMove={e=>{
+      if(e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX-drag.current);
+    }}
+    onLostPointerCapture={e=>{
+      const width=e.currentTarget.parentElement!.style.getPropertyValue("--chat-width");
+      if(width) localStorage.setItem(splitKey,String(parseFloat(width)));
+    }}
+    onDoubleClick={e=>{
+      resetWide();
+      e.currentTarget.parentElement!.style.removeProperty("--chat-width");
+      localStorage.removeItem(splitKey);
+    }}
+    onKeyDown={e=>{
+      if(e.key!=="ArrowLeft" && e.key!=="ArrowRight") return;
+      e.preventDefault();
+      const x=e.currentTarget.getBoundingClientRect().left+5;
+      localStorage.setItem(splitKey,String(resize(x+(e.key==="ArrowLeft"?-12:12))));
+    }}/>;
 }

@@ -94,11 +94,12 @@ function noteText(n, i) {
     "\n位置 " + pct(n.x) + ", " + pct(n.y) + (n.w ? " · 范围 " + pct(n.w) + " × " + pct(n.h) : "");
 }
 function captureFrame(el, filter) {
-  if (!el.videoWidth || el.readyState < 2) return;
+  const width = el.videoWidth ?? el.width, height = el.videoHeight ?? el.height;
+  if (!width || !height || el.readyState < 2) return;
   const canvas = document.createElement("canvas");
-  const scale = Math.min(1,480/Math.max(el.videoWidth,el.videoHeight));
-  canvas.width = Math.round(el.videoWidth*scale);
-  canvas.height = Math.round(el.videoHeight*scale);
+  const scale = Math.min(1,480/Math.max(width,height));
+  canvas.width = Math.round(width*scale);
+  canvas.height = Math.round(height*scale);
   const context = canvas.getContext("2d");
   if (filter) context.filter = filter;
   context.drawImage(el,0,0,canvas.width,canvas.height);
@@ -151,7 +152,11 @@ function Player({ project, video, chat, model, clip, quote }) {
   const [manual, setManual] = useState(false);
   const url = useSource(video);
   const player = useRef(null), origin = useRef(null);
-  useEffect(() => window.ave.onPause(() => player.current?.pause()), []);
+  function pausePreview() {
+    if (transport.current) transport.current.pause();
+    else player.current?.pause();
+  }
+  useEffect(() => window.ave.onPause(pausePreview), []);
   const [time, tick] = useState(0), [duration, length] = useState(0);
   const [playing, play] = useState(false), [muted, mute] = useState(true);
   const [error, warn] = useState(""), [notes, update] = useState(video.notes);
@@ -169,7 +174,7 @@ function Player({ project, video, chat, model, clip, quote }) {
   }, [clip]);
   const pending = notes.filter(n => !n.sent);
   function save(next) { video.notes = next; update(next); }
-  const span=manual && programLength || duration;
+  const span=programLength || duration;
   function seek(t) {
     if(transport.current)return transport.current.seek(t);
     player.current.pause();
@@ -191,8 +196,8 @@ function Player({ project, video, chat, model, clip, quote }) {
     return () => window.removeEventListener("keydown", key);
   }, [draft, sending, duration]);
   function start(region) {
-    player.current.pause();
-    edit({ id: crypto.randomUUID(), time: player.current.currentTime, text: "", kind: "改变", ...region });
+    pausePreview();
+    edit({ id: crypto.randomUUID(), time: transport.current?.time() ?? player.current.currentTime, text: "", kind: "改变", ...region });
   }
   function point(e) {
     const r = e.currentTarget.getBoundingClientRect();
@@ -207,13 +212,13 @@ function Player({ project, video, chat, model, clip, quote }) {
   }
   function commit() {
     if (!draft?.text.trim()) return;
-    save([...notes.filter(n => n.id !== draft.id), {...draft, frame:draft.frame || captureFrame(player.current, clip?.filter), text:draft.text.trim(), sent:false}].sort((a,b)=>a.time-b.time));
+    save([...notes.filter(n => n.id !== draft.id), {...draft, frame:draft.frame || captureFrame(transport.current?.node ?? player.current, transport.current ? undefined : clip?.filter), text:draft.text.trim(), sent:false}].sort((a,b)=>a.time-b.time));
     edit(null);
   }
   const scrubber = (
       <div className="rv-seek">
         <input type="range" aria-label="播放位置" min={0} max={span} step="any" value={time} onChange={e=>seek(+e.target.value)}/>
-        {!manual && duration>0 && notes.map((n,i)=><button key={n.id} style={{left:pct(n.time/duration)}} title={n.text}
+        {!manual && duration>0 && notes.map((n,i)=><button key={n.id} style={{left:pct(n.time/span)}} title={n.text}
           aria-label={"跳到批注 "+(i+1)} onClick={()=>seek(n.time)}/>)}
       </div>
   );
@@ -221,14 +226,14 @@ function Player({ project, video, chat, model, clip, quote }) {
     <div className="rv-player">
       <div className="rv-stage">
         <div className="rv-image">
-          <video ref={player} src={url} aria-label={clip?.name ?? video.name} style={{filter:clip?.filter}} playsInline muted={muted} onTimeUpdate={e=>{if(!manual)tick(e.target.currentTime)}}
-            onLoadedMetadata={e=>{length(e.target.duration);e.target.style.width="min(100cqw, " + (100*e.target.videoWidth/e.target.videoHeight) + "cqh)";}} onPause={()=>{if(!manual)play(false)}} onPlay={()=>play(true)}
+          <video ref={player} src={url} aria-label={clip?.name ?? video.name} style={{filter:clip?.filter}} playsInline muted={muted} onTimeUpdate={e=>{if(!transport.current)tick(e.target.currentTime)}}
+            onLoadedMetadata={e=>{length(e.target.duration);e.target.style.width="min(100cqw, " + (100*e.target.videoWidth/e.target.videoHeight) + "cqh)";}} onPause={()=>{if(!transport.current)play(false)}} onPlay={()=>play(true)}
             onError={()=>warn("浏览器无法播放此视频")}/>
           {video.effects.map(n => Math.abs(time-n.time)<.5 && <div key={n.id} className="rv-effect"
             style={{...(n.w ? position(n) : {inset:0}),backdropFilter:n.filter}}/>)}
           {!manual && duration > 0 && <div className="rv-surface" onPointerDown={e=>{
             if(e.button!==0 || !e.isPrimary) return;
-            player.current.pause(); origin.current=point(e); e.currentTarget.setPointerCapture(e.pointerId);
+            pausePreview(); origin.current=point(e); e.currentTarget.setPointerCapture(e.pointerId);
           }} onPointerMove={e=>{if(origin.current && e.isPrimary) draw(region(e));}}
           onPointerCancel={()=>{origin.current=null;draw(null);}}
           onPointerUp={e=>{
@@ -239,7 +244,7 @@ function Player({ project, video, chat, model, clip, quote }) {
             <div key={n.id} className="rv-area" style={position(n)} data-box={!!n.w}>
               <button title={n.text} onClick={()=>{seek(n.time);edit(n);}}>{i+1}</button>
             </div>)}
-          {(box || draft) && <div className="rv-area" style={position(box || draft)} data-box={!!(box || draft).w}>
+          {!manual && (box || draft) && <div className="rv-area" style={position(box || draft)} data-box={!!(box || draft).w}>
             {draft && <b>{notes.findIndex(n=>n.id===draft.id)+1 || notes.length+1}</b>}
           </div>}
         </div>
@@ -258,7 +263,7 @@ function Player({ project, video, chat, model, clip, quote }) {
             <IconButton icon={FastForward} label="前进 0.1 秒" disabled={!duration} onClick={()=>seek(time+.1)}/>
           </div>
           <div>
-            {!manual && document.pictureInPictureEnabled && <IconButton icon={PictureInPicture2} label="画中画" disabled={!duration}
+            {!manual && !transport.current && document.pictureInPictureEnabled && <IconButton icon={PictureInPicture2} label="画中画" disabled={!duration}
               onClick={async()=>{try {
                 if(document.pictureInPictureElement===player.current) await document.exitPictureInPicture();
                 else await player.current.requestPictureInPicture();
@@ -297,7 +302,7 @@ function Player({ project, video, chat, model, clip, quote }) {
       </div>
       <button className="primary" disabled={!pending.length} onClick={()=>{
         setTarget(project.threads.find(t => t.id === project.active && !t.busy)?.id ?? "new");
-        setSendError("");player.current.pause();send(true);
+        setSendError("");pausePreview();send(true);
       }}><Send/>发送到聊天{pending.length ? " · "+pending.length : ""}</button>
     </aside>}
     {draft && <Modal title={"批注 · "+clock(draft.time)} close={()=>edit(null)}>

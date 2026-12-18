@@ -101,9 +101,9 @@ export function Approval({ job, stale, run }: { job: Job; stale: boolean; run: R
   </div>;
 }
 
-export function Chat({ active, p, state, run, send, settings, fork, jump, catalog, model, setModel, busy }: {
+export function Chat({ closeLast, active, p, state, run, send, settings, fork, jump, catalog, model, setModel, busy }: {
   active: boolean; p: Project; state: LibraryState; run: Run; busy: boolean;
-  send(prompt: Prompt, source?: Project): Promise<void>; settings(): void; fork(): void; jump?(frame: number): void;
+  send(prompt: Prompt, source?: Project): Promise<void>; closeLast(): void; settings(): void; fork(): void; jump?(frame: number): void;
   catalog?: Result<"model.catalog">; model: string; setModel(id: string): void;
 }) {
   const [clip, setClip] = useState<Clip>();
@@ -221,8 +221,8 @@ export function Chat({ active, p, state, run, send, settings, fork, jump, catalo
               <ModelIcon provider={selected?.provider} label={selected?.label}/>
               <span className="truncate">{branch.name}</span>
             </button>
-            {active && neighbor && <IconButton className="tab-close" icon={X} label={"关闭标签 " + branch.name}
-              disabled={busy} onClick={() => selectBranch(neighbor.id, true)}/>}
+            {active && <IconButton className="tab-close" icon={X} label={"关闭标签 " + branch.name}
+              disabled={busy} onClick={() => neighbor ? selectBranch(neighbor.id, true) : closeLast()}/>}
           </div>;
         })}
       </nav>

@@ -30,3 +30,6 @@
 .audio-wave {width:100%;height:38px}
 .cut-style {flex-wrap:wrap}
 @container (max-width:400px) { .studio-bar {flex-wrap:wrap} .studio-bar button{padding-inline:4px} }
+.rv-layout[data-manual=false] .program-screen { pointer-events:none }
+.rv-image :is(.rv-surface,.rv-effect) { z-index:1 }
+.rv-image .rv-area { z-index:2 }

@@ -19,7 +19,7 @@ export function useWorkbench() {
   const [quitReason, setQuitReason] = useState("");
   const [model, setModel] = useState("");
   const [catalog, setCatalog] = useState<Catalog>();
-  const [pane, setPane] = useState<"chat" | "review" | "tasks" | "热门素材" | "资料库" | "插件">(() => localStorage.getItem("ave.start")==="监看" ? "review" : "chat");
+  const [pane, setPane] = useState<"chat" | "empty" | "review" | "tasks" | "热门素材" | "资料库" | "插件">(() => localStorage.getItem("ave.start")==="监看" ? "review" : "chat");
   const [progress, setProgress] = useState<Progress | null>(null);
   const [filePending, setFilePending] = useState(false);
   const [saved, setSaved] = useState<FileActions["saved"]>();

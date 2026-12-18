@@ -239,8 +239,8 @@ main[data-pane="review"] .work .chat { display: none }
   background: var(--rail); border: 1px solid var(--stroke); font-size: 13px;
 }
 .clip-link svg { flex: none }
-.work:has(> .clip-panel) { container: clip-work / inline-size; position: relative; grid-template-columns: minmax(0, 1fr) 46% }
-.work:has(> .clip-panel[data-wide=true]) { grid-template-columns: minmax(360px, 36%) minmax(0, 1fr) }
+.work:has(> .clip-panel) { container: clip-work / inline-size; position: relative; --split:clamp(320px,var(--chat-width,54%),100% - 380px); grid-template-columns:var(--split) minmax(0,1fr) }
+.work:has(> .clip-panel[data-wide=true]) { --split:max(360px,36%) }
 .clip-panel {
   container: review / inline-size;
   display: grid; grid-template-rows: 46px minmax(0,1fr); min-width: 0;
@@ -299,7 +299,16 @@ main[data-pane="review"] .work .chat { display: none }
   .clip-panel { animation: clip-in 180ms ease-out }
   @keyframes clip-in { from { opacity: 0; transform: translateX(16px) } }
 }
+ .preview-divider {
+  position:absolute; z-index:2; inset:0 auto 0 calc(var(--split) - 5px);
+  width:10px; touch-action:none; cursor:col-resize; user-select:none; -webkit-app-region:no-drag;
+}
+.preview-divider:is(:hover,:focus-visible,:active)::after {
+  content:""; display:block; margin:auto; width:2px; height:100%; background:var(--muted);
+}
+.work:has(.preview-divider:active) { user-select:none }
 @container clip-work (max-width: 760px) {
+  .preview-divider { display:none }
   .work:has(> .clip-panel) > .chat { grid-column: 1/-1; visibility: hidden }
   .clip-panel { position: absolute; inset: 0; z-index: 1; border: none }
   .clip-panel > header { padding-inline: 50px }

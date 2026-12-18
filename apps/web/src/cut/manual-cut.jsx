@@ -204,7 +204,7 @@ function Timeline({ branch, player, clip, time, duration:sourceLength, seek, act
   }
 
   useEffect(()=>{
-    if(active) { session.activate();session.selection=[start,end]; }
+    if(active) { session.previewed=true;session.activate();session.selection=[start,end]; }
   },[active,session,start,end]);
   function preview([from,to]) {
     if (candidate?.patch.parts && compare) {
@@ -221,7 +221,8 @@ function Timeline({ branch, player, clip, time, duration:sourceLength, seek, act
     const x=time/duration*box.scrollWidth;
     if (x<box.scrollLeft || x>box.scrollLeft+box.clientWidth) box.scrollLeft=x-box.clientWidth/2;
   },[time,duration,zoom,active]);
-  if (!active) return null;
+  // Keep the same canvas and transport mounted when only the tool panel changes.
+  if (!active && !cursor && !session.previewed && !candidate) return null;
   const position = e => {
     const r=e.currentTarget.getBoundingClientRect();
     const t=Math.max(0,Math.min(duration,duration*(e.clientX-r.left)/r.width));
@@ -236,7 +237,7 @@ function Timeline({ branch, player, clip, time, duration:sourceLength, seek, act
       player.current.closest(".clip-panel").querySelector("header button").click();
     }
   }
-  const editor = <section className="cut-editor" aria-label="剪辑时间线">
+  const editor = active && <section className="cut-editor" aria-label="剪辑时间线">
     <Collaboration {...{session,base,stamp,seek,preview}} range={selected} editing={!!draft}/>
     {!candidate && !draft && <Studio {...{base,session,time,seek,select,stamp,snap,setSnap,track,setTrack}}/>}
     <div className="cut-tools" hidden={!!candidate}>

@@ -52,7 +52,7 @@ function App() {
   const tasks = () => setPane("tasks");
   const settings = () => setPage("账户");
   const create = () => setDialog("new");
-  const chat = p && <Chat active={pane === "chat"} key={p.activeBranch} p={p} state={state} model={model} setModel={setModel}
+  const chat = p && <Chat closeLast={()=>setPane("empty")} active={pane === "chat"} key={p.activeBranch} p={p} state={state} model={model} setModel={setModel}
     catalog={catalog} busy={busy} run={run} send={send} settings={settings} fork={() => setDialog("branch")}
     jump={n => { showTimeline(true); setPane("review"); requestAnimationFrame(() => monitor.current?.review(n)); }}/>;
   return <main className="reviewing"
@@ -106,7 +106,10 @@ function App() {
           <Resources key={pane} page={pane} browse={()=>setPane("热门素材")}/>}
         {pane === "tasks" && <TaskPage state={state} files={files} run={run} back={() => setPane("chat")}/>}
         {p ? <>
-          {chat}
+          {pane==="empty" ? <section className="welcome">
+            <NewChat run={run} open={()=>setPane("chat")}/>
+            <button className="outline" onClick={()=>setPane("chat")}>重新打开对话</button>
+          </section> : chat}
           {pane === "review" && !timeline && <ReviewBrowser key={reviewVisit} chat={() => setPane("chat")}
             model={model} timeline={() => showTimeline(true)} state={state}/>}
           {timeline && <Monitor openExport={openExport} ref={monitor} p={p} key={p.revision} state={state} busy={busy} run={run} tasks={tasks}
