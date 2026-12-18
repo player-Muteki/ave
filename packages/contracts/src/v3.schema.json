@@ -1013,6 +1013,16 @@
             "maximum": 9007199254740991
           }
         },
+        "legacySamples": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "nativeSamples": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
         "mapped": {
           "type": "integer",
           "minimum": 0,
@@ -1030,6 +1040,8 @@
         "nativeFrames",
         "legacyCuts",
         "nativeCuts",
+        "legacySamples",
+        "nativeSamples",
         "mapped",
         "resumed"
       ],

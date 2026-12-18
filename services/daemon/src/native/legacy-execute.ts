@@ -120,6 +120,12 @@ export interface MigrateResult {
   /** Cut positions, for the same comparison. */
   readonly legacyCuts: readonly number[];
   readonly nativeCuts: readonly number[];
+  /**
+   * The audio length on each side, in samples at the sequence's own rate.
+   * The plan requires a migration to compare audio length as well as frames.
+   */
+  readonly legacySamples: number;
+  readonly nativeSamples: number;
 }
 
 /**
@@ -344,6 +350,18 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
     .filter(start => start > 0)
     .sort((a, b) => a - b);
 
+  // Audio length follows the output frames, at the sequence's own rate. A
+  // boundary is computed from the absolute frame, never by accumulating a
+  // rounded per-frame value, so two adjacent segments meet at exactly one
+  // sample and the total is exact.
+  // This is the model's own sample grid: samplesPerFrame = audioRate * den / num,
+  // and a boundary is that value scaled by the absolute frame.
+  const rate = BigInt(snapshot.sequence.audioRate);
+  const samplesAt = (frame: number) => Number((rate * BigInt(den) * BigInt(frame)) / BigInt(num));
+
+  const nativeSamples = samplesAt(nativeFrames);
+  const legacySamples = samplesAt(legacyFrames);
+
   return {
     snapshot,
     mapping: report.entries.map(entry => ({ legacy: entry.subject, kind: entry.kind, native: entry.subject })),
@@ -353,6 +371,8 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
     nativeFrames,
     legacyCuts: [...new Set(legacyCuts)].sort((a, b) => a - b),
     nativeCuts: [...new Set(nativeCuts)],
+    legacySamples,
+    nativeSamples,
   };
 }
 

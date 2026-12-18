@@ -344,6 +344,9 @@ export const NativeMigrationResultSchema = z.strictObject({
   /** Cut positions on each side, for the comparison the plan requires. */
   legacyCuts: z.array(z.int().nonnegative()).max(65536),
   nativeCuts: z.array(z.int().nonnegative()).max(65536),
+  /** Audio length on each side, in samples at the sequence's own rate. */
+  legacySamples: z.int().nonnegative(),
+  nativeSamples: z.int().nonnegative(),
   /** How many objects the migration looked at, and how many it carried. */
   mapped: z.int().nonnegative(),
   /** True when an earlier run of the same migration already produced this project. */

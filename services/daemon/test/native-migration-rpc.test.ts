@@ -177,6 +177,9 @@ describe("executing a migration creates a native project", () => {
     expect(record!.nativeFrames).toBe(40);
     expect(record!.legacyCuts).toEqual([20]);
     expect(record!.nativeCuts).toEqual([20]);
+    // The audio length on each side, at the sequence's own rate.
+    expect(record!.legacySamples).toBe(80080);
+    expect(record!.nativeSamples).toBe(80080);
   });
 
   it("returns the project an interrupted migration already produced", async () => {

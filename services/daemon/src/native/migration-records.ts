@@ -35,6 +35,9 @@ export const MigrationRecordSchema = z.strictObject({
   nativeFrames: z.int().nonnegative(),
   legacyCuts: z.array(z.int().nonnegative()).max(65536),
   nativeCuts: z.array(z.int().nonnegative()).max(65536),
+  /** Audio length on each side, in samples at the sequence's own rate. */
+  legacySamples: z.int().nonnegative(),
+  nativeSamples: z.int().nonnegative(),
   createdAt: z.int(),
 });
 

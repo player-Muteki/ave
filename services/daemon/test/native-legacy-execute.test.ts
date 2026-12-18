@@ -13,7 +13,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { sha256Bytes } from "@ave/cas";
-import { PresentationIndex, Ratio, resolveFrame, clipMappings } from "@ave/project-model";
+import { PresentationIndex, Ratio, SampleGrid, resolveFrame, clipMappings } from "@ave/project-model";
 import { compareWithEngine, frameOf, migrateLegacy } from "../src/native/legacy-execute.js";
 
 const FIXTURE = new URL("./fixtures/legacy-retimed.fcproj", import.meta.url);
@@ -101,6 +101,17 @@ describe("carrying a legacy project across", () => {
     expect(result.nativeFrames).toBe(inspection.durationFrames);
     expect(result.legacyCuts).toEqual([20]);
     expect(result.nativeCuts).toEqual([20]);
+  });
+
+  it("reports the audio length on each side, at the sequence's own rate", () => {
+    const result = migrated();
+    // The model computes a sample boundary from the absolute output frame:
+    // samplesPerFrame = 48000 * 1001 / 24000 = 2002, so 40 frames end at 80080.
+    const grid = new SampleGrid(Ratio.reduced(24000, 1001), 48000);
+    expect(grid.samplesPerFrame.isInteger).toBe(true);
+    expect(result.nativeSamples).toBe(Number(grid.sampleAt(result.nativeFrames)));
+    expect(result.nativeSamples).toBe(80080);
+    expect(result.legacySamples).toBe(80080);
   });
 
   it("keeps the legacy sequence's own audio rate, not an asset's", () => {

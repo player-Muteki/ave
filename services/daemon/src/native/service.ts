@@ -64,6 +64,8 @@ export interface CreateNativeProject {
     readonly nativeFrames: number;
     readonly legacyCuts: readonly number[];
     readonly nativeCuts: readonly number[];
+    readonly legacySamples: number;
+    readonly nativeSamples: number;
   };
 }
 
@@ -753,6 +755,8 @@ export class NativeProjectService {
         nativeFrames: input.origin!.nativeFrames,
         legacyCuts: [...input.origin!.legacyCuts],
         nativeCuts: [...input.origin!.nativeCuts],
+        legacySamples: input.origin!.legacySamples,
+        nativeSamples: input.origin!.nativeSamples,
         createdAt: now,
       };
       this.migrations.record(record);

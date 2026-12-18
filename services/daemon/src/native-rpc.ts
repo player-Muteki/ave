@@ -242,6 +242,8 @@ export function nativeDispatcher(service: NativeProjectService, legacy?: LegacyR
           nativeFrames: previous.nativeFrames,
           legacyCuts: previous.legacyCuts,
           nativeCuts: previous.nativeCuts,
+          legacySamples: previous.legacySamples,
+          nativeSamples: previous.nativeSamples,
           mapped: previous.mapping.length,
           resumed: true,
         } as never;
@@ -264,6 +266,8 @@ export function nativeDispatcher(service: NativeProjectService, legacy?: LegacyR
           nativeFrames: migrated.nativeFrames,
           legacyCuts: migrated.legacyCuts,
           nativeCuts: migrated.nativeCuts,
+          legacySamples: migrated.legacySamples,
+          nativeSamples: migrated.nativeSamples,
         },
       });
       return {
@@ -274,6 +278,8 @@ export function nativeDispatcher(service: NativeProjectService, legacy?: LegacyR
         nativeFrames: migrated.nativeFrames,
         legacyCuts: migrated.legacyCuts,
         nativeCuts: migrated.nativeCuts,
+        legacySamples: migrated.legacySamples,
+        nativeSamples: migrated.nativeSamples,
         mapped: migrated.mapping.length,
         resumed: false,
       } as never;
