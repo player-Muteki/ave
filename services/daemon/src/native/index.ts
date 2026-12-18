@@ -191,3 +191,13 @@ export {
   coveredFrames,
   type InterchangeResult,
 } from "./interchange.js";
+
+export {
+  migrateLegacy,
+  parseInspection,
+  frameOf,
+  LEGACY_TICKS_PER_SECOND,
+  type LegacyInspection,
+  type MigrateOptions,
+  type MigrateResult,
+} from "./legacy-execute.js";
