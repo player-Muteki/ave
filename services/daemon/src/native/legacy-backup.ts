@@ -13,7 +13,7 @@
  * immutably and a second copy would only be a second thing to keep honest.
  */
 import { link, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { editorFailure } from "@ave/contracts";
 import { sha256Bytes, type ContentAddressedStore } from "@ave/cas";
 import type { Asset } from "@ave/contracts";
@@ -39,6 +39,32 @@ export interface Backup {
   readonly document: Uint8Array;
   /** How many media files were linked into it. */
   readonly media: number;
+}
+
+/**
+ * Where the legacy document says an asset is, relative to the document.
+ *
+ * The document names a media item by a path, and the engine resolves it against
+ * the document's own folder. A backup therefore has to reproduce that layout.
+ */
+function pathOf(document: Uint8Array, asset: Asset): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(document));
+  } catch {
+    return undefined;
+  }
+  const items = (parsed as { project?: { items?: Record<string, { id?: unknown; kind?: { Media?: { media?: { File?: { path?: unknown } } } } }> } })
+    .project?.items;
+  if (!items) return undefined;
+  for (const item of Object.values(items)) {
+    if (item.id !== asset.item) continue;
+    const path = item.kind?.Media?.media?.File?.path;
+    // A host path cannot be reproduced inside a backup folder.
+    if (typeof path !== "string" || path.startsWith("/") || /^[A-Za-z]:/.test(path)) return undefined;
+    return path;
+  }
+  return undefined;
 }
 
 /** How many media files an existing backup already holds. */
@@ -83,7 +109,20 @@ export async function backupLegacyProject(options: BackupOptions): Promise<Backu
     if (!await options.cas.verifyBlob(asset.source)) {
       editorFailure("ARTIFACT_HASH_MISMATCH", `素材 ${asset.name} 已丢失、被修改或指向其他文件`);
     }
-    const target = join(media, `${asset.id}-${asset.name}`);
+    // The legacy engine takes a relative media path from the document's own
+    // folder. So the backup has to hold each file exactly where the document
+    // says it is, under the name the document gives it; a backup that renamed
+    // or relocated the media would open with every clip offline, which is not a
+    // way back at all.
+    const relative = pathOf(options.document, asset);
+    if (!relative) {
+      editorFailure(
+        "NEEDS_RECONCILIATION",
+        `无法从工程文档确定素材 ${asset.name} 的路径；备份必须按文档写的位置存放素材`,
+      );
+    }
+    const target = join(directory, relative);
+    await mkdir(dirname(target), { recursive: true });
     await link(options.cas.pathFor(asset.source), target).catch(error => {
       // A link that cannot be made means the backup would be incomplete, and an
       // incomplete backup is worse than none: it looks like a way back.

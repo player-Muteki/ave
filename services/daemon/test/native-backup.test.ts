@@ -29,12 +29,13 @@ afterEach(async () => {
 });
 
 /** A real media file in the content store, and the asset a revision records. */
-async function media(name: string) {
+async function media(name: string, item = 1) {
   const file = join(root, name);
-  await writeFile(file, `bytes of ${name}`);
+  // Distinct bytes per file, so two assets never share a content hash.
+  await writeFile(file, `bytes of ${name} at item ${item}`);
   const blob = await cas.importFile(file, "video/mp4");
   return {
-    id: blob.sha256.slice(0, 8), item: 1, name,
+    id: blob.sha256.slice(0, 8), item, name,
     source: blob,
     info: {
       format: "mov", duration: 1, frames: 1, width: 16, height: 16, fps: null,
@@ -59,25 +60,57 @@ describe("a backup taken before a migration", () => {
     expect(taken.directory).toBe(join(root, "backups", "p1", "r1", sha256Bytes(document)));
   });
 
-  it("links every media file the revision referenced", async () => {
-    const a = await media("a.mp4");
-    const b = await media("b.mp4");
-    const document = new TextEncoder().encode("{}");
+  it("puts every media file where the document says it is", async () => {
+    // The legacy engine takes a relative media path from the document's own
+    // folder. A backup that renamed or relocated the media would open with
+    // every clip offline, which is not a way back at all.
+    const a = await media("a.mp4", 1);
+    const b = await media("b.mp4", 2);
+    const document = new TextEncoder().encode(JSON.stringify({
+      format: "filmcraft.project",
+      project: { items: {
+        "1": { id: 1, kind: { Media: { media: { File: { path: "media/a.mp4" } } } } },
+        "2": { id: 2, kind: { Media: { media: { File: { path: "b.mp4" } } } } },
+      } },
+    }));
     const taken = await backupLegacyProject({
       root, project: "p2", revision: "r2",
       document, hash: sha256Bytes(document), assets: [a, b], cas,
     });
     expect(taken.media).toBe(2);
-    const files = await readdir(join(taken.directory, "media"));
-    expect(files.length).toBe(2);
-    // The linked bytes are the stored content, so a backup cannot drift from it.
-    for (const asset of [a, b]) {
-      const linked = await readFile(join(taken.directory, "media", `${asset.id}-${asset.name}`));
-      expect(sha256Bytes(new Uint8Array(linked))).toBe(asset.source.sha256);
-    }
+    // Each file sits at the path the document names, relative to the document.
+    const first = await readFile(join(taken.directory, "media", "a.mp4"));
+    const second = await readFile(join(taken.directory, "b.mp4"));
+    expect(sha256Bytes(new Uint8Array(first))).toBe(a.source.sha256);
+    expect(sha256Bytes(new Uint8Array(second))).toBe(b.source.sha256);
     // Linking keeps one copy of the content rather than two.
-    const info = await stat(join(taken.directory, "media", `${a.id}-${a.name}`));
+    const info = await stat(join(taken.directory, "media", "a.mp4"));
     expect(info.nlink).toBeGreaterThan(1);
+  });
+
+  it("refuses when the document does not say where an asset is", async () => {
+    // A backup that guesses a layout would open with media missing, which looks
+    // like a way back and is not one.
+    const asset = await media("unknown.mp4");
+    const document = new TextEncoder().encode(JSON.stringify({
+      format: "filmcraft.project", project: { items: {} },
+    }));
+    await expect(backupLegacyProject({
+      root, project: "p7", revision: "r7",
+      document, hash: sha256Bytes(document), assets: [asset], cas,
+    })).rejects.toMatchObject({ code: "NEEDS_RECONCILIATION" });
+  });
+
+  it("refuses a host path the backup folder cannot reproduce", async () => {
+    const asset = await media("absolute.mp4");
+    const document = new TextEncoder().encode(JSON.stringify({
+      format: "filmcraft.project",
+      project: { items: { "1": { id: 1, kind: { Media: { media: { File: { path: "/elsewhere/absolute.mp4" } } } } } } },
+    }));
+    await expect(backupLegacyProject({
+      root, project: "p8", revision: "r8",
+      document, hash: sha256Bytes(document), assets: [asset], cas,
+    })).rejects.toMatchObject({ code: "NEEDS_RECONCILIATION" });
   });
 
   it("keeps the first backup when the same revision is migrated again with other content", async () => {
