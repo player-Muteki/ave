@@ -329,7 +329,22 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
   const pairs = pairClips(sequence);
 
   const clips: unknown[] = [];
+  // The legacy side of the comparison is computed from the legacy document
+  // alone. Deriving it from the clips this migration writes would compare the
+  // native project with itself, and a migration that shortened the work would
+  // report that nothing changed.
   const legacyCuts: number[] = [];
+  for (const { video } of pairs) {
+    const start = frameOf(video.start, num, den);
+    if (start > 0) legacyCuts.push(start);
+  }
+  const legacyEnds = pairs.map(({ video }) => video.start + video.duration);
+  const legacyDuration = legacyEnds.length ? Math.max(...legacyEnds) : 0;
+  // The engine counts the frames a range covers, so a partial last frame still
+  // counts as one.
+  const legacyFrameCount = legacyDuration > 0
+    ? frameOf(legacyDuration - 1, num, den) + 1
+    : 0;
   const prerendered = new Map((options.prerendered ?? []).map(clip => [clip.legacyClip, clip]));
   /** What each prerendered clip can no longer do, so a reviewer can see it. */
   const losses: { subject: string; lost: string }[] = [];
@@ -352,7 +367,6 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
         frames: [start, end],
       });
       losses.push({ subject: `片段 ${video.id}`, lost: stand.lostEditability });
-      if (start > 0) legacyCuts.push(start);
       continue;
     }
     const asset = byLegacyItem.get(video.item);
@@ -382,7 +396,6 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
     }
     if (video.reverse === true) entry.reverse = true;
     clips.push(entry);
-    if (outputStart > 0) legacyCuts.push(outputStart);
   }
 
   const markers = (sequence.markers ?? []).map(marker => ({
@@ -401,7 +414,7 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
   // The legacy sequence runs to the end of its last clip and renders the rest
   // as black. The native model has no such tail, so the two only agree when
   // the clips already reach the sequence end; the report refuses a gap.
-  const legacyFrames = Math.max(nativeFrames, markers.reduce((end, m) => Math.max(end, m.frames[1]), 0));
+  const legacyFrames = Math.max(legacyFrameCount, markers.reduce((end, m) => Math.max(end, m.frames[1]), 0));
 
   const snapshot = parseSnapshot({
     format: "ave",

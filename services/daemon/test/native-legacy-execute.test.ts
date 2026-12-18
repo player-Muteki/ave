@@ -114,6 +114,32 @@ describe("carrying a legacy project across", () => {
     expect(result.legacySamples).toBe(80080);
   });
 
+  it("compares against the legacy document, not against what it wrote", () => {
+    // A migration that shortened the work must report the difference. Deriving
+    // the legacy side from the clips this migration writes would compare the
+    // native project with itself and report that nothing changed.
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    seq.video_tracks[0].transitions = [{ effect: "dissolve" }];
+    const changed = new TextEncoder().encode(JSON.stringify(raw));
+    const shortened = migrateLegacy({
+      document: changed, sourceSha256: sha256Bytes(changed),
+      assets: [...assets, { id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const }],
+      prerendered: [{
+        legacyClip: 13, subject: "序列 7 视频轨 1 转场 dissolve", assetId: "R",
+        sourcePts: [0, 10], frames: [20, 30], lostEditability: "无",
+      }],
+    });
+    // The legacy project still had 40 frames; the native one now has 30.
+    expect(shortened.legacyFrames).toBe(40);
+    expect(shortened.nativeFrames).toBe(30);
+    // The audio length follows each side's own frames.
+    expect(shortened.legacySamples).toBe(80080);
+    expect(shortened.nativeSamples).toBe(60060);
+    // The legacy cut is where the legacy document put it.
+    expect(shortened.legacyCuts).toEqual([20]);
+  });
+
   it("keeps the legacy sequence's own audio rate, not an asset's", () => {
     // The output sample grid comes from the sequence. An asset recorded at a
     // different rate must not move every sample boundary the legacy mix had.
