@@ -10,10 +10,33 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContentAddressedStore } from "@ave/cas";
 import { NativeProjectService } from "../src/native/service.js";
 import { registerMedia } from "../src/native/media-entry.js";
+
+/**
+ * Every binary the native chain asks to run, recorded for the whole run.
+ *
+ * The plan requires checking the actual child processes, not only what the
+ * source imports: a module can reach the legacy engine through a path that no
+ * import scan sees. The real `run` is still used, so the render and the decode
+ * really happen; recording is what makes the claim checkable.
+ */
+const started: string[] = [];
+vi.mock("../src/process.js", async original => {
+  const actual = await original<typeof import("../src/process.js")>();
+  return {
+    ...actual,
+    run: (file: string, args: string[], options?: unknown) => {
+      started.push(file);
+      if (/filmcraft/i.test(file)) {
+        return Promise.reject(new Error(`the native chain started the legacy engine: ${file}`));
+      }
+      return actual.run(file, args, options as never);
+    },
+  };
+});
 
 const WIDTH = 160;
 const HEIGHT = 90;
@@ -141,6 +164,10 @@ describe("the native chain, end to end, with no legacy engine", () => {
     expect(delivered!.qa.duration).toBeGreaterThan(0);
 
     restarted.lease.release();
+
+    // 7. The run really started FFmpeg, and never the legacy engine.
+    expect(started.some(file => /ffmpeg|ffprobe/.test(file))).toBe(true);
+    expect(started.filter(file => /filmcraft/i.test(file))).toEqual([]);
   }, 300_000);
 
   it("nothing in the native chain starts the legacy engine", async () => {
