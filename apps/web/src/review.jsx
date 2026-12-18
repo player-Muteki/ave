@@ -1,3 +1,8 @@
+import { Shelf,Split } from "./cut/shelf.jsx";
+import { cutSession } from "./cut/cut-session.js";
+import { versionOf } from "@ave/client-sdk";
+import { VersionTools } from "./cut/versions.jsx";
+import { PanelRight } from "lucide-react";
 import { ManualCut } from "./cut/manual-cut.jsx";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, CircleHelp, Film, Fullscreen, FastForward, Rewind, PictureInPicture2, Folder, FolderOpen, MessageSquarePlus, Pause, Pencil, Play, Plus, Send, StepBack, StepForward, Trash2, Volume2, VolumeX } from "lucide-react";
@@ -118,13 +123,13 @@ export function ReviewFrames({ item }) {
       <div className="rv-area" style={position(n)} data-box={!!n.w}><b>{i+1}</b></div>
     </div>)}</div>;
 }
-export function ClipReview({ project, clip, model, quote }) {
+export function ClipReview({ project, clip, model, quote, closePanel, openClip }) {
   const video = adapter.reviewVideo(project.id, clip);
   const activity = library.get().rows.find(row => row.id === project.id)?.activity;
   const threads = project.branches.map(branch => ({ ...branch, busy:
     ["running", "queued", "waiting"].includes(activity?.find(a => a.branch === branch.id)?.turn) }));
-  return <Player project={{ id: project.id, name: project.name, active: project.activeBranch, threads }}
-    video={video} model={model} clip={clip} quote={quote}/>;
+  return <Player project={{ id: project.id, name: project.name, active: project.activeBranch, threads, source: project }}
+    openClip={openClip} closePanel={closePanel} video={video} model={model} clip={clip} quote={quote}/>;
 }
 // Carry the video's colours into the controls without covering subtitles or annotation targets.
 function TransportTint({player}) {
@@ -146,7 +151,7 @@ function TransportTint({player}) {
   return <canvas ref={tint} aria-hidden="true" width={32} height={8}/>;
 }
 
-function Player({ project, video, chat, model, clip, quote }) {
+function Player({ project, video, chat, model, clip, quote, closePanel, openClip }) {
   const transport=useRef(null);
   const [programLength,setProgramLength]=useState(0);
   const [manual, setManual] = useState(false);
@@ -165,13 +170,28 @@ function Player({ project, video, chat, model, clip, quote }) {
   const [sendError, setSendError] = useState("");
   const [sending, send] = useState(false);
   const [target, setTarget] = useState(project.threads.find(t => t.id === project.active && !t.busy)?.id ?? "new");
-  useEffect(() => {
-    if (!clip) return;
-    const el = player.current;
-    const sync = () => { el.controls = document.fullscreenElement === el; };
-    document.addEventListener("fullscreenchange", sync);
-    return () => document.removeEventListener("fullscreenchange", sync);
-  }, [clip]);
+  const viewport=useRef(null), idle=useRef(), pendingNote=useRef();
+  const [visible,show]=useState(false),[full,fullscreen]=useState(false);
+  const session=clip&&duration>0&&Number.isFinite(duration)?cutSession(project.active,clip,duration):null;
+  function wake(){
+    show(true);clearTimeout(idle.current);idle.current=setTimeout(()=>show(false),1500);
+  }
+  function expand(){
+    clearTimeout(pendingNote.current);
+    (document.fullscreenElement?document.exitFullscreen():viewport.current.requestFullscreen()).catch(()=>warn("无法进入全屏"));
+  }
+  useEffect(()=>{
+    if(!clip)return;
+    const sync=()=>{fullscreen(document.fullscreenElement===viewport.current);wake()};
+    document.addEventListener("fullscreenchange",sync);
+    return ()=>{clearTimeout(idle.current);clearTimeout(pendingNote.current);document.removeEventListener("fullscreenchange",sync)};
+  },[clip]);
+  async function importFiles(){
+    try {
+      const result=await window.ave.importFiles(versionOf(project.source),false);
+      if(result&&library.get().selected===project.id)library.adopt(result);
+    }catch(e){warn(e.message)}
+  }
   const pending = notes.filter(n => !n.sent);
   function save(next) { video.notes = next; update(next); }
   const span=programLength || duration;
@@ -187,6 +207,7 @@ function Player({ project, video, chat, model, clip, quote }) {
   }
   useEffect(() => {
     function key(e) {
+      if(clip && e.key.toLowerCase()==="f" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !document.querySelector("dialog[open]") && !e.target.closest("input,textarea,select,[contenteditable]")){e.preventDefault();expand();return}
       if (draft || sending || document.querySelector("dialog[open]") || e.target.closest("input,button,textarea,select")) return;
       if (![" ", "ArrowLeft", "ArrowRight"].includes(e.key) || !duration) return;
       e.preventDefault();
@@ -222,9 +243,42 @@ function Player({ project, video, chat, model, clip, quote }) {
           aria-label={"跳到批注 "+(i+1)} onClick={()=>seek(n.time)}/>)}
       </div>
   );
-  return <div className="rv-layout" data-manual={manual}>
-    <div className="rv-player">
-      <div className="rv-stage">
+  return <>
+    {clip && <header>
+      <nav className="cut-tabs" aria-label="视频工具">
+        <button aria-pressed={!manual} onClick={()=>setManual(false)}>批注{notes.length || ""}</button>
+        <button aria-pressed={manual} disabled={!Number.isFinite(duration)||!duration} onClick={()=>setManual(true)}>手动编辑</button>
+      </nav>
+      <strong className="truncate" title={clip.name}>{clip.name}</strong>
+      <div className="version-actions">
+        {duration>0 && Number.isFinite(duration) && <VersionTools {...{project,clip,duration,seek,pausePreview,openClip}}/>}
+        <IconButton className="compact-close" icon={PanelRight} label="收起视频" onClick={closePanel}/>
+      </div>
+    </header>}
+    <div className="rv-layout" data-manual={manual}>
+    <div className="rv-player" ref={viewport} onMouseMove={clip?wake:undefined} onPointerEnter={clip?wake:undefined} onPointerLeave={()=>show(false)}>
+      <div className="rv-stage" onDoubleClick={e=>{if(clip&&!e.target.closest("button"))expand()}}>
+        {clip&&(<div className="transport-row" data-show={visible&&!origin.current&&!box}>
+          <div>
+            <IconButton icon={muted?VolumeX:Volume2} label={muted?"开启声音":"静音"} onClick={()=>mute(!muted)}/>
+            {!full && !manual && <IconButton label="批注" icon={MessageSquarePlus} disabled={!duration} onClick={()=>start({x:.5,y:.5,w:0,h:0})}/>}
+          </div>
+          <div className="transport-center">
+            <IconButton icon={Rewind} label="后退 0.1 秒" disabled={!duration} onClick={()=>seek(time-.1)}/>
+            <IconButton className="transport-play" icon={playing?Pause:Play} label={playing?"暂停":"播放"} disabled={!duration} onClick={toggle}/>
+            <IconButton icon={FastForward} label="前进 0.1 秒" disabled={!duration} onClick={()=>seek(time+.1)}/>
+          </div>
+          <div>
+            {!manual && !transport.current && document.pictureInPictureEnabled && <IconButton icon={PictureInPicture2} label="画中画" disabled={!duration}
+              onClick={async()=>{try {
+                if(document.pictureInPictureElement===player.current) await document.exitPictureInPicture();
+                else await player.current.requestPictureInPicture();
+              } catch {warn("无法开启画中画");}}}/>}
+            {<IconButton icon={Fullscreen} label={full?"退出全屏":"全屏播放"}
+              onClick={expand}/>}
+          </div>
+        </div>
+)}
         <div className="rv-image">
           <video ref={player} src={url} aria-label={clip?.name ?? video.name} style={{filter:clip?.filter}} playsInline muted={muted} onTimeUpdate={e=>{if(!transport.current)tick(e.target.currentTime)}}
             onLoadedMetadata={e=>{length(e.target.duration);e.target.style.width="min(100cqw, " + (100*e.target.videoWidth/e.target.videoHeight) + "cqh)";}} onPause={()=>{if(!transport.current)play(false)}} onPlay={()=>play(true)}
@@ -233,12 +287,17 @@ function Player({ project, video, chat, model, clip, quote }) {
             style={{...(n.w ? position(n) : {inset:0}),backdropFilter:n.filter}}/>)}
           {!manual && duration > 0 && <div className="rv-surface" onPointerDown={e=>{
             if(e.button!==0 || !e.isPrimary) return;
-            pausePreview(); origin.current=point(e); e.currentTarget.setPointerCapture(e.pointerId);
+            clearTimeout(pendingNote.current);pausePreview(); origin.current=point(e); e.currentTarget.setPointerCapture(e.pointerId);
           }} onPointerMove={e=>{if(origin.current && e.isPrimary) draw(region(e));}}
           onPointerCancel={()=>{origin.current=null;draw(null);}}
           onPointerUp={e=>{
             if(!origin.current || !e.isPrimary) return;
-            start(region(e)); origin.current=null;draw(null);
+            const area=region(e);
+            if(clip&&!area.w){
+              clearTimeout(pendingNote.current);
+              pendingNote.current=setTimeout(()=>full?toggle():start(area),260);
+            }else start(area);
+            origin.current=null;draw(null);
           }}/>}
           {!manual && notes.map((n,i)=>Math.abs(n.time-time)<.15 && n.id!==draft?.id &&
             <div key={n.id} className="rv-area" style={position(n)} data-box={!!n.w}>
@@ -252,26 +311,6 @@ function Player({ project, video, chat, model, clip, quote }) {
       </div>
       {clip ? <div className="clip-transport">
         <TransportTint player={player}/>
-        <div className="transport-row">
-          <div>
-            <IconButton icon={muted?VolumeX:Volume2} label={muted?"开启声音":"静音"} onClick={()=>mute(!muted)}/>
-            {!manual && <IconButton label="批注" icon={MessageSquarePlus} disabled={!duration} onClick={()=>start({x:.5,y:.5,w:0,h:0})}/>}
-          </div>
-          <div className="transport-center">
-            <IconButton icon={Rewind} label="后退 0.1 秒" disabled={!duration} onClick={()=>seek(time-.1)}/>
-            <IconButton className="transport-play" icon={playing?Pause:Play} label={playing?"暂停":"播放"} disabled={!duration} onClick={toggle}/>
-            <IconButton icon={FastForward} label="前进 0.1 秒" disabled={!duration} onClick={()=>seek(time+.1)}/>
-          </div>
-          <div>
-            {!manual && !transport.current && document.pictureInPictureEnabled && <IconButton icon={PictureInPicture2} label="画中画" disabled={!duration}
-              onClick={async()=>{try {
-                if(document.pictureInPictureElement===player.current) await document.exitPictureInPicture();
-                else await player.current.requestPictureInPicture();
-              } catch {warn("无法开启画中画");}}}/>}
-            {document.fullscreenEnabled && <IconButton icon={Fullscreen} label="全屏播放"
-              onClick={()=>(transport.current?.node??player.current).requestFullscreen().catch(()=>warn("无法进入全屏"))}/>}
-          </div>
-        </div>
         <div className="transport-progress">
           <time>{clock(time).split(".")[0]}</time>
           {scrubber}
@@ -288,7 +327,9 @@ function Player({ project, video, chat, model, clip, quote }) {
         {!manual && <button disabled={!duration} onClick={()=>start({x:.5,y:.5,w:0,h:0})}><MessageSquarePlus/>批注</button>}
       </div>
       </>}
+    {clip&& !full && <Shelf manual={manual} assets={project.source.assets} {...{clip,project,session,time,seek,setManual,importFiles,pausePreview,openClip}}/>}
     </div>
+    {clip&&<Split/>}
     {clip && <ManualCut project={project.id} branch={project.active} {...{manual, setManual, transport, setProgramLength, tick, play, muted, player, time, duration, seek, clip, quote, count:notes.length}}/>}
     {!manual && <aside className="column">
       {!clip && <h3>批注 <small>{notes.length}</small></h3>}
@@ -336,5 +377,5 @@ function Player({ project, video, chat, model, clip, quote }) {
         <footer><button type="button" disabled={posting} onClick={()=>send(false)}>取消</button><button disabled={posting} className="primary"><Send/>发送</button></footer>
       </form>
     </Modal>}
-  </div>;
+  </div></>;
 }

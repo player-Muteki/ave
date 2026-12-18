@@ -1,19 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { CirclePlay, Maximize2, Minimize2, X } from "lucide-react";
+import { CirclePlay, PanelRight, History } from "lucide-react";
 import { isVideoDelivery, pendingVideoDelivery, terminal, isStill, type Job, type ChatMessage, type Project } from "@ave/contracts";
 import { ClipReview } from "./review.jsx";
 import { versionOf, type LibraryState } from "@ave/client-sdk";
 import type { PreviewRef } from "./chat-preview.js";
 import { library } from "./library.js";
+import { VersionBadge } from "./cut/versions.jsx";
 import { IconButton, type Run } from "./ui.js";
 
-export type Clip = { reference?: {asset:string;revision:string}|{job:string}; name: string; url: string; id?: string; filter?: string; revision?: string; startFrame?: number };
+export type Clip = { historyOpen?:number; reference?: {asset:string;revision:string}|{job:string}; name: string; url: string; id?: string; filter?: string; revision?: string; startFrame?: number };
 export type OpenClip = (clip: Clip, trigger: HTMLButtonElement) => void;
 
 function Link({ clip, open }: { clip: Clip; open: OpenClip }) {
-  return <button className="clip-link" title={clip.name} onClick={e => open(clip, e.currentTarget)}>
+  const menu=useRef<HTMLDivElement>(null);
+  return <><button className="clip-link" title={clip.name} onContextMenu={e=>{
+    e.preventDefault();const el=menu.current!;
+    el.style.left=Math.min(innerWidth-180,e.clientX)+"px";el.style.top=Math.min(innerHeight-60,e.clientY)+"px";el.showPopover();
+  }} onClick={e => open(clip, e.currentTarget)}>
     <CirclePlay size={16}/><span className="truncate">{clip.name}</span>
-  </button>;
+  </button><button className="version-badge" title="查看版本历史" onClick={e=>open({...clip,historyOpen:Date.now()},e.currentTarget)}><VersionBadge clip={clip}/></button>
+  <div className="version-menu" popover="auto" ref={menu}><button onClick={e=>{menu.current?.hidePopover();open({...clip,historyOpen:Date.now()},e.currentTarget)}}><History/>查看版本历史</button></div></>;
 }
 
 export function VideoText({ text, project, open }: { text: string; project?: Project; open: OpenClip }) {
@@ -94,30 +100,34 @@ export function VideoAttachment({ item, open, state, preview, run }: {
   return clip && <div className="clip-attachment"><Link clip={clip} open={open}/></div>;
 }
 
-export function VideoPanel({ clip, close, project, model, quote }: { quote(text: string): void; clip: Clip; close(): void; project: Project; model: string }) {
-  const [wide, setWide] = useState(false);
+export function VideoPanel({ clip, close, project, model, quote, open }: { open:OpenClip; quote(text: string): void; clip: Clip; close(): void; project: Project; model: string }) {
+
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     panel.current?.querySelector("button")?.focus({preventScroll:true});
     const escape = (event: KeyboardEvent) => {
+      if (event.key==="Escape" && document.fullscreenElement) {
+        event.preventDefault();
+        void document.exitFullscreen();
+        return;
+      }
       if (event.key === "Escape" && !event.defaultPrevented && !document.fullscreenElement &&
           !document.querySelector("dialog[open], :popover-open")) close();
     };
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
   }, [close]);
-  return <><PreviewDivider resetWide={()=>setWide(false)}/><aside className="clip-panel" aria-label="视频预览" ref={panel} data-wide={wide}>
-    <header>
-      <IconButton icon={X} label="关闭预览" onClick={close}/>
-      <strong className="truncate">{clip.name}</strong>
-      <IconButton icon={wide ? Minimize2 : Maximize2} label={wide ? "还原预览" : "放大预览"} onClick={() => setWide(!wide)}/>
-    </header>
-    <ClipReview quote={quote} clip={clip} project={project} model={model}/>
+  return <><PreviewDivider/><aside className="clip-panel" aria-label="视频预览" ref={panel}>
+    {clip.url ? <ClipReview quote={quote} clip={clip} project={project} model={model} closePanel={close} openClip={open}/> : <>
+      <header><strong>选择视频</strong><span/><IconButton className="compact-close" icon={PanelRight} label="收起视频" onClick={close}/></header>
+      <div className="scroll video-picker"><p>点击对话中的视频，或选择项目素材</p>
+        {project.assets.filter(a=>a.info.video && !isStill(a)).map(a=><Link key={a.id} open={open} clip={{reference:{asset:a.id,revision:project.revision},id:a.id,name:a.name,url:window.ave.media({kind:"source",project:project.id,revision:project.revision,asset:a.id,rendition:"edit"})}}/>)}
+      </div></>}
   </aside></>;
 }
 
 const splitKey = "ave.preview.chatPercent";
-function PreviewDivider({resetWide}:{resetWide():void}) {
+function PreviewDivider() {
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef(0);
   useEffect(()=>{
@@ -134,7 +144,6 @@ function PreviewDivider({resetWide}:{resetWide():void}) {
   function resize(x:number) {
     const work = ref.current!.parentElement!.getBoundingClientRect();
     const percent = Math.max(320,Math.min(work.width-380,x-work.left))/work.width*100;
-    resetWide();
     ref.current!.parentElement!.style.setProperty("--chat-width",percent+"%");
     return percent;
   }
@@ -153,7 +162,6 @@ function PreviewDivider({resetWide}:{resetWide():void}) {
       if(width) localStorage.setItem(splitKey,String(parseFloat(width)));
     }}
     onDoubleClick={e=>{
-      resetWide();
       e.currentTarget.parentElement!.style.removeProperty("--chat-width");
       localStorage.removeItem(splitKey);
     }}

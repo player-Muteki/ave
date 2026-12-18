@@ -1,0 +1,34 @@
+.clip-panel .cut-tabs { height:100%; background:transparent; border:0; gap:5px; padding:0 }
+.clip-panel .version-actions { display:flex; align-items:center; gap:3px }
+.version-actions > button:not(.icon),.version-badge { padding:3px 7px; min-height:26px; gap:3px }
+.version-badge,.v-current { background:var(--hover); border-radius:7px; font-size:12px }
+.v-current svg { width:13px }
+.v-current i { width:6px; height:6px; border-radius:50%; background:var(--warn) }
+.clip-panel button.compact-close { display:none }
+@container clip-work (max-width:760px) {
+  .clip-panel button.compact-close { display:inline-flex }
+  .clip-panel > header { padding-inline:48px 8px }
+}
+@container review (max-width:470px) {
+  .clip-panel > header { gap:2px }
+  .clip-panel .cut-tabs button { font-size:12px; padding:0 2px }
+}
+.version-menu { margin:0; inset:auto; color:var(--ink); padding:6px; background:var(--raised); border:1px solid var(--stroke); border-radius:12px; box-shadow:var(--shadow) }
+.version-menu button { width:100%; justify-content:flex-start; padding:8px; gap:8px }
+.version-menu small { display:block; padding:8px; color:var(--muted) }
+#version-quick { width:min(290px,95vw); max-height:65vh; overflow:auto }
+.version-menu canvas { width:50px; border-radius:5px }
+.video-picker { padding:16px }
+.video-picker p { color:var(--muted); margin-bottom:16px }
+
+#version-quick {width:min(338px,95vw); padding:10px;background:var(--base)}
+.v-step,.v-draft {position:relative;margin-left:10px;border-left:1px solid var(--stroke);padding:3px 0 4px 13px}
+.v-draft {border-left-style:dashed;color:var(--warn);font-size:12px}
+.v-step:before {content:"";position:absolute;left:-5px;top:28px;width:7px;height:7px;border:1px solid var(--muted);border-radius:50%;background:var(--base)}
+.v-step[data-base=true]:before {background:#1ab99a;border-color:#1ab99a;box-shadow:0 0 0 4px #1ab99a22}
+.v-step button[aria-pressed=true] {background:var(--hover)}
+.v-step button small {padding:2px 0 0;font-size:11px;text-align:left}
+.v-details {padding:6px;background:var(--rail);border-radius:8px}
+.v-details canvas {width:100%}
+.v-details .actions button:last-child {width:40px}
+.version-actions .sync-error {position:absolute;top:46px;right:12px;max-width:90%;white-space:normal;z-index:8;background:var(--raised);color:var(--warn)}

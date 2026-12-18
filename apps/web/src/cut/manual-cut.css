@@ -1,9 +1,7 @@
-.clip-panel .rv-layout:has(.cut-tabs) {
+.clip-panel .rv-layout {
   grid-template-columns: minmax(0,1fr);
-  grid-template-rows: minmax(0,1.45fr) 40px minmax(0,1fr);
 }
-.clip-panel .rv-layout[data-manual=true] { grid-template-rows: minmax(0,1fr) 40px auto }
-.clip-panel .rv-layout:has(.cut-tabs) aside { border-left: none; padding: 10px 14px; gap: 6px }
+.clip-panel .rv-layout aside { border-left: none; padding: 10px 14px; gap: 6px }
 .cut-tabs {
   background: var(--base); display: flex; align-items: center; padding: 0 12px; gap: 12px;
   border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline);

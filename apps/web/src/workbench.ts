@@ -112,12 +112,12 @@ export function useWorkbench() {
       if (await window.ave.saveFilm(job, part)) setSaved({ job, part });
     }),
   };
-  function importFiles(drop = false) {
+  function importFiles(drop = false, stay = false) {
     if (!p) { setDialog("new"); return; }
     monitor.current?.pause();
     transfer(async () => {
       const result = await window.ave.importFiles(versionOf(p), drop);
-      if (result && library.get().selected === p.id) { library.adopt(result); setPane("review"); }
+      if (result && library.get().selected === p.id) { library.adopt(result); if(!stay)setPane("review"); }
     });
   }
   const nav = (direction: "undo" | "redo") => p && run(async () => {

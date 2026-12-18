@@ -32,7 +32,7 @@ async function mediaFile(key, blob) {
 async function serialize(doc, clip) {
   const copy=structuredClone(doc);
   for(const [,,m] of [...copy.parts,...copy.layers]){
-    if(m.url!==clip.url){
+    if(m.url!==clip.url && !m.reference?.asset){
       if(!m.url.startsWith("blob:"))throw Error("无法暂存外部媒体");
       if(!mediaKeys.has(m.url)){
         const key=crypto.randomUUID();
@@ -47,10 +47,10 @@ async function serialize(doc, clip) {
   return JSON.stringify(copy);
 }
 
-async function restore(text,clip) {
+async function restore(text,clip,project) {
   const doc=JSON.parse(text);
   for(const [,,m] of [...doc.parts,...doc.layers]){
-    m.url=clip.url;
+    m.url=m.reference?.asset ? window.ave.media({kind:"source",project,asset:m.reference.asset,revision:m.reference.revision,rendition:"edit"}) : clip.url;
     if(m.localFile){
       const blob=await mediaFile(m.localFile);
       if(!blob)throw Error("附加素材已不可用");
@@ -66,6 +66,7 @@ export function connectVersions(session, project, branch, player) {
   session.player=player;
   if(!window.ave.capture || !clip.reference || session.connected)return;
   session.connected=true;
+  session.set({loading:true});
   const ref={project,branch,source:clip.reference};
   const initial=session.read().versions[0];
   let parent, expected, timer, writing=Promise.resolve();
@@ -75,7 +76,7 @@ export function connectVersions(session, project, branch, player) {
     const {base,number,latest,draft}=page;
     const versions=[];
     for(;;){
-      for(const item of page.history) versions.push({...await restore(item.document,clip),node:item.id,number:item.number});
+      for(const item of page.history) versions.push({...await restore(item.document,clip,project),node:item.id,number:item.number});
       if(page.next==null)break;
       page=await window.ave.call("version.panel",{...ref,offset:page.next});
       if(page.latest!==latest)throw Error("请重新打开视频");
@@ -84,11 +85,14 @@ export function connectVersions(session, project, branch, player) {
     versions.push(initial);
     parent=latest??base;
     expected=latest;
-    const current=draft?await restore(draft,clip):versions[0];
+    const restored=draft?await restore(draft,clip,project):versions[0];
+    const current=versions.find(v=>v.node===restored.activeNode)??restored;
+    parent=current.node??parent;
+    if(current!==initial)session.previewed=true;
     if(session.current()===initial)session.set({versions,history:[current],cursor:0});
     else session.set({versions});
   })();
-  ready.catch(report);
+  ready.catch(report).finally(()=>session.set({loading:false}));
   const saveDraft=()=>{
     clearTimeout(timer);
     timer=setTimeout(()=>{
@@ -96,13 +100,28 @@ export function connectVersions(session, project, branch, player) {
         await ready;
         if(session.read().saving)return;
         const current=session.current();
-        const selected=session.read().versions.includes(current)?current.node:undefined;
-        await window.ave.call("version.draft",{...ref,parent,expected,document:await serialize({...current,selected},clip)});
+        parent=current.node??parent;
+        const activeNode=session.read().versions.includes(current)?current.node:undefined;
+        const selected=activeNode===(expected??initial.node)?activeNode:undefined;
+        await window.ave.call("version.draft",{...ref,parent,expected,document:await serialize({...current,selected,activeNode},clip)});
       }).catch(report);
     },300);
   };
   session.changed=saveDraft;
-  session.persist=async current=>{
+  session.checkout=async node=>{
+    session.set({saving:true,warning:""});
+    try{
+      await ready;
+      await writing;
+      const p=await window.ave.call("project.get",{project});
+      if(p.activeBranch!==branch)throw Error("当前会话已切换");
+      const result=await window.ave.call("version.checkout",{project,version:p.version,node:node.node});
+      if(library.get().project?.activeBranch===branch)library.adopt(result);
+      return true;
+    }catch(e){report(e);return false;}
+    finally{session.set({saving:false});}
+  };
+  session.persist=async (current,label=current.label)=>{
     if(session.read().saving)return;
     session.set({saving:true,warning:""});
     clearTimeout(timer);
@@ -111,21 +130,24 @@ export function connectVersions(session, project, branch, player) {
       await writing;
       const p=await window.ave.call("project.get",{project});
       if(p.activeBranch!==branch)throw Error("当前会话已切换");
-      const document=await serialize(current,clip);
+      parent=current.node??parent;
+      const snapshot={...current,label,parentNumber:current.number??initial.number,created:new Date().toLocaleString()};
+      const document=await serialize(snapshot,clip);
       const params={...ref,parent,expected,document};
       await window.ave.call("version.draft",params);
       const source=session.player.current;
-      const capture={...params,version:p.version,label:current.label};
+      const capture={...params,version:p.version,label};
       const result=nativeGrade(current,clip) ? await window.ave.call("version.capture",capture) :
         await window.ave.capture(capture,new Uint8Array(await (
           await renderRange(clip,current,[0,current.duration],new AbortController().signal,source)
         ).arrayBuffer()));
       expected=parent=result.node.id;
-      const saved={...current,node:parent,number:result.node.number};
+      const saved={...snapshot,node:parent,number:result.node.number};
       const state=session.read();
       session.set({versions:[saved,...state.versions],history:state.history.map(v=>v===current?saved:v)});
       const live=library.get().project;
       if(live?.id===project && live.activeBranch===branch && live.version<=result.project.version)library.adopt(result.project);
+      return true;
     }catch(e){report(e);}
     finally{
       session.set({saving:false});

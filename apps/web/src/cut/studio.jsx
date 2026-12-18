@@ -29,6 +29,14 @@ function rangeText(key,value){
 
 export function Studio({base,session,time,seek,select,stamp,snap,setSnap,track,setTrack,selection}){
   const [tab,open]=useState("");
+  useEffect(()=>{
+    session.chooseLayer=(id,kind)=>{setTrack(id);open(id?(kind==="audio"?"声音":"叠加"):"片段")};
+    return ()=>{delete session.chooseLayer};
+  },[session]);
+  useEffect(()=>{
+    session.set({overlay:tab==="叠加"});
+    return ()=>session.set({overlay:false});
+  },[tab,session]);
   const [warning,report]=useState("");
   const [busy,setBusy]=useState(false);
   const picker=useRef(),destination=useRef();
@@ -188,7 +196,7 @@ export function Studio({base,session,time,seek,select,stamp,snap,setSnap,track,s
         <Wave url={m.url}/>
       </>}
       {tab==="叠加" && <>
-        <button onClick={()=>choose("画中画")}><Plus/>图片或视频</button>
+        <small>点击上方素材添加叠加，或从本机选择</small><button onClick={()=>choose("画中画")}><Plus/>图片或视频</button>
         <button onClick={()=>choose("声音")}><Plus/>音频</button>
         {overlay && <>
           <div className="range-pair">{range("scale","尺寸",5,180,35)}{range("opacity","透明度",0,100,100)}</div>
@@ -207,7 +215,7 @@ export function Studio({base,session,time,seek,select,stamp,snap,setSnap,track,s
   </>;
 }
 
-function Wave({url}){
+export function Wave({url}){
   const [samples,set]=useState(null);
   useEffect(()=>{
     let live=true;

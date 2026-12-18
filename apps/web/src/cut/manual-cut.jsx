@@ -57,13 +57,7 @@ function Filmstrip({ url, duration, filter, from, reverse }) {
 
 export function ManualCut({ manual, setManual, count, ...props }) {
   const ready = props.duration > 0 && Number.isFinite(props.duration);
-  return <>
-    <nav className="cut-tabs" aria-label="视频工具">
-      <button aria-pressed={!manual} onClick={()=>setManual(false)}>批注{count ? " " + count : ""}</button>
-      <button aria-pressed={manual} disabled={!ready} onClick={()=>setManual(true)}>手动剪辑</button>
-    </nav>
-    {ready && <Timeline {...props} active={manual}/>}
-  </>;
+  return ready && <Timeline {...props} active={manual}/>;
 }
 
 function Timeline({ project, branch, player, clip, time, duration:sourceLength, seek, active, quote, transport,setProgramLength,tick,play,muted }) {
@@ -207,8 +201,8 @@ function Timeline({ project, branch, player, clip, time, duration:sourceLength, 
   }
 
   useEffect(()=>{
-    if(active) { session.previewed=true;session.activate();session.selection=[start,end]; }
-  },[active,session,start,end]);
+    if(active) { session.previewed=true;session.activate();session.selection=[start,end];session.snap=snap;session.clearSelection=()=>select(null); }
+  },[active,session,start,end,snap]);
   function preview([from,to]) {
     if (candidate?.patch.parts && compare) {
       from=Math.max(0,from-.75);
@@ -225,7 +219,7 @@ function Timeline({ project, branch, player, clip, time, duration:sourceLength, 
     if (x<box.scrollLeft || x>box.scrollLeft+box.clientWidth) box.scrollLeft=x-box.clientWidth/2;
   },[time,duration,zoom,active]);
   // Keep the same canvas and transport mounted when only the tool panel changes.
-  if (!active && !cursor && !session.previewed && !candidate) return null;
+  if (!active && !base.node && !cursor && !session.previewed && !candidate) return null;
   const position = e => {
     const r=e.currentTarget.getBoundingClientRect();
     const t=Math.max(0,Math.min(duration,duration*(e.clientX-r.left)/r.width));
@@ -237,7 +231,7 @@ function Timeline({ project, branch, player, clip, time, duration:sourceLength, 
     transport.current.pause();
     quote(clip.name+" · "+stamp(start)+" – "+stamp(end));
     if (getComputedStyle(player.current.closest(".clip-panel")).position === "absolute") {
-      player.current.closest(".clip-panel").querySelector("header button").click();
+      player.current.closest(".clip-panel").querySelector(".compact-close").click();
     }
   }
   const editor = active && <section className="cut-editor" aria-label="剪辑时间线">

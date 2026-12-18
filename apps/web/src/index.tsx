@@ -63,7 +63,7 @@ function App() {
     onDragLeave={e => { if (!e.relatedTarget) setDrag(false); }}
     onDrop={e => {
       e.preventDefault(); setDrag(false);
-      if (!dialog && !files.busy && e.dataTransfer.files.length) importFiles(true);
+      if (!dialog && !files.busy && e.dataTransfer.files.length) importFiles(true, !!document.querySelector(".media-shelf"));
     }}>
     {(status.error || !status.connected || state.error) && <div className="banner" role="status">
       {status.error ?? state.error ?? "正在连接本机工作站…"}
