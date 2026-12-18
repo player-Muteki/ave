@@ -66,3 +66,19 @@ export {
 } from "./execute.js";
 
 export { Staging } from "./staging.js";
+
+export {
+  deliver,
+  verifyOutput,
+  assertApproved,
+  approvalDigest,
+  subjectOf,
+  expectedOf,
+  compareTiming,
+  ApprovalSchema,
+  type Approval,
+  type ApprovalSubject,
+  type DeliverOptions,
+  type Delivery,
+  type ConsistencyReport,
+} from "./deliver.js";
