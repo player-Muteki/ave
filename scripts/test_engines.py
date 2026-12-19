@@ -1,26 +1,25 @@
-"""Check installation integrity without fetching release archives."""
+"""Check native media-tool installation integrity without fetching releases."""
 from pathlib import Path
 import json
 import tempfile
 import unittest
 from unittest.mock import patch
-from zipfile import ZipFile
 import prepare_engines as engines
 
 
 class EngineTest(unittest.TestCase):
-    def test_version_lock(self) -> None:
+    def test_version_lock_contains_only_ffmpeg(self) -> None:
         refs = {r["path"]: r for r in json.loads(engines.REFERENCE_FILE.read_bytes())["references"]}
-        self.assertEqual("v" + engines.FC, refs["filmcraft"]["tag"])
+        lock = json.loads((engines.ROOT / "research/engines.json").read_bytes())
+        self.assertEqual(lock, {"ffmpeg": engines.AV})
         self.assertEqual("n" + engines.AV, refs["references/ffmpeg-upstream"]["tag"])
-        for os_name in ("linux", "windows", "macos"):
-            for machine in ("x86_64", "aarch64"):
-                packages = engines.archives(os_name, machine)
-                self.assertGreaterEqual(len(packages), 1)
-                for package in packages:
-                    self.assertIn(engines.FC, package)
-                    self.assertRegex(engines.ASSETS[package]["sha256"], r"^[a-f0-9]{64}$")
-                    self.assertGreater(engines.ASSETS[package]["bytes"], 10_000_000)
+        self.assertNotIn("filmcraft", refs)
+
+    def test_guard_is_built_from_the_ave_source(self) -> None:
+        source = (engines.ROOT / "scripts/prepare_engines.py").read_text()
+        self.assertIn("scripts/helpers/ave_guard.c", source)
+        self.assertTrue((engines.ROOT / "scripts/helpers/ave_guard.c").is_file())
+        self.assertNotIn("filmcraft", source.lower())
 
     def test_electron_offline_preflight_never_falls_back_to_download(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -42,26 +41,6 @@ class EngineTest(unittest.TestCase):
                         engines.electron(offline=True)
                 self.assertFalse((module / "dist").exists())
                 run.assert_not_called()
-
-    def test_bad_zip_never_escapes_staging(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            with ZipFile(root / "bad.zip", "w") as archive:
-                archive.writestr("../out", b"do not write this")
-            with self.assertRaises(ValueError):
-                engines.extract(root / "bad.zip", root / "staging")
-            self.assertFalse((root / "out").exists())
-
-    def test_offline_asset_digest_and_unrelated_file_preservation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp)
-            name = engines.WEB
-            path = folder / name
-            path.write_bytes(b"user owned")
-            with self.assertRaises(RuntimeError):
-                engines.artifact(name, folder, True)
-            self.assertEqual(path.read_bytes(), b"user owned")
-            self.assertFalse(engines.same_bytes(path, path.with_name("missing")))
 
 
 if __name__ == "__main__":

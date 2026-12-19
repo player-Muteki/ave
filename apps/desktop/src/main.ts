@@ -1,23 +1,38 @@
-import { app, BrowserWindow, Menu, Notification, dialog, ipcMain, protocol, session, shell } from "electron";
+import { app, BrowserWindow, Menu, dialog, ipcMain, protocol, session, shell } from "electron";
 import { randomUUID } from "node:crypto";
-import { readdir, readFile, writeFile, realpath, rename } from "node:fs/promises";
 import { mkdirSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
-  workspaceFiles, workspaceVideo, EditorError, IdSchema, VersionRefSchema, describeEditorError, editorFailure, isMethod, operations, type StudioEvent,
-} from "@ave/contracts";
-import { stageUpload } from "@ave/client-sdk";
+  EditorError, describeEditorError, editorFailure,
+  NativeCreateFromMediaSchema, NativeExportDownloadSchema,
+} from "@ave/contracts/native";
 import { Host } from "./host.js";
 import { entry, handle, loginDestination } from "./protocol.js";
-import { Files, filmExtension } from "./files.js";
+import { Files, nativeExportExtension } from "./files.js";
+import { routeCall } from "./bridge.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../..");
 const home = resolve(process.env.AVE_HOME ?? join(homedir(), ".ave"));
 const profile = join(home, "desktop");
 mkdirSync(profile, { recursive: true, mode: 0o700 });
+// The renderer only uses the local ave:// scheme. Do not let Chromium read the
+// workstation's system proxy or upgrade loopback work to public DoH providers;
+// daemon/Pi network configuration is independent of these Chromium switches.
+// Chromium's failure sentinel is ^NOTFOUND; ~NOTFOUND is a real hostname and
+// would make the resolver perform its external IPv6 reachability probe.
+app.commandLine.appendSwitch("no-proxy-server");
+app.commandLine.appendSwitch("disable-features", "DnsOverHttpsUpgrade,DohFallbackAllowedWithLocalNameservers");
+app.commandLine.appendSwitch("host-resolver-rules", "MAP * ^NOTFOUND, EXCLUDE localhost");
+// Disable dictionary downloads as each session is created, before the default
+// session can initialize its spellchecker at app ready. Even if Chromium starts
+// its downloader anyway, the loopback URL cannot send a request off this host.
+app.on("session-created", session => {
+  session.setSpellCheckerEnabled(false);
+  session.setSpellCheckerDictionaryDownloadURL("https://127.0.0.1:9/");
+});
 app.setName("AVE");
 app.setPath("userData", profile);
 app.enableSandbox();
@@ -44,7 +59,7 @@ function foreground() {
 const host = new Host({
   root: home, daemon: join(root, "services/daemon/dist/cli.js"),
   status: value => send("status", value),
-  event: event => { send("event", event); void notify(event).catch(() => {}); },
+  event: event => send("event", event),
   login(notice) {
     const url = loginDestination(notice.type === "auth_url" ? notice.url : notice.verificationUri);
     if (!url) return;
@@ -55,16 +70,6 @@ const host = new Host({
     });
   },
 });
-
-async function notify(event: StudioEvent) {
-  if (!event.notify || !event.summary || main.isFocused() || !Notification.isSupported() ||
-      process.env.AVE_SILENT === "1" || Date.now() - event.at > 120_000) return;
-  const project = await host.connection().call("project.get", { project: event.project });
-  if (!project.notify) return;
-  const notification = new Notification({ title: project.name, body: event.summary, silent: true });
-  notification.once("click", () => { foreground(); send("select", event.project); });
-  notification.show();
-}
 
 const files = new Files(progress => send("transfer", progress));
 async function finish() {
@@ -88,145 +93,44 @@ function bind(channel: string, action: (...args: any[]) => unknown) {
   });
 }
 function installActions() {
-  bind("capture", async (params, bytes) => {
-    const data = operations["version.capture"].input.omit({ media: true }).parse(params);
-    if (!(bytes instanceof Uint8Array) || !bytes.length) editorFailure("INVALID_ARGUMENT", "没有可暂存的画面");
-    const client = host.connection();
-    const media = await stageUpload(client, { project: data.project, version: data.version }, {
-      name: "timeline.webm", bytes: bytes.length, read: async (offset, length) => bytes.subarray(offset, offset + length),
-    }, { place: false });
-    return client.call("version.capture", { ...data, media });
+  bind("open-web", async (href: unknown) => {
+    if (typeof href !== "string" || href.length > 4096) throw new Error("链接无效");
+    const url = new URL(href);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("链接无效");
+    await shell.openExternal(url.href);
   });
   bind("status", () => host.status);
   bind("lan", enabled => host.setLan(enabled));
-  bind("call", (method: string, params: unknown) => {
-    if (!isMethod(method) || /^(upload\.|download\.|voice\.|notification\.|cut\.|project\.run$)/.test(method))
-      editorFailure("PERMISSION_DENIED", "请使用桌面专用的素材或工程操作");
-    if (method === "model.login") return host.login(operations[method].input.parse(params));
-    const data = operations[method].input.parse(params);
-    return host.connection().call(method, data);
-  });
-  // Paths stay in the main process. Only files chosen in the native picker can be attached.
-  const folders = new Map<string, string>();
-  const pending = new Map<string, { project: string; path: string }>();
-  const sourceFile = (project: string) => join(profile, "sources-" + IdSchema.parse(project) + ".json");
-  async function source(project: string) {
-    try {
-      const options = JSON.parse(await readFile(sourceFile(project), "utf8"));
-      const paths: string[] = options.folders;
-      if (paths.length <= 1) return paths[0];
-      const { response } = await dialog.showMessageBox(main, {
-        message: "选择源文件夹", buttons: [...paths.map(path => basename(path)), "其他位置"],
-      });
-      return paths[response];
-    } catch { return undefined; }
-  }
-  bind("local-profile", async () => {
-    try {
-      const saved = JSON.parse(await readFile(join(profile, "local-profile.json"), "utf8"));
-      return { name: String(saved.name).slice(0,48),
-        photo: /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(saved.photo) ? saved.photo : undefined };
-    } catch { return { name: basename(homedir()) }; }
-  });
-  const known = new Map<string, string>();
-  bind("get-sources", async project => {
-    const names: Record<string,string> = {};
-    try {
-      const options = JSON.parse(await readFile(sourceFile(project), "utf8"));
-      for (const path of options.folders) {
-        const token = known.get(path) ?? randomUUID();
-        known.set(path, token);
-        folders.set(token, path);
-        names[token] = basename(path);
-      }
-      return { folders: Object.keys(names), names, memory: options.memory };
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-      return { folders: [], names, memory: "default" };
-    }
-  });
-  const workspace = new Map<string, { project: string; path: string }>();
-  bind("workspace-videos", async project => {
-    const { folders: roots } = await JSON.parse(await readFile(sourceFile(project), "utf8").catch(e => {
-      if (e.code !== "ENOENT") throw e;
-      return '{"folders":[]}';
+  bind("call", (method: string, params: unknown) =>
+    routeCall(method, params, {
+      call: (m, p) => host.connection().call(m as never, p as never),
+      login: p => host.login(p),
     }));
-    const result: { token: string; name: string }[] = [];
-    for (const [key, value] of workspace) if (value.project === project) workspace.delete(key);
-    for (const root of roots as string[]) {
-      const base = await realpath(root).catch(() => null);
-      if (!base) continue;
-      const { files } = await workspaceFiles(async folder => {
-        const dir = resolve(base, folder);
-        if (await realpath(dir) !== dir) return [];
-        return readdir(dir, { withFileTypes: true });
-      });
-      for (const name of files) {
-        if (!workspaceVideo.test(name)) continue;
-        const token = randomUUID();
-        workspace.set(token,{project,path:join(base,name)});
-        result.push({token,name});
-      }
-    }
-    return result;
-  });
-  bind("choose-source", async () => {
-    const [path] = (await dialog.showOpenDialog(main, { properties: ["openDirectory"] })).filePaths;
-    if (!path) return null;
-    const token = randomUUID();
-    folders.set(token, path);
-    return { token, name: basename(path) };
-  });
-  bind("set-sources", async (project, tokens: string[], memory) => {
-    for (const [key,value] of workspace) if (value.project === project) workspace.delete(key);
-    const paths = [...new Set(tokens.map(token => folders.get(token) ??
-      editorFailure("INVALID_ARGUMENT", "请重新选择文件夹")))];
-    const temp = sourceFile(project) + "." + randomUUID();
-    await writeFile(temp, JSON.stringify({ folders: paths, memory: memory === "project" ? "project" : "default" }),
-      { mode: 0o600 });
-    await rename(temp, sourceFile(project));
-    tokens.forEach(token => { if (known.get(folders.get(token)!) !== token) folders.delete(token); });
-  });
-  bind("select-media", async (project, audio) => {
-    IdSchema.parse(project);
-    const { filePaths } = await dialog.showOpenDialog(main, {
-      title: audio ? "添加语音" : "添加素材", defaultPath: await source(project), properties: ["openFile", "multiSelections"],
-      filters: audio ? [{ name: "音频", extensions: ["wav","m4a","aac","mp3","flac","ogg","opus"] }] : [],
-    });
-    return filePaths.map(path => {
-      const token = randomUUID();
-      pending.set(token, { project, path });
-      return { token, name: basename(path) };
-    });
-  });
-  bind("attach", async (ref, token) => {
-    const project = VersionRefSchema.parse(ref);
-    const file = pending.get(token) ?? workspace.get(token);
-    if (!file || file.project !== project.project) editorFailure("INVALID_ARGUMENT", "请重新选择素材");
-    const result = await files.import(host.connection(), project, [file.path]);
-    pending.delete(token);
-    workspace.delete(token);
-    return result;
-  });
-  bind("import", async (ref, dropped?: string[]) => {
-    const project = VersionRefSchema.parse(ref);
+  bind("create-native", async (settings, dropped?: string[]) => {
+    const input = NativeCreateFromMediaSchema.omit({ assets: true, requestId: true }).parse(settings);
     const paths = dropped ?? (await dialog.showOpenDialog(main, {
-      title: "导入原始素材", defaultPath: await source(project.project), properties: ["openFile", "multiSelections"],
+      title: "创建原生 .ave 工程", properties: ["openFile", "multiSelections"],
     })).filePaths;
-    return files.import(host.connection(), project, paths);
+    if (!paths.length) return null;
+    return files.createNative(host.connection(), { ...input, requestId: randomUUID() }, paths);
   });
-  bind("save-film", async (id, part?: "captions") => {
-    if (part !== undefined && part !== "captions") editorFailure("INVALID_ARGUMENT", "未知的导出文件类型");
+  bind("save-native-export", async target => {
+    const { project, digest } = NativeExportDownloadSchema.omit({ offset: true, length: true }).parse(target);
     const client = host.connection();
-    const job = await client.call("job.get", { job: IdSchema.parse(id) });
-    const ext = filmExtension(job, part);
+    // The renderer names only the approval. Metadata and bytes are re-read from
+    // the daemon so a forged blob or revision cannot choose the saved content.
+    const rows = await client.call("native.export.list", { project });
+    const approved = rows.find(row => row.digest === digest && row.state === "approved");
+    const result = approved?.result;
+    if (!approved || !result) editorFailure("WORKFLOW_STATE", "此导出尚未获批或复查结果已失效");
+    const extension = nativeExportExtension(result.blob.mediaType);
     const { canceled, filePath } = await dialog.showSaveDialog(main, {
-      title: job.result?.document ? "保存 " + job.result.document.format.toUpperCase() + " 文件"
-        : part ? "保存已复查的字幕" : job.result?.qa?.still ? "保存已复查的单帧" : "保存已复查的成片",
-      defaultPath: "AVE-v" + job.version + (job.result?.qa?.still ? "-f" + job.result.qa.still.frame : "") + ext,
-      filters: [{ name: ext.slice(1).toUpperCase(), extensions: [ext.slice(1)] }],
+      title: "保存已获批并独立复查的原生导出",
+      defaultPath: "AVE-" + digest.slice(0, 12) + extension,
+      filters: [{ name: extension.slice(1).toUpperCase(), extensions: [extension.slice(1)] }],
     });
-    return !canceled && !!filePath && files.save(client, job, filePath, part);
+    if (canceled || !filePath) return false;
+    return files.saveNativeExport(client, { project, digest }, filePath, result.blob, approved.revision);
   });
   bind("cancel", () => files.cancel());
   bind("minimize", () => main.minimize());
@@ -235,22 +139,9 @@ function installActions() {
 
 async function run() {
   const web = join(root, "apps/web/dist");
-  protocol.handle("ave", request => handle(request, web, () => host.connection(), home));
-  session.defaultSession.setPermissionRequestHandler((web, permission, decide, details) =>
-    decide(permission === "fullscreen" && web === main?.webContents && web.getURL() === entry && details.isMainFrame));
-  session.defaultSession.setPermissionCheckHandler((web, permission) =>
-    permission === "fullscreen" && !!web && web === main?.webContents && web.getURL() === entry);
-  session.defaultSession.on("will-download", (event, item, sender) => {
-    const name = basename(item.getFilename());
-    const preview = name.endsWith(".webm") && item.getMimeType() === "video/webm";
-    const subtitles = name.endsWith(".srt") && item.getMimeType().startsWith("text/plain");
-    if (sender !== main.webContents || !item.getURL().startsWith("blob:ave://studio/") || !(preview || subtitles)) {
-      event.preventDefault();
-      return;
-    }
-    item.setSaveDialogOptions({ title: preview ? "保存选区预览" : "保存字幕", defaultPath: name,
-      filters: [{ name: preview ? "WebM" : "SRT", extensions: [preview ? "webm" : "srt"] }] });
-  });
+  protocol.handle("ave", request => handle(request, web, () => host.connection()));
+  session.defaultSession.setPermissionRequestHandler((_web, _permission, decide) => decide(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
   installActions();
   Menu.setApplicationMenu(process.platform === "darwin" ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }]) : null);
   main = new BrowserWindow({
@@ -262,6 +153,8 @@ async function run() {
     webPreferences: {
       preload: join(here, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true,
       webSecurity: true, webviewTag: false, allowRunningInsecureContent: false, navigateOnDragDrop: false,
+      // Do not download Chromium's spelling dictionary in the background.
+      spellcheck: false,
     },
   });
   main.webContents.setWindowOpenHandler(() => ({ action: "deny" }));

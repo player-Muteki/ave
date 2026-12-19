@@ -69,7 +69,7 @@ class PackageTests(unittest.TestCase):
     def test_private_and_development_artifacts_never_ship(self):
         with tempfile.TemporaryDirectory() as scratch:
             app = Path(scratch)
-            for filename in (".env", ".env.local", "id.key", "master.mov", "output.fcproj",
+            for filename in (".env", ".env.local", "id.key", "master.mov", "output.fcproj", "project.ave",
                              "ave.sqlite-wal", "model.safetensors", "weights.pt", "session.jsonl"):
                 with self.subTest(filename=filename):
                     file = app / filename
@@ -83,6 +83,20 @@ class PackageTests(unittest.TestCase):
                 (app / "linked").symlink_to(app.parent)
                 with self.assertRaises(ValueError):
                     package.audit(app)
+
+    def test_retained_staging_is_a_new_tree_and_never_overwrites(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            tree = root / "tmp/staging"
+            tree.mkdir(parents=True)
+            (tree / "ave").write_text("new build")
+            retained = package.retain_staging(tree, root / "evidence/installed")
+            self.assertEqual((retained / "ave").read_text(), "new build")
+            self.assertFalse(tree.exists())
+            with self.assertRaises(ValueError):
+                package.retain_staging(retained, root / "evidence/installed")
+            with self.assertRaises(ValueError):
+                package.retain_staging(retained, retained / "nested")
 
     def test_workspace_files_are_derived_from_the_source_set(self):
         with tempfile.TemporaryDirectory() as scratch:

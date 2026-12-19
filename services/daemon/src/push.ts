@@ -1,6 +1,6 @@
 import { randomBytes, createHash } from "node:crypto";
 import { AsyncEntry } from "@napi-rs/keyring";
-import { editorFailure, noticeFor, SubscriptionSchema, type Subscription, type StudioEvent } from "@ave/contracts";
+import { editorFailure, noticeFor, SubscriptionSchema, type Subscription, type StudioEvent } from "@ave/contracts/native";
 import { sealNotice, type Sealed } from "@ave/protocol";
 import type { Store } from "./store.js";
 import { Serial } from "./serial.js";
@@ -83,8 +83,8 @@ export class PushBroker {
         if (!this.enabled(id) || Date.now() - event.at > 900_000) return;
         const subscription = await this.channel.read(id);
         if (!subscription || !this.enabled(id)) return;
-        const p = this.store.workspace(event.project);
-        const value = p.notify && noticeFor(event, p.name);
+        const name = this.store.nativeProjectName(event.project);
+        const value = name ? noticeFor(event, name) : undefined;
         if (!value) return;
         const ctl = new AbortController();
         this.live.set(id, ctl);

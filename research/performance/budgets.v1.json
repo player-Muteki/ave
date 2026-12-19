@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "tableVersion": "v1",
+  "status": "blocked",
+  "policy": "Freeze a clean fixed reference and meaningful limits before candidate measurement. Never derive or backfill limits from candidate results.",
+  "reference": {
+    "status": "missing",
+    "commit": null,
+    "engineIdentity": null,
+    "baseline": "research/performance/baseline.json",
+    "blocker": "No clean, fixed reference commit with a toolchain-matched reference run exists. The legacy baseline.json has no commit/engine identity and its old firstFrame label denotes planning, not a displayed frame."
+  },
+  "requiredEvidence": [
+    "startup to interactive",
+    "preview request to actually displayed first frame",
+    "drag to correctly displayed frame",
+    "cancellation to child process exit",
+    "parent plus child memory peak",
+    "temporary-disk peak",
+    "cache hits and failures",
+    "no queue starvation, residual process, wrong publication, or false progress"
+  ],
+  "workloads": [
+    {
+      "name": "short timeline",
+      "status": "missing",
+      "limits": {},
+      "blocker": "No fixed-reference latency, memory, disk, concurrency, or failure budget has been frozen."
+    },
+    {
+      "name": "long timeline",
+      "status": "missing",
+      "limits": {},
+      "blocker": "The 90000-frame/25-fps one-hour case has no frozen reference or resource budget."
+    },
+    {
+      "name": "4K multi-layer",
+      "status": "missing",
+      "limits": {},
+      "blocker": "No fixed-reference 3840x2160 multi-layer render/cache budget has been frozen; displayed preview remains unmeasured."
+    },
+    {
+      "name": "dual-candidate concurrency",
+      "status": "missing",
+      "limits": {},
+      "blocker": "No frozen queueing, concurrency, memory, or failure budget exists; finite local samples cannot prove absence of starvation."
+    },
+    {
+      "name": "disk-pressure",
+      "status": "missing",
+      "limits": {},
+      "blocker": "No frozen disk-pressure latency/resource budget or required structured retryable-error contract exists."
+    },
+    {
+      "name": "cancellation",
+      "status": "missing",
+      "limits": {},
+      "blocker": "No frozen cancellation-to-child-exit, cleanup, memory, or residual-process budget exists."
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 /** A deterministic offline model transport for integration tests. The real Pi
- * session calls the running daemon, FilmCraft and FFmpeg. No provider requests. */
+ * session calls the running native daemon and FFmpeg. No provider requests. */
 import { createServer } from "node:http";
 import { once } from "node:events";
 

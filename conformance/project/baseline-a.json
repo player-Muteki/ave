@@ -1,0 +1,103 @@
+{
+  "name": "baseline-a",
+  "description": "P0 基准 A：25 fps、48 kHz 的两段可辨认素材。预期值全部可手算复核。",
+  "assets": {
+    "A": {
+      "id": "A",
+      "sha256": "<generated:source-a>",
+      "frames": 100,
+      "videoTimeBase": [1, 25],
+      "audioRate": 48000,
+      "audioChannels": 1
+    },
+    "B": {
+      "id": "B",
+      "sha256": "<generated:source-b>",
+      "frames": 100,
+      "videoTimeBase": [1, 25],
+      "audioRate": 48000,
+      "audioChannels": 1
+    },
+    "font": {
+      "id": "font",
+      "sha256": "<generated:subtitle-font>"
+    }
+  },
+  "snapshot": {
+    "format": "ave",
+    "schemaVersion": 1,
+    "assets": [
+      { "id": "A", "sha256": "<generated:source-a>", "videoTimeBase": [1, 25], "audioRate": 48000 },
+      { "id": "B", "sha256": "<generated:source-b>", "videoTimeBase": [1, 25], "audioRate": 48000 },
+      { "id": "font", "sha256": "<generated:subtitle-font>" }
+    ],
+    "sequence": {
+      "id": "seq-1",
+      "size": [1920, 1080],
+      "fps": [25, 1],
+      "audioRate": 48000,
+      "tracks": [
+        {
+          "id": "main-av",
+          "kind": "linked-av",
+          "clips": [
+            { "id": "take-1", "assetId": "A", "sourcePts": [25, 75], "frames": [0, 50] },
+            { "id": "take-2", "assetId": "B", "sourcePts": [10, 85], "frames": [50, 125] }
+          ]
+        },
+        {
+          "id": "captions",
+          "kind": "caption",
+          "cues": [
+            { "id": "line-8", "frames": [45, 60], "text": "过了桥就到了", "fontId": "font" }
+          ]
+        }
+      ]
+    },
+    "constraints": [
+      { "kind": "lockTransform", "clipId": "take-1" }
+    ]
+  },
+  "expect": {
+    "totalFrames": 125,
+    "durationSeconds": [5, 1],
+    "mixedAudioSamples": 240000,
+    "samplesPerFrame": 1920,
+    "frameIdentity": [
+      { "frame": 0, "asset": "A", "sourceFrame": 25 },
+      { "frame": 48, "asset": "A", "sourceFrame": 73 },
+      { "frame": 49, "asset": "A", "sourceFrame": 74 },
+      { "frame": 50, "asset": "B", "sourceFrame": 10 },
+      { "frame": 51, "asset": "B", "sourceFrame": 11 },
+      { "frame": 124, "asset": "B", "sourceFrame": 84 }
+    ],
+    "cutPoints": [50],
+    "captionVisibility": [
+      { "frame": 44, "visible": false },
+      { "frame": 45, "visible": true },
+      { "frame": 59, "visible": true },
+      { "frame": 60, "visible": false }
+    ],
+    "partialPreview": {
+      "range": [47, 53],
+      "frames": 6,
+      "captionVisibleEveryFrame": true,
+      "audioSamples": [90240, 101760],
+      "audioSamplesPerFrame": 1920
+    },
+    "anchorIdentity": {
+      "take-1": { "content": { "asset": "A", "sourcePts": [25, 75] }, "output": { "frames": [0, 50] } }
+    }
+  },
+  "derivation": [
+    "序列 fps 25/1；1 帧 = 1/25 秒；48 kHz 下 1 帧 = 48000/25 = 1920 采样。",
+    "成片 [0,50) 取 A 源 [25,75)，成片 [50,125) 取 B 源 [10,85)；总帧数 50+75 = 125。",
+    "成片第 k 帧（k<50）取 A 的第 25+k 帧；k>=50 取 B 的第 10+(k-50) 帧。",
+    "因此第 49 帧 = A 25+49 = A74；第 50 帧 = B 10+0 = B10；第 124 帧 = B 10+74 = B84。",
+    "混音长度 = 125 帧 × 1920 采样/帧 = 240000 采样。",
+    "局部预览 [47,53) 半开区间，恰好 6 帧：47、48、49、50、51、52。",
+    "字幕 [45,60) 覆盖全部 6 帧（45 <= 47 且 60 > 52），全程可见。",
+    "局部音频取序列采样 [47×1920, 53×1920) = [90240, 101760)。",
+    "编码器延迟与填充在交付复查中单独核对，不计入本表。"
+  ]
+}

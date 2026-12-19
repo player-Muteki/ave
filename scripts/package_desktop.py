@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -20,14 +21,15 @@ import prepare_engines as engines
 from prepare_engines import AV, MACHINE, OS, ROOT, SUFFIX, digest, require, run
 
 VERSION = json.loads((ROOT / "package.json").read_bytes())["version"]
-MODULES = ["packages/contracts", "packages/protocol", "packages/client-sdk", "storage/cas"]
+MODULES = ["packages/contracts", "packages/project-model", "packages/protocol", "packages/client-sdk",
+           "packages/ave-engine", "storage/cas"]
 PROGRAMS = ["apps/desktop", "services/daemon"]
 WORKER = ["__init__.py", "worker.py", "memory_budget.py", "visual.py", "sam2_shot.py", "generate_masked_shot.py",
           "vace_model.py", "vace_shot.py", "vace-1.3b.json", "pyproject.toml"]
 
 
 def audit(app: Path) -> None:
-    banned = {".key", ".pem", ".jsonl", ".mov", ".mp4", ".mkv", ".fcproj", ".safetensors", ".pth",
+    banned = {".fcproj", ".ave", ".key", ".pem", ".jsonl", ".mov", ".mp4", ".mkv", ".safetensors", ".pth",
               ".pt", ".onnx", ".sqlite", ".sqlite-wal", ".sqlite-shm", ".db", ".db-wal", ".db-shm"}
     for path in app.rglob("*"):
         if path.is_symlink() and (not path.resolve(strict=True).is_relative_to(app) or os.readlink(path).startswith("/")):
@@ -35,6 +37,19 @@ def audit(app: Path) -> None:
         if (path.suffix.lower() in banned or path.name.lower().startswith(".env")
                 or path.name in {".git", ".npmrc", ".venv", "auth.json", "credentials.json", "__pycache__"}):
             raise ValueError(f"Private artifact in package: {path}")
+
+
+def retain_staging(tree: Path, destination: Path) -> Path:
+    """Move a newly built tree to an explicit, previously unused evidence path."""
+    source = tree.resolve()
+    target = destination.resolve()
+    if target == source or source in target.parents:
+        raise ValueError("Retained staging path cannot be inside the staging tree")
+    if target.exists():
+        raise ValueError(f"Retained staging path already exists: {target}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(source), str(target))
+    return target
 
 
 def copy(source: Path, dest: Path) -> None:
@@ -51,6 +66,11 @@ def compiled(workspace: Path, target: Path) -> None:
             continue
         output = source.relative_to(workspace / "src").with_suffix(".cjs" if source.suffix == ".cjs" else ".js")
         copy(workspace / "dist" / output, target / output)
+
+
+def staged_path(app: Path, workspace: str, name: str) -> Path:
+    """Return the runtime destination for a staged module or program."""
+    return app / "node_modules" / name if workspace in MODULES else app / workspace
 
 
 def release_manifest(root: Path, artifact_set: Path) -> dict:
@@ -118,13 +138,15 @@ def install(app: Path, offline: bool) -> None:
         shutil.copytree(work / "node_modules", app / "node_modules", symlinks=True)
         for workspace in MODULES + PROGRAMS:
             package = json.loads((ROOT / workspace / "package.json").read_bytes())
-            dest = app / "node_modules" / package["name"] if workspace in MODULES else app / workspace
+            dest = staged_path(app, workspace, package["name"])
             copy(ROOT / workspace / "package.json", dest / "package.json")
             compiled(ROOT / workspace, dest / "dist")
             nested = work / workspace / "node_modules"
             if nested.is_dir():
                 shutil.copytree(nested, dest / "node_modules", symlinks=True)
-    copy(ROOT / "packages/contracts/src/v2.schema.json", app / "node_modules/@ave/contracts/src/v2.schema.json")
+    for version in (4,):
+        name = f"v{version}.schema.json"
+        copy(ROOT / "packages/contracts/src" / name, app / "node_modules/@ave/contracts/src" / name)
     for name in ("index.html", "app.css", "app.js", "app.js.LEGAL.txt"):
         copy(ROOT / "apps/web/dist" / name, app / "apps/web/dist" / name)
     speech = ROOT / "apps/web/dist/speech"
@@ -156,15 +178,7 @@ def install(app: Path, offline: bool) -> None:
 
 def add_engines(tools: Path, dest: Path) -> None:
     dest.mkdir()
-    # Extract verified assets into a clean tree. Ignore all other .tools contents.
-    archives = engines.archives(OS, MACHINE)
-    if OS == "macos":
-        archives = archives[:1]
-    for name in archives:
-        copy(engines.artifact(name, tools, True), dest / name)
-    engines.unpack_filmcraft(dest, False, False, cli_only=True)
-    for name in archives:
-        (dest / name).unlink()
+    # Stage only the AVE guard and the verified media tools.
     engines.guard(dest, False)
     source, target = tools / f"ffmpeg-{AV}", dest / f"ffmpeg-{AV}"
     engines.verify_av(source)
@@ -235,7 +249,7 @@ def debian(tree: Path, target: Path, dest: Path) -> Path:
     glibc = glibc_minimum(run(require("readelf"), "--version-info", *binaries, output=True))
     if not glibc:
         raise ValueError("Unrecognized Linux binaries")
-    # FilmCraft loads X11 input and the graphics backend at runtime. These
+    # Electron loads X11 input and the graphics backend at runtime. These
     # libraries are invisible to the ELF dependency scan.
     (control / "control").write_text(
         f"Package: ave\nVersion: {VERSION}\nArchitecture: {arch}\nSection: video\nPriority: optional\n"
@@ -258,21 +272,20 @@ def debian(tree: Path, target: Path, dest: Path) -> Path:
     return result
 
 
-def package(offline: bool) -> Path:
+def package(offline: bool, keep_staging: Path | None = None) -> Path:
     dist = ROOT / "dist/release"
     dist.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=dist) as temp:
-        tmp = Path(temp)
+    with ExitStack() as stack:
+        if keep_staging is None:
+            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=dist)))
+        else:
+            tmp = Path(tempfile.mkdtemp(dir=dist))
+            stack.callback(shutil.rmtree, tmp, ignore_errors=True)
         tree = tmp / "staging"
         target = tree / "opt/ave" if OS == "linux" else tree / "AVE"
         app = shell(target, offline)
         install(app, offline)
         add_engines(Path(os.environ.get("AVE_ENGINE_DIR", ROOT / ".tools")).resolve(), app / ".tools")
-        if OS == "macos" and MACHINE == "aarch64":
-            runtime = app / ".tools/python-runtime"
-            shutil.copytree(ROOT / ".tools/python-runtime", runtime)
-            for name in ("profile.sb", "run.py"):
-                copy(ROOT / "services/python-runner" / name, runtime / name)
         audit(app)
         base = f"AVE-{VERSION}-{OS}-{MACHINE}"
         if OS == "linux":
@@ -288,6 +301,9 @@ def package(offline: bool) -> Path:
                 "-format", "UDZO", result, timeout=1800)
         else:
             result = Path(shutil.make_archive(str(tmp / base), "zip", root_dir=tree, base_dir="AVE"))
+        if keep_staging is not None:
+            retained = retain_staging(tree, keep_staging)
+            print(f"Retained staging tree: {retained}", file=sys.stderr)
         final = dist / result.name
         checksum = digest(result)
         result.replace(final)
@@ -298,7 +314,9 @@ def package(offline: bool) -> Path:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true", help="use cached npm packages and the local Electron runtime or archive")
+    parser.add_argument("--keep-staging", type=Path, help="retain the new installation tree at this unused path for auditing")
+    args = parser.parse_args()
     try:
-        print(package(parser.parse_args().offline))
+        print(package(args.offline, args.keep_staging))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(str(error))
