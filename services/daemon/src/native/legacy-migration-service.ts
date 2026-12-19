@@ -39,6 +39,15 @@ export interface LegacyRevisionSource {
     legacyItem: number;
     videoTimeBase: readonly [number, number];
     audioRate?: number;
+    /**
+     * How many channels the sound carries.
+     *
+     * The native mix depends on it: a mono source is heard on both sides and a
+     * stereo source keeps its sides. A project that did not record it would
+     * fold a stereo source into one channel, which is a different sound from
+     * the one the legacy project had.
+     */
+    audioChannels?: number;
   }[];
 }
 
@@ -120,12 +129,14 @@ export async function readLegacyAssets(
     if (!info.timeBase) {
       editorFailure("INVALID_ARGUMENT", `素材 ${asset.name} 没有视频时基，无法登记`);
     }
+    const sound = info.streams.find(stream => stream.type === "audio");
     registered.push({
       id: asset.id,
       sha256: asset.source.sha256,
       legacyItem: asset.item,
       videoTimeBase: reduced(info.timeBase.num, info.timeBase.den),
       ...(info.audio && info.sampleRate > 0 ? { audioRate: info.sampleRate } : {}),
+      ...(sound?.channels ? { audioChannels: sound.channels } : {}),
     });
   }
   return registered;

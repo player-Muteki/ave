@@ -28,6 +28,9 @@ import { mediaInput } from "../media.js";
 import { guardMemory } from "../resource-budget.js";
 import type { Staging } from "./staging.js";
 
+/** How many output samples are read and written at a time, so memory stays bounded. */
+const AUDIO_BLOCK = 1 << 16;
+
 /** Bounds a render may not exceed. */
 export const RENDER_LIMITS = {
   maxFrames: 2_000_000,
@@ -48,6 +51,13 @@ export interface ExecuteOptions {
   readonly geometry: ReadonlyMap<string, { width: number; height: number }>;
   /** Audio sample rate per asset id, for the assets that have sound. */
   readonly assetRates?: ReadonlyMap<string, number>;
+  /**
+   * Audio channel count per asset id, as the project recorded it.
+   *
+   * The plan states the count too, and the plan is what decides the fold; this
+   * is here so a caller can see what the executor was given.
+   */
+  readonly assetChannels?: ReadonlyMap<string, number>;
   /** The sequence's audio sample rate. */
   readonly sampleRate?: number;
   readonly signal: AbortSignal;
@@ -222,12 +232,75 @@ async function decodeRaw(
  * land exactly where the plan says.
  */
 /**
+ * Round a value to the nearest single-precision float.
+ *
+ * The mix is computed in single precision because that is what the engine the
+ * migration is measured against computes in, and a different precision would
+ * change the last digit of a sample. `Math.fround` is exactly that rounding.
+ */
+const f32 = Math.fround;
+
+/**
+ * How a source's channels land on the two channels the program carries.
+ *
+ * The program is stereo, as the legacy engine's output is for every format it
+ * exports. Each row is what one output channel receives from each source
+ * channel. Measured against the engine, with one source channel driven at a
+ * constant level:
+ *
+ * - mono: both sides carry the source;
+ * - stereo: each side carries its own channel, and the other stays silent;
+ * - 5.1: L and R carry their own channel, C goes to both sides and Ls and Rs
+ *   to their own side at 1/sqrt(2), and LFE is dropped. That is ITU-R BS.775,
+ *   which is the matrix the engine's own channel conversion uses;
+ * - any other count: the engine takes the first two channels, and that is not
+ *   reproduced here. A count nothing verified is refused rather than guessed,
+ *   because guessing would change the sound.
+ */
+function foldToStereo(channels: number): readonly (readonly number[])[] {
+  const K = f32(1 / Math.SQRT2);
+  switch (channels) {
+    case 1:
+      return [[1], [1]];
+    case 2:
+      return [[1, 0], [0, 1]];
+    case 6:
+      return [[1, 0, K, 0, K, 0], [0, 1, K, 0, 0, K]];
+    default:
+      editorFailure(
+        "CAPABILITY_UNAVAILABLE",
+        `素材有 ${channels} 个声道；原生混音只按单声道、立体声与 5.1 折叠，${channels} 声道没有已验证的折叠方式`,
+      );
+  }
+}
+
+/**
+ * Turn a mixed position back into a 16-bit sample.
+ *
+ * The conversion is the engine's own, measured at thirty levels: a position is
+ * normalised by 32768, and the written sample is the position scaled by 32767
+ * and rounded. A position beyond the range a 16-bit sample can hold is clamped
+ * rather than wrapped, which is what the engine does when two loud sources
+ * add up.
+ */
+function toSample(position: number): number {
+  const clamped = position > 1 ? 1 : position < -1 ? -1 : position;
+  return Math.round(clamped * 32767);
+}
+
+/**
  * Build the audio working stream the plan describes.
  *
  * Each operation names a source sample interval and the output interval it
  * lands on, so the mix is assembled by placing source samples at their output
  * positions rather than by trusting a decoder's own timeline. Silence fills
  * any position no operation covers, so a gap stays a gap.
+ *
+ * Two clips that cover the same output samples are summed, because that is what
+ * two tracks are: measured against the legacy engine, a constant 3000 on one
+ * track and 5000 on another produced 8000, and two sources of 20000 produced
+ * 32767. The sum is taken first and clamped once at the end, which is what
+ * makes 20000 + 20000 - 20000 come out as 20000 rather than 12767.
  */
 async function assembleAudio(
   renderPlan: RenderPlan,
@@ -243,36 +316,49 @@ async function assembleAudio(
   if (total <= 0) return;
 
   // One decoded stream per asset, so a clip that appears twice is read once.
-  const decoded = new Map<string, string>();
+  // The plan states how many channels each asset has, so the decoder is asked
+  // for exactly that and the fold below is decided by the project, not by
+  // whatever a decoder reported.
+  const decoded = new Map<string, { file: string; channels: number }>();
   const directory = dirname(target);
-  for (const assetId of new Set(renderPlan.audio.map(op => op.assetId))) {
-    const rate = assetRates.get(assetId);
-    if (!rate) editorFailure("INVALID_ARGUMENT", `素材 ${assetId} 没有登记音频采样率`);
-    const file = join(directory, `audio-${assetId}.s16`);
+  for (const op of renderPlan.audio) {
+    if (decoded.has(op.assetId)) continue;
+    const rate = assetRates.get(op.assetId);
+    if (!rate) editorFailure("INVALID_ARGUMENT", `素材 ${op.assetId} 没有登记音频采样率`);
+    const channels = op.sourceChannels;
+    if (!Number.isInteger(channels) || channels < 1) {
+      editorFailure("INVALID_ARGUMENT", `素材 ${op.assetId} 的声道数 ${String(channels)} 无效`);
+    }
+    const file = join(directory, `audio-${op.assetId}.s16`);
     await runIsolated({
       program: "ffmpeg",
       stage: directory,
-      inputs: [sources.get(assetId)!],
+      inputs: [sources.get(op.assetId)!],
       args: [
         ...INPUT_GUARD,
         "-threads", String(RENDER_LIMITS.threads),
-        "-i", sources.get(assetId)!,
+        "-i", sources.get(op.assetId)!,
         "-map", "0:a:0",
-        "-f", "s16le", "-ac", "1", "-ar", String(rate),
+        "-f", "s16le", "-ac", String(channels), "-ar", String(rate),
         "-y", file,
       ],
       signal,
       timeout: RENDER_LIMITS.maxDurationMs,
     });
-    decoded.set(assetId, file);
+    decoded.set(op.assetId, { file, channels });
   }
 
-  const output = Buffer.alloc(total * 2);
+  // Two interleaved channels of single-precision positions, accumulated so a
+  // later clip adds to what is already there.
+  const output = new Float32Array(total * 2);
   const handles = new Map<string, Awaited<ReturnType<typeof open>>>();
   try {
-    for (const [assetId, file] of decoded) handles.set(assetId, await open(file, "r"));
+    for (const [assetId, entry] of decoded) handles.set(assetId, await open(entry.file, "r"));
     for (const op of renderPlan.audio) {
       if (signal.aborted) editorFailure("CANCELLED", "渲染已取消");
+      const entry = decoded.get(op.assetId)!;
+      const channels = entry.channels;
+      const fold = foldToStereo(channels);
       const [fromText, toText] = op.sourceSamples;
       const [outFromText, outToText] = op.outputSamples;
       const from = Number(fromText);
@@ -283,41 +369,70 @@ async function assembleAudio(
       if (length <= 0) continue;
       const handle = handles.get(op.assetId)!;
       const sourceRate = assetRates.get(op.assetId)!;
-      // The operation's source interval is in the source's own samples, so the
-      // number of source samples to read follows the source rate.
-      const sourceLength = Math.round((length * sourceRate) / sampleRate);
-      const chunk = Buffer.alloc(sourceLength * 2);
-      const { bytesRead } = await handle.read(chunk, 0, sourceLength * 2, from * 2);
-      if (bytesRead !== sourceLength * 2) {
-        editorFailure("QA_FAILED", `音频区间 [${from},${to}) 读取不完整`);
-      }
       // A clip that lands partly outside the rendered range is clipped rather
       // than allowed to write past the end of the output.
       const writable = Math.min(length, total - outFrom);
       if (writable <= 0) continue;
-      if (sourceRate === sampleRate) {
-        chunk.copy(output, outFrom * 2, 0, writable * 2);
-        continue;
-      }
-      // Resampling is linear between neighbouring source samples. The output
-      // position is derived from the absolute output sample, so two adjacent
-      // clips that meet at a sample still meet at exactly one sample.
-      for (let i = 0; i < writable; i++) {
-        const position = (i * sourceRate) / sampleRate;
-        const lower = Math.floor(position);
-        const upper = Math.min(sourceLength - 1, lower + 1);
-        const fraction = position - lower;
-        const a = chunk.readInt16LE(lower * 2);
-        const b = chunk.readInt16LE(upper * 2);
-        output.writeInt16LE(Math.round(a + (b - a) * fraction), (outFrom + i) * 2);
+      // Which source channels reach which output channel, and which of them
+      // this operation actually reads. Reading only the channels a row names
+      // keeps a silent channel out of the sum entirely.
+      const rows = fold.map(row => row.map((gain, channel) => ({ gain, channel })).filter(item => item.gain));
+      const frameBytes = channels * 2;
+      // The source is read in blocks, so one long clip does not have to fit in
+      // memory. Each block covers a run of output samples and the source
+      // samples that run needs, plus one more for the interpolation.
+      for (let start = 0; start < writable; start += AUDIO_BLOCK) {
+        if (signal.aborted) editorFailure("CANCELLED", "渲染已取消");
+        const count = Math.min(AUDIO_BLOCK, writable - start);
+        // The operation's source interval is in the source's own samples, so
+        // the number of source samples to read follows the source rate.
+        const first = Math.floor((start * sourceRate) / sampleRate);
+        const last = Math.min(
+          Math.floor(((start + count - 1) * sourceRate) / sampleRate) + 1,
+          Math.round((length * sourceRate) / sampleRate) - 1,
+        );
+        const sourceLength = last - first + 1;
+        const chunk = Buffer.alloc(sourceLength * frameBytes);
+        const { bytesRead } = await handle.read(chunk, 0, sourceLength * frameBytes, (from + first) * frameBytes);
+        if (bytesRead !== sourceLength * frameBytes) {
+          editorFailure("QA_FAILED", `音频区间 [${from},${to}) 读取不完整`);
+        }
+        for (let i = 0; i < count; i++) {
+          // Resampling is linear between neighbouring source samples. The
+          // output position is derived from the absolute output sample, so two
+          // adjacent clips that meet at a sample still meet at exactly one
+          // sample.
+          const position = sourceRate === sampleRate ? i + start : ((i + start) * sourceRate) / sampleRate;
+          const lower = Math.min(Math.floor(position) - first, sourceLength - 1);
+          const upper = sourceRate === sampleRate ? lower : Math.min(sourceLength - 1, lower + 1);
+          const fraction = sourceRate === sampleRate ? 0 : position - Math.floor(position);
+          const base = (outFrom + start + i) * 2;
+          for (let side = 0; side < 2; side++) {
+            let sum = output[base + side]!;
+            for (const { gain, channel } of rows[side]!) {
+              const a = chunk.readInt16LE((lower * channels + channel) * 2);
+              const b = chunk.readInt16LE((upper * channels + channel) * 2);
+              const sample = fraction === 0 ? a : a + (b - a) * fraction;
+              sum = f32(sum + f32(f32(sample / 32768) * f32(gain)));
+            }
+            output[base + side] = sum;
+          }
+        }
       }
     }
   } finally {
     for (const handle of handles.values()) await handle.close();
   }
+  // The finished mix is written in blocks, so a long program does not need a
+  // second buffer the size of the whole mix.
   const handle = await open(target, "wx", 0o600);
   try {
-    await handle.write(output);
+    for (let start = 0; start < total; start += AUDIO_BLOCK) {
+      const count = Math.min(AUDIO_BLOCK, total - start);
+      const written = Buffer.alloc(count * 4);
+      for (let i = 0; i < count * 2; i++) written.writeInt16LE(toSample(output[start * 2 + i]!), i * 2);
+      await handle.write(written);
+    }
   } finally {
     await handle.close();
   }
@@ -433,7 +548,7 @@ export async function executePlan(options: ExecuteOptions): Promise<ExecuteResul
       // the sound are muxed from what the plan described rather than from
       // whatever a decoder would have produced.
       ...(wantsAudio && renderPlan.audio.length
-        ? ["-f", "s16le", "-ar", String(sampleRate), "-ac", "1", "-i", audioWorking]
+        ? ["-f", "s16le", "-ar", String(sampleRate), "-ac", "2", "-i", audioWorking]
         : []),
       "-vf", scaleFilter(size.width, size.height),
       ...encodingArgs(renderPlan.encoding),

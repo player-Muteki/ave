@@ -6,6 +6,7 @@
  * fails the independent decode. Both are checked here against real renders.
  */
 import { mkdtemp, rm, readFile, writeFile, chmod, truncate } from "node:fs/promises";
+import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -75,7 +76,6 @@ function frameBytes(ordinal: number, seed: number): Buffer {
 }
 
 async function makeSource(name: string, frames: number, seed: number, audio = false): Promise<string> {
-  const { spawn } = await import("node:child_process");
   const raw = join(root, `${name}.rgb`);
   await writeFile(raw, Buffer.concat(Array.from({ length: frames }, (_, i) => frameBytes(i, seed))));
   const output = join(root, `${name}.mov`);
@@ -324,6 +324,54 @@ describe("independent decode", () => {
       .rejects.toMatchObject({ code: "QA_FAILED" });
     await staging.release(delivered.directory);
   }, 180_000);
+
+  it("fails when the sound was folded into fewer channels than the plan promises", async () => {
+    // The plan promises a stereo program. A file whose sound was folded into
+    // one channel still decodes to the right number of samples, so counting
+    // samples alone would accept it.
+    const { snapshot, indexes, sources, geometry } = await setup(true);
+    const withAudio = plan(snapshot, {
+      profile: previewProfile, encoding: { kind: "h264", quality: 80, audio: "aac" }, indexes, burnCaptions: false,
+    });
+    const delivered = await deliver({
+      plan: withAudio, projectId: PROJECT, revision: REVISION,
+      approval: approvedFor(withAudio),
+      cas, staging, sources, geometry,
+      assetRates: new Map([["A", 48000], ["B", 48000]]),
+      sampleRate: 48000,
+      signal: new AbortController().signal,
+    });
+    expect(delivered.qa.audio).toBe(true);
+    // The delivered file passes its own check.
+    await expect(verifyOutput(delivered.file, withAudio)).resolves.toBeDefined();
+    // A file whose sound really was folded into one channel is refused. It
+    // decodes to the same number of samples, so only the channel count tells
+    // the two apart.
+    const folded = join(root, "folded.mp4");
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn("ffmpeg", [
+        "-nostdin", "-v", "error", "-xerror", "-i", delivered.file,
+        "-map", "0", "-c:v", "copy", "-c:a", "aac", "-ac", "1", "-y", folded,
+      ], { stdio: "ignore" });
+      child.on("error", reject);
+      child.on("close", code => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited ${code}`))));
+    });
+    await expect(verifyOutput(folded, withAudio)).rejects.toMatchObject({ code: "QA_FAILED" });
+    await staging.release(delivered.directory);
+  }, 180_000);
+
+  it("reads the channel count the plan promises", async () => {
+    const { snapshot, indexes } = await setup(true);
+    const withAudio = plan(snapshot, {
+      profile: previewProfile, encoding: { kind: "h264", quality: 80, audio: "aac" }, indexes, burnCaptions: false,
+    });
+    expect(expectedOf(withAudio).channels).toBe(2);
+    const silent = plan(snapshot, {
+      profile: previewProfile, encoding: { kind: "h264", quality: 80, audio: "none" }, indexes, burnCaptions: false,
+    });
+    // Nothing is promised about a track that is not there.
+    expect(expectedOf(silent).channels).toBeUndefined();
+  });
 
   it("fails when an audio track is expected but missing", async () => {
     // The sources have audio, so a plan that asks for an audio track expects one.

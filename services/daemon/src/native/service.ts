@@ -559,7 +559,7 @@ export class NativeProjectService {
     // The plan is compiled now, from the real media, and the approval is
     // checked against it. A request that was approved for one plan cannot
     // render another.
-    const { sources, geometry, indexes, assetRates } = await this.resolveSources(pending.snapshot);
+    const { sources, geometry, indexes, assetRates, assetChannels } = await this.resolveSources(pending.snapshot);
     const request = pending.request;
     const renderPlan = plan(pending.snapshot, {
       ...(request.range ? { range: { start: BigInt(request.range[0]), end: BigInt(request.range[1]) } } : {}),
@@ -590,6 +590,7 @@ export class NativeProjectService {
       sources,
       geometry,
       assetRates,
+      assetChannels,
       sampleRate: Number(pending.snapshot.sequence.audioRate),
       signal: new AbortController().signal,
     });
@@ -618,17 +619,20 @@ export class NativeProjectService {
     geometry: Map<string, { width: number; height: number }>;
     indexes: Map<string, PresentationIndex>;
     assetRates: Map<string, number>;
+    assetChannels: Map<string, number>;
   }> {
     const sources = new Map<string, string>();
     const geometry = new Map<string, { width: number; height: number }>();
     const indexes = new Map<string, PresentationIndex>();
     const assetRates = new Map<string, number>();
+    const assetChannels = new Map<string, number>();
     for (const asset of snapshot.assets) {
       const file = this.cas.pathFor({ sha256: asset.sha256 });
       sources.set(asset.id, file);
       const coded = asset.geometry?.codedSize ?? snapshot.sequence.size;
       geometry.set(asset.id, { width: Number(coded[0]), height: Number(coded[1]) });
       if (asset.audioRate) assetRates.set(asset.id, Number(asset.audioRate));
+      if (asset.audioChannels) assetChannels.set(asset.id, Number(asset.audioChannels));
       if (!asset.videoTimeBase) continue;
       const header = await this.frameIndex.ensure(asset.sha256, file);
       const clock = await this.frameIndex.clock(
@@ -654,7 +658,7 @@ export class NativeProjectService {
         spans, Ratio.reduced(Number(asset.videoTimeBase[0]), Number(asset.videoTimeBase[1])),
       ));
     }
-    return { sources, geometry, indexes, assetRates };
+    return { sources, geometry, indexes, assetRates, assetChannels };
   }
 
   /**

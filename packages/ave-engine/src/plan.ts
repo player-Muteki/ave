@@ -94,6 +94,15 @@ export interface AudioOp {
   readonly sourceSamples: readonly [string, string];
   /** Output sample interval, exact integers as strings. */
   readonly outputSamples: readonly [string, string];
+  /**
+   * How many channels the source carries, as the project recorded it.
+   *
+   * The mix depends on it: a mono source is heard on both sides, a stereo
+   * source keeps its sides, and a surround source is folded into the pair.
+   * A plan that did not carry this would produce a different sound from the
+   * same project depending on what the executor guessed.
+   */
+  readonly sourceChannels: number;
 }
 
 export interface RenderPlan {
@@ -239,6 +248,10 @@ export function plan(snapshot: Snapshot, options: PlanOptions): RenderPlan {
         perTick.scale(sourceTo).round().toString(),
       ],
       outputSamples: [grid.sampleAt(from).toString(), grid.sampleAt(to).toString()],
+      // An asset that did not record its channel count is one channel: a
+      // project must not leave the executor to probe the file for something
+      // the snapshot is supposed to state.
+      sourceChannels: asset.audioChannels ?? 1,
     });
   }
 

@@ -5,6 +5,14 @@ type Timing = NonNullable<QualityReport["timing"]>[number];
 export type Expected = {
   frames: number; duration: number; audio: boolean;
   format?: ExportOptions["format"]; width?: number; height?: number; clock?: VideoClock;
+  /**
+   * How many channels the audio track must carry.
+   *
+   * A file whose sound was folded into one channel would still decode to the
+   * right number of samples if the check only counted them, so the channel
+   * count is part of what a delivery is expected to be.
+   */
+  channels?: number;
 };
 const mismatch = () => editorFailure("QA_FAILED", "解码时间戳、帧数或音轨与工程不符");
 
@@ -79,6 +87,12 @@ export class DecodeTiming {
       return mismatch();
     if ((expected.width && info.width !== expected.width) || (expected.height && info.height !== expected.height))
       return mismatch();
+    // The channel count is checked before anything is counted: a mono file
+    // with the right number of samples is still the wrong delivery.
+    if (expected.audio && expected.channels !== undefined) {
+      const audio = info.streams.find(stream => stream.type === "audio");
+      if (!audio || audio.channels !== expected.channels) return mismatch();
+    }
     const codecName = expected.format === "wav" ? "pcm_s16le" : expected.format;
     const timing = info.streams.map(({ codec, sampleRate }, i) => {
       const stream = this.streams.get(i);

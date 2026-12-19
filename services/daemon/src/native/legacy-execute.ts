@@ -137,6 +137,8 @@ export interface MigrateOptions {
     legacyItem: number;
     videoTimeBase: readonly [number, number];
     audioRate?: number;
+    /** How many channels the sound carries, so the native mix keeps its sides. */
+    audioChannels?: number;
   }[];
   /**
    * Clips the user had rendered in the legacy environment, keyed by the
@@ -502,6 +504,10 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
       sha256: asset.sha256,
       videoTimeBase: asset.videoTimeBase,
       ...(asset.audioRate ? { audioRate: asset.audioRate } : {}),
+      // The native mix places a mono source on both sides and keeps a stereo
+      // source's sides. Without this the migrated project would fold every
+      // source into one channel, which is not the sound the legacy project had.
+      ...(asset.audioChannels ? { audioChannels: asset.audioChannels } : {}),
     })),
     fonts: [],
     sequence: {

@@ -121,10 +121,15 @@ export function expectedOf(renderPlan: RenderPlan): Expected {
   const audioOnly = renderPlan.encoding.kind === "pcm"
     || renderPlan.encoding.kind === "wav"
     || renderPlan.encoding.kind === "flac";
+  const audio = wantsAudio && renderPlan.audio.length > 0;
   return {
     frames: audioOnly ? 0 : frames,
     duration: (frames * fps[1]) / fps[0],
-    audio: wantsAudio && renderPlan.audio.length > 0,
+    audio,
+    // The program is stereo. Every source the plan names is folded into the
+    // pair, so the delivered track must carry two channels whatever the
+    // sources carried: a file that lost a side would otherwise pass.
+    ...(audio ? { channels: 2 } : {}),
     ...(audioOnly ? {} : { width: profile.width, height: profile.height }),
   };
 }
