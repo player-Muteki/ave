@@ -51,13 +51,6 @@ export interface ExecuteOptions {
   readonly geometry: ReadonlyMap<string, { width: number; height: number }>;
   /** Audio sample rate per asset id, for the assets that have sound. */
   readonly assetRates?: ReadonlyMap<string, number>;
-  /**
-   * Audio channel count per asset id, as the project recorded it.
-   *
-   * The plan states the count too, and the plan is what decides the fold; this
-   * is here so a caller can see what the executor was given.
-   */
-  readonly assetChannels?: ReadonlyMap<string, number>;
   /** The sequence's audio sample rate. */
   readonly sampleRate?: number;
   readonly signal: AbortSignal;

@@ -536,6 +536,59 @@ describe("a source at another rate is resampled onto the program's grid", () => 
   }, 300_000);
 });
 
+describe("a migration records how many channels a source carries", () => {
+  it("registers the channel count the reader probes, for mono, stereo and surround", async () => {
+    // The reader probes the stored content, not the legacy document, so this
+    // is the path a real migration takes. Without the count a migrated project
+    // would fold every source into one channel.
+    const { readLegacyAssets } = await import("../src/native/legacy-migration-service.js");
+    for (const channels of [1, 2, 6]) {
+      const file = await makeSource(`legacy-${channels}`, channels, Array.from({ length: channels }, () => 1000));
+      const asset = await registerMedia(cas, file, { id: "A", mediaType: "video/quicktime" });
+      const registered = await readLegacyAssets(cas, [{
+        id: "A", item: 8, name: `legacy-${channels}.mov`,
+        source: { sha256: asset.sha256, bytes: asset.bytes, mediaType: asset.mediaType },
+        info: {
+          format: "", duration: 0, frames: FRAMES, width: WIDTH, height: HEIGHT,
+          fps: null, video: true, audio: true, sampleRate: RATE, streams: [],
+        },
+      } as never]);
+      expect(registered[0]!.audioChannels, `source with ${channels} channels`).toBe(channels);
+      expect(registered[0]!.audioRate, `source with ${channels} channels`).toBe(RATE);
+    }
+  }, 300_000);
+
+  it("carries that count into the migrated project", async () => {
+    // The migration writes the snapshot, so the count has to reach the asset
+    // the snapshot records rather than stopping at the reader.
+    const { readLegacyAssets } = await import("../src/native/legacy-migration-service.js");
+    const { migrateLegacy } = await import("../src/native/legacy-execute.js");
+    const { sha256Bytes } = await import("@ave/cas");
+    const { readFile } = await import("node:fs/promises");
+    const file = await makeSource("legacy-stereo", 2, [1000, 2000]);
+    const asset = await registerMedia(cas, file, { id: "A", mediaType: "video/quicktime" });
+    const registered = await readLegacyAssets(cas, [{
+      id: "A", item: 8, name: "legacy-stereo.mov",
+      source: { sha256: asset.sha256, bytes: asset.bytes, mediaType: asset.mediaType },
+      info: {
+        format: "", duration: 0, frames: FRAMES, width: WIDTH, height: HEIGHT,
+        fps: null, video: true, audio: true, sampleRate: RATE, streams: [],
+      },
+    } as never]);
+    const document = new Uint8Array(await readFile(
+      new URL("./fixtures/legacy-retimed.fcproj", import.meta.url),
+    ));
+    const migrated = migrateLegacy({
+      document, sourceSha256: sha256Bytes(document),
+      assets: registered.map(entry => ({
+        ...entry, videoTimeBase: [1, 24000] as const,
+      })),
+    });
+    const recorded = migrated.snapshot.assets.find(item => item.id === registered[0]!.id)!;
+    expect(recorded.audioChannels).toBe(2);
+  }, 300_000);
+});
+
 describe("a channel count nothing verified is refused", () => {
   it("refuses a source the engine would not fold by a rule", async () => {
     // The engine takes the first two channels of an unusual count; the native
