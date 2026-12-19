@@ -22,10 +22,11 @@ import { z } from "zod";
 import { editorFailure } from "@ave/contracts";
 import { gcd, parseSnapshot, formatExactInteger, type Snapshot } from "@ave/project-model";
 import { analyseLegacy } from "./legacy-report.js";
+import { LEGACY_TICKS_PER_SECOND, frameOf } from "./legacy-time.js";
+
+export { LEGACY_TICKS_PER_SECOND, frameOf };
 import { MIGRATOR_VERSION, type ObjectMapping } from "./legacy-migrate.js";
 
-/** How the legacy engine expresses time: ticks per second. */
-export const LEGACY_TICKS_PER_SECOND = 254_016_000_000n;
 
 /** The clips and markers this module reads out of a legacy document. */
 const legacyClip = z.looseObject({
@@ -171,15 +172,6 @@ export interface MigrateResult {
   readonly lostEditability: readonly { subject: string; lost: string }[];
 }
 
-/**
- * The frame the legacy engine shows at a tick: the floor of the exact
- * position, computed on integers so a long timeline cannot drift.
- */
-export function frameOf(tick: bigint | number, num: number, den: number): number {
-  const value = BigInt(tick) * BigInt(num);
-  const divisor = LEGACY_TICKS_PER_SECOND * BigInt(den);
-  return Number(value / divisor);
-}
 
 /**
  * A tick expressed in an asset's own time base.
@@ -287,15 +279,36 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
     );
   }
   // A decision that answers a subject the report never raised is refused rather
-  // than applied: it would replace a clip nothing said was a problem.
-  const reported = new Set(report.entries.map(entry => entry.subject));
+  // than applied: it would replace a clip nothing said was a problem. So is a
+  // decision for a subject the report was able to carry: replacing a clip that
+  // migrates exactly would change the work for no reason the report gave.
+  const unsupported = new Set(
+    report.entries.filter(entry => entry.category === "unsupported").map(entry => entry.subject),
+  );
   for (const clip of options.prerendered ?? []) {
-    if (!reported.has(clip.subject)) {
+    if (!unsupported.has(clip.subject)) {
       editorFailure(
         "NEEDS_RECONCILIATION",
-        `预渲染决定指向的报告项「${clip.subject}」不存在；没有依据的替换会改变成片`,
+        `预渲染决定指向的报告项「${clip.subject}」${report.entries.some(entry => entry.subject === clip.subject)
+          ? "不是无法转换的内容；替换能精确迁移的片段会改变成片"
+          : "不存在；没有依据的替换会改变成片"}`,
       );
     }
+  }
+  // One decision per clip, and one per subject: two decisions for the same
+  // clip would silently drop one of them, and two for one subject would
+  // answer the same report line twice.
+  const byClip = new Map<number, number>();
+  const bySubject = new Map<string, number>();
+  for (const clip of options.prerendered ?? []) {
+    if (byClip.has(clip.legacyClip)) {
+      editorFailure("NEEDS_RECONCILIATION", `片段 ${clip.legacyClip} 有多条预渲染决定；一条决定只替换一个片段`);
+    }
+    if (bySubject.has(clip.subject)) {
+      editorFailure("NEEDS_RECONCILIATION", `报告项「${clip.subject}」有多条预渲染决定；一项决定只回答一条报告`);
+    }
+    byClip.set(clip.legacyClip, 1);
+    bySubject.set(clip.subject, 1);
   }
   // Two kinds of entry the report calls "needs a decision" are resolved by
   // this migration itself rather than by the user:
@@ -328,6 +341,25 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
   const byLegacyItem = new Map(options.assets.map(asset => [asset.legacyItem, asset]));
   const pairs = pairClips(sequence);
 
+  // A boundary that is not on a whole frame is refused by the report, which
+  // reads every clip this migration would write and uses the same frame
+  // arithmetic. The positions below are floored because that is the engine's
+  // own conversion, and flooring is only exact for a boundary the report has
+  // already checked is on a frame.
+
+  // A decision names a clip, and a clip that the document does not have cannot
+  // be replaced: the decision would silently apply to nothing while the
+  // subject it answered stayed undecided.
+  const videoClipIds = new Set(pairs.map(({ video }) => video.id));
+  for (const clip of options.prerendered ?? []) {
+    if (!videoClipIds.has(clip.legacyClip)) {
+      editorFailure(
+        "NEEDS_RECONCILIATION",
+        `预渲染决定指向的片段 ${clip.legacyClip} 不在旧工程的画面轨上；替换不存在的片段不会解决任何问题`,
+      );
+    }
+  }
+
   const clips: unknown[] = [];
   // The legacy side of the comparison is computed from the legacy document
   // alone. Deriving it from the clips this migration writes would compare the
@@ -358,14 +390,60 @@ export function migrateLegacy(options: MigrateOptions): MigrateResult {
       if (!asset) {
         editorFailure("ASSET_NOT_FOUND", `预渲染片段 ${video.id} 引用的素材 ${stand.assetId} 未登记`);
       }
-      const [from, to] = stand.sourcePts;
+      // A rendering replaces where this clip's picture and sound come from. It
+      // does not move the clip: the frames it covers are the frames the legacy
+      // document gave the clip. Anything else would let a migration lengthen
+      // or reorder the work under the name of a replacement.
+      const outputStart = frameOf(video.start, num, den);
+      const outputEnd = frameOf(video.start + video.duration, num, den);
       const [start, end] = stand.frames;
-      clips.push({
+      if (start !== outputStart || end !== outputEnd) {
+        editorFailure(
+          "NEEDS_RECONCILIATION",
+          `预渲染片段 ${video.id} 的输出区间 [${start},${end}) 与旧工程中该片段的位置 ` +
+            `[${outputStart},${outputEnd}) 不一致；预渲染只替换画面来源，不移动片段`,
+        );
+      }
+      // The source interval is in the rendered asset's own time base, exactly
+      // as it is for any other clip: a rendering is a piece of media, not a
+      // count of frames. What it has to cover is the same span of time the
+      // clip occupies in the program, so the two durations are compared in
+      // seconds, cross-multiplied on integers. A rendering that covers a
+      // different span would silently retime the clip, and an interval that
+      // covers only a tick or two of a frame would freeze the picture on one
+      // source frame for the whole clip.
+      const [from, to] = stand.sourcePts;
+      const sourceLength = BigInt(to) - BigInt(from);
+      const outputLength = BigInt(outputEnd - outputStart);
+      if (sourceLength <= 0n || outputLength <= 0n) {
+        editorFailure("INVALID_ARGUMENT", `预渲染片段 ${video.id} 的源区间或输出区间为空`);
+      }
+      const [tbNum, tbDen] = asset.videoTimeBase;
+      // sourceLength * tbNum / tbDen seconds must equal outputLength * den / num seconds.
+      const sourceSpan = sourceLength * BigInt(tbNum) * BigInt(num);
+      const outputSpan = outputLength * BigInt(den) * BigInt(tbDen);
+      if (sourceSpan !== outputSpan) {
+        editorFailure(
+          "NEEDS_RECONCILIATION",
+          `预渲染片段 ${video.id} 的源区间 ${sourceLength.toString()} tick（素材时基 ${tbNum}/${tbDen}）` +
+            `与它在成片中的 ${outputLength.toString()} 帧（${num}/${den}）时长不同；` +
+            "预渲染只替换画面来源，不改变片段的时长",
+        );
+      }
+      // The native model requires a clip to consume its source interval
+      // exactly, so the step is the source length over the output length. The
+      // two are in different units, which is exactly why it is a ratio.
+      const rendered: Record<string, unknown> = {
         id: `legacy-${video.id}`,
         assetId: asset.id,
         sourcePts: [formatExactInteger(BigInt(from)), formatExactInteger(BigInt(to))],
-        frames: [start, end],
-      });
+        frames: [outputStart, outputEnd],
+      };
+      if (sourceLength !== outputLength) {
+        const divisor = gcd(sourceLength, outputLength);
+        rendered.speed = [Number(sourceLength / divisor), Number(outputLength / divisor)];
+      }
+      clips.push(rendered);
       losses.push({ subject: `片段 ${video.id}`, lost: stand.lostEditability });
       continue;
     }

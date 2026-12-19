@@ -384,7 +384,10 @@ describe("executing a migration creates a native project", () => {
       project: PROJECT, name: "预渲染",
       prerendered: [{
         legacyClip: 10, subject: "序列 7 视频轨 1 转场 dissolve", assetId: "R",
-        sourcePts: [0, 20], frames: [0, 20],
+        // Twenty output frames at 24000/1001, in the rendered asset's own
+        // 1/24000 time base: twenty source frames of 1001 ticks each. A
+        // rendering is media, so its interval is measured in its own ticks.
+        sourcePts: [0, 20020], frames: [0, 20],
         lostEditability: "溶解转场已烘焙进画面，无法再调整",
       }],
     });
@@ -399,6 +402,44 @@ describe("executing a migration creates a native project", () => {
       project: PROJECT, name: "无依据",
       prerendered: [{
         legacyClip: 10, subject: "报告里没有这一项", assetId: "A",
+        sourcePts: [0, 20020], frames: [0, 20], lostEditability: "无",
+      }],
+    })).rejects.toMatchObject({ code: "NEEDS_RECONCILIATION" });
+  });
+
+  it("refuses a prerender that would move the clip it replaces", async () => {
+    // The protocol is where a caller supplies these numbers, so the rule that a
+    // rendering replaces a source rather than moving a clip is checked here too.
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    seq.video_tracks[0].transitions = [{ effect: "dissolve" }];
+    const changed = new TextEncoder().encode(JSON.stringify(raw));
+    const withPrerender = nativeDispatcher(service, async () => ({
+      document: changed, hash: sha256Bytes(changed), legacyAssets: [],
+      assets: [...ASSETS, { id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const }],
+    }), backup);
+    await expect(withPrerender(owner(), "native.migration.execute", {
+      project: PROJECT, name: "挪位",
+      prerendered: [{
+        legacyClip: 10, subject: "序列 7 视频轨 1 转场 dissolve", assetId: "R",
+        sourcePts: [0, 20020], frames: [100, 120], lostEditability: "无",
+      }],
+    })).rejects.toMatchObject({ code: "NEEDS_RECONCILIATION" });
+  });
+
+  it("refuses a prerender whose source interval is measured in frames", async () => {
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    seq.video_tracks[0].transitions = [{ effect: "dissolve" }];
+    const changed = new TextEncoder().encode(JSON.stringify(raw));
+    const withPrerender = nativeDispatcher(service, async () => ({
+      document: changed, hash: sha256Bytes(changed), legacyAssets: [],
+      assets: [...ASSETS, { id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const }],
+    }), backup);
+    await expect(withPrerender(owner(), "native.migration.execute", {
+      project: PROJECT, name: "帧当 tick",
+      prerendered: [{
+        legacyClip: 10, subject: "序列 7 视频轨 1 转场 dissolve", assetId: "R",
         sourcePts: [0, 20], frames: [0, 20], lostEditability: "无",
       }],
     })).rejects.toMatchObject({ code: "NEEDS_RECONCILIATION" });

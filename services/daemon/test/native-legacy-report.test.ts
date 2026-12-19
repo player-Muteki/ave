@@ -230,6 +230,146 @@ describe("a report names what the native chain would lose", () => {
     expect(entries.some(entry => entry.reason.includes("黑场"))).toBe(true);
   });
 
+  it("reports black before the first clip, which the engine also renders", () => {
+    // Measured against the engine: ten frames of leading black make its
+    // sequence fifty frames long, and a native project cannot render a frame
+    // nothing covers at all.
+    const document = real();
+    const sequence = sequenceOf(document);
+    for (const track of [sequence.video_tracks, sequence.audio_tracks]) {
+      for (const t of track) for (const c of t.items) c.start += 10594584000 * 10;
+    }
+    const entries = reportOf(document).entries;
+    const gap = entries.find(entry => entry.reason.includes("黑场"));
+    expect(gap, "a leading gap must be reported").toBeDefined();
+    expect(gap!.category).toBe("unsupported");
+    expect(gap!.subject).toContain("[0,");
+  });
+
+  it("reports a clip boundary that is not on a frame", () => {
+    // Measured: a clip starting half a frame late puts its first sound half a
+    // frame in and makes the sequence a frame longer.
+    const document = real();
+    const sequence = sequenceOf(document);
+    for (const track of [sequence.video_tracks, sequence.audio_tracks]) {
+      for (const t of track) for (const c of t.items) c.start += 10594584000 / 2;
+    }
+    const clips = reportOf(document).entries.filter(entry => entry.kind === "clip");
+    expect(clips.every(entry => entry.category === "unsupported")).toBe(true);
+    expect(clips[0]!.reason).toContain("整帧");
+  });
+
+  it("reports a clip whose start alone is off a frame", () => {
+    // Only the start moves, and the clip after it moves with it so nothing
+    // overlaps: the two boundaries have to be judged separately.
+    const document = real();
+    const sequence = sequenceOf(document);
+    for (const track of [sequence.video_tracks, sequence.audio_tracks]) {
+      for (const t of track) for (const c of t.items) {
+        if (c.id === 13 || c.id === 14) c.start += 1;
+      }
+    }
+    const clips = reportOf(document).entries.filter(entry => entry.kind === "clip");
+    const moved = clips.find(entry => entry.subject.endsWith("片段 13"))!;
+    expect(moved.category).toBe("unsupported");
+    expect(moved.reason).toContain("起点不在整帧上");
+    // The clip that did not move is still exact.
+    expect(clips.find(entry => entry.subject.endsWith("片段 10"))!.category).toBe("exact");
+  });
+
+  it("reports a clip whose end alone is off a frame", () => {
+    const document = real();
+    const sequence = sequenceOf(document);
+    for (const track of [sequence.video_tracks, sequence.audio_tracks]) {
+      for (const t of track) for (const c of t.items) {
+        if (c.id === 10 || c.id === 11) c.duration -= 1;
+      }
+    }
+    const clips = reportOf(document).entries.filter(entry => entry.kind === "clip");
+    const shortened = clips.find(entry => entry.subject.endsWith("片段 10"))!;
+    expect(shortened.category).toBe("unsupported");
+    expect(shortened.reason).toContain("终点不在整帧上");
+  });
+
+  it("reports two clips sharing one number", () => {
+    // The engine accepts duplicate clip numbers and renders both; a native
+    // project names each clip for its legacy number, so they would collide.
+    const document = real();
+    const sequence = sequenceOf(document);
+    const media = Object.values<any>(document.project.items).find(item => item?.kind?.Media);
+    media.kind.Media.info.audio_streams = [];
+    const clone = JSON.parse(JSON.stringify(sequence.video_tracks[0].items[0]));
+    clone.start = 105945840000 * 4;
+    clone.link = null;
+    sequence.video_tracks[1].items.push(clone);
+    const entries = reportOf(document).entries;
+    const duplicate = entries.find(entry => entry.subject.includes("片段编号"));
+    expect(duplicate, "a duplicate clip number must be reported").toBeDefined();
+    expect(duplicate!.category).toBe("unsupported");
+  });
+
+  it("reports a marker that cannot become a native marker", () => {
+    // Each of these was measured against the engine, which keeps all of them.
+    const cases: { name: string; change: (marker: Record<string, any>) => void; reason: string }[] = [
+      { name: "zero length", change: m => { m.duration = 0; }, reason: "单点标记" },
+      { name: "negative length", change: m => { m.duration = -10594584000; }, reason: "为负" },
+      { name: "past the end", change: m => { m.start = 105945840000 * 10; }, reason: "超出成片" },
+    ];
+    for (const item of cases) {
+      const document = real();
+      item.change(sequenceOf(document).markers[0]);
+      const marker = reportOf(document).entries.find(entry => entry.subject.includes("标记"));
+      expect(marker, item.name).toBeDefined();
+      expect(marker!.category, item.name).toBe("unsupported");
+      expect(marker!.reason, item.name).toContain(item.reason);
+    }
+  });
+
+  it("reports two markers sharing one number", () => {
+    const document = real();
+    const sequence = sequenceOf(document);
+    sequence.markers.push({ ...sequence.markers[0] });
+    const markers = reportOf(document).entries.filter(entry => entry.subject.includes("标记"));
+    expect(markers).toHaveLength(2);
+    expect(markers.every(entry => entry.category === "unsupported")).toBe(true);
+    expect(markers[0]!.reason).toContain("共用编号");
+  });
+
+  it("reports a colour pipeline the native chain does not composite in", () => {
+    // Measured: wide gamut and a different working space each render different
+    // pixels from the same source.
+    for (const change of [
+      (color: Record<string, any>) => { color.wide_gamut = true; },
+      (color: Record<string, any>) => { color.working = "Rec2100Pq"; },
+      (color: Record<string, any>) => { color.auto_tone_map = false; },
+    ]) {
+      const document = real();
+      change(sequenceOf(document).settings.color);
+      const entry = reportOf(document).entries.find(item => item.subject.includes("色彩设置"));
+      expect(entry, JSON.stringify(change)).toBeDefined();
+      expect(entry!.category).toBe("unsupported");
+    }
+  });
+
+  it("leaves the fixture's own colour pipeline alone", () => {
+    const entries = analyseLegacy(fixture, sha256Bytes(fixture)).entries;
+    expect(entries.some(entry => entry.subject.includes("色彩设置"))).toBe(false);
+  });
+
+  it("reports a start timecode and a drop-frame count as decisions, not losses", () => {
+    // Measured: neither changes a pixel, but both change what an interchange
+    // document calls the frames.
+    const document = real();
+    const sequence = sequenceOf(document);
+    sequence.start_timecode = 24 * 3600;
+    sequence.settings.drop_frame = true;
+    const entries = reportOf(document).entries;
+    const timecode = entries.find(entry => entry.subject.includes("起始时间码"));
+    const drop = entries.find(entry => entry.subject.includes("丢帧时间码"));
+    expect(timecode!.category).toBe("needs_choice");
+    expect(drop!.category).toBe("needs_choice");
+  });
+
   it("reports an item whose id disagrees with its key", () => {
     const document = real();
     document.project.items["9"] = { id: 42, kind: {} };

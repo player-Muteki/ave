@@ -18,6 +18,7 @@
  */
 import { z } from "zod";
 import { editorFailure } from "@ave/contracts";
+import { isFrameBoundary } from "./legacy-time.js";
 
 /** A parameter: a value, and the keyframes that animate it. */
 const legacyParam = z.looseObject({
@@ -105,6 +106,14 @@ const legacyItem = z.looseObject({
         frame_rate: z.looseObject({ num: z.int(), den: z.int() }).optional(),
         par: z.array(z.number()).nullable().optional(),
         sample_rate: z.int().nullable().optional(),
+        /** The colour pipeline the legacy engine composites in. */
+        color: z.looseObject({
+          working: z.string().optional(),
+          wide_gamut: z.boolean().optional(),
+          auto_tone_map: z.boolean().optional(),
+        }).nullable().optional(),
+        /** How time is counted for display and for interchange documents. */
+        drop_frame: z.boolean().optional(),
       }).optional(),
       video_tracks: z.array(legacyTrack).optional(),
       audio_tracks: z.array(legacyTrack).optional(),
@@ -122,6 +131,8 @@ const legacyItem = z.looseObject({
         start: z.int().optional(),
         duration: z.int().optional(),
       })).nullable().optional(),
+      /** The timecode of the first frame, in frames. */
+      start_timecode: z.int().optional(),
       mark_in: z.number().nullable().optional(),
       mark_out: z.number().nullable().optional(),
       work_area: z.unknown().optional(),
@@ -354,6 +365,52 @@ export function analyseLegacy(bytes: Uint8Array, sourceSha256: string): Migratio
     }
     const label = `序列 ${item.id}`;
 
+    // The colour pipeline decides what the engine writes to every pixel.
+    // Measured against it: compositing in a wide gamut or in a different
+    // working space produces a different picture from the same source, and the
+    // native chain composites in Rec. 709 without tone mapping.
+    const colour = settings?.color;
+    if (colour) {
+      const differences: string[] = [];
+      if (colour.working !== undefined && colour.working !== "Rec709") {
+        differences.push(`工作色彩空间是 ${colour.working}，原生链路按 Rec. 709 合成`);
+      }
+      if (colour.wide_gamut === true) {
+        differences.push("在广色域中合成，原生链路按 BT. 709 合成");
+      }
+      if (colour.auto_tone_map === false) {
+        differences.push("关闭了自动色调映射，原生链路没有色调映射");
+      }
+      if (differences.length) {
+        entries.push({
+          subject: `${label} 色彩设置`, kind: "reference", category: "unsupported",
+          reason: differences.join("；") + "；同一素材会渲染出不同的画面",
+          decision: "在旧环境中预渲染为附带原始来源的素材，或保留旧工程",
+        });
+      }
+    }
+    // A start timecode does not change the picture, but it does change what an
+    // interchange document says the program's first frame is called. Measured:
+    // the engine writes it into every record timecode of an EDL, and the native
+    // chain writes timecodes from zero.
+    if (sequence.start_timecode !== undefined && sequence.start_timecode !== 0) {
+      entries.push({
+        subject: `${label} 起始时间码`, kind: "reference", category: "needs_choice",
+        reason: `旧工程的起始时间码是 ${sequence.start_timecode} 帧；原生交换文档从零起算时间码`,
+        decision: "接受交换文档中的时间码从零起算（成片不变），或保留旧工程",
+      });
+    }
+    // Drop-frame timecode only renumbers frames for display and for
+    // interchange documents; the frames themselves are unchanged. The native
+    // chain writes non-drop timecode, so this is the same kind of decision.
+    if (settings?.drop_frame === true) {
+      entries.push({
+        subject: `${label} 丢帧时间码`, kind: "reference", category: "needs_choice",
+        reason: "旧工程按丢帧时间码显示与写出交换文档；原生链路一律写非丢帧时间码",
+        decision: "接受交换文档使用非丢帧时间码（成片不变），或保留旧工程",
+      });
+    }
+
     if (settings?.par && !sameValue(settings.par, [1, 1])) {
       entries.push({
         subject: `${label} 像素宽高比`, kind: "reference", category: "unsupported",
@@ -479,9 +536,14 @@ export function analyseLegacy(bytes: Uint8Array, sourceSha256: string): Migratio
       covered.push({ id: clip.id, start: clip.start, end: clip.start + clip.duration, kind: "音频" });
     }
     covered.sort((a, b) => a.start - b.start);
-    let gap = covered.length ? covered[0]!.start : 0;
+    // The engine renders everything before the first clip as black too, so a
+    // project whose first clip starts late has the same hole at its head as
+    // one with a hole in the middle. Measured: ten frames of leading black
+    // made the engine's sequence fifty frames long, and a native project
+    // cannot render a frame nothing covers at all.
+    let gap = 0;
     for (const current of covered) {
-      if (current.start > gap && current.start > 0) {
+      if (current.start > gap) {
         entries.push({
           subject: `${label} 区间 [${gap}, ${current.start})`, kind: "reference", category: "unsupported",
           reason: "旧工程在这里渲染黑场；原生渲染计划遇到没有片段覆盖的帧会拒绝执行",
@@ -496,6 +558,25 @@ export function analyseLegacy(bytes: Uint8Array, sourceSha256: string): Migratio
         });
       }
       if (current.end > gap) gap = current.end;
+    }
+
+    // A native project identifies every object by a name derived from the
+    // legacy number, so two legacy objects sharing a number would collide into
+    // one native object. The legacy engine accepts duplicate clip numbers and
+    // renders both; a migration has to say so rather than fail later with a
+    // message about the native model.
+    const clipNumbers = new Map<number, number>();
+    for (const clip of [...videoClips, ...audioClips]) {
+      clipNumbers.set(clip.id, (clipNumbers.get(clip.id) ?? 0) + 1);
+    }
+    for (const [id, count] of clipNumbers) {
+      if (count > 1) {
+        entries.push({
+          subject: `${label} 片段编号 ${id}`, kind: "reference", category: "unsupported",
+          reason: `旧工程有 ${count} 个片段共用编号 ${id}；原生工程按编号命名片段，重号会合并或丢失其中一个`,
+          decision: "在旧环境中预渲染为附带原始来源的素材，或保留旧工程",
+        });
+      }
     }
 
     for (const { track, kind } of tracks) {
@@ -559,6 +640,17 @@ export function analyseLegacy(bytes: Uint8Array, sourceSha256: string): Migratio
           blockers.push("片段缺少位置、时长或源区间");
         } else if (clip.duration <= 0) {
           blockers.push("片段时长不是正数");
+        } else {
+          // A native clip sits on whole frames. Measured against the engine: a
+          // clip starting half a frame late put its first sound half a frame in
+          // and made the sequence one frame longer, so flooring the boundary
+          // would move both the picture and the sound.
+          if (!isFrameBoundary(clip.start, rate.num, rate.den)) {
+            blockers.push("片段起点不在整帧上；原生工程只能按整帧放置，舍入会移动画面与声音");
+          }
+          if (!isFrameBoundary(clip.start + clip.duration, rate.num, rate.den)) {
+            blockers.push("片段终点不在整帧上；原生工程只能按整帧放置，舍入会移动画面与声音");
+          }
         }
         const speed = clip.speed ?? 1;
         if (!Number.isFinite(speed) || speed <= 0) blockers.push(`变速 ${String(speed)} 不是正的有限值`);
@@ -689,12 +781,53 @@ export function analyseLegacy(bytes: Uint8Array, sourceSha256: string): Migratio
       }
     }
 
+    // A marker becomes a native marker named for its legacy number, over a
+    // half-open output range. Each of these is something the native model
+    // cannot hold, and each was measured against the engine: it keeps a
+    // zero-length marker as a point, keeps a marker past the end of the work,
+    // and accepts two markers sharing a number.
+    const programEnd = covered.reduce((end, clip) => (clip.end > end ? clip.end : end), 0);
+    const markerNumbers = new Map<string, number>();
     for (const marker of sequence.markers ?? []) {
-      entries.push({
-        subject: `${label} 标记 ${marker.id ?? "未知"}`,
-        kind: "reference", category: "exact",
-        reason: "标记锚定在成片位置，原生标记同样按输出区间记录",
-      });
+      const key = String(marker.id ?? "未知");
+      markerNumbers.set(key, (markerNumbers.get(key) ?? 0) + 1);
+    }
+    for (const marker of sequence.markers ?? []) {
+      const subject = `${label} 标记 ${marker.id ?? "未知"}`;
+      const reasons: string[] = [];
+      if (marker.id === undefined || marker.id === null) {
+        reasons.push("标记没有编号，原生标记需要可区分的名字");
+      } else if ((markerNumbers.get(String(marker.id)) ?? 0) > 1) {
+        reasons.push(`旧工程有多个标记共用编号 ${marker.id}；原生标记按编号命名，重号会合并或丢失`);
+      }
+      if (marker.start === undefined || marker.start === null) {
+        reasons.push("标记没有起点，无法确定它锚定的位置");
+      } else {
+        const duration = marker.duration ?? 0;
+        if (duration < 0) {
+          reasons.push(`标记时长为负（${duration}）；原生标记是半开区间，负时长没有对应表示`);
+        } else if (duration === 0) {
+          // The engine keeps a zero-length marker as a point and writes it to
+          // an interchange document as one timecode. A native marker covers a
+          // non-empty range, so carrying it would turn a point into a frame.
+          reasons.push("标记时长为零，是旧工程中的单点标记；原生标记必须覆盖非空区间");
+        }
+        if (marker.start + Math.max(duration, 0) > programEnd) {
+          reasons.push(
+            `标记超出成片结尾 ${programEnd}；原生工程不允许指向成片之外的标记`,
+          );
+        }
+      }
+      entries.push(reasons.length
+        ? {
+          subject, kind: "reference", category: "unsupported",
+          reason: reasons.join("；"),
+          decision: "保留旧工程，或接受该标记不进入原生工程",
+        }
+        : {
+          subject, kind: "reference", category: "exact",
+          reason: "标记锚定在成片位置，原生标记同样按输出区间记录",
+        });
     }
   }
 

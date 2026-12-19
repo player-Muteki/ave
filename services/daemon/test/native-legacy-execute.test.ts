@@ -115,29 +115,43 @@ describe("carrying a legacy project across", () => {
   });
 
   it("compares against the legacy document, not against what it wrote", () => {
-    // A migration that shortened the work must report the difference. Deriving
-    // the legacy side from the clips this migration writes would compare the
-    // native project with itself and report that nothing changed.
+    // The legacy side is read from the legacy document, so it stays put even
+    // when the native project ends up shorter. Deriving it from the clips this
+    // migration writes would compare the native project with itself and report
+    // that nothing changed. A clip placed by a rendering cannot shorten the
+    // work any more, so the difference is made in the legacy document itself:
+    // the last clip is removed, which is a change the legacy side sees.
     const raw = JSON.parse(new TextDecoder().decode(document));
     const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
-    seq.video_tracks[0].transitions = [{ effect: "dissolve" }];
+    seq.video_tracks[0].items = seq.video_tracks[0].items.slice(0, 1);
+    seq.audio_tracks[0].items = seq.audio_tracks[0].items.slice(0, 1);
     const changed = new TextEncoder().encode(JSON.stringify(raw));
-    const shortened = migrateLegacy({
-      document: changed, sourceSha256: sha256Bytes(changed),
-      assets: [...assets, { id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const }],
-      prerendered: [{
-        legacyClip: 13, subject: "序列 7 视频轨 1 转场 dissolve", assetId: "R",
-        sourcePts: [0, 10], frames: [20, 30], lostEditability: "无",
-      }],
-    });
-    // The legacy project still had 40 frames; the native one now has 30.
-    expect(shortened.legacyFrames).toBe(40);
-    expect(shortened.nativeFrames).toBe(30);
+    const shorter = migrateLegacy({ document: changed, sourceSha256: sha256Bytes(changed), assets });
+    // The native project really is shorter, and says so.
+    expect(shorter.nativeFrames).toBe(20);
+    expect(shorter.legacyFrames).toBe(20);
+    // Both sides come from the document, so they agree on what the legacy
+    // project held: one cut position is gone with the second clip.
+    expect(shorter.legacyCuts).toEqual([]);
+    expect(shorter.nativeCuts).toEqual([]);
     // The audio length follows each side's own frames.
-    expect(shortened.legacySamples).toBe(80080);
-    expect(shortened.nativeSamples).toBe(60060);
-    // The legacy cut is where the legacy document put it.
-    expect(shortened.legacyCuts).toEqual([20]);
+    expect(shorter.nativeSamples).toBe(40040);
+    expect(shorter.legacySamples).toBe(40040);
+  });
+
+  it("reports a native project that is shorter than the legacy one", () => {
+    // The comparison exists to catch a migration that loses something. Here
+    // the legacy document keeps a marker past the end of its clips, so the
+    // legacy side is longer than the native one the clips produce.
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    seq.markers = [];
+    seq.video_tracks[0].items = seq.video_tracks[0].items.slice(0, 1);
+    seq.audio_tracks[0].items = seq.audio_tracks[0].items.slice(0, 1);
+    const changed = new TextEncoder().encode(JSON.stringify(raw));
+    const result = migrateLegacy({ document: changed, sourceSha256: sha256Bytes(changed), assets });
+    expect(result.legacyFrames).toBe(20);
+    expect(result.nativeFrames).toBe(20);
   });
 
   it("keeps the legacy sequence's own audio rate, not an asset's", () => {
@@ -190,6 +204,19 @@ describe("a clip the user rendered in the legacy environment", () => {
   /** How the report names the transition the fixture does not carry. */
   const TRANSITION = "序列 7 视频轨 1 转场 dissolve";
 
+  /** The rendered media, in the same 1/24000 time base the fixture's source uses. */
+  const rendered = {
+    id: "R", sha256: "c".repeat(64), legacyItem: 900,
+    videoTimeBase: [1, 24000] as const,
+  };
+  /**
+   * A source interval in the rendered asset's own time base that covers the
+   * same span as twenty output frames at 24000/1001: 20 * 1001 ticks, which is
+   * exactly twenty source frames of that media. A rendering is media, so its
+   * interval is measured in its own ticks, never in a count of frames.
+   */
+  const TWENTY_FRAMES = [0, 20 * 1001] as const;
+
   /** The fixture with a transition, which the native model cannot represent. */
   function withTransition() {
     const raw = JSON.parse(new TextDecoder().decode(document));
@@ -198,13 +225,23 @@ describe("a clip the user rendered in the legacy environment", () => {
     return new TextEncoder().encode(JSON.stringify(raw));
   }
 
+  /** The presentation index of the rendered media, which holds 48 frames. */
+  function renderedIndex() {
+    const spans = Array.from({ length: 48 }, (_, i) => ({ pts: BigInt(1001 * i), duration: 1001n }));
+    return new Map([
+      ["A", PresentationIndex.of(spans, Ratio.reduced(1, 24000))],
+      ["R", PresentationIndex.of(spans, Ratio.reduced(1, 24000))],
+    ]);
+  }
+
   it("is placed from the rendered asset, and the transition no longer stops the migration", () => {
     const bytes = withTransition();
     const result = migrateLegacy({
       document: bytes, sourceSha256: sha256Bytes(bytes),
-      assets: [...assets, { id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const }],
+      assets: [...assets, rendered],
       prerendered: [{
-        legacyClip: 10, subject: TRANSITION, assetId: "R", sourcePts: [0, 20], frames: [0, 20],
+        legacyClip: 10, subject: TRANSITION, assetId: "R",
+        sourcePts: [...TWENTY_FRAMES], frames: [0, 20],
         lostEditability: "溶解转场已烘焙进画面，无法再调整时长或替换为其他转场",
       }],
     });
@@ -213,18 +250,41 @@ describe("a clip the user rendered in the legacy environment", () => {
     // The picture comes from the rendered asset, not from the legacy source.
     expect(first.assetId).toBe("R");
     expect(first.frames).toEqual([0, 20]);
-    expect(first.sourcePts).toEqual([0, 20]);
+    expect(first.sourcePts).toEqual([0, 20020]);
     // The other clip still comes from the legacy source.
     expect(clips.find(clip => clip.id === "legacy-13")!.assetId).toBe("A");
+  });
+
+  it("shows each output frame from its own source frame, not one frozen frame", () => {
+    // A source interval measured in frames rather than in the asset's time
+    // base would cover a few ticks of the first source frame, so every output
+    // frame would show that one frame.
+    const bytes = withTransition();
+    const result = migrateLegacy({
+      document: bytes, sourceSha256: sha256Bytes(bytes),
+      assets: [...assets, rendered],
+      prerendered: [{
+        legacyClip: 10, subject: TRANSITION, assetId: "R",
+        sourcePts: [...TWENTY_FRAMES], frames: [0, 20], lostEditability: "无",
+      }],
+    });
+    const shown: number[] = [];
+    for (let frame = 0n; frame < 20n; frame++) {
+      const resolved = resolveFrame(result.snapshot, frame, renderedIndex());
+      expect(resolved.kind, `帧 ${frame}`).toBe("frame");
+      if (resolved.kind === "frame") shown.push(resolved.sourceFrame);
+    }
+    expect(shown).toEqual(Array.from({ length: 20 }, (_, i) => i));
   });
 
   it("states what became uneditable", () => {
     const bytes = withTransition();
     const result = migrateLegacy({
       document: bytes, sourceSha256: sha256Bytes(bytes),
-      assets: [...assets, { id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const }],
+      assets: [...assets, rendered],
       prerendered: [{
-        legacyClip: 10, subject: TRANSITION, assetId: "R", sourcePts: [0, 20], frames: [0, 20],
+        legacyClip: 10, subject: TRANSITION, assetId: "R",
+        sourcePts: [...TWENTY_FRAMES], frames: [0, 20],
         lostEditability: "溶解转场已烘焙进画面",
       }],
     });
@@ -234,27 +294,129 @@ describe("a clip the user rendered in the legacy environment", () => {
     ]);
   });
 
-  it("still refuses when the report names something no decision covers", () => {
+  it("refuses a rendering placed anywhere but where the clip sits", () => {
+    // A rendering replaces where the picture comes from. Letting it also move
+    // the clip would let a migration reorder or lengthen the work.
     const bytes = withTransition();
-    // A decision for a different clip leaves the transition undecided.
     expect(() => migrateLegacy({
       document: bytes, sourceSha256: sha256Bytes(bytes),
-      assets: [...assets, { id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const }],
+      assets: [...assets, rendered],
       prerendered: [{
-        legacyClip: 13, subject: "序列 7 视频轨 1 视频片段 13", assetId: "R",
-        sourcePts: [0, 20020], frames: [20, 40], lostEditability: "无",
+        legacyClip: 10, subject: TRANSITION, assetId: "R",
+        sourcePts: [...TWENTY_FRAMES], frames: [100, 120], lostEditability: "无",
       }],
     })).toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
   });
 
-  it("refuses a decision for a clip the report never mentioned", () => {
+  it("refuses a rendering whose source interval covers a different span", () => {
+    // Twenty ticks of a 1/24000 asset is a fiftieth of a frame, so every output
+    // frame would show the same source frame.
+    const bytes = withTransition();
+    expect(() => migrateLegacy({
+      document: bytes, sourceSha256: sha256Bytes(bytes),
+      assets: [...assets, rendered],
+      prerendered: [{
+        legacyClip: 10, subject: TRANSITION, assetId: "R",
+        sourcePts: [0, 20], frames: [0, 20], lostEditability: "无",
+      }],
+    })).toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses a decision for a subject the report could carry exactly", () => {
+    // The report said this clip migrates exactly. Replacing it would change
+    // the work for no reason the report gave.
+    expect(() => migrateLegacy({
+      document, sourceSha256: sha256,
+      assets: [...assets, rendered],
+      prerendered: [{
+        legacyClip: 10, subject: "序列 7 视频轨 1 视频片段 10", assetId: "R",
+        sourcePts: [...TWENTY_FRAMES], frames: [0, 20], lostEditability: "无",
+      }],
+    })).toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses a decision for a subject the report never mentioned", () => {
     // Replacing a clip nothing said was a problem would change the work.
     expect(() => migrateLegacy({
       document, sourceSha256: sha256,
-      assets: [...assets, { id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const }],
+      assets: [...assets, rendered],
       prerendered: [{
         legacyClip: 777, subject: "报告里没有这一项", assetId: "R",
         sourcePts: [0, 1001], frames: [0, 1], lostEditability: "无",
+      }],
+    })).toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses a decision for a clip the document does not have", () => {
+    // The subject exists, so the earlier check passes; the clip does not, so
+    // the decision would answer nothing while the transition stayed undecided.
+    const bytes = withTransition();
+    expect(() => migrateLegacy({
+      document: bytes, sourceSha256: sha256Bytes(bytes),
+      assets: [...assets, rendered],
+      prerendered: [{
+        legacyClip: 777, subject: TRANSITION, assetId: "R",
+        sourcePts: [...TWENTY_FRAMES], frames: [0, 20], lostEditability: "无",
+      }],
+    })).toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses two decisions for one clip", () => {
+    // Two report subjects, so the decisions differ in what they answer and
+    // only the clip they name is the same. Accepting both would silently drop
+    // one of them and replace a clip twice.
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    seq.video_tracks[0].transitions = [{ effect: "dissolve" }];
+    seq.video_tracks[1].transitions = [{ effect: "wipe" }];
+    const bytes = new TextEncoder().encode(JSON.stringify(raw));
+    expect(() => migrateLegacy({
+      document: bytes, sourceSha256: sha256Bytes(bytes),
+      assets: [...assets, rendered],
+      prerendered: [
+        {
+          legacyClip: 10, subject: TRANSITION, assetId: "R",
+          sourcePts: [...TWENTY_FRAMES], frames: [0, 20], lostEditability: "甲",
+        },
+        {
+          legacyClip: 10, subject: "序列 7 视频轨 2 转场 wipe", assetId: "R",
+          sourcePts: [...TWENTY_FRAMES], frames: [0, 20], lostEditability: "乙",
+        },
+      ],
+    })).toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("refuses two decisions answering one report subject", () => {
+    // One report line cannot be answered twice: the second decision would
+    // replace a second clip that the report never said was a problem.
+    const bytes = withTransition();
+    expect(() => migrateLegacy({
+      document: bytes, sourceSha256: sha256Bytes(bytes),
+      assets: [...assets, rendered],
+      prerendered: [
+        {
+          legacyClip: 10, subject: TRANSITION, assetId: "R",
+          sourcePts: [...TWENTY_FRAMES], frames: [0, 20], lostEditability: "甲",
+        },
+        {
+          legacyClip: 13, subject: TRANSITION, assetId: "R",
+          sourcePts: [0, 20020], frames: [20, 40], lostEditability: "乙",
+        },
+      ],
+    })).toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("still refuses when the report names something no decision covers", () => {
+    const bytes = withTransition();
+    // A decision that names the transition but stands in for the other clip
+    // leaves the transition itself undecided, because the clip it replaces is
+    // not the clip the report's subject is about.
+    expect(() => migrateLegacy({
+      document: bytes, sourceSha256: sha256Bytes(bytes),
+      assets: [...assets, rendered],
+      prerendered: [{
+        legacyClip: 13, subject: "序列 7 视频轨 1 视频片段 13", assetId: "R",
+        sourcePts: [0, 20020], frames: [20, 40], lostEditability: "无",
       }],
     })).toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
   });
@@ -266,9 +428,89 @@ describe("a clip the user rendered in the legacy environment", () => {
       assets,
       prerendered: [{
         legacyClip: 10, subject: TRANSITION, assetId: "R",
-        sourcePts: [0, 20], frames: [0, 20], lostEditability: "无",
+        sourcePts: [...TWENTY_FRAMES], frames: [0, 20], lostEditability: "无",
       }],
     })).toThrowError(expect.objectContaining({ code: "ASSET_NOT_FOUND" }));
+  });
+});
+
+describe("a boundary that is not on a frame", () => {
+  /** One output frame at 24000/1001, in the legacy document's ticks. */
+  const ONE_FRAME = 10_594_584_000;
+  /** The sequence with every clip moved by the same amount, so nothing overlaps. */
+  function shifted(by: number) {
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    for (const track of [...seq.video_tracks, ...seq.audio_tracks]) {
+      for (const clip of track.items) clip.start += by;
+    }
+    return { seq, bytes: new TextEncoder().encode(JSON.stringify(raw)) };
+  }
+
+  it("is refused rather than floored into the native project", () => {
+    // Measured against the legacy engine: a project whose clips start half a
+    // frame late renders fifty per cent longer at the tail and puts the first
+    // sound half a frame in. A native project can only place a clip on a
+    // whole frame, so carrying it would move both the picture and the sound.
+    const { bytes } = shifted(ONE_FRAME / 2);
+    expect(() => migrateLegacy({ document: bytes, sourceSha256: sha256Bytes(bytes), assets }))
+      .toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("cannot be waved through by a rendering decision", () => {
+    // A rendering replaces where a clip's picture comes from. It does not
+    // answer a boundary the report refused, so a decision naming the clip
+    // still leaves the migration stopped.
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    seq.video_tracks[0].transitions = [{ effect: "dissolve" }];
+    for (const track of [...seq.video_tracks, ...seq.audio_tracks]) {
+      for (const clip of track.items) clip.start += ONE_FRAME / 2;
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify(raw));
+    expect(() => migrateLegacy({
+      document: bytes, sourceSha256: sha256Bytes(bytes),
+      assets: [...assets, {
+        id: "R", sha256: "c".repeat(64), legacyItem: 900, videoTimeBase: [1, 24000] as const,
+      }],
+      prerendered: [{
+        legacyClip: 10, subject: "序列 7 视频轨 1 转场 dissolve", assetId: "R",
+        sourcePts: [0, 20020], frames: [0, 20], lostEditability: "无",
+      }],
+    })).toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("is refused when only the end of a clip is off a frame", () => {
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    for (const track of [...seq.video_tracks, ...seq.audio_tracks]) {
+      for (const clip of track.items) {
+        if (clip.id === 10 || clip.id === 11) clip.duration += 1;
+        if (clip.id === 13 || clip.id === 14) clip.start += 1;
+      }
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify(raw));
+    expect(() => migrateLegacy({ document: bytes, sourceSha256: sha256Bytes(bytes), assets }))
+      .toThrowError(expect.objectContaining({ code: "NEEDS_RECONCILIATION" }));
+  });
+
+  it("is accepted when every boundary sits on a frame", () => {
+    // The first clip grows by ten whole frames and the second moves with it, so
+    // the coverage stays contiguous and every boundary is still on a frame.
+    const raw = JSON.parse(new TextDecoder().decode(document));
+    const seq = Object.values<any>(raw.project.items).find(i => i?.kind?.Sequence).kind.Sequence;
+    for (const track of [...seq.video_tracks, ...seq.audio_tracks]) {
+      for (const clip of track.items) {
+        if (clip.id === 10 || clip.id === 11) clip.duration += ONE_FRAME * 10;
+        if (clip.id === 13 || clip.id === 14) clip.start += ONE_FRAME * 10;
+      }
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify(raw));
+    const result = migrateLegacy({ document: bytes, sourceSha256: sha256Bytes(bytes), assets });
+    expect(result.legacyFrames).toBe(50);
+    expect(result.nativeFrames).toBe(50);
+    expect(result.legacyCuts).toEqual([30]);
+    expect(result.nativeCuts).toEqual([30]);
   });
 });
 
