@@ -33,6 +33,8 @@ const fixture = new Uint8Array(readFileSync(new URL("./fixtures/legacy-retimed.f
 const real = () => JSON.parse(new TextDecoder().decode(fixture)) as Record<string, any>;
 const sequenceOf = (document: Record<string, any>) =>
   Object.values<any>(document.project.items).find(item => item?.kind?.Sequence).kind.Sequence;
+const mediaOf = (document: Record<string, any>) =>
+  Object.values<any>(document.project.items).find(item => item?.kind?.Media).kind.Media;
 const bytesOf = (document: unknown) => new TextEncoder().encode(JSON.stringify(document));
 const reportOf = (document: unknown) => {
   const bytes = bytesOf(document);
@@ -368,6 +370,47 @@ describe("a report names what the native chain would lose", () => {
     const drop = entries.find(entry => entry.subject.includes("丢帧时间码"));
     expect(timecode!.category).toBe("needs_choice");
     expect(drop!.category).toBe("needs_choice");
+  });
+
+  it("reports an interpretation override that changes the picture", () => {
+    // Measured: overriding a source's pixel aspect ratio or its colour space
+    // changed every frame the engine rendered.
+    const media = () => Object.values<any>(real().project.items).find(item => item?.kind?.Media).kind.Media;
+    for (const change of [
+      (interpret: Record<string, any>) => { interpret.par = [2, 1]; },
+      (interpret: Record<string, any>) => { interpret.color_space = { Rec2100Pq: null }; },
+    ]) {
+      const document = real();
+      change(mediaOf(document).interpret);
+      const entry = reportOf(document).entries.find(item => item.subject.includes("解释覆盖"));
+      expect(entry, JSON.stringify(change)).toBeDefined();
+      expect(entry!.category).toBe("unsupported");
+    }
+  });
+
+  it("reports an interpretation override that changes nothing in the render", () => {
+    // Measured: overriding the frame rate, the alpha handling or the audio
+    // channel map changed no rendered frame and no exported sample.
+    const changes = [
+      (interpret: Record<string, any>) => { interpret.frame_rate = { num: 30000, den: 1001 }; },
+      (interpret: Record<string, any>) => { interpret.ignore_alpha = true; },
+      (interpret: Record<string, any>) => { interpret.invert_alpha = true; },
+      (interpret: Record<string, any>) => { interpret.audio_channels = { format: "Mono", clips: [[0]] }; },
+    ];
+    for (const change of changes) {
+      const document = real();
+      change(mediaOf(document).interpret);
+      const entry = reportOf(document).entries.find(item => item.subject.includes("解释覆盖"));
+      expect(entry, JSON.stringify(change)).toBeDefined();
+      expect(entry!.category, JSON.stringify(change)).toBe("needs_choice");
+      expect(entry!.reason).toContain("不改变渲染结果");
+    }
+  });
+
+  it("leaves the fixture's own interpretation alone", () => {
+    // The fixture carries a neutral interpretation, which changes nothing.
+    const entries = analyseLegacy(fixture, sha256Bytes(fixture)).entries;
+    expect(entries.some(entry => entry.subject.includes("解释覆盖"))).toBe(false);
   });
 
   it("reports an item whose id disagrees with its key", () => {

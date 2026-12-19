@@ -91,6 +91,20 @@ const legacyItem = z.looseObject({
         Generator: z.unknown().optional(),
       }).optional(),
       info: legacyMediaInfo.optional(),
+      /**
+       * How the footage is interpreted, overriding what the file says.
+       *
+       * The overrides that change what the engine renders are read here; the
+       * ones that only change how a source is described are not.
+       */
+      interpret: z.looseObject({
+        par: z.array(z.number()).nullable().optional(),
+        frame_rate: z.looseObject({ num: z.int(), den: z.int() }).nullable().optional(),
+        ignore_alpha: z.boolean().optional(),
+        invert_alpha: z.boolean().optional(),
+        color_space: z.unknown().optional(),
+        audio_channels: z.unknown().optional(),
+      }).nullable().optional(),
       offline: z.boolean().nullable().optional(),
       /** An attached proxy. The original is what a render reads. */
       proxy: z.unknown().optional(),
@@ -314,6 +328,47 @@ export function analyseLegacy(bytes: Uint8Array, sourceSha256: string): Migratio
           decision: "重新链接该素材，或保留旧工程",
         });
         continue;
+      }
+      // An interpretation override changes how the engine reads the file, and
+      // two of them change the picture it renders. Measured against the engine
+      // on a real source: overriding the pixel aspect ratio or the colour
+      // space changed every frame of the render, while overriding the frame
+      // rate, the alpha handling or the audio channel map changed none.
+      const interpret = media.interpret;
+      if (interpret) {
+        const differences: string[] = [];
+        if (interpret.par !== undefined && interpret.par !== null && !sameValue(interpret.par, [1, 1])) {
+          differences.push(`素材按 ${interpret.par.join(":")} 的像素宽高比解释；原生执行层不应用素材的像素宽高比`);
+        }
+        if (interpret.color_space !== undefined && interpret.color_space !== null) {
+          differences.push("素材的色彩空间被覆盖；原生链路按素材自身的色彩描述解码");
+        }
+        if (differences.length) {
+          entries.push({
+            subject: `媒体 ${item.id} 的解释覆盖`, kind: "media", category: "unsupported",
+            reason: differences.join("；") + "；同一文件会渲染出不同的画面",
+            decision: "在旧环境中预渲染为附带原始来源的素材，或保留旧工程",
+          });
+        }
+        // The overrides that changed nothing in the render are still a
+        // difference in how the source is described, and a reader comparing
+        // the two projects needs to see them.
+        const described: string[] = [];
+        if (interpret.frame_rate !== undefined && interpret.frame_rate !== null) {
+          described.push(`帧率按 ${interpret.frame_rate.num}/${interpret.frame_rate.den} 解释`);
+        }
+        if (interpret.ignore_alpha === true) described.push("忽略透明通道");
+        if (interpret.invert_alpha === true) described.push("反转透明通道");
+        if (interpret.audio_channels !== undefined && interpret.audio_channels !== null) {
+          described.push("按自定义声道映射解释");
+        }
+        if (described.length) {
+          entries.push({
+            subject: `媒体 ${item.id} 的解释覆盖`, kind: "media", category: "needs_choice",
+            reason: described.join("；") + "；实测不改变渲染结果，原生工程按文件自身解释素材",
+            decision: "接受失去该解释设置（成片不变），或保留旧工程",
+          });
+        }
       }
       // A legacy media item names a path. The native model references content
       // by hash, so the file has to be present and hashed before it can move.
