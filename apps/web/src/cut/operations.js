@@ -47,6 +47,25 @@ export function splitClip(clipId, atSourcePts) {
   return [{ op: "clip.split", clipId, atSourcePts }];
 }
 
+/** Move a clip to a new half-open frame interval. */
+export function moveClip(clipId, start, end) {
+  if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start || start < 0) {
+    throw new Error("片段区间必须是非空的左闭右开帧区间");
+  }
+  return [{ op: "clip.move", clipId, frames: [start, end] }];
+}
+
+/** Trim a clip's source and output half-open intervals. */
+export function trimClip(clipId, sourceStart, sourceEnd, start, end) {
+  if (!Number.isInteger(sourceStart) || !Number.isInteger(sourceEnd) || sourceEnd <= sourceStart || sourceStart < 0) {
+    throw new Error("源区间必须是非空的左闭右开整数区间");
+  }
+  if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start || start < 0) {
+    throw new Error("片段区间必须是非空的左闭右开帧区间");
+  }
+  return [{ op: "clip.trim", clipId, sourcePts: [sourceStart, sourceEnd], frames: [start, end] }];
+}
+
 /** Delete a clip. */
 export function deleteClip(clipId) {
   return [{ op: "clip.delete", clipId }];

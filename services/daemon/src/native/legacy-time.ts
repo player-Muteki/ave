@@ -25,7 +25,9 @@ export const LEGACY_TICKS_PER_SECOND = 254_016_000_000n;
 export function frameOf(tick: bigint | number, num: number, den: number): number {
   const value = BigInt(tick) * BigInt(num);
   const divisor = LEGACY_TICKS_PER_SECOND * BigInt(den);
-  return Number(value / divisor);
+  const quotient = value / divisor;
+  const remainder = value % divisor;
+  return Number(remainder < 0n ? quotient - 1n : quotient);
 }
 
 /**

@@ -240,6 +240,9 @@ function pairClips(sequence: LegacySequence): { video: LegacyClip; audio?: Legac
   const byLink = new Map<number, LegacyClip>();
   for (const clip of audio) {
     if (clip.link === null || clip.link === undefined) continue;
+    if (byLink.has(clip.link)) {
+      editorFailure("NEEDS_RECONCILIATION", `音频轨道存在重复的 link=${clip.link}，无法确定配对关系`);
+    }
     byLink.set(clip.link, clip);
   }
   return video.map(clip => {

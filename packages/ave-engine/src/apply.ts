@@ -558,16 +558,19 @@ function applyOne(mutable: Mutable, operation: Operation, index: number, options
       return;
     }
     case "audio.gain": {
-      const { clip } = findClip(snapshot, operation.clipId);
+      const { track, clip: before } = findClip(snapshot, operation.clipId);
       const gain = Ratio.reduced(operation.gain[0] as number, operation.gain[1] as number);
       if (gain.compare(Ratio.of(0)) < 0) {
-        throw new ModelError("INVALID_ARGUMENT", `片段 ${clip.id} 的增益不能为负`);
+        throw new ModelError("INVALID_ARGUMENT", `片段 ${before.id} 的增益不能为负`);
       }
-      // The snapshot has no gain field yet; refuse rather than drop the edit.
-      throw new ModelError(
-        "CAPABILITY_UNAVAILABLE",
-        `首版不实现片段增益（${clip.id}）；音频路由字段尚未进入快照`,
-      );
+      const after: Clip = { ...before, gain: [Number(gain.num), Number(gain.den)] };
+      mutable.snapshot = withTrack(snapshot, track.id, t =>
+        t.kind === "linked-av" ? { ...t, clips: t.clips.map(c => (c.id === after.id ? after : c)) } : t);
+      mutable.diff.push({ type: "modify", kind: "clip", id: after.id, trackId: track.id });
+      mutable.anchors.push({ id: after.id, kind: "clip", before: { frames: before.frames }, after: { frames: after.frames } });
+      const { start, end } = intervalOf(after.frames);
+      mutable.affected.push({ start, end, reason: `音频增益 ${after.id}` });
+      return;
     }
   }
 }

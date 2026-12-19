@@ -14,6 +14,7 @@ import { programAt, targetAt, type TargetFrame } from "./monitor.js";
 import { Approval, Button, Composer, Status, type Drafts, type Run, type Session, type Transfer } from "./controls.js";
 import { submitFeedback } from "./feedback.js";
 import { theme, ui } from "./theme.js";
+import { safeForDisplay, type NativeReviewState } from "./native.js";
 
 interface Props {
   host: string;
@@ -22,6 +23,7 @@ interface Props {
   draftKey: string;
   p: Project;
   state: LibraryState;
+  nativeState?: NativeReviewState;
   session: Session;
   operator: boolean;
   online: boolean;
@@ -460,6 +462,17 @@ export function ReviewScreen(props: Props) {
             <Text style={[ui.heading, ui.grow]}>剪辑改动 · {p.changes.length}</Text>
             {p.selfReview && <Text style={p.selfReview === "pass" ? ui.small : ui.warning}>{selfReviewText[p.selfReview]}</Text>}
           </View>
+          {(() => {
+            const safeNative = props.nativeState ? safeForDisplay(props.nativeState) : undefined;
+            if (!safeNative?.project) return null;
+            return <View style={ui.message}>
+              <Text style={ui.small}>原生内核 v{safeNative.project.version} · {safeNative.project.label}（{safeNative.project.actor}）</Text>
+              {safeNative.candidates.length > 0 && <Text style={ui.small}>
+                候选分支 {safeNative.candidates.length} 个{safeNative.candidates.some(c => c.stale) ? " · 存在过期候选" : ""}
+              </Text>}
+              {safeNative.rebuilt && <Text style={ui.warning}>断线后已重新同步最新原生状态</Text>}
+            </View>;
+          })()}
           {!operator && state.decision && <Text style={[ui.small, styles.feedback]}>
             {state.decision.choice === "accept" ? "已采纳此版" : "已提出修改意见"}
           </Text>}

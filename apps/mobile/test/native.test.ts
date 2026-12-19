@@ -44,7 +44,11 @@ function harness(role: "viewer" | "operator" = "viewer", overrides: Record<strin
   const calls: { method: string; params: unknown }[] = [];
   const call = vi.fn(async (method: string, params: unknown) => {
     calls.push({ method, params });
-    if (method === "native.project.get") return project();
+    if (method === "native.project.get") {
+      const id = (params as { project?: string })?.project;
+      if (id && id !== PROJECT) throw new Error("NOT_FOUND");
+      return project();
+    }
     if (method === "native.candidate.list") return [candidate()];
     if (method === "native.candidate.status") return staleReport(false);
     throw new Error(`unexpected ${method}`);
@@ -190,5 +194,17 @@ describe("selecting", () => {
     const before = review.snapshot.project;
     await review.select(PROJECT);
     expect(review.snapshot.project).toBe(before);
+  });
+
+  it("deduplicates repeated event sequence numbers", async () => {
+    const { review, calls } = harness();
+    await review.refresh();
+    const baseline = calls.length;
+    await review.event(5, PROJECT);
+    const afterFirst = calls.length;
+    expect(afterFirst).toBeGreaterThan(baseline);
+    await review.event(5, PROJECT);
+    await review.event(3, PROJECT);
+    expect(calls.length).toBe(afterFirst);
   });
 });

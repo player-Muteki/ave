@@ -2,6 +2,7 @@ import {Studio,Lane} from "./studio.jsx";
 import {Program} from "./program.jsx";
 import {slicePart} from "./sequence.js";
 import { cutSession } from "./cut-session.js";
+import { daemonSession } from "./daemon-session.js";
 import { Collaboration } from "./collaboration.jsx";
 import { useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { EffectForm, joins } from "./cut-effects.jsx";
@@ -65,8 +66,19 @@ export function ManualCut({ manual, setManual, count, ...props }) {
   </>;
 }
 
-function Timeline({ branch, player, clip, time, duration:sourceLength, seek, active, quote, transport,setProgramLength,tick,play,muted }) {
+function Timeline({ branch, player, clip, time, duration:sourceLength, seek, active, quote, transport,setProgramLength,tick,play,muted, daemonCall, projectId, nativeLibrary }) {
   const session=cutSession(branch,clip,sourceLength);
+  const daemonRef = useRef(null);
+  if (daemonCall && projectId && (!daemonRef.current || daemonRef.current.projectId !== projectId)) {
+    daemonRef.current = { projectId, api: daemonSession(daemonCall, projectId) };
+  }
+  const daemon = daemonRef.current?.api;
+  useEffect(() => {
+    if (daemon) void daemon.refresh().catch(() => {});
+  }, [daemon]);
+  useEffect(() => {
+    if (nativeLibrary) nativeLibrary.setViewport({ playhead: time });
+  }, [nativeLibrary, time]);
   const {history,cursor,candidate,compare}=useSyncExternalStore(session.subscribe,session.read);
   const base=history[cursor];
   const shown=candidate && compare ? {...base,...candidate.patch} : base;

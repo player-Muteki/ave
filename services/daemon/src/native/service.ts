@@ -19,7 +19,9 @@ import { clipMappings } from "@ave/project-model";
 import { parseSnapshot, type Snapshot } from "@ave/project-model";
 import { editorFailure } from "@ave/contracts";
 import { DatabaseSync } from "node:sqlite";
-import { Serial } from "../serial.js";
+import { Scheduler } from "./scheduler.js";
+import type { RenderCache } from "./cache.js";
+import { probeCapabilities, type Capabilities } from "./pixelweave.js";
 import { SnapshotStore } from "./snapshot-store.js";
 import { WriterLease } from "./writer-lease.js";
 import { CandidateStore, staleReport, type Candidate, type StaleReport } from "./candidates.js";
@@ -97,7 +99,9 @@ export class NativeProjectService {
   private readonly projects: NativeProjectStore;
   private readonly candidates: CandidateStore;
   private readonly migrations: MigrationRecordStore;
-  private readonly writers = new Serial();
+  private readonly scheduler: Scheduler;
+  private readonly cache?: RenderCache;
+  private readonly pixelweaveExecutable?: string;
   private readonly cas: ContentAddressedStore;
   private readonly staging: Staging;
   private readonly frameIndex: FrameIndex;
@@ -123,8 +127,20 @@ export class NativeProjectService {
    *   because a default would put temporaries wherever the process happened to
    *   start, which is never where they belong.
    */
-  constructor(db: DatabaseSync, cas: ContentAddressedStore, stagingRoot: string) {
+  constructor(
+    db: DatabaseSync,
+    cas: ContentAddressedStore,
+    stagingRoot: string,
+    options: {
+      readonly scheduler?: Scheduler;
+      readonly cache?: RenderCache;
+      readonly pixelweaveExecutable?: string;
+    } = {},
+  ) {
     this.cas = cas;
+    this.scheduler = options.scheduler ?? new Scheduler();
+    this.cache = options.cache;
+    this.pixelweaveExecutable = options.pixelweaveExecutable;
     this.snapshots = new SnapshotStore(cas);
     this.projects = new NativeProjectStore(db);
     this.candidates = new CandidateStore(db);
@@ -133,13 +149,26 @@ export class NativeProjectService {
     this.frameIndex = new FrameIndex(db);
   }
 
+  /** Probe read-only PixelWeave capabilities using daemon-owned binary configuration. */
+  async pixelweaveCapabilities(): Promise<{ available: boolean; capabilities?: Capabilities; reason?: string }> {
+    if (!this.pixelweaveExecutable) {
+      return { available: false, reason: "PixelWeave 未配置可执行路径" };
+    }
+    try {
+      const capabilities = await probeCapabilities({ executable: this.pixelweaveExecutable });
+      return { available: true, capabilities };
+    } catch (error) {
+      return { available: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   /** Create a candidate from the working version, without touching it. */
   async createCandidate(
     projectId: string,
     expectedVersion: number,
     name: string,
   ): Promise<{ candidate: Candidate; view: NativeProjectView }> {
-    return this.writers.run(projectId, async () => {
+    return this.scheduler.write(projectId, async () => {
       const project = this.projects.project(projectId, expectedVersion);
       const branch = this.projects.activeBranch(project);
       const base = this.projects.revision(projectId, branch.head);
@@ -194,7 +223,7 @@ export class NativeProjectService {
     operations: unknown;
     signal?: AbortSignal;
   }): Promise<{ candidate: Candidate; apply: ApplyResult; replayed: boolean }> {
-    return this.writers.run(`${input.project}:candidate:${input.candidate}`, async () => {
+    return this.scheduler.write(`${input.project}:candidate:${input.candidate}`, async () => {
       const candidate = this.candidates.get(input.project, input.candidate);
       if (candidate.status !== "open") {
         editorFailure("WORKFLOW_STATE", `候选已是 ${candidate.status} 状态，不能再修改`);
@@ -324,7 +353,7 @@ export class NativeProjectService {
     expectedVersion: number,
     requestId: string,
   ): Promise<{ view: NativeProjectView; candidate: Candidate }> {
-    return this.writers.run(projectId, async () => {
+    return this.scheduler.write(projectId, async () => {
       const candidate = this.candidates.get(projectId, candidateId);
       if (candidate.status !== "open") {
         editorFailure("WORKFLOW_STATE", `候选已是 ${candidate.status} 状态`);
@@ -389,7 +418,7 @@ export class NativeProjectService {
     expectedVersion: number,
     name: string,
   ): Promise<{ candidate: Candidate; replay: ReplayResult }> {
-    return this.writers.run(projectId, async () => {
+    return this.scheduler.write(projectId, async () => {
       const source = this.candidates.get(projectId, candidateId);
       const project = this.projects.project(projectId, expectedVersion);
       const branch = this.projects.activeBranch(project);
@@ -526,7 +555,7 @@ export class NativeProjectService {
    * re-checked against the subject right before the render, so a request whose
    * inputs moved cannot be approved after the fact.
    */
-  async approveExport(input: { project: string; digest: string; allow: boolean }): Promise<{
+  async approveExport(input: { project: string; digest: string; allow: boolean; signal?: AbortSignal }): Promise<{
     blob: { sha256: string; bytes: string; mediaType: string };
     qa: { decodedFrames: number; video: boolean; audio: boolean; duration: number };
   } | null> {
@@ -577,26 +606,60 @@ export class NativeProjectService {
       indexes,
       ...(request.burnCaptions === undefined ? {} : { burnCaptions: request.burnCaptions }),
     });
-    const delivered = await deliver({
-      plan: renderPlan,
-      projectId: pending.projectId,
-      revision: pending.revision,
-      // The delivery checks the approval against the subject it was granted
-      // for. The plan is what gets rendered; the subject is what was approved.
-      approval,
-      subject: pending.subject,
-      cas: this.cas,
-      staging: this.staging,
-      sources,
-      geometry,
-      assetRates,
+    const mediaType = request.format === "png"
+      ? "image/png"
+      : request.format === "lossless"
+        ? "video/x-matroska"
+        : "video/mp4";
+    const resources = [...new Set(pending.snapshot.assets.map(a => a.sha256))].sort();
+    const specification = JSON.stringify({
+      format: request.format,
+      quality: request.quality ?? null,
+      burnCaptions: request.burnCaptions ?? true,
       sampleRate: Number(pending.snapshot.sequence.audioRate),
-      signal: new AbortController().signal,
     });
+    const cacheInput = { plan: renderPlan, resources, specification };
+    const cached = await this.cache?.lookup(cacheInput);
+    if (cached) {
+      this.pendingExports.delete(input.digest);
+      const framesCount = renderPlan.frames[1] - renderPlan.frames[0];
+      const fps = renderPlan.profile.kind === "frame" ? ([1, 1] as const) : renderPlan.profile.fps;
+      return {
+        blob: { sha256: cached.blob.sha256, bytes: cached.blob.bytes, mediaType: cached.blob.mediaType },
+        qa: {
+          decodedFrames: framesCount,
+          video: true,
+          audio: renderPlan.audio.length > 0 && request.format === "h264",
+          duration: (framesCount * fps[1]) / fps[0],
+        },
+      };
+    }
+
+    const delivered = await this.scheduler.render(
+      renderPlan.digest,
+      childSignal => deliver({
+        plan: renderPlan,
+        projectId: pending.projectId,
+        revision: pending.revision,
+        // The delivery checks the approval against the subject it was granted
+        // for. The plan is what gets rendered; the subject is what was approved.
+        approval,
+        subject: pending.subject,
+        cas: this.cas,
+        staging: this.staging,
+        sources,
+        geometry,
+        assetRates,
+        sampleRate: Number(pending.snapshot.sequence.audioRate),
+        signal: childSignal,
+      }),
+      { key: renderPlan.digest, priority: "background", signal: input.signal },
+    );
     this.pendingExports.delete(input.digest);
     const { readFile } = await import("node:fs/promises");
     const bytes = await readFile(delivered.file);
-    const blob = await this.cas.putBytes(bytes, "video/mp4");
+    const blob = await this.cas.putBytes(bytes, mediaType);
+    await this.cache?.store(cacheInput, blob);
     await this.staging.release(delivered.directory);
     return {
       blob: { sha256: blob.sha256, bytes: blob.bytes, mediaType: blob.mediaType },
@@ -689,7 +752,7 @@ export class NativeProjectService {
 
   /** Discard a candidate. Its revisions stay recorded until collection runs. */
   async discardCandidate(projectId: string, candidateId: string): Promise<Candidate> {
-    return this.writers.run(projectId, async () => {
+    return this.scheduler.write(projectId, async () => {
       return this.candidates.markDiscarded(candidateId);
     });
   }
@@ -853,7 +916,7 @@ export class NativeProjectService {
    * result instead of applying the batch twice.
    */
   async edit(input: NativeEdit): Promise<NativeEditResult> {
-    return this.writers.run(input.project, async () => {
+    return this.scheduler.write(input.project, async () => {
       const target = `${input.project}:${input.branch ?? "active"}`;
       const requestHash = sha256Json({
         baseRevision: input.baseRevision,
@@ -975,7 +1038,7 @@ export class NativeProjectService {
   }
 
   async undo(projectId: string, expectedVersion: number): Promise<NativeProjectView> {
-    return this.writers.run(projectId, async () => {
+    return this.scheduler.write(projectId, async () => {
       const project = this.projects.project(projectId, expectedVersion);
       const branch = this.projects.activeBranch(project);
       const head = this.projects.revision(projectId, branch.head);
@@ -987,7 +1050,7 @@ export class NativeProjectService {
   }
 
   async redo(projectId: string, expectedVersion: number): Promise<NativeProjectView> {
-    return this.writers.run(projectId, async () => {
+    return this.scheduler.write(projectId, async () => {
       const project = this.projects.project(projectId, expectedVersion);
       const branch = this.projects.activeBranch(project);
       const stack = this.projects.redoStack(branch.id);
@@ -1000,7 +1063,7 @@ export class NativeProjectService {
 
   /** Fork a branch at a revision. The new branch does not become active. */
   async fork(projectId: string, expectedVersion: number, name: string, from?: string): Promise<NativeProjectView> {
-    return this.writers.run(projectId, async () => {
+    return this.scheduler.write(projectId, async () => {
       const project = this.projects.project(projectId, expectedVersion);
       const origin = this.projects.activeBranch(project);
       const revision = this.projects.revision(projectId, from ?? origin.head);
@@ -1011,7 +1074,7 @@ export class NativeProjectService {
   }
 
   async switchBranch(projectId: string, expectedVersion: number, branchId: string): Promise<NativeProjectView> {
-    return this.writers.run(projectId, async () => {
+    return this.scheduler.write(projectId, async () => {
       // Read first so a stale version is refused before anything is touched.
       this.projects.project(projectId, expectedVersion);
       const target = this.projects.branch(projectId, branchId);
@@ -1039,7 +1102,7 @@ export class NativeProjectService {
    * only through undo, redo or a forked branch.
    */
   async collectOrphans(options: { dryRun?: boolean } = {}): Promise<{ removedBlobs: number; reclaimedBytes: bigint }> {
-    await this.writers.drain();
+    await this.scheduler.drain();
     const reachable = [
       ...this.projects.reachableSnapshotBlobs().map(blob => blob.sha256),
       ...this.candidates.reachableBlobs().map(blob => blob.sha256),
@@ -1056,6 +1119,6 @@ export class NativeProjectService {
 
   /** Close the write lock. */
   async drain() {
-    await this.writers.drain();
+    await this.scheduler.drain();
   }
 }

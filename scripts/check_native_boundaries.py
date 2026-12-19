@@ -205,7 +205,7 @@ def check() -> list[str]:
     # the v3 dispatcher, which is the only path a client has to it. The legacy
     # v2 dispatcher must still not reach it: a native operation arriving through
     # a legacy command would be a native edit wearing a legacy disguise.
-    adopted = {"services/daemon/src/studio.ts", "services/daemon/src/native-rpc.ts"}
+    adopted = {"services/daemon/src/studio.ts", "services/daemon/src/native-rpc.ts", "services/daemon/src/pi/assistant.ts"}
     for name, specs in imports.items():
         if (name.startswith(native_dir) or name == native_adapter or name in adopted
                 or "test" in name.split("/")):

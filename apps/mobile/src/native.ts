@@ -95,6 +95,7 @@ export class NativeReview {
   private state: NativeReviewState = empty();
   private readonly listeners = new Set<(state: NativeReviewState) => void>();
   private epoch = 0;
+  private lastSeq = 0;
 
   constructor(private readonly call: NativeCall, private readonly role: MobileRole) {}
 
@@ -131,13 +132,14 @@ export class NativeReview {
   async select(projectId: string | undefined) {
     if (projectId === this.state.project?.id) return;
     this.epoch++;
+    this.lastSeq = 0;
     this.set({ project: undefined, candidates: [], stale: new Map(), error: undefined, rebuilt: false });
-    if (projectId) await this.refresh();
+    if (projectId) await this.refresh(projectId);
   }
 
   /** Fetch the whole view, then filter anything sensitive out of it. */
-  async refresh(): Promise<void> {
-    const projectId = this.state.project?.id;
+  async refresh(targetId?: string): Promise<void> {
+    const projectId = targetId ?? this.state.project?.id;
     if (!projectId) return;
     const epoch = this.epoch;
     try {
@@ -192,8 +194,9 @@ export class NativeReview {
   async event(seq: number, projectId: string): Promise<void> {
     // A redelivery after a reconnect must not trigger another fetch.
     if (this.state.project?.id !== projectId) return;
+    if (seq <= this.lastSeq) return;
+    this.lastSeq = seq;
     await this.refresh();
-    void seq;
   }
 
   /** Mark that the view was rebuilt because a gap could not be filled. */

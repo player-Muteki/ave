@@ -16,6 +16,7 @@ import { Conversations } from "./conversations.js";
 import { PiModels, type ModelOptions } from "./models.js";
 import { Scratch } from "./scratch.js";
 import { registerTools, activeTools, type ToolContext } from "./tools.js";
+import { NATIVE_TOOLS, registerNativeTools, type NativeToolContext } from "./native-tools.js";
 import { repository } from "../process.js";
 
 const skillRoot = join(repository, "services", "daemon", "skills");
@@ -67,6 +68,27 @@ export class Assistant {
     const run: Running = { turn, abort: new AbortController(), approvals: new Set() };
     this.running.set(branch, run);
     run.done = this.prompt(run, project, input).finally(() => this.running.delete(branch));
+    return turn;
+  }
+
+  /** Run a Pi turn against a native project's isolated candidate using native_inspect / native_edit. */
+  askNative(params: {
+    readonly projectId: string;
+    readonly candidateId: string;
+    readonly candidateVersion: number;
+    readonly prompt: Prompt;
+    readonly selection?: readonly string[];
+    readonly openNotes?: NativeToolContext["openNotes"];
+    readonly budget?: NativeToolContext["budget"];
+    readonly manualChanges?: NativeToolContext["manualChanges"];
+  }) {
+    const input = PromptSchema.parse(params.prompt);
+    const key = `native:${params.projectId}:${params.candidateId}`;
+    if (this.running.has(key)) editorFailure("WORKER_BUSY", "原生候选会话正在运行，请使用插话或暂停");
+    const turn = this.log.begin(params.projectId, key, input);
+    const run: Running = { turn, abort: new AbortController(), approvals: new Set() };
+    this.running.set(key, run);
+    run.done = this.promptNative(run, params, input).finally(() => this.running.delete(key));
     return turn;
   }
 
@@ -244,6 +266,86 @@ export class Assistant {
     }
   }
 
+  private async promptNative(
+    run: Running,
+    params: {
+      readonly projectId: string;
+      readonly candidateId: string;
+      readonly candidateVersion: number;
+      readonly selection?: readonly string[];
+      readonly openNotes?: NativeToolContext["openNotes"];
+      readonly budget?: NativeToolContext["budget"];
+      readonly manualChanges?: NativeToolContext["manualChanges"];
+    },
+    input: Prompt,
+  ): Promise<Turn> {
+    const { turn, abort } = run;
+    try {
+      const { cwd, dir, agentDir } = this.paths(params.projectId, `candidate-${params.candidateId}`);
+      const nativeContext: NativeToolContext = {
+        service: this.studio.native,
+        projectId: params.projectId,
+        mode: input.mode,
+        candidateId: params.candidateId,
+        candidateVersion: params.candidateVersion,
+        goal: input.text,
+        selection: params.selection,
+        openNotes: params.openNotes,
+        budget: params.budget,
+        manualChanges: params.manualChanges,
+      };
+      const models = await this.models.resolve(input.model);
+      await mkdir(cwd, { recursive: true, mode: 0o700 });
+      const settingsManager = SettingsManager.inMemory({
+        transport: "sse", enableSkillCommands: false, retry: { enabled: false },
+      });
+      const resourceLoader = new DefaultResourceLoader({
+        cwd, agentDir, settingsManager, noExtensions: true, noContextFiles: true, noSkills: true,
+        noThemes: true, noPromptTemplates: true, additionalSkillPaths: skillFiles,
+        extensionFactories: [pi => registerNativeTools(pi, nativeContext)],
+        appendSystemPrompt: [
+          "You edit a native AVE project on an isolated candidate branch. " +
+          "Always start with native_inspect kind=context, and page objects with kind=objects and the returned revision-bound cursor. " +
+          "Only edit the assigned candidate via native_edit; never claim to adopt a candidate or approve an export. " +
+          "Mode: " + input.mode + ". Candidate: " + params.candidateId + ".",
+        ],
+      });
+      await resourceLoader.reload();
+      if (resourceLoader.getExtensions().errors.length) {
+        editorFailure("CAPABILITY_UNAVAILABLE", "Pi 原生安全扩展加载失败");
+      }
+      const sessionManager = SessionManager.continueRecent(cwd, dir);
+      const { session } = await createAgentSession({
+        cwd, agentDir, ...models, sessionManager, resourceLoader, settingsManager,
+        tools: [...NATIVE_TOOLS],
+        thinkingLevel: input.thinking,
+      });
+      run.session = session;
+      await session.bindExtensions({});
+      if (session.getActiveToolNames().sort().join() !== [...NATIVE_TOOLS].sort().join()) {
+        editorFailure("CAPABILITY_UNAVAILABLE", "Pi 原生工具集不匹配");
+      }
+      this.observeSession(turn, session);
+      abort.signal.throwIfAborted();
+      await session.prompt(input.text, { expandPromptTemplates: false });
+      abort.signal.throwIfAborted();
+      const last = session.messages.at(-1);
+      if (last?.role === "assistant" && (last.stopReason === "error" || last.stopReason === "aborted")) {
+        editorFailure("UPSTREAM_UNAVAILABLE", "模型响应失败，请检查本机登录与模型配置");
+      }
+      return this.log.set({ ...turn, status: "succeeded" });
+    } catch (error) {
+      if (abort.signal.aborted) return this.log.set({ ...turn, status: "cancelled" });
+      return this.log.set({
+        ...turn,
+        status: "failed",
+        error: error instanceof EditorError ? error.message : "Pi 原生会话失败，请检查本机模型和引擎配置",
+      });
+    } finally {
+      run.session?.dispose();
+    }
+  }
+
   private observeSession(turn: Turn, session: AgentSession) {
     const tools = new Map<string, ChatMessage>();
     let stream: ChatMessage | undefined;
@@ -268,8 +370,10 @@ export class Assistant {
       } else if (event.type === "tool_execution_start") {
         const summary = event.toolName === "ave_edit" && Array.isArray(event.args?.commands)
           ? event.args.commands.map((c: { id?: string }) => c?.id).filter((id: unknown) => typeof id === "string").join(" · ")
-          : event.toolName === "ave_edit" && typeof event.args?.batchFile === "string"
-            ? "剪辑命令文件 · " + event.args.batchFile : event.toolName;
+          : event.toolName === "native_edit" && Array.isArray(event.args?.operations)
+            ? event.args.operations.map((o: { op?: string }) => o?.op).filter((op: unknown) => typeof op === "string").join(" · ")
+            : event.toolName === "ave_edit" && typeof event.args?.batchFile === "string"
+              ? "剪辑命令文件 · " + event.args.batchFile : event.toolName;
         const message = this.log.message(turn, {
           kind: "tool", tool: event.toolName, text: accessible(summary).slice(0, 1000), status: "running",
         });

@@ -4,6 +4,16 @@ import {
   type Job, type Project, type Review, type Turn, type FrameRange,
 } from "@ave/contracts";
 import { ContentAddressedStore } from "@ave/cas";
+import {
+  EvidenceSchema,
+  FindingSchema,
+  mayPass,
+  stopReport,
+  type Evidence,
+  type Finding,
+  type Budget,
+  type ReviewRecord,
+} from "@ave/project-model";
 import { observe } from "./observe.js";
 import { probe } from "./media.js";
 import { active, type Store } from "./store.js";
@@ -24,7 +34,63 @@ export class ReviewBook {
         project TEXT NOT NULL, branch TEXT NOT NULL, revision TEXT NOT NULL REFERENCES revisions(id),
         doc TEXT NOT NULL, PRIMARY KEY(project,branch,revision)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS review_evidence(
+        id TEXT PRIMARY KEY, project TEXT NOT NULL, revision TEXT NOT NULL,
+        turn TEXT NOT NULL, doc TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS review_evidence_rev ON review_evidence(project,revision);
+      CREATE TABLE IF NOT EXISTS review_findings(
+        id TEXT PRIMARY KEY, project TEXT NOT NULL, revision TEXT NOT NULL,
+        subject TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0, doc TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS review_findings_rev ON review_findings(project,revision);
     `);
+  }
+
+  recordEvidence(project: string, turn: string, evidence: Evidence): Evidence {
+    const parsed = EvidenceSchema.parse(evidence);
+    this.store.db.prepare(
+      `INSERT INTO review_evidence VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET doc=excluded.doc`,
+    ).run(parsed.id, project, parsed.revision, turn, JSON.stringify(parsed));
+    return parsed;
+  }
+
+  evidenceFor(project: string, revision: string): Evidence[] {
+    const rows = this.store.db.prepare(
+      `SELECT doc FROM review_evidence WHERE project=? AND revision=? ORDER BY rowid`,
+    ).all(project, revision) as Row[];
+    return rows.map(r => EvidenceSchema.parse(JSON.parse(r.doc)));
+  }
+
+  recordFinding(project: string, finding: Finding): Finding {
+    const parsed = FindingSchema.parse(finding);
+    this.store.db.prepare(
+      `INSERT INTO review_findings VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET resolved=excluded.resolved, doc=excluded.doc`,
+    ).run(parsed.id, project, parsed.revision, parsed.subject, parsed.resolved ? 1 : 0, JSON.stringify(parsed));
+    return parsed;
+  }
+
+  findingsFor(project: string, revision: string): Finding[] {
+    const rows = this.store.db.prepare(
+      `SELECT doc FROM review_findings WHERE project=? AND revision=? ORDER BY rowid`,
+    ).all(project, revision) as Row[];
+    return rows.map(r => FindingSchema.parse(JSON.parse(r.doc)));
+  }
+
+  evaluateGate(
+    project: string,
+    revision: string,
+    record: ReviewRecord,
+    budget: Budget,
+    lastPlayable?: string,
+  ) {
+    const evidence = this.evidenceFor(project, revision);
+    const findings = this.findingsFor(project, revision);
+    const passed = mayPass(record, findings, evidence);
+    return {
+      passed,
+      report: passed ? null : stopReport(record, findings, evidence, budget, lastPlayable),
+    };
   }
 
   list(project: string, branch: string, offset = 0) {
@@ -119,6 +185,32 @@ export class ReviewBook {
       revision: project.revision, job: job.id, at: Date.now(), range, frames, thumbnail,
       round: Number(row.n) + 1, verdict: "watch",
     });
+    if (frames.length === 1) {
+      this.recordEvidence(project.id, turn.id, {
+        id: `${review.id}:still`,
+        kind: "still",
+        revision: project.revision,
+        frames: [frames[0]!, frames[0]! + 1],
+        observed: frames,
+      });
+    } else if (frames.length > 1) {
+      this.recordEvidence(project.id, turn.id, {
+        id: `${review.id}:sequence`,
+        kind: "sequence",
+        revision: project.revision,
+        frames: [range.start, range.end],
+        observed: frames,
+      });
+    }
+    if (audio) {
+      this.recordEvidence(project.id, turn.id, {
+        id: `${review.id}:audio`,
+        kind: "audio",
+        revision: project.revision,
+        frames: [range.start, range.end],
+        observed: frames,
+      });
+    }
     const missing = this.missing(review, targets);
     return { review, image: sheet.image, audio: audio?.details, remaining: missing.slice(0, 32), remainingCount: missing.length,
       sheet: { ...sheet.details, frames, relativeToFrame: range.start } };
@@ -140,6 +232,28 @@ export class ReviewBook {
       if (missing.length) {
         const { start, end } = missing[0];
         editorFailure("WORKFLOW_STATE", "回看尚未覆盖全部改动，请先查看帧区间 [" + start + ", " + end + ")");
+      }
+      const findings = this.findingsFor(review.project, review.revision);
+      const evidence = this.evidenceFor(review.project, review.revision);
+      if (findings.length > 0) {
+        const record: ReviewRecord = {
+          revision: review.revision,
+          outcome: "continue",
+          checks: [],
+          evidence: evidence.map(e => e.id),
+          spent: { operations: 0, renderSeconds: 0, evidenceFrames: review.frames.length },
+        };
+        if (!mayPass(record, findings, evidence)) {
+          const report = stopReport(
+            record,
+            findings,
+            evidence,
+            { operations: 1, renderSeconds: 1, evidenceFrames: Math.max(1, review.frames.length) },
+            review.revision,
+          );
+          const reasons = report.missingEvidence.map(u => `${u.claim}（${u.reason}）`).join("；") || report.reason;
+          editorFailure("WORKFLOW_STATE", `尚有未解决的审片问题或证据不足，无法通过：${reasons}`);
+        }
       }
     }
     return this.store.transaction(() => {

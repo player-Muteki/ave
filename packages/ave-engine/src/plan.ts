@@ -77,6 +77,13 @@ export interface LayerOp {
   readonly anchor?: string;
   /** Transform steps in application order. */
   readonly transformOrder?: readonly string[];
+  /** Output frame interval this graphic layer covers, half open. */
+  readonly frames?: readonly [number, number];
+  /** Asset source for an asset-backed graphic layer. */
+  readonly source?: {
+    readonly assetId: string;
+    readonly sourceBounds?: readonly [number, number, number, number];
+  };
 }
 
 export interface CaptionOp {
@@ -103,6 +110,8 @@ export interface AudioOp {
    * same project depending on what the executor guessed.
    */
   readonly sourceChannels: number;
+  /** Linear audio gain as an exact ratio string. Absent means 1/1. */
+  readonly gain?: string;
 }
 
 export interface RenderPlan {
@@ -198,6 +207,17 @@ export function plan(snapshot: Snapshot, options: PlanOptions): RenderPlan {
         opacity: Ratio.reduced(layer.opacity[0] as number, layer.opacity[1] as number).toString(),
         anchor: Ratio.reduced(layer.anchor[0] as number, layer.anchor[1] as number).toString(),
         transformOrder: layer.transformOrder,
+        ...(layer.source
+          ? {
+              frames: [Number(frames.start), Number(frames.end)] as const,
+              source: {
+                assetId: layer.source.assetId,
+                ...(layer.source.sourceBounds
+                  ? { sourceBounds: layer.source.sourceBounds.map(Number) as [number, number, number, number] }
+                  : {}),
+              },
+            }
+          : {}),
       });
     }
   }
@@ -252,6 +272,9 @@ export function plan(snapshot: Snapshot, options: PlanOptions): RenderPlan {
       // project must not leave the executor to probe the file for something
       // the snapshot is supposed to state.
       sourceChannels: asset.audioChannels ?? 1,
+      ...(mapping.clip.gain
+        ? { gain: Ratio.reduced(mapping.clip.gain[0] as number, mapping.clip.gain[1] as number).toString() }
+        : {}),
     });
   }
 

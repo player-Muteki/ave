@@ -104,7 +104,7 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
       "state (working version: project, branches, head revision, undo/redo) | candidate (the assigned candidate and its own version) | " +
       "status (how the candidate compares with the working version now: stale or current, what each side changed, which objects both touched) | " +
       "objects (one page of every positioned object, with a cursor bound to the revision) | " +
-      "revisions (the working revision chain). Read-only: it never changes anything. " +
+      "revisions (the working revision chain) | pixelweave (read-only local PixelWeave capability probe). Read-only: it never changes anything. " +
       "A cursor from an older revision is refused: the project moved, so the page would no longer describe it.",
     parameters: Type.Object({
       kind: Type.String(),
@@ -225,6 +225,9 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
             id = revision.parent;
           }
           return info({ revisions: chain });
+        }
+        case "pixelweave": {
+          return info(await service.pixelweaveCapabilities());
         }
         default:
           editorFailure("INVALID_ARGUMENT", "未知的原生工程检查操作");

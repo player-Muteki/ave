@@ -109,17 +109,15 @@ export class NativeLibrary {
   async select(projectId: string | undefined) {
     if (projectId === this.state.project?.id) return;
     this.epoch++;
-    // Keep the viewport only when staying on the same project.
-    const keep = this.state.project?.id === projectId;
     this.set({
       project: undefined,
       candidates: [],
       stale: new Map(),
-      viewport: keep ? this.state.viewport : {},
+      viewport: {},
       error: undefined,
       refetched: false,
     });
-    if (projectId) await this.refresh();
+    if (projectId) await this.refresh(projectId);
   }
 
   /** Record where the user is, so a refresh can restore it. */
@@ -135,8 +133,8 @@ export class NativeLibrary {
    * rebuilt view indistinguishable from an ordinary one, and would hide the
    * failure a caller is trying to show. It returns whether it succeeded.
    */
-  async refresh(): Promise<boolean> {
-    const projectId = this.state.project?.id;
+  async refresh(targetId?: string): Promise<boolean> {
+    const projectId = targetId ?? this.state.project?.id;
     if (!projectId) return false;
     const epoch = this.epoch;
     try {
@@ -300,5 +298,32 @@ export class NativeLibrary {
     if (!project) throw new Error("未选择工程");
     await this.call("native.candidate.discard", { project: project.id, candidate: candidateId });
     await this.refresh();
+  }
+
+  /** Request a native export approval digest for the current project revision. */
+  async requestExport(params: {
+    readonly range?: [number, number];
+    readonly format: "h264" | "png" | "lossless";
+    readonly quality?: number;
+    readonly burnCaptions?: boolean;
+  }) {
+    const project = this.state.project;
+    if (!project) throw new Error("未选择工程");
+    return this.call("native.export.request", {
+      project: project.id,
+      revision: project.revision.id,
+      ...params,
+    });
+  }
+
+  /** Approve or reject a pending native export by its approval digest. */
+  async approveExport(digest: string, allow: boolean) {
+    const project = this.state.project;
+    if (!project) throw new Error("未选择工程");
+    return this.call("native.export.approve", {
+      project: project.id,
+      digest,
+      allow,
+    });
   }
 }

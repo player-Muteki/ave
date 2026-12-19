@@ -19,7 +19,7 @@
  * it, because the output lives there.
  */
 import { dirname, join } from "node:path";
-import { open, stat } from "node:fs/promises";
+import { open, stat, unlink, writeFile } from "node:fs/promises";
 import type { RenderPlan, EncodingProfile, FrameSource } from "@ave/ave-engine";
 import { editorFailure } from "@ave/contracts";
 import type { ContentAddressedStore } from "@ave/cas";
@@ -98,6 +98,143 @@ function scaleFilter(width: number, height: number): string {
   // Only numbers validated here reach the string. Nothing a caller wrote is in it.
   return `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
     `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
+}
+
+/** Parse a canonical exact ratio string like "1/2" or "3" into a finite number. */
+export function parseRatio(value: string | undefined, fallback = 1): number {
+  if (!value) return fallback;
+  const parts = value.split("/");
+  if (parts.length === 1) {
+    const n = Number(parts[0]);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  if (parts.length === 2) {
+    const num = Number(parts[0]);
+    const den = Number(parts[1]);
+    if (Number.isFinite(num) && Number.isFinite(den) && den !== 0) return num / den;
+  }
+  return fallback;
+}
+
+function formatSrtTime(seconds: number): string {
+  const msTotal = Math.max(0, Math.round(seconds * 1000));
+  const hours = Math.floor(msTotal / 3_600_000);
+  const minutes = Math.floor((msTotal % 3_600_000) / 60_000);
+  const secs = Math.floor((msTotal % 60_000) / 1000);
+  const ms = msTotal % 1000;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
+}
+
+/** Format captions from a render plan into an SRT subtitle document relative to the rendered window. */
+export function buildCaptionsSrt(renderPlan: RenderPlan): string {
+  const fps = renderPlan.profile.kind === "frame" ? ([1, 1] as const) : renderPlan.profile.fps;
+  const [winStart, winEnd] = renderPlan.frames;
+  const blocks: string[] = [];
+  let index = 1;
+  for (const cue of renderPlan.captions) {
+    const startFrame = Math.max(cue.frames[0], winStart) - winStart;
+    const endFrame = Math.min(cue.frames[1], winEnd) - winStart;
+    if (endFrame <= startFrame) continue;
+    const startSec = (startFrame * fps[1]) / fps[0];
+    const endSec = (endFrame * fps[1]) / fps[0];
+    blocks.push(`${index}\n${formatSrtTime(startSec)} --> ${formatSrtTime(endSec)}\n${cue.text}\n`);
+    index += 1;
+  }
+  return blocks.join("\n");
+}
+
+function escapeFilterPath(path: string): string {
+  return path.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+}
+
+export interface CompositeGraph {
+  readonly extraInputArgs: readonly string[];
+  readonly extraInputFiles: readonly string[];
+  readonly filterArgs: readonly string[];
+  readonly videoMap?: string;
+}
+
+/**
+ * Build deterministic FFmpeg filter arguments for graphic layers and captions.
+ *
+ * When a plan has neither asset-backed graphic layers nor captions, this emits
+ * the exact single `-vf scale=...` chain used by plain video renders.
+ */
+export function buildCompositeGraph(
+  renderPlan: RenderPlan,
+  sources: ReadonlyMap<string, string>,
+  baseInputCount: number,
+  captionsFile?: string,
+): CompositeGraph {
+  const { width, height } = renderPlan.profile;
+  const baseScale = scaleFilter(width, height);
+  const graphicLayers = renderPlan.layers.filter(
+    (layer): layer is typeof layer & { source: { readonly assetId: string; readonly sourceBounds?: readonly [number, number, number, number] } } =>
+      layer.kind === "graphic" && Boolean(layer.source?.assetId),
+  );
+  if (graphicLayers.length === 0 && !captionsFile) {
+    return {
+      extraInputArgs: [],
+      extraInputFiles: [],
+      filterArgs: ["-vf", baseScale],
+    };
+  }
+
+  const extraInputArgs: string[] = [];
+  const extraInputFiles: string[] = [];
+  const chains: string[] = [`[0:v]${baseScale}[v0]`];
+  let currentLabel = "v0";
+  let inputIdx = baseInputCount;
+  const [winStart] = renderPlan.frames;
+
+  for (let i = 0; i < graphicLayers.length; i++) {
+    const layer = graphicLayers[i]!;
+    const file = sources.get(layer.source.assetId);
+    if (!file) {
+      editorFailure("ASSET_NOT_FOUND", `图层 ${layer.id} 引用的素材 ${layer.source.assetId} 没有解析到源文件`);
+    }
+    if (!file.includes("/objects/")) {
+      editorFailure("PERMISSION_DENIED", "图层输入必须来自内容库");
+    }
+    extraInputArgs.push("-i", file);
+    extraInputFiles.push(file);
+
+    const opacity = Math.max(0, Math.min(1, parseRatio(layer.opacity, 1)));
+    const layerLabel = `gl${i}`;
+    if (opacity < 1) {
+      chains.push(`[${inputIdx}:v]format=rgba,colorchannelmixer=aa=${opacity.toFixed(6)}[${layerLabel}]`);
+    } else {
+      chains.push(`[${inputIdx}:v]format=rgba[${layerLabel}]`);
+    }
+
+    const bounds = layer.source.sourceBounds;
+    const x = bounds ? Math.trunc(bounds[0]) : 0;
+    const y = bounds ? Math.trunc(bounds[1]) : 0;
+    const enableParts: string[] = [];
+    if (layer.frames) {
+      const startN = Math.max(0, layer.frames[0] - winStart);
+      const endN = Math.max(startN, layer.frames[1] - winStart - 1);
+      enableParts.push(`:enable='between(n,${startN},${endN})'`);
+    }
+    const nextLabel = `v${i + 1}`;
+    chains.push(`[${currentLabel}][${layerLabel}]overlay=x=${x}:y=${y}${enableParts.join("")}[${nextLabel}]`);
+    currentLabel = nextLabel;
+    inputIdx += 1;
+  }
+
+  if (captionsFile) {
+    extraInputFiles.push(captionsFile);
+    const nextLabel = "vcap";
+    chains.push(`[${currentLabel}]subtitles='${escapeFilterPath(captionsFile)}'[${nextLabel}]`);
+    currentLabel = nextLabel;
+  }
+
+  return {
+    extraInputArgs,
+    extraInputFiles,
+    filterArgs: ["-filter_complex", chains.join(";")],
+    videoMap: `[${currentLabel}]`,
+  };
 }
 
 /** Encoder arguments for an encoding profile. Every value is validated here. */
@@ -187,11 +324,18 @@ async function decodeRaw(
   geometry: { width: number; height: number },
   target: string,
   signal: AbortSignal,
+  range?: { readonly min: number; readonly max: number },
 ): Promise<number> {
   const bytesPerFrame = geometry.width * geometry.height * 3;
   if (bytesPerFrame > RENDER_LIMITS.maxFrameBytes) {
     editorFailure("RESOURCE_EXHAUSTED", "单帧解码尺寸超过上限");
   }
+  const spanArgs = range
+    ? [
+        "-vf", `trim=start_frame=${range.min}:end_frame=${range.max + 1},setpts=PTS-STARTPTS`,
+        "-frames:v", String(range.max - range.min + 1),
+      ]
+    : [];
   // The decoder may read this one source and write into the staging directory.
   await runIsolated({
     program: "ffmpeg",
@@ -203,6 +347,7 @@ async function decodeRaw(
       "-i", file,
       "-map", "0:v:0",
       "-fps_mode", "passthrough",
+      ...spanArgs,
       "-pix_fmt", "rgb24",
       "-f", "rawvideo",
       "-y", target,
@@ -358,18 +503,20 @@ async function assembleAudio(
       const to = Number(toText);
       const outFrom = Number(outFromText) - Number(startText);
       const outTo = Number(outToText) - Number(startText);
-      const length = Math.min(to - from, outTo - outFrom);
-      if (length <= 0) continue;
+      const sourceAvailable = to - from;
+      const outputLength = outTo - outFrom;
+      if (sourceAvailable <= 0 || outputLength <= 0) continue;
       const handle = handles.get(op.assetId)!;
       const sourceRate = assetRates.get(op.assetId)!;
       // A clip that lands partly outside the rendered range is clipped rather
       // than allowed to write past the end of the output.
-      const writable = Math.min(length, total - outFrom);
+      const writable = Math.min(outputLength, total - outFrom);
       if (writable <= 0) continue;
+      const clipGain = f32(parseRatio(op.gain, 1));
       // Which source channels reach which output channel, and which of them
       // this operation actually reads. Reading only the channels a row names
       // keeps a silent channel out of the sum entirely.
-      const rows = fold.map(row => row.map((gain, channel) => ({ gain, channel })).filter(item => item.gain));
+      const rows = fold.map(row => row.map((gain, channel) => ({ gain: f32(f32(gain) * clipGain), channel })).filter(item => item.gain));
       const frameBytes = channels * 2;
       // The source is read in blocks, so one long clip does not have to fit in
       // memory. Each block covers a run of output samples and the source
@@ -379,10 +526,10 @@ async function assembleAudio(
         const count = Math.min(AUDIO_BLOCK, writable - start);
         // The operation's source interval is in the source's own samples, so
         // the number of source samples to read follows the source rate.
-        const first = Math.floor((start * sourceRate) / sampleRate);
+        const first = Math.min(Math.floor((start * sourceRate) / sampleRate), sourceAvailable - 1);
         const last = Math.min(
           Math.floor(((start + count - 1) * sourceRate) / sampleRate) + 1,
-          Math.round((length * sourceRate) / sampleRate) - 1,
+          sourceAvailable - 1,
         );
         const sourceLength = last - first + 1;
         const chunk = Buffer.alloc(sourceLength * frameBytes);
@@ -433,7 +580,7 @@ async function assembleAudio(
 
 async function assembleWorking(
   renderPlan: RenderPlan,
-  decoded: ReadonlyMap<string, { file: string; frames: number; bytesPerFrame: number }>,
+  decoded: ReadonlyMap<string, { file: string; frameOffset: number; frames: number; bytesPerFrame: number }>,
   target: string,
   signal: AbortSignal,
 ): Promise<void> {
@@ -448,12 +595,13 @@ async function assembleWorking(
         if (signal.aborted) editorFailure("CANCELLED", "渲染已取消");
         const source = decoded.get(entry.assetId)!;
         const reader = readers.get(entry.assetId)!;
-        if (entry.sourceFrame < 0 || entry.sourceFrame >= source.frames) {
+        const relativeFrame = entry.sourceFrame - source.frameOffset;
+        if (relativeFrame < 0 || relativeFrame >= source.frames) {
           editorFailure("INVALID_ARGUMENT", `计划引用的源帧 ${entry.sourceFrame} 超出素材 ${entry.assetId} 的解码范围`);
         }
         const buffer = Buffer.alloc(source.bytesPerFrame);
         const { bytesRead } = await reader.read(
-          buffer, 0, source.bytesPerFrame, entry.sourceFrame * source.bytesPerFrame,
+          buffer, 0, source.bytesPerFrame, relativeFrame * source.bytesPerFrame,
         );
         if (bytesRead !== source.bytesPerFrame) {
           editorFailure("QA_FAILED", `源帧 ${entry.sourceFrame} 读取不完整`);
@@ -502,16 +650,32 @@ export async function executePlan(options: ExecuteOptions): Promise<ExecuteResul
 
   const directory = await staging.create("render");
   try {
-    const decoded = new Map<string, { file: string; frames: number; bytesPerFrame: number }>();
+    // Compute the tightest source frame window used per asset so partial
+    // previews never decode or stage unused portions of long source files.
+    const assetRanges = new Map<string, { min: number; max: number }>();
+    for (const entry of renderPlan.frameSources) {
+      const current = assetRanges.get(entry.assetId);
+      if (!current) {
+        assetRanges.set(entry.assetId, { min: entry.sourceFrame, max: entry.sourceFrame });
+      } else {
+        if (entry.sourceFrame < current.min) current.min = entry.sourceFrame;
+        if (entry.sourceFrame > current.max) current.max = entry.sourceFrame;
+      }
+    }
+
+    const decoded = new Map<string, { file: string; frameOffset: number; frames: number; bytesPerFrame: number }>();
     for (const assetId of assetIds) {
       const size = geometry.get(assetId)!;
       const target = join(directory, `decoded-${assetId}.rgb`);
-      const count = await decodeRaw(sources.get(assetId)!, size, target, signal);
-      decoded.set(assetId, { file: target, frames: count, bytesPerFrame: size.width * size.height * 3 });
+      const range = assetRanges.get(assetId)!;
+      const count = await decodeRaw(sources.get(assetId)!, size, target, signal, range);
+      decoded.set(assetId, { file: target, frameOffset: range.min, frames: count, bytesPerFrame: size.width * size.height * 3 });
     }
 
     const working = join(directory, "working.rgb");
     await assembleWorking(renderPlan, decoded, working, signal);
+    // Release intermediate per-asset raw dumps before encoding to bound peak staging disk.
+    await Promise.all([...decoded.values()].map(entry => unlink(entry.file).catch(() => undefined)));
 
     // Audio is assembled from the plan's sample intervals when the encoding
     // asks for sound. An encoding that wants no sound produces no track.
@@ -520,15 +684,27 @@ export async function executePlan(options: ExecuteOptions): Promise<ExecuteResul
       : renderPlan.encoding.kind === "prores" || renderPlan.encoding.kind === "lossless"
         ? renderPlan.encoding.audio === "pcm"
         : renderPlan.encoding.kind === "pcm" || renderPlan.encoding.kind === "wav" || renderPlan.encoding.kind === "flac";
+    const hasAudio = wantsAudio && renderPlan.audio.length > 0;
     const audioWorking = join(directory, "working.s16");
-    if (wantsAudio && renderPlan.audio.length) {
+    if (hasAudio) {
       await assembleAudio(
         renderPlan, sources, assetRates, sampleRate, audioWorking, signal,
       );
     }
 
+    let captionsFile: string | undefined;
+    if (renderPlan.captions.length > 0) {
+      const srt = buildCaptionsSrt(renderPlan);
+      if (srt.length > 0) {
+        captionsFile = join(directory, "captions.srt");
+        await writeFile(captionsFile, srt, "utf-8");
+      }
+    }
+
     const { profile } = renderPlan;
     const size = { width: profile.width, height: profile.height };
+    const baseInputCount = hasAudio ? 2 : 1;
+    const composite = buildCompositeGraph(renderPlan, sources, baseInputCount, captionsFile);
     const output = join(directory, outputName(renderPlan.encoding));
     const args = [
       ...WORKING_GUARD,
@@ -540,10 +716,12 @@ export async function executePlan(options: ExecuteOptions): Promise<ExecuteResul
       // The audio working stream is an input of its own, so the picture and
       // the sound are muxed from what the plan described rather than from
       // whatever a decoder would have produced.
-      ...(wantsAudio && renderPlan.audio.length
+      ...(hasAudio
         ? ["-f", "s16le", "-ar", String(sampleRate), "-ac", "2", "-i", audioWorking]
         : []),
-      "-vf", scaleFilter(size.width, size.height),
+      ...composite.extraInputArgs,
+      ...composite.filterArgs,
+      ...(composite.videoMap ? ["-map", composite.videoMap, ...(hasAudio ? ["-map", "1:a:0"] : [])] : []),
       ...encodingArgs(renderPlan.encoding),
       "-y", output,
     ];
@@ -557,7 +735,7 @@ export async function executePlan(options: ExecuteOptions): Promise<ExecuteResul
     let diagnostics = "";
     // The encoder reads only the working streams this process just wrote and
     // writes only its output, all inside the staging directory.
-    const encoderInputs = [working, ...(wantsAudio && renderPlan.audio.length ? [audioWorking] : [])];
+    const encoderInputs = [working, ...(hasAudio ? [audioWorking] : []), ...composite.extraInputFiles];
     await guardMemory(estimate, signal, child => runIsolated({
       program: "ffmpeg",
       stage: directory,

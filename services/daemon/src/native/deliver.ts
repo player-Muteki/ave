@@ -111,11 +111,11 @@ export function expectedOf(renderPlan: RenderPlan): Expected {
   // contains, not by the encoding profile alone. A project with no audio asset
   // produces a silent file, and expecting a track there would fail a correct
   // render.
-  const wantsAudio = renderPlan.encoding.kind === "h264"
+  const wantsAudio = renderPlan.encoding.kind === "h264" || renderPlan.encoding.kind === "hevc"
     ? renderPlan.encoding.audio === "aac"
-    : renderPlan.encoding.kind === "lossless"
+    : renderPlan.encoding.kind === "prores" || renderPlan.encoding.kind === "lossless"
       ? renderPlan.encoding.audio === "pcm"
-      : renderPlan.encoding.kind === "pcm";
+      : renderPlan.encoding.kind === "pcm" || renderPlan.encoding.kind === "wav" || renderPlan.encoding.kind === "flac";
   // A pure audio encoding produces no picture, so expecting frames there would
   // fail a correct render.
   const audioOnly = renderPlan.encoding.kind === "pcm"

@@ -250,11 +250,18 @@ describe("capability boundaries", () => {
     expect(take1.transform).toBeUndefined();
   });
 
-  it("refuses a clip gain the snapshot cannot represent", () => {
+  it("applies clip audio gain and refuses negative gain", () => {
     const before = baseline();
-    expect(() => apply(before, request([
+    const after = apply(before, request([
       { op: "audio.gain", clipId: "take-2", gain: [1, 2] },
-    ]))).toThrowError(expect.objectContaining({ code: "CAPABILITY_UNAVAILABLE" }));
+    ]));
+    const take2 = after.snapshot.sequence.tracks
+      .flatMap(t => (t.kind === "linked-av" ? t.clips : []))
+      .find(c => c.id === "take-2")!;
+    expect(take2.gain).toEqual([1, 2]);
+    expect(() => apply(before, request([
+      { op: "audio.gain", clipId: "take-2", gain: [-1, 2] },
+    ]))).toThrowError(expect.objectContaining({ code: "INVALID_ARGUMENT" }));
   });
 
   it("refuses to split a retimed clip", () => {

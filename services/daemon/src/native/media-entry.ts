@@ -47,6 +47,7 @@ const ProbeSchema = z.object({
     codec_name: z.string().optional(),
     width: z.number().optional(),
     height: z.number().optional(),
+    sample_aspect_ratio: z.string().optional(),
     sample_rate: z.string().optional(),
     channels: z.number().optional(),
     time_base: z.string().optional(),
@@ -69,6 +70,12 @@ function exactRatio(value: string | undefined): readonly [number, number] | unde
   const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
   const divisor = gcd(num, den);
   return [num / divisor, den / divisor];
+}
+
+function aspectRatio(value: string | undefined): readonly [number, number] {
+  if (!value) return [1, 1];
+  const normalized = value.includes(":") ? value.replace(":", "/") : value;
+  return exactRatio(normalized) ?? [1, 1];
 }
 
 /**
@@ -103,7 +110,7 @@ export function describeMedia(info: MediaInfo, raw: unknown): Omit<NativeAsset, 
     // a silent render fail its own decode check.
     ...(audio?.sample_rate ? { audioRate: Number(audio.sample_rate) } : {}),
     ...(audio?.channels ? { audioChannels: audio.channels } : {}),
-    geometry: { codedSize: coded, rotation, pixelAspect: [1, 1] as const },
+    geometry: { codedSize: coded, rotation, pixelAspect: aspectRatio(video?.sample_aspect_ratio) },
     ...(video?.color_primaries || video?.color_transfer
       ? {
           color: {

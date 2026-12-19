@@ -139,6 +139,55 @@ export function daemonSession(call, projectId) {
       set({ project: next, confirmed: next, error: undefined });
     },
 
+    async listCandidates() {
+      return call("native.candidate.list", { project: projectId });
+    },
+
+    async createCandidate(name) {
+      const project = state.confirmed;
+      if (!project) return undefined;
+      return call("native.candidate.create", {
+        project: projectId,
+        expectedVersion: project.version,
+        name,
+      });
+    },
+
+    async adoptCandidate(candidateId, requestId) {
+      const project = state.confirmed;
+      if (!project) return undefined;
+      const result = await call("native.candidate.adopt", {
+        project: projectId,
+        candidate: candidateId,
+        expectedVersion: project.version,
+        requestId: requestId ?? canonicalOperationId({ kind: "adopt", id: candidateId }),
+      });
+      if (result?.project) set({ project: result.project, confirmed: result.project, error: undefined });
+      return result;
+    },
+
+    async discardCandidate(candidateId) {
+      return call("native.candidate.discard", { project: projectId, candidate: candidateId });
+    },
+
+    async requestExport(params) {
+      const project = state.confirmed;
+      if (!project) return undefined;
+      return call("native.export.request", {
+        project: projectId,
+        revision: project.revision.id,
+        ...params,
+      });
+    },
+
+    async approveExport(digest, allow) {
+      return call("native.export.approve", {
+        project: projectId,
+        digest,
+        allow,
+      });
+    },
+
     /** The version the sidebar is showing, or undefined before the first fetch. */
     confirmed: () => state.confirmed,
     /** Whether an operation is submitted to the daemon or only previewed. */

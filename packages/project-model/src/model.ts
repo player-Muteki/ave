@@ -93,6 +93,8 @@ export const ClipTransformSchema = z.strictObject({
   opacity: RatioSchema.optional(),
   /** Anchor as an exact ratio within the output frame. */
   anchor: RatioSchema.optional(),
+  /** How the clip fits the output frame. Absent means fit. */
+  fitMode: z.enum(["native", "fit", "fill"]).optional(),
 });
 
 export const ClipSchema = z.strictObject({
@@ -108,6 +110,8 @@ export const ClipSchema = z.strictObject({
   reverse: z.boolean().optional(),
   /** How the picture is drawn. Absent means no transform. */
   transform: ClipTransformSchema.optional(),
+  /** Linear audio gain as an exact non-negative ratio. Absent means 1/1. */
+  gain: RatioSchema.optional(),
   /** Set when this clip was produced by splitting another clip. */
   split: SplitLineageSchema.optional(),
   /** Present only when a capability has been declared; otherwise rejected at parse time. */

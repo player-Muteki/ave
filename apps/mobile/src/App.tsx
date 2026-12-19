@@ -68,12 +68,16 @@ function Inbox() {
   }, [run]);
   const leave = useCallback(() => {
     cancel();
-    if (key && fleet.get().some(host => host.key === key)) fleet.session(key).library.select(undefined);
+    if (key && fleet.get().some(host => host.key === key)) {
+      fleet.session(key).library.select(undefined);
+      void fleet.session(key).native.select(undefined);
+    }
     select(undefined); setProblem("");
   }, [key, fleet, cancel]);
   const open = useCallback((host: string, id: string) => {
     leave();
     fleet.session(host).library.select(id);
+    void fleet.session(host).native.select(id).catch(() => {});
     select(host);
   }, [fleet, leave]);
 
@@ -127,7 +131,10 @@ function Inbox() {
         <Text style={[ui.error, ui.grow]}>{error}</Text>
         <Button kind="link" onPress={() => {
           if (problem) setProblem("");
-          else if (active?.connected) fleet.session(active.key).library.refresh();
+          else if (active?.connected) {
+            fleet.session(active.key).library.refresh();
+            void fleet.session(active.key).native.refresh();
+          }
           else fleet.resume();
         }}>{problem ? "关闭" : "重试"}</Button>
       </View>}
@@ -139,7 +146,7 @@ function Inbox() {
       </View>}
       {!active ? <Workstations loading={loading} hosts={rows} fleet={fleet} run={run} open={open}/>
         : !p ? <View style={ui.center}>{!error && <ActivityIndicator color={theme.accent}/>}</View>
-        : <ReviewScreen key={active.key + p.id + p.activeBranch} p={p} session={fleet.session(active.key)} state={active.library}
+        : <ReviewScreen key={active.key + p.id + p.activeBranch} p={p} session={fleet.session(active.key)} state={active.library} nativeState={active.native}
           host={active.name} leave={leave} drafts={drafts.current} draftKey={[active.key, p.id, p.activeBranch].join("/")}
           operator={active.role === "operator"} online={active.connected} busy={!!progress}
           run={run} transfer={transfer}/>}

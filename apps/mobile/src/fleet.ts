@@ -1,8 +1,10 @@
 import { bytesToHex } from "@noble/hashes/utils.js";
 import {
-  EditorError, InvitationSchema, permitted, type Access, type Params, type RemoteMethod,
+  EditorError, InvitationSchema, nativePermitted, permitted, type Access, type NativeMethod,
+  type NativeParams, type NativeResult, type Params, type RemoteMethod,
   type Result, type StudioEvent, type Subscription, type Target,
 } from "@ave/contracts";
+import { NativeReview, type NativeReviewState } from "./native.js";
 import {
   connect, download, Library, pair, stageUpload, upload, type Connection, type DownloadOptions, type Flow,
   type LibraryState, type MediaSource, type Transport, type UploadOptions, type Version,
@@ -32,6 +34,7 @@ export interface HostRow {
   subscribed: boolean;
   problem?: string;
   library: LibraryState;
+  native: NativeReviewState;
 }
 type Observer = (key: string, event: StudioEvent) => void;
 const offline = () => new EditorError("UPSTREAM_UNAVAILABLE", "请先连接工作站", true);
@@ -40,6 +43,7 @@ type Action = Exclude<RemoteMethod, "notification.subscribe" | "download.chunk" 
 /** Per-host connection, journal cursor and view. Secrets never enter a React snapshot. */
 class Session {
   readonly library = new Library((method, params) => this.call(method, params), false);
+  readonly native: NativeReview;
   private client?: Connection;
   private readonly waiting = new Set<() => void>();
   private problem?: string;
@@ -50,18 +54,32 @@ class Session {
   private failures = 0;
   private save = Promise.resolve();
   private off: () => void;
+  private offNative: () => void;
 
   constructor(
     private saved: Saved, private transport: Transport, private secrets: Secrets,
     private observe: Observer, private changed: () => void, private revoke: (key: string) => void,
   ) {
+    this.native = new NativeReview(
+      (method, params) => this.callNative(method, params),
+      this.saved.role,
+    );
     this.off = this.library.subscribe(changed);
+    this.offNative = this.native.subscribe(changed);
+  }
+
+  private callNative<M extends NativeMethod>(method: M, params: NativeParams<M>): Promise<NativeResult<M>> {
+    if (!nativePermitted(this.saved.role, method)) {
+      throw new EditorError("PERMISSION_DENIED", "当前设备角色无权执行该原生操作");
+    }
+    if (!this.client?.connected) throw offline();
+    return (this.client.call as unknown as <K extends NativeMethod>(m: K, p: NativeParams<K>) => Promise<NativeResult<K>>)(method, params);
   }
 
   row(): HostRow {
     const { name, access, role, subscribed } = this.saved;
     return { key: access.key, name, role, subscribed, problem: this.problem,
-      connected: !!this.client?.connected, library: this.library.get() };
+      connected: !!this.client?.connected, library: this.library.get(), native: this.native.snapshot };
   }
 
   private persist() {
@@ -76,6 +94,7 @@ class Session {
     if (this.closed) return;
     this.saved.seq = event.seq;
     this.library.event(event);
+    if (event.project) void this.native.event(event.seq, event.project);
     this.observe(this.saved.access.key, event);
     if (!this.flush) this.flush = setTimeout(() => {
       void this.persist().catch(() => { this.problem = "无法保存同步进度"; this.changed(); });
@@ -177,6 +196,7 @@ class Session {
     this.closed = true;
     for (const ready of this.waiting) ready();
     this.off();
+    this.offNative();
     clearTimeout(this.retry); clearTimeout(this.flush);
     this.client?.close();
     this.library.pause();
