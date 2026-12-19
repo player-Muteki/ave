@@ -1,23 +1,20 @@
 /**
- * The protocol version 3 dispatcher.
- *
- * Version 2 keeps its own dispatcher and its own handlers, unchanged. This one
- * serves the native methods. Keeping them apart is what lets an existing client
- * keep working while the native backend is adopted: a v2 client is never handed
- * a v3 payload, and a v3 client never reaches a legacy command.
- *
- * The role check happens here, before anything is parsed or dispatched. A
- * client cannot declare its own role, and a method it may not call is refused
- * before its parameters are looked at.
+ * The protocol v4 native-only dispatcher. Role checks happen before parsing or
+ * dispatch; clients cannot declare a role or reach an unregistered method.
  */
 import {
-  editorFailure, isNativeMethod, nativeOperations, nativePermitted,
-  type NativeInput, type NativeMethod, type NativeResult, type Role,
+  editorFailure,
+  isNativeV4Method as isNativeMethod,
+  nativeV4Operations as nativeOperations,
+  nativeV4Permitted as nativePermitted,
+  type NativeV4Input as NativeInput,
+  type NativeV4Method as NativeMethod,
+  type NativeV4Result as NativeResult,
+  type Role,
 } from "@ave/contracts";
 import type { Actor } from "./devices.js";
+import type { Assistant } from "./pi/assistant.js";
 import type { NativeProjectService } from "./native/service.js";
-import { migrateRevision, reportFor } from "./native/legacy-migration-service.js";
-import type { LegacyRevisionSource } from "./native/legacy-migration-service.js";
 
 /**
  * The service's view of a project, as the protocol carries it.
@@ -77,46 +74,60 @@ type NativeHandlers = {
     params: NativeInput<M>,
     actor: Actor,
     lifetime?: AbortSignal,
-  ) => NativeResult<M> | Promise<NativeResult<M>>;
+    body?: Uint8Array,
+  ) => M extends "native.export.download" | "native.preview.download"
+    ? Promise<{ metadata: NativeResult<M>; body: Uint8Array }>
+    : NativeResult<M> | Promise<NativeResult<M>>;
 };
 
-/**
- * Read the legacy revision a migration request names.
- *
- * The daemon resolves the identifiers itself: a caller names a project and a
- * revision, never a file. The media comes from the content-addressed store, so
- * a migration cannot be pointed at a project the daemon does not hold.
- */
-export type LegacyRevisionResolver =
-  (project: string, revision?: string) => Promise<LegacyRevisionSource>;
-
-/** Take the backup a migration needs before it changes anything. */
-export type LegacyBackup = (
-  source: LegacyRevisionSource, project: string, revision: string,
-) => Promise<{ directory: string; document: Uint8Array; media: number }>;
-
-/**
- * A migration needs a legacy revision, and this build only serves one when the
- * daemon was given a way to read it. Without one the method is refused rather
- * than reaching for a path a caller might have supplied.
- */
-async function resolveLegacy(
-  legacy: LegacyRevisionResolver | undefined,
-  project: string,
-  revision?: string,
-): Promise<LegacyRevisionSource> {
-  if (!legacy) editorFailure("CAPABILITY_UNAVAILABLE", "此运行没有接入旧工程读取，迁移不可用");
-  return legacy(project, revision);
+/** General services are supplied by the daemon, never by a client payload. */
+export interface NativeGeneral {
+  activity(): unknown;
+  invite(role: "viewer" | "operator"): unknown;
+  revoke(device: string): void;
+  listDevices(): unknown;
+  listWorkers(): unknown;
+  catalog(): unknown;
+  prefer(preferred: string | null): unknown;
+  login(method: "browser" | "device_code", signal?: AbortSignal): Promise<unknown>;
+  cancelLogin(): void;
+  logout(): unknown;
+  subscribe(device: string, subscription: unknown): unknown;
 }
 
 export function nativeDispatcher(
   service: NativeProjectService,
-  legacy?: LegacyRevisionResolver,
-  backup?: LegacyBackup,
+  isCurrentActor?: (actor: Actor) => boolean,
+  assistant?: Pick<Assistant, "askNative" | "stop" | "nativeLog">,
+  general?: NativeGeneral,
 ) {
+  function generalMethods() {
+    if (!general) editorFailure("CAPABILITY_UNAVAILABLE", "此运行没有接入通用工作站服务");
+    return general;
+  }
+  function nativeChat() {
+    if (!assistant) editorFailure("CAPABILITY_UNAVAILABLE", "原生 Pi 会话未接入");
+    return assistant;
+  }
+  function recheck(actor: Actor) {
+    if (isCurrentActor && !isCurrentActor(actor)) {
+      editorFailure("PERMISSION_DENIED", "上传设备授权已失效");
+    }
+  }
   const handlers: NativeHandlers = {
+    "workstation.activity": () => generalMethods().activity() as never,
+    "notification.subscribe": (p, actor) => generalMethods().subscribe(actor.device, p) as never,
+    "device.invite": p => generalMethods().invite(p.role) as never,
+    "device.list": () => generalMethods().listDevices() as never,
+    "device.revoke": p => { generalMethods().revoke(p.device); return null as never; },
+    "worker.list": () => generalMethods().listWorkers() as never,
+    "model.catalog": () => generalMethods().catalog() as never,
+    "model.prefer": p => generalMethods().prefer(p.preferred) as never,
+    "model.login": (p, _actor, lifetime) => generalMethods().login(p.method, lifetime) as never,
+    "model.cancel": () => { generalMethods().cancelLogin(); return null as never; },
+    "model.logout": () => generalMethods().logout() as never,
     "native.project.list": async p => {
-      // The service lists through its own store; there is no legacy project in it.
+      // The service lists only projects from its native store.
       return service.listProjects(p.offset).map(projectOf) as never;
     },
     "native.project.get": async p => {
@@ -125,6 +136,14 @@ export function nativeDispatcher(
     },
     "native.project.create": async p => {
       const view = await service.create({ name: p.name, snapshot: p.snapshot });
+      return projectOf(view) as never;
+    },
+    "native.project.createFromMedia": async (p, actor, lifetime) => {
+      const view = await service.createFromMedia({
+        ...p,
+        device: actor.device,
+        ...(lifetime ? { signal: lifetime } : {}),
+      });
       return projectOf(view) as never;
     },
     "native.project.snapshot": async p => {
@@ -144,6 +163,7 @@ export function nativeDispatcher(
         // request body cannot declare a role, so a client cannot promote
         // itself by sending one.
         actor: actor.role === "owner" ? "owner" : "operator",
+        device: actor.device,
       });
       return {
         project: projectOf(result.view),
@@ -201,128 +221,97 @@ export function nativeDispatcher(
       return projectOf(adopted.view) as never;
     },
     "native.candidate.discard": async p => candidateOf(await service.discardCandidate(p.project, p.candidate)) as never,
-    // Requesting an export produces something to approve, never a file.
-    "native.export.request": p => service.requestExport({
+    "native.chat.ask": p => nativeChat().askNative({
+      projectId: p.project, candidateId: p.candidate, candidateVersion: p.version, prompt: p.prompt,
+    }),
+    "native.chat.page": p => {
+      if (!service.listCandidates(p.project).some(candidate => candidate.id === p.candidate)) {
+        editorFailure("NOT_FOUND", "没有这个候选");
+      }
+      return nativeChat().nativeLog.page(p.project, p.candidate, p.before);
+    },
+    "native.chat.stop": p => {
+      const chat = nativeChat();
+      const turn = chat.nativeLog.get(p.turn);
+      if (turn.project !== p.project || turn.branch !== p.candidate) editorFailure("NOT_FOUND", "没有这轮会话");
+      return chat.stop(turn.id);
+    },
+    "native.media.begin": (p, actor) => service.media.begin(actor, p, () => recheck(actor)) as never,
+    "native.media.chunk": (p, actor, _lifetime, body) => service.media.chunk(
+      actor, p, body ?? new Uint8Array(), () => recheck(actor),
+    ) as never,
+    "native.media.finish": (p, actor, lifetime) => service.media.finish(
+      actor, p, () => recheck(actor), lifetime,
+    ) as never,
+    "native.media.abort": (p, actor) => service.media.abort(actor, p, () => recheck(actor)) as never,
+    // Preview bytes are temporary and never double as an approved export.
+    "native.preview.render": (p, actor, lifetime) => service.preview({
       project: p.project,
+      device: actor.device,
       revision: p.revision,
       ...(p.range ? { range: p.range } : {}),
       format: p.format,
       ...(p.quality !== undefined ? { quality: p.quality } : {}),
       ...(p.burnCaptions !== undefined ? { burnCaptions: p.burnCaptions } : {}),
+      ...(p.scale !== undefined ? { scale: p.scale } : {}),
+      ...(lifetime ? { signal: lifetime } : {}),
+      authorize() {
+        if (isCurrentActor && !isCurrentActor(actor)) {
+          editorFailure("PERMISSION_DENIED", "预览设备授权已失效");
+        }
+      },
     }) as never,
-    "native.export.approve": p => service.approveExport({
+    "native.preview.download": (p, actor) => service.readPreviewChunk({
+      id: p.id,
+      project: p.project,
+      device: actor.device,
+      offset: p.offset,
+      length: p.length,
+      authorize() {
+        if (isCurrentActor && !isCurrentActor(actor)) {
+          editorFailure("PERMISSION_DENIED", "预览设备授权已失效");
+        }
+      },
+    }) as never,
+    // Requesting an export produces something to approve, never a file.
+    "native.export.request": (p, actor) => service.requestExport({
+      project: p.project,
+      revision: p.revision,
+      requester: actor,
+      ...(p.range ? { range: p.range } : {}),
+      format: p.format,
+      ...(p.quality !== undefined ? { quality: p.quality } : {}),
+      ...(p.burnCaptions !== undefined ? { burnCaptions: p.burnCaptions } : {}),
+      ...(p.requestId !== undefined ? { requestId: p.requestId } : {}),
+    }) as never,
+    "native.export.list": (p, actor) => service.listExports({
+      project: p.project,
+      ...(p.offset !== undefined ? { offset: p.offset } : {}),
+      actor,
+    }) as never,
+    "native.export.approve": (p, actor, lifetime) => service.approveExport({
       project: p.project, digest: p.digest, allow: p.allow,
+      ...(lifetime ? { signal: lifetime } : {}),
+      authorize(requester) {
+        if (isCurrentActor && (!isCurrentActor(actor) || (requester && !isCurrentActor(requester)))) {
+          editorFailure("PERMISSION_DENIED", "申请或批准导出的设备授权已失效");
+        }
+      },
+    }) as never,
+    "native.export.download": (p, actor) => service.readExportChunk({
+      project: p.project, digest: p.digest, offset: p.offset, length: p.length,
+      actor,
+      authorize() {
+        // The service binds an operator to its own request. Revoking that
+        // operator must not revoke the workstation owner's independent access.
+        if (isCurrentActor && !isCurrentActor(actor)) {
+          editorFailure("PERMISSION_DENIED", "下载导出的设备授权已失效");
+        }
+      },
     }) as never,
     "native.interchange": p => service.interchange(
       p.project, p.revision, p.format, p.range,
     ) as never,
-    // A report reads a legacy revision and writes nothing.
-    "native.migration.report": async p => {
-      const source = await resolveLegacy(legacy, p.project, p.revision);
-      const report = reportFor(source);
-      return {
-        sourceSha256: report.sourceSha256,
-        schemaVersion: report.schemaVersion,
-        generator: report.generator,
-        lossless: report.lossless,
-        counts: report.counts,
-        entries: report.entries.map(entry => ({
-          subject: entry.subject, kind: entry.kind, category: entry.category,
-          reason: entry.reason,
-          ...(entry.decision ? { decision: entry.decision } : {}),
-        })),
-      } as never;
-    },
-    // Executing a migration creates a native project. The legacy revision is
-    // only read; nothing is written into the legacy project.
-    "native.migration.execute": async p => {
-      const source = await resolveLegacy(legacy, p.project, p.revision);
-      // A migration is identified by the source it read and the migrator that
-      // read it. An interrupted run that already registered its project
-      // returns that project instead of making a second one.
-      const previous = service.migratedFrom(source.hash);
-      if (previous) {
-        const view = await service.get(previous.project);
-        return {
-          project: projectOf(view),
-          sourceSha256: previous.sourceSha256,
-          migratorVersion: previous.migratorVersion,
-          legacyFrames: previous.legacyFrames,
-          nativeFrames: previous.nativeFrames,
-          legacyCuts: previous.legacyCuts,
-          nativeCuts: previous.nativeCuts,
-          legacySamples: previous.legacySamples,
-          nativeSamples: previous.nativeSamples,
-          mapped: previous.mapping.length,
-          resumed: true,
-          // A resumed migration reports the backup the first run took.
-          backup: { directory: previous.backupDirectory, media: previous.backupMedia },
-          lostEditability: previous.lostEditability,
-        } as never;
-      }
-      // The plan requires an older application to be able to open the legacy
-      // project from a backup taken before the migration. A migration that
-      // cannot take that backup does not run.
-      if (!backup) editorFailure("CAPABILITY_UNAVAILABLE", "此运行没有接入迁移前备份，迁移不可用");
-      const taken = await backup(source, p.project, p.revision ?? "active");
-      const migrated = await migrateRevision(source, p.prerendered);
-      const created = await service.create({
-        name: p.name,
-        snapshot: migrated.snapshot,
-        // The new project records where it came from, in the same transaction
-        // that registers it.
-        origin: {
-          sourceSha256: migrated.sourceSha256,
-          legacyProject: p.project,
-          legacyRevision: p.revision ?? "active",
-          mapping: migrated.mapping.map(entry => ({
-            legacy: entry.legacy, kind: entry.kind, native: entry.native,
-            ...(entry.reason ? { reason: entry.reason } : {}),
-          })),
-          legacyFrames: migrated.legacyFrames,
-          nativeFrames: migrated.nativeFrames,
-          legacyCuts: migrated.legacyCuts,
-          nativeCuts: migrated.nativeCuts,
-          legacySamples: migrated.legacySamples,
-          nativeSamples: migrated.nativeSamples,
-          lostEditability: migrated.lostEditability,
-          backupDirectory: taken.directory,
-          backupMedia: taken.media,
-          ...(p.prerendered ? { prerendered: p.prerendered } : {}),
-        },
-      });
-      return {
-        project: projectOf(created),
-        sourceSha256: migrated.sourceSha256,
-        migratorVersion: migrated.migratorVersion,
-        legacyFrames: migrated.legacyFrames,
-        nativeFrames: migrated.nativeFrames,
-        legacyCuts: migrated.legacyCuts,
-        nativeCuts: migrated.nativeCuts,
-        legacySamples: migrated.legacySamples,
-        nativeSamples: migrated.nativeSamples,
-        mapped: migrated.mapping.length,
-        resumed: false,
-        lostEditability: migrated.lostEditability,
-        backup: { directory: taken.directory, media: taken.media },
-      } as never;
-    },
-    // The legacy tool history is shown, never copied into the native project.
-    "native.migration.history": p => {
-      const history = service.legacyHistory(p.project);
-      if (!history) {
-        // A project that no migration produced has no legacy history, and says
-        // so rather than pretending the history is empty.
-        return { legacyProject: null, absent: true, branch: null, messages: [], more: false } as never;
-      }
-      return {
-        legacyProject: history.legacyProject,
-        absent: false,
-        branch: history.branch,
-        messages: history.messages,
-        more: history.more,
-      } as never;
-    },
   };
 
   return async (
@@ -330,20 +319,30 @@ export function nativeDispatcher(
     name: string,
     params: unknown,
     lifetime?: AbortSignal,
-  ): Promise<{ value: unknown }> => {
+    body: Uint8Array = new Uint8Array(),
+  ): Promise<{ value: unknown; body?: Uint8Array }> => {
     // The role is checked before the method is even recognised as native, so a
     // name a caller guessed cannot leak whether it exists.
     if (!isNativeMethod(name)) editorFailure("PERMISSION_DENIED", "当前设备没有执行此操作的权限");
     if (!nativePermitted(actor.role as Role, name)) {
       editorFailure("PERMISSION_DENIED", "当前设备没有执行此操作的权限");
     }
+    // A binary request body has exactly one purpose: the next authenticated
+    // media chunk. Downloads carry bodies only in responses.
+    if (body.length && name !== "native.media.chunk") {
+      editorFailure("INVALID_ARGUMENT", "请求参数无效");
+    }
     const spec = nativeOperations[name];
     const input = spec.input.safeParse(params);
     if (!input.success) editorFailure("INVALID_ARGUMENT", "请求参数无效");
     const invoke = handlers[name] as (
-      p: typeof input.data, a: Actor, l?: AbortSignal,
+      p: typeof input.data, a: Actor, l?: AbortSignal, b?: Uint8Array,
     ) => unknown;
-    const result = await invoke(input.data, actor, lifetime);
+    const result = await invoke(input.data, actor, lifetime, body);
+    if (name === "native.export.download" || name === "native.preview.download") {
+      const chunk = result as { metadata: unknown; body: Uint8Array };
+      return { value: spec.output.parse(chunk.metadata), body: chunk.body };
+    }
     return { value: spec.output.parse(result) };
   };
 }

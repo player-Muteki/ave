@@ -21,7 +21,10 @@ export interface ClipMapping {
   readonly source: HalfOpen;
   /** Output interval in sequence frames. */
   readonly output: HalfOpen;
+  /** The user's retime ratio; it does not include time-base conversion. */
   readonly speed: Ratio;
+  /** Exact source ticks advanced by one output frame, including time base. */
+  readonly step: Ratio;
   readonly reverse: boolean;
 }
 
@@ -69,14 +72,24 @@ export function clipMappings(snapshot: Snapshot): ClipMapping[] {
     .map(clip => {
       const asset = assetOf(snapshot, clip.assetId);
       const speed = clip.speed
-        ? Ratio.reduced(clip.speed[0] as number, clip.speed[1] as number)
+        ? Ratio.reduced(clip.speed[0], clip.speed[1])
         : Ratio.of(1);
+      if (!asset.videoTimeBase) {
+        throw new ModelError("INVALID_ARGUMENT", `素材 ${asset.id} 缺少 videoTimeBase，无法解释源时间`);
+      }
+      const timeBase = Ratio.reduced(asset.videoTimeBase[0], asset.videoTimeBase[1]);
+      const fps = Ratio.reduced(snapshot.sequence.fps[0], snapshot.sequence.fps[1]);
+      // One output frame lasts fps.den/fps.num seconds. Convert that duration
+      // to the asset's ticks, then apply the user's retime exactly.
+      const conversion = Ratio.of(fps.den * timeBase.den, fps.num * timeBase.num);
+      const step = speed.mul(conversion);
       return {
         clip,
         asset,
         source: halfOpen(BigInt(clip.sourcePts[0]), BigInt(clip.sourcePts[1]), `片段 ${clip.id} 的源区间`),
         output: halfOpen(BigInt(clip.frames[0]), BigInt(clip.frames[1]), `片段 ${clip.id} 的输出区间`),
         speed,
+        step,
         reverse: clip.reverse === true,
       };
     })
@@ -101,13 +114,12 @@ export function sequenceFrames(snapshot: Snapshot): bigint {
 /**
  * The source interval one output frame occupies.
  *
- * Forward at speed 1, output frame k shows `[start + k, start + k + 1)`.
- * At a general speed the step is the speed ratio, kept exact. Reversed, the
- * interval runs backwards from the exclusive end, so output frame 0 shows the
- * last source interval of the range.
+ * Forward at speed 1, output frame k advances by the exact sequence-frame
+ * duration converted into source ticks. Reversed, the interval runs backwards
+ * from the exclusive end, so output frame 0 shows the last source interval.
  */
 export function sourceRangeAt(mapping: ClipMapping, offset: bigint): SourceRange {
-  const step = mapping.speed;
+  const step = mapping.step;
   const advance = step.scale(offset);
   if (mapping.reverse) {
     const top = Ratio.of(mapping.source.end).sub(advance);
@@ -208,17 +220,26 @@ export function clipsUsingSource(snapshot: Snapshot, assetId: string, source: Ha
   );
 }
 
+/** The exact output position of one source tick inside a clip. */
+export function outputPositionOf(mapping: ClipMapping, sourceTick: bigint): Ratio {
+  const offset = Ratio.of(sourceTick - mapping.source.start).div(mapping.step);
+  return mapping.reverse
+    ? Ratio.of(mapping.output.end).sub(offset)
+    : Ratio.of(mapping.output.start).add(offset);
+}
+
 /** The output position of a source interval inside one clip, if it is inside it. */
 export function outputRangeOf(mapping: ClipMapping, source: HalfOpen): HalfOpen | undefined {
   if (source.start < mapping.source.start || source.end > mapping.source.end) return undefined;
-  const fromStart = source.start - mapping.source.start;
-  const length = source.end - source.start;
-  if (mapping.reverse) {
-    const top = mapping.output.end - fromStart;
-    return halfOpen(top - length, top, `片段 ${mapping.clip.id} 中源区间的输出位置`);
+  const start = outputPositionOf(mapping, mapping.reverse ? source.end : source.start);
+  const end = outputPositionOf(mapping, mapping.reverse ? source.start : source.end);
+  if (start.den !== 1n || end.den !== 1n) {
+    throw new ModelError(
+      "CAPABILITY_UNAVAILABLE",
+      `片段 ${mapping.clip.id} 的内容锚点落在输出帧之间（${start.toString()}–${end.toString()}），不能猜测取整`,
+    );
   }
-  const start = mapping.output.start + fromStart;
-  return halfOpen(start, start + length, `片段 ${mapping.clip.id} 中源区间的输出位置`);
+  return halfOpen(start.num, end.num, `片段 ${mapping.clip.id} 中源区间的输出位置`);
 }
 
 /**

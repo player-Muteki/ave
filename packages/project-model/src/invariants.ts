@@ -20,38 +20,49 @@ function toHalfOpen(range: readonly [number | string, number | string], what: st
   return halfOpen(BigInt(range[0]), BigInt(range[1]), what);
 }
 
+/** A snapshot ratio may be zero or signed, but must be positive-denominator and reduced. */
+function snapshotRatio(value: readonly [number | string, number | string], what: string): Ratio {
+  const num = BigInt(value[0]), den = BigInt(value[1]);
+  if (den <= 0n) throw new ModelError("INVALID_ARGUMENT", `${what}的分母必须为正`);
+  const ratio = Ratio.of(num, den);
+  if (ratio.num !== num || ratio.den !== den) {
+    throw new ModelError("INVALID_ARGUMENT", `${what}必须是约分后的整数分数`);
+  }
+  return ratio;
+}
+
 /** Clip intervals on one track must not overlap. Cross-track order is explicit. */
-function checkTrackGeometry(track: Track): void {
+function checkTrackGeometry(track: Track, snapshot: Snapshot): void {
   const ranges: { id: string; range: HalfOpen }[] = [];
   if (track.kind === "linked-av") {
     for (const clip of track.clips as Clip[]) {
       ranges.push({ id: clip.id, range: toHalfOpen(clip.frames, `片段 ${clip.id} 的输出区间`) });
-      // A clip's source and output intervals must have the same length unless a
-      // time mapping changes it; with no mapping they must match exactly.
       const source = toHalfOpen(clip.sourcePts, `片段 ${clip.id} 的源区间`);
       const output = toHalfOpen(clip.frames, `片段 ${clip.id} 的输出区间`);
-      const mapped = clip.speed !== undefined || clip.reverse === true;
-      if (!mapped && source.end - source.start !== output.end - output.start) {
+      const asset = snapshot.assets.find(item => item.id === clip.assetId)!;
+      if (!asset.videoTimeBase) {
+        throw new ModelError("INVALID_ARGUMENT", `素材 ${asset.id} 缺少 videoTimeBase，无法解释源时间`);
+      }
+      const timeBase = Ratio.reduced(asset.videoTimeBase[0], asset.videoTimeBase[1]);
+      const fps = Ratio.reduced(snapshot.sequence.fps[0], snapshot.sequence.fps[1]);
+      // `speed` is the user's retime, not the source/output time-base
+      // conversion. Compare seconds, cross-multiplied on integers:
+      // sourceTicks * timeBase == outputFrames / fps * speed.
+      const speed = clip.speed
+        ? Ratio.reduced(clip.speed[0], clip.speed[1])
+        : Ratio.of(1);
+      const sourceLength = source.end - source.start;
+      const outputLength = output.end - output.start;
+      const sourceSeconds = sourceLength * timeBase.num * fps.num * speed.den;
+      const outputSeconds = outputLength * fps.den * timeBase.den * speed.num;
+      if (sourceSeconds !== outputSeconds) {
         throw new ModelError(
           "INVALID_ARGUMENT",
-          `片段 ${clip.id} 的源区间与输出区间长度不同，但没有显式的时间映射`,
+          `片段 ${clip.id} 的源区间与输出区间时长不一致：` +
+            `源 ${sourceLength.toString()} tick（时基 ${timeBase.toString()}），` +
+            `输出 ${outputLength.toString()} 帧（帧率 ${fps.toString()}），变速 ${speed.toString()}；` +
+            "必须恰好用尽源区间，不能用整数 tick 数冒充秒数",
         );
-      }
-      if (clip.speed !== undefined) {
-        // A clip with a speed must consume its source interval exactly:
-        // outputFrames * speed == sourceTicks, compared without division so a
-        // fractional step is never truncated into agreement.
-        const speed = Ratio.reduced(clip.speed[0] as number, clip.speed[1] as number);
-        const sourceLength = source.end - source.start;
-        const outputLength = output.end - output.start;
-        if (outputLength * speed.num !== sourceLength * speed.den) {
-          throw new ModelError(
-            "INVALID_ARGUMENT",
-            `片段 ${clip.id} 的变速 ${speed.toString()} 无法整除其源区间：` +
-              `源 ${sourceLength.toString()} tick 需要 ${(sourceLength * speed.den).toString()}/${speed.num.toString()} ` +
-              `输出帧，实际为 ${outputLength.toString()} 帧；变速片段必须恰好用尽源区间`,
-          );
-        }
       }
     }
   } else if (track.kind === "caption") {
@@ -107,9 +118,27 @@ export function checkInvariants(snapshot: Snapshot): void {
           throw new ModelError("ASSET_NOT_FOUND", `片段 ${clip.id} 引用的素材 ${clip.assetId} 不存在`);
         }
         if (clip.transform?.opacity !== undefined) {
-          const opacity = Ratio.reduced(clip.transform.opacity[0] as number, clip.transform.opacity[1] as number);
+          const opacity = snapshotRatio(clip.transform.opacity, `片段 ${clip.id} 的不透明度`);
           if (opacity.compare(Ratio.of(0)) < 0 || opacity.compare(Ratio.of(1)) > 0) {
             throw new ModelError("INVALID_ARGUMENT", `片段 ${clip.id} 的不透明度超出 [0,1]`);
+          }
+        }
+        if (clip.transform?.scale !== undefined) {
+          const scale = snapshotRatio(clip.transform.scale, `片段 ${clip.id} 的缩放`);
+          if (scale.compare(Ratio.of(0)) <= 0) {
+            throw new ModelError("INVALID_ARGUMENT", `片段 ${clip.id} 的缩放必须大于零`);
+          }
+        }
+        if (clip.transform?.anchor !== undefined) {
+          const anchor = snapshotRatio(clip.transform.anchor, `片段 ${clip.id} 的锚点`);
+          if (anchor.compare(Ratio.of(0)) < 0 || anchor.compare(Ratio.of(1)) > 0) {
+            throw new ModelError("INVALID_ARGUMENT", `片段 ${clip.id} 的锚点超出 [0,1]`);
+          }
+        }
+        if (clip.gain !== undefined) {
+          const gain = snapshotRatio(clip.gain, `片段 ${clip.id} 的增益`);
+          if (gain.compare(Ratio.of(0)) < 0) {
+            throw new ModelError("INVALID_ARGUMENT", `片段 ${clip.id} 的增益不能为负`);
           }
         }
         const asset = assets.find(a => a.id === clip.assetId)!;
@@ -142,9 +171,13 @@ export function checkInvariants(snapshot: Snapshot): void {
           // nothing about why.
           throw new ModelError("ASSET_NOT_FOUND", `图层 ${layer.id} 引用的素材 ${layer.source.assetId} 不存在`);
         }
-        const opacity = Ratio.reduced(layer.opacity[0] as number, layer.opacity[1] as number);
+        const opacity = snapshotRatio(layer.opacity, `图层 ${layer.id} 的不透明度`);
         if (opacity.compare(Ratio.of(0)) < 0 || opacity.compare(Ratio.of(1)) > 0) {
           throw new ModelError("INVALID_ARGUMENT", `图层 ${layer.id} 的不透明度超出 [0,1]`);
+        }
+        const anchor = snapshotRatio(layer.anchor, `图层 ${layer.id} 的锚点`);
+        if (anchor.compare(Ratio.of(0)) < 0 || anchor.compare(Ratio.of(1)) > 0) {
+          throw new ModelError("INVALID_ARGUMENT", `图层 ${layer.id} 的锚点超出 [0,1]`);
         }
         const steps = layer.transformOrder;
         if (new Set(steps).size !== steps.length) {
@@ -155,7 +188,7 @@ export function checkInvariants(snapshot: Snapshot): void {
         }
       }
     }
-    checkTrackGeometry(track);
+    checkTrackGeometry(track, snapshot);
   }
 
   // Sequence frame rate must be a reduced positive ratio.

@@ -1,0 +1,4432 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ave:v4:bundle",
+  "x-ave-methods": {
+    "workstation.activity": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:Empty",
+      "output": "urn:ave:v4:workstation.activity.output"
+    },
+    "notification.subscribe": {
+      "roles": [
+        "viewer",
+        "operator"
+      ],
+      "input": "urn:ave:v4:notification.subscribe.input",
+      "output": "urn:ave:v4:notification.subscribe.output"
+    },
+    "device.invite": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:device.invite.input",
+      "output": "urn:ave:v4:Invitation"
+    },
+    "device.list": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:Empty",
+      "output": "urn:ave:v4:device.list.output"
+    },
+    "device.revoke": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:device.revoke.input",
+      "output": "urn:ave:v4:device.revoke.output"
+    },
+    "worker.list": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:Empty",
+      "output": "urn:ave:v4:worker.list.output"
+    },
+    "model.catalog": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:Empty",
+      "output": "urn:ave:v4:ModelCatalog"
+    },
+    "model.prefer": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:model.prefer.input",
+      "output": "urn:ave:v4:ModelCatalog"
+    },
+    "model.login": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:model.login.input",
+      "output": "urn:ave:v4:ModelCatalog"
+    },
+    "model.cancel": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:Empty",
+      "output": "urn:ave:v4:model.cancel.output"
+    },
+    "model.logout": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:Empty",
+      "output": "urn:ave:v4:ModelCatalog"
+    },
+    "native.project.list": {
+      "roles": [
+        "viewer",
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.project.list.input",
+      "output": "urn:ave:v4:native.project.list.output"
+    },
+    "native.project.get": {
+      "roles": [
+        "viewer",
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.project.get.input",
+      "output": "urn:ave:v4:NativeProject"
+    },
+    "native.project.create": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativeCreateProject",
+      "output": "urn:ave:v4:NativeProject"
+    },
+    "native.project.createFromMedia": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativeCreateFromMedia",
+      "output": "urn:ave:v4:NativeProject"
+    },
+    "native.project.snapshot": {
+      "roles": [
+        "viewer",
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.project.snapshot.input",
+      "output": "urn:ave:v4:native.project.snapshot.output"
+    },
+    "native.project.edit": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativeEditRequest",
+      "output": "urn:ave:v4:NativeEditResult"
+    },
+    "native.project.navigate": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.project.navigate.input",
+      "output": "urn:ave:v4:NativeProject"
+    },
+    "native.project.revisions": {
+      "roles": [
+        "viewer",
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.project.revisions.input",
+      "output": "urn:ave:v4:native.project.revisions.output"
+    },
+    "native.candidate.list": {
+      "roles": [
+        "viewer",
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.project.get.input",
+      "output": "urn:ave:v4:native.candidate.list.output"
+    },
+    "native.candidate.create": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.candidate.create.input",
+      "output": "urn:ave:v4:NativeCandidate"
+    },
+    "native.candidate.edit": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativeCandidateEditRequest",
+      "output": "urn:ave:v4:NativeEditResult"
+    },
+    "native.candidate.status": {
+      "roles": [
+        "viewer",
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativeCandidateRef",
+      "output": "urn:ave:v4:NativeStaleReport"
+    },
+    "native.candidate.adopt": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.candidate.adopt.input",
+      "output": "urn:ave:v4:NativeProject"
+    },
+    "native.candidate.discard": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativeCandidateRef",
+      "output": "urn:ave:v4:NativeCandidate"
+    },
+    "native.chat.ask": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.chat.ask.input",
+      "output": "urn:ave:v4:Turn"
+    },
+    "native.chat.page": {
+      "roles": [
+        "viewer",
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.chat.page.input",
+      "output": "urn:ave:v4:Conversation"
+    },
+    "native.chat.stop": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.chat.stop.input",
+      "output": "urn:ave:v4:Turn"
+    },
+    "native.media.begin": {
+      "roles": [
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativeMediaUploadBegin",
+      "output": "urn:ave:v4:NativeMediaUploadReceipt"
+    },
+    "native.media.chunk": {
+      "roles": [
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativeMediaUploadChunk",
+      "output": "urn:ave:v4:NativeMediaUploadReceipt"
+    },
+    "native.media.finish": {
+      "roles": [
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativeMediaUploadFinish",
+      "output": "urn:ave:v4:NativeMediaAsset"
+    },
+    "native.media.abort": {
+      "roles": [
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.media.abort.input",
+      "output": "urn:ave:v4:native.media.abort.output"
+    },
+    "native.preview.render": {
+      "roles": [
+        "viewer",
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativePreviewRequest",
+      "output": "urn:ave:v4:NativePreviewResult"
+    },
+    "native.preview.download": {
+      "roles": [
+        "viewer",
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativePreviewDownload",
+      "output": "urn:ave:v4:NativePreviewChunk"
+    },
+    "native.export.request": {
+      "roles": [
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativeExportRequest",
+      "output": "urn:ave:v4:NativeExportPending"
+    },
+    "native.export.list": {
+      "roles": [
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.project.revisions.input",
+      "output": "urn:ave:v4:native.export.list.output"
+    },
+    "native.export.approve": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativeExportApprove",
+      "output": "urn:ave:v4:native.export.approve.output"
+    },
+    "native.export.download": {
+      "roles": [
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativeExportDownload",
+      "output": "urn:ave:v4:NativeExportChunk"
+    },
+    "native.interchange": {
+      "roles": [
+        "viewer",
+        "operator",
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativeInterchangeRequest",
+      "output": "urn:ave:v4:NativeInterchangeResult"
+    }
+  },
+  "$defs": {
+    "Access": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Access",
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "urn:ave:v4:ProtocolVersion"
+        },
+        "urls": {
+          "minItems": 1,
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 512,
+            "pattern": "^wss?:\\/\\/(?:[\\w.-]+|\\[[0-9a-f:]+\\])(?::[0-9]{1,5})?\\/(?:ave|join\\/[0-9a-f]{64})$"
+          }
+        },
+        "key": {
+          "$ref": "urn:ave:v4:Hash"
+        },
+        "token": {
+          "$ref": "urn:ave:v4:Hash"
+        }
+      },
+      "required": [
+        "protocol",
+        "urls",
+        "key",
+        "token"
+      ],
+      "additionalProperties": false
+    },
+    "Auth": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Auth",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "auth"
+        },
+        "token": {
+          "$ref": "urn:ave:v4:Hash"
+        },
+        "afterSeq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "pair": {
+          "type": "object",
+          "properties": {
+            "ticket": {
+              "$ref": "urn:ave:v4:Hash"
+            },
+            "name": {
+              "$ref": "urn:ave:v4:Name"
+            }
+          },
+          "required": [
+            "ticket",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "protocol": {
+          "type": "number",
+          "const": 4
+        }
+      },
+      "required": [
+        "type",
+        "token",
+        "afterSeq",
+        "protocol"
+      ],
+      "additionalProperties": false
+    },
+    "BlobRef": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:BlobRef",
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "$ref": "urn:ave:v4:Hash"
+        },
+        "bytes": {
+          "type": "string",
+          "pattern": "^(0|[1-9]\\d{0,15})$"
+        },
+        "mediaType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "sha256",
+        "bytes",
+        "mediaType"
+      ],
+      "additionalProperties": false
+    },
+    "Conversation": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Conversation",
+      "type": "object",
+      "properties": {
+        "turn": {
+          "anyOf": [
+            {
+              "$ref": "urn:ave:v4:Turn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:ave:v4:Message"
+          }
+        },
+        "more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "turn",
+        "messages",
+        "more"
+      ],
+      "additionalProperties": false
+    },
+    "Cursor": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Cursor",
+      "type": "object",
+      "properties": {
+        "frame": {
+          "$ref": "urn:ave:v4:Frame"
+        },
+        "selection": {
+          "maxItems": 8192,
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "required": [
+        "frame",
+        "selection"
+      ],
+      "additionalProperties": false
+    },
+    "Device": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Device",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "urn:ave:v4:Id"
+        },
+        "name": {
+          "$ref": "urn:ave:v4:Name"
+        },
+        "role": {
+          "$ref": "urn:ave:v4:RemoteRole"
+        },
+        "pairedAt": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "lastSeen": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "role",
+        "pairedAt",
+        "lastSeen"
+      ],
+      "additionalProperties": false
+    },
+    "Empty": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Empty",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "Event": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Event",
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "at": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "project": {
+          "$ref": "urn:ave:v4:Id"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "project",
+            "job",
+            "conversation",
+            "review",
+            "devices"
+          ]
+        },
+        "ref": {
+          "$ref": "urn:ave:v4:Id"
+        },
+        "branch": {
+          "$ref": "urn:ave:v4:Id"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "urn:ave:v4:JobStatus"
+        },
+        "notify": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "seq",
+        "at",
+        "project",
+        "kind",
+        "ref"
+      ],
+      "additionalProperties": false
+    },
+    "Frame": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Frame",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "Hash": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Hash",
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "Id": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Id",
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    },
+    "Invitation": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Invitation",
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "urn:ave:v4:ProtocolVersion"
+        },
+        "urls": {
+          "minItems": 1,
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 512,
+            "pattern": "^wss?:\\/\\/(?:[\\w.-]+|\\[[0-9a-f:]+\\])(?::[0-9]{1,5})?\\/(?:ave|join\\/[0-9a-f]{64})$"
+          }
+        },
+        "key": {
+          "$ref": "urn:ave:v4:Hash"
+        },
+        "ticket": {
+          "$ref": "urn:ave:v4:Hash"
+        },
+        "name": {
+          "$ref": "urn:ave:v4:Name"
+        },
+        "role": {
+          "$ref": "urn:ave:v4:RemoteRole"
+        },
+        "expiresAt": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "protocol",
+        "urls",
+        "key",
+        "ticket",
+        "name",
+        "role",
+        "expiresAt"
+      ],
+      "additionalProperties": false
+    },
+    "JobStatus": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:JobStatus",
+      "type": "string",
+      "enum": [
+        "waiting",
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "cancelled",
+        "rejected"
+      ]
+    },
+    "Message": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Message",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "urn:ave:v4:Id"
+        },
+        "turn": {
+          "$ref": "urn:ave:v4:Id"
+        },
+        "at": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "user",
+            "assistant",
+            "tool",
+            "review",
+            "notice"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "urn:ave:v4:JobStatus"
+        },
+        "elapsedMs": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "sourceVideo": {
+          "type": "object",
+          "properties": {
+            "asset": {
+              "$ref": "urn:ave:v4:Id"
+            },
+            "revision": {
+              "$ref": "urn:ave:v4:Id"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "revision",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "preview": {
+          "type": "object",
+          "properties": {
+            "delivery": {
+              "type": "boolean",
+              "const": true
+            },
+            "job": {
+              "$ref": "urn:ave:v4:Id"
+            },
+            "revision": {
+              "$ref": "urn:ave:v4:Id"
+            },
+            "version": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "job",
+            "revision",
+            "version"
+          ],
+          "additionalProperties": false
+        },
+        "reviewId": {
+          "$ref": "urn:ave:v4:Id"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:ave:v4:Frame"
+          }
+        },
+        "thumbnail": {
+          "$ref": "urn:ave:v4:BlobRef"
+        }
+      },
+      "required": [
+        "id",
+        "turn",
+        "at",
+        "kind",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "ModelCatalog": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:ModelCatalog",
+      "type": "object",
+      "properties": {
+        "codexRemaining": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:ave:v4:Model"
+          }
+        },
+        "subscription": {
+          "type": "boolean"
+        },
+        "preferred": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "automatic": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "models",
+        "subscription",
+        "preferred",
+        "automatic"
+      ],
+      "additionalProperties": false
+    },
+    "Model": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Model",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "vision": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "provider",
+        "label",
+        "vision"
+      ],
+      "additionalProperties": false
+    },
+    "Name": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Name",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180,
+      "pattern": "^[^\\u0000-\\u001f]+$"
+    },
+    "NativeAffectedRange": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeAffectedRange",
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "string",
+          "pattern": "^-?(?:0|[1-9]\\d*)$"
+        },
+        "end": {
+          "type": "string",
+          "pattern": "^-?(?:0|[1-9]\\d*)$"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "NativeBranch": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeBranch",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "head": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "fork": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "head",
+        "fork"
+      ],
+      "additionalProperties": false
+    },
+    "NativeCandidateEditRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeCandidateEditRequest",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "candidate": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "expectedVersion": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "operations": {
+          "minItems": 1,
+          "maxItems": 4096,
+          "type": "array",
+          "items": {
+            "$ref": "urn:ave:v4:NativeOperation"
+          }
+        }
+      },
+      "required": [
+        "project",
+        "candidate",
+        "requestId",
+        "expectedVersion",
+        "operations"
+      ],
+      "additionalProperties": false
+    },
+    "NativeCandidateRef": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeCandidateRef",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "candidate": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "project",
+        "candidate"
+      ],
+      "additionalProperties": false
+    },
+    "NativeCandidate": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeCandidate",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "baseRevision": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "head": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "version": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "adopted",
+            "discarded"
+          ]
+        },
+        "adoptedAs": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "baseRevision",
+        "head",
+        "version",
+        "status",
+        "adoptedAs"
+      ],
+      "additionalProperties": false
+    },
+    "NativeCreateFromMedia": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeCreateFromMedia",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "size": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 16384
+            },
+            {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 16384
+            }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "fps": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "audioRate": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 768000
+        },
+        "assets": {
+          "minItems": 1,
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "bytes": {
+                "type": "string",
+                "pattern": "^(0|[1-9]\\d{0,12})$"
+              },
+              "mediaType": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "id",
+              "sha256",
+              "bytes",
+              "mediaType"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "name",
+        "requestId",
+        "size",
+        "fps",
+        "audioRate",
+        "assets"
+      ],
+      "additionalProperties": false
+    },
+    "NativeCreateProject": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeCreateProject",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 67108864
+        }
+      },
+      "required": [
+        "name",
+        "snapshot"
+      ],
+      "additionalProperties": false
+    },
+    "NativeDiffEntry": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeDiffEntry",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "add",
+            "remove",
+            "modify"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "asset",
+            "clip",
+            "caption",
+            "layer",
+            "marker",
+            "track"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "trackId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "type",
+        "kind",
+        "id",
+        "trackId"
+      ],
+      "additionalProperties": false
+    },
+    "NativeEditRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeEditRequest",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "branch": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "baseRevision": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "expectedVersion": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "operations": {
+          "minItems": 1,
+          "maxItems": 4096,
+          "type": "array",
+          "items": {
+            "$ref": "urn:ave:v4:NativeOperation"
+          }
+        }
+      },
+      "required": [
+        "project",
+        "requestId",
+        "baseRevision",
+        "expectedVersion",
+        "operations"
+      ],
+      "additionalProperties": false
+    },
+    "NativeEditResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeEditResult",
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "urn:ave:v4:NativeProject"
+        },
+        "diff": {
+          "maxItems": 65536,
+          "type": "array",
+          "items": {
+            "$ref": "urn:ave:v4:NativeDiffEntry"
+          }
+        },
+        "affected": {
+          "maxItems": 65536,
+          "type": "array",
+          "items": {
+            "$ref": "urn:ave:v4:NativeAffectedRange"
+          }
+        },
+        "created": {
+          "maxItems": 65536,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "replayed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project",
+        "diff",
+        "affected",
+        "created",
+        "replayed"
+      ],
+      "additionalProperties": false
+    },
+    "NativeExportApprove": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeExportApprove",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "allow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project",
+        "digest",
+        "allow"
+      ],
+      "additionalProperties": false
+    },
+    "NativeExportChunk": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeExportChunk",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "length": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "blob": {
+          "type": "object",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "bytes": {
+              "type": "string",
+              "pattern": "^(0|[1-9]\\d{0,15})$"
+            },
+            "mediaType": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "sha256",
+            "bytes",
+            "mediaType"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "project",
+        "digest",
+        "revision",
+        "offset",
+        "length",
+        "sha256",
+        "blob"
+      ],
+      "additionalProperties": false
+    },
+    "NativeExportDownload": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeExportDownload",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "length": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 262144
+        }
+      },
+      "required": [
+        "project",
+        "digest",
+        "offset",
+        "length"
+      ],
+      "additionalProperties": false
+    },
+    "NativeExportFormat": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeExportFormat",
+      "type": "string",
+      "enum": [
+        "h264",
+        "hevc",
+        "prores",
+        "png",
+        "lossless",
+        "wav",
+        "flac"
+      ]
+    },
+    "NativeExportPending": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeExportPending",
+      "type": "object",
+      "properties": {
+        "digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "planDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "frames": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "expiresAt": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "digest",
+        "summary",
+        "planDigest",
+        "revision",
+        "frames",
+        "expiresAt"
+      ],
+      "additionalProperties": false
+    },
+    "NativeExportRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeExportRequest",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "range": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "format": {
+          "$ref": "urn:ave:v4:NativeExportFormat"
+        },
+        "quality": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "burnCaptions": {
+          "type": "boolean"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "project",
+        "revision",
+        "format"
+      ],
+      "additionalProperties": false
+    },
+    "NativeExportResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeExportResult",
+      "type": "object",
+      "properties": {
+        "blob": {
+          "type": "object",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "bytes": {
+              "type": "string",
+              "pattern": "^(0|[1-9]\\d{0,15})$"
+            },
+            "mediaType": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "sha256",
+            "bytes",
+            "mediaType"
+          ],
+          "additionalProperties": false
+        },
+        "qa": {
+          "type": "object",
+          "properties": {
+            "decodedFrames": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "video": {
+              "type": "boolean"
+            },
+            "audio": {
+              "type": "boolean"
+            },
+            "duration": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "decodedFrames",
+            "video",
+            "audio",
+            "duration"
+          ],
+          "additionalProperties": {}
+        },
+        "audioAdjustments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "clipId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "assetId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "requestedSourceSamples": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "availableSourceSamples": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "paddedSourceSamples": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "trimmedSourceSamples": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "clipId",
+              "assetId",
+              "requestedSourceSamples",
+              "availableSourceSamples",
+              "paddedSourceSamples",
+              "trimmedSourceSamples"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "blob",
+        "qa"
+      ],
+      "additionalProperties": false
+    },
+    "NativeExportStatus": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeExportStatus",
+      "type": "object",
+      "properties": {
+        "digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "planDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "frames": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "expiresAt": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "claimed",
+            "approved",
+            "refused",
+            "expired"
+          ]
+        },
+        "result": {
+          "$ref": "urn:ave:v4:NativeExportResult"
+        }
+      },
+      "required": [
+        "digest",
+        "summary",
+        "planDigest",
+        "revision",
+        "frames",
+        "expiresAt",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "NativeInterchangeFormat": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeInterchangeFormat",
+      "type": "string",
+      "enum": [
+        "otio",
+        "edl",
+        "csv",
+        "srt",
+        "vtt"
+      ]
+    },
+    "NativeInterchangeRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeInterchangeRequest",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "format": {
+          "$ref": "urn:ave:v4:NativeInterchangeFormat"
+        },
+        "range": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "project",
+        "revision",
+        "format"
+      ],
+      "additionalProperties": false
+    },
+    "NativeInterchangeResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeInterchangeResult",
+      "type": "object",
+      "properties": {
+        "format": {
+          "$ref": "urn:ave:v4:NativeInterchangeFormat"
+        },
+        "mediaType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 67108864
+        },
+        "clips": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "format",
+        "mediaType",
+        "text",
+        "clips"
+      ],
+      "additionalProperties": false
+    },
+    "NativeMediaAsset": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeMediaAsset",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "mediaType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "bytes": {
+          "type": "string",
+          "pattern": "^(0|[1-9]\\d{0,12})$"
+        },
+        "videoTimeBase": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "audioRate": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "audioChannels": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "geometry": {
+          "type": "object",
+          "properties": {
+            "codedSize": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "rotation": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "const": 0
+                },
+                {
+                  "type": "number",
+                  "const": 90
+                },
+                {
+                  "type": "number",
+                  "const": 180
+                },
+                {
+                  "type": "number",
+                  "const": 270
+                }
+              ]
+            },
+            "pixelAspect": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "codedSize",
+            "rotation",
+            "pixelAspect"
+          ],
+          "additionalProperties": false
+        },
+        "color": {
+          "type": "object",
+          "properties": {
+            "primaries": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "transfer": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "matrix": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "primaries",
+            "transfer"
+          ],
+          "additionalProperties": false
+        },
+        "frames": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "sha256",
+        "mediaType",
+        "bytes"
+      ],
+      "additionalProperties": false
+    },
+    "NativeMediaUploadBegin": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeMediaUploadBegin",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "pattern": "^[^\\/\\\\\\u0000-\\u001f]+$"
+        },
+        "bytes": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 8796093022208
+        },
+        "mediaType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "resume": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "name",
+        "bytes"
+      ],
+      "additionalProperties": false
+    },
+    "NativeMediaUploadChunk": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeMediaUploadChunk",
+      "type": "object",
+      "properties": {
+        "upload": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8796093022208
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "upload",
+        "offset",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "NativeMediaUploadFinish": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeMediaUploadFinish",
+      "type": "object",
+      "properties": {
+        "upload": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "assetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "upload",
+        "sha256",
+        "assetId"
+      ],
+      "additionalProperties": false
+    },
+    "NativeMediaUploadReceipt": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeMediaUploadReceipt",
+      "type": "object",
+      "properties": {
+        "upload": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8796093022208
+        },
+        "expiresAt": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "upload",
+        "offset",
+        "expiresAt"
+      ],
+      "additionalProperties": false
+    },
+    "NativeOperation": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeOperation",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "asset.bind"
+            },
+            "assetId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "videoTimeBase": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "audioRate": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "audioChannels": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "geometry": {
+              "type": "object",
+              "properties": {
+                "codedSize": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  ],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "rotation": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "const": 0
+                    },
+                    {
+                      "type": "number",
+                      "const": 90
+                    },
+                    {
+                      "type": "number",
+                      "const": 180
+                    },
+                    {
+                      "type": "number",
+                      "const": 270
+                    }
+                  ]
+                },
+                "pixelAspect": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  ],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              },
+              "additionalProperties": false
+            },
+            "color": {
+              "type": "object",
+              "properties": {
+                "primaries": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "transfer": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "matrix": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              },
+              "required": [
+                "primaries",
+                "transfer"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "op",
+            "assetId",
+            "sha256"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "clip.place"
+            },
+            "assetId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "sourcePts": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "atFrame": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "trackId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "clipId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "op",
+            "assetId",
+            "sourcePts",
+            "atFrame"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "clip.trim"
+            },
+            "clipId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "sourcePts": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "frames": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "op",
+            "clipId",
+            "sourcePts",
+            "frames"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "clip.split"
+            },
+            "clipId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "atSourcePts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "headClipId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "tailClipId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "op",
+            "clipId",
+            "atSourcePts"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "clip.move"
+            },
+            "clipId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "frames": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "op",
+            "clipId",
+            "frames"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "clip.delete"
+            },
+            "clipId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "op",
+            "clipId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "clip.rippleDelete"
+            },
+            "clipId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "frames": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "op",
+            "clipId",
+            "frames"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "clip.retime"
+            },
+            "clipId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "speed": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "reverse": {
+              "type": "boolean"
+            },
+            "frames": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "op",
+            "clipId",
+            "frames"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "clip.transform"
+            },
+            "clipId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "scale": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "opacity": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "anchor": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "fitMode": {
+              "type": "string",
+              "const": "fit"
+            }
+          },
+          "required": [
+            "op",
+            "clipId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "caption.add"
+            },
+            "cueId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "trackId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "frames": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "fontId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "op",
+            "frames",
+            "text",
+            "fontId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "caption.move"
+            },
+            "cueId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "frames": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "op",
+            "cueId",
+            "frames"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "caption.edit"
+            },
+            "cueId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "op",
+            "cueId",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "layer.place"
+            },
+            "layerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "trackId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "frames": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "assetId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "sourceRevision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "sourceFrame": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "sourceBounds": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 4,
+              "maxItems": 4
+            },
+            "opacity": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "anchor": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "order": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "op",
+            "frames",
+            "assetId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "layer.transform"
+            },
+            "layerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "opacity": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "anchor": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "op",
+            "layerId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "audio.gain"
+            },
+            "clipId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "gain": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "op",
+            "clipId",
+            "gain"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "NativePreviewChunk": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativePreviewChunk",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "length": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "blob": {
+          "type": "object",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "bytes": {
+              "type": "string",
+              "pattern": "^(0|[1-9]\\d{0,15})$"
+            },
+            "mediaType": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "sha256",
+            "bytes",
+            "mediaType"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "project",
+        "revision",
+        "offset",
+        "length",
+        "sha256",
+        "blob"
+      ],
+      "additionalProperties": false
+    },
+    "NativePreviewDownload": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativePreviewDownload",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "length": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 262144
+        }
+      },
+      "required": [
+        "id",
+        "project",
+        "offset",
+        "length"
+      ],
+      "additionalProperties": false
+    },
+    "NativePreviewRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativePreviewRequest",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "range": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "h264",
+            "png"
+          ]
+        },
+        "quality": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "burnCaptions": {
+          "type": "boolean"
+        },
+        "scale": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "project",
+        "revision",
+        "format"
+      ],
+      "additionalProperties": false
+    },
+    "NativePreviewResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativePreviewResult",
+      "type": "object",
+      "properties": {
+        "blob": {
+          "type": "object",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "bytes": {
+              "type": "string",
+              "pattern": "^(0|[1-9]\\d{0,15})$"
+            },
+            "mediaType": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "sha256",
+            "bytes",
+            "mediaType"
+          ],
+          "additionalProperties": false
+        },
+        "qa": {
+          "type": "object",
+          "properties": {
+            "decodedFrames": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "video": {
+              "type": "boolean"
+            },
+            "audio": {
+              "type": "boolean"
+            },
+            "duration": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "decodedFrames",
+            "video",
+            "audio",
+            "duration"
+          ],
+          "additionalProperties": {}
+        },
+        "audioAdjustments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "clipId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "assetId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "requestedSourceSamples": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "availableSourceSamples": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "paddedSourceSamples": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "trimmedSourceSamples": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "clipId",
+              "assetId",
+              "requestedSourceSamples",
+              "availableSourceSamples",
+              "paddedSourceSamples",
+              "trimmedSourceSamples"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "planDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "expiresAt": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "blob",
+        "qa",
+        "id",
+        "project",
+        "revision",
+        "planDigest",
+        "expiresAt"
+      ],
+      "additionalProperties": false
+    },
+    "NativeProject": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeProject",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "version": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "activeBranch": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "branches": {
+          "maxItems": 4096,
+          "type": "array",
+          "items": {
+            "$ref": "urn:ave:v4:NativeBranch"
+          }
+        },
+        "revision": {
+          "$ref": "urn:ave:v4:NativeRevision"
+        },
+        "canUndo": {
+          "type": "boolean"
+        },
+        "canRedo": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version",
+        "activeBranch",
+        "branches",
+        "revision",
+        "canUndo",
+        "canRedo"
+      ],
+      "additionalProperties": false
+    },
+    "NativeRevision": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeRevision",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "contentHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "createdAt": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "actor": {
+          "type": "string",
+          "enum": [
+            "owner",
+            "operator",
+            "pi"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "parent",
+        "contentHash",
+        "label",
+        "createdAt",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "NativeStaleReport": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeStaleReport",
+      "type": "object",
+      "properties": {
+        "stale": {
+          "type": "boolean"
+        },
+        "baseRevision": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "workingRevision": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "workingChanges": {
+          "maxItems": 65536,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "frames": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                ],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "required": [
+              "id",
+              "frames"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "candidateChanges": {
+          "maxItems": 65536,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "frames": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                ],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "required": [
+              "id",
+              "frames"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "conflicts": {
+          "maxItems": 65536,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "stale",
+        "baseRevision",
+        "workingRevision",
+        "workingChanges",
+        "candidateChanges",
+        "conflicts"
+      ],
+      "additionalProperties": false
+    },
+    "NativeVersionRef": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:NativeVersionRef",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "version": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "project",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "Notice": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Notice",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "project": {
+          "$ref": "urn:ave:v4:Id"
+        },
+        "seq": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "at": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "title",
+        "body",
+        "project",
+        "seq",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "Prompt": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Prompt",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64000
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "plan",
+            "edit"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320
+        },
+        "thinking": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        }
+      },
+      "required": [
+        "text",
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "ProtocolVersion": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:ProtocolVersion",
+      "type": "number",
+      "const": 4
+    },
+    "Range": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Range",
+      "type": "object",
+      "properties": {
+        "start": {
+          "$ref": "urn:ave:v4:Frame"
+        },
+        "end": {
+          "$ref": "urn:ave:v4:Frame"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "additionalProperties": false
+    },
+    "Rate": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Rate",
+      "type": "object",
+      "properties": {
+        "num": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "den": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "num",
+        "den"
+      ],
+      "additionalProperties": false
+    },
+    "RemoteRole": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:RemoteRole",
+      "type": "string",
+      "enum": [
+        "viewer",
+        "operator"
+      ]
+    },
+    "Request": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Request",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "ack"
+            },
+            "through": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "type",
+            "through"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "call"
+            },
+            "id": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "method": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "params": {}
+          },
+          "required": [
+            "type",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Response": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Response",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "ready"
+            },
+            "role": {
+              "$ref": "urn:ave:v4:Role"
+            },
+            "device": {
+              "$ref": "urn:ave:v4:Id"
+            },
+            "latest": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "protocol": {
+              "$ref": "urn:ave:v4:ProtocolVersion"
+            }
+          },
+          "required": [
+            "type",
+            "role",
+            "device",
+            "latest",
+            "protocol"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "events"
+            },
+            "events": {
+              "minItems": 1,
+              "maxItems": 128,
+              "type": "array",
+              "items": {
+                "$ref": "urn:ave:v4:Event"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "events"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "ok"
+            },
+            "id": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "result": {}
+          },
+          "required": [
+            "type",
+            "id",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "error"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "code": {
+              "type": "string"
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "sanitizedDetail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "code",
+            "retryable",
+            "sanitizedDetail"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Role": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Role",
+      "type": "string",
+      "enum": [
+        "viewer",
+        "operator",
+        "owner"
+      ]
+    },
+    "Subscription": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Subscription",
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": "string",
+          "maxLength": 280,
+          "pattern": "^(?:Expo|Exponent)PushToken\\[[a-zA-Z0-9_-]{8,240}\\]$"
+        },
+        "platform": {
+          "type": "string",
+          "const": "android"
+        },
+        "key": {
+          "$ref": "urn:ave:v4:Hash"
+        }
+      },
+      "required": [
+        "to",
+        "platform",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "Turn": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:Turn",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "urn:ave:v4:Id"
+        },
+        "project": {
+          "$ref": "urn:ave:v4:Id"
+        },
+        "branch": {
+          "$ref": "urn:ave:v4:Id"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "plan",
+            "edit"
+          ]
+        },
+        "createdAt": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "status": {
+          "$ref": "urn:ave:v4:JobStatus"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "project",
+        "branch",
+        "mode",
+        "createdAt",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "WorkerSpec": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:WorkerSpec",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,100}$"
+        },
+        "label": {
+          "$ref": "urn:ave:v4:Name"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "cloud",
+            "local"
+          ]
+        },
+        "fingerprint": {
+          "$ref": "urn:ave:v4:Hash"
+        },
+        "destination": {
+          "$ref": "urn:ave:v4:Name"
+        },
+        "cost": {
+          "$ref": "urn:ave:v4:Name"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "scope",
+        "fingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "WorkerStatus": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:WorkerStatus",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,100}$"
+        },
+        "label": {
+          "$ref": "urn:ave:v4:Name"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "cloud",
+            "local"
+          ]
+        },
+        "fingerprint": {
+          "$ref": "urn:ave:v4:Hash"
+        },
+        "destination": {
+          "$ref": "urn:ave:v4:Name"
+        },
+        "cost": {
+          "$ref": "urn:ave:v4:Name"
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:ave:v4:WorkerTask"
+          }
+        },
+        "verified": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "scope",
+        "fingerprint",
+        "tasks",
+        "verified"
+      ],
+      "additionalProperties": false
+    },
+    "WorkerTask": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:WorkerTask",
+      "type": "string",
+      "enum": [
+        "transcribe",
+        "segment",
+        "generate",
+        "relight",
+        "enhance",
+        "separate"
+      ]
+    },
+    "workstation.activity.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:workstation.activity.output",
+      "type": "object",
+      "properties": {
+        "jobs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "approvals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "turns": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "phones": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "jobs",
+        "approvals",
+        "turns",
+        "phones"
+      ],
+      "additionalProperties": false
+    },
+    "notification.subscribe.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:notification.subscribe.input",
+      "anyOf": [
+        {
+          "$ref": "urn:ave:v4:Subscription"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "notification.subscribe.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:notification.subscribe.output",
+      "type": "null"
+    },
+    "device.invite.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:device.invite.input",
+      "type": "object",
+      "properties": {
+        "role": {
+          "$ref": "urn:ave:v4:RemoteRole"
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "device.list.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:device.list.output",
+      "type": "array",
+      "items": {
+        "$ref": "urn:ave:v4:Device"
+      }
+    },
+    "device.revoke.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:device.revoke.input",
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "additionalProperties": false
+    },
+    "device.revoke.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:device.revoke.output",
+      "type": "null"
+    },
+    "worker.list.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:worker.list.output",
+      "type": "array",
+      "items": {
+        "$ref": "urn:ave:v4:WorkerStatus"
+      }
+    },
+    "model.prefer.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:model.prefer.input",
+      "type": "object",
+      "properties": {
+        "preferred": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "preferred"
+      ],
+      "additionalProperties": false
+    },
+    "model.login.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:model.login.input",
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": [
+            "browser",
+            "device_code"
+          ]
+        }
+      },
+      "required": [
+        "method"
+      ],
+      "additionalProperties": false
+    },
+    "model.cancel.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:model.cancel.output",
+      "type": "null"
+    },
+    "native.project.list.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.project.list.input",
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "native.project.list.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.project.list.output",
+      "type": "array",
+      "items": {
+        "$ref": "urn:ave:v4:NativeProject"
+      }
+    },
+    "native.project.get.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.project.get.input",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "native.project.snapshot.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.project.snapshot.input",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "native.project.snapshot.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.project.snapshot.output",
+      "type": "string",
+      "minLength": 1
+    },
+    "native.project.navigate.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.project.navigate.input",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "version": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "undo",
+            "redo"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "version",
+        "direction"
+      ],
+      "additionalProperties": false
+    },
+    "native.project.revisions.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.project.revisions.input",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "native.project.revisions.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.project.revisions.output",
+      "type": "array",
+      "items": {
+        "$ref": "urn:ave:v4:NativeRevision"
+      }
+    },
+    "native.candidate.list.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.candidate.list.output",
+      "type": "array",
+      "items": {
+        "$ref": "urn:ave:v4:NativeCandidate"
+      }
+    },
+    "native.candidate.create.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.candidate.create.input",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "version": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        }
+      },
+      "required": [
+        "project",
+        "version",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "native.candidate.adopt.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.candidate.adopt.input",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "candidate": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "version": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "project",
+        "candidate",
+        "version",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "native.chat.ask.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.chat.ask.input",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "candidate": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "version": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "prompt": {
+          "$ref": "urn:ave:v4:Prompt"
+        }
+      },
+      "required": [
+        "project",
+        "candidate",
+        "version",
+        "prompt"
+      ],
+      "additionalProperties": false
+    },
+    "native.chat.page.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.chat.page.input",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "candidate": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "before": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "project",
+        "candidate"
+      ],
+      "additionalProperties": false
+    },
+    "native.chat.stop.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.chat.stop.input",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "candidate": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "turn": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "project",
+        "candidate",
+        "turn"
+      ],
+      "additionalProperties": false
+    },
+    "native.media.abort.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.media.abort.input",
+      "type": "object",
+      "properties": {
+        "upload": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "upload"
+      ],
+      "additionalProperties": false
+    },
+    "native.media.abort.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.media.abort.output",
+      "type": "null"
+    },
+    "native.export.list.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.export.list.output",
+      "maxItems": 50,
+      "type": "array",
+      "items": {
+        "$ref": "urn:ave:v4:NativeExportStatus"
+      }
+    },
+    "native.export.approve.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.export.approve.output",
+      "anyOf": [
+        {
+          "$ref": "urn:ave:v4:NativeExportResult"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

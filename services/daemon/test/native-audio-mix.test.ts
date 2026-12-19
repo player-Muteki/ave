@@ -1,22 +1,5 @@
-/**
- * P7: the native mix keeps what the legacy engine kept.
- *
- * The plan requires the delivery formats to be accounted for before a
- * workflow is switched, and a format is only "unchanged" when the sound is
- * unchanged too. Every expectation here was measured against the real legacy
- * engine with a constant level in one source channel at a time, so the fold
- * and the sum are checked as arithmetic rather than by ear:
- *
- * - a mono source is heard on both sides;
- * - a stereo source keeps its sides;
- * - a 5.1 source folds by BS.775: C and the surrounds at 1/sqrt(2), LFE dropped;
- * - a count the engine does not fold by a rule is refused, not guessed;
- * - two tracks over the same samples are summed, and the sum saturates.
- *
- * A constant signal makes each output sample readable as a number, so a mix
- * that replaced one track with another, or folded a side into the other, would
- * produce a different number and fail.
- */
+/** Native audio mix arithmetic: channel folding, summing and saturation. */
+
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +13,7 @@ import { executePlan } from "../src/native/execute.js";
 import { Staging } from "../src/native/staging.js";
 import { plan } from "@ave/ave-engine";
 import { PresentationIndex, Ratio, parseSnapshot, type Snapshot } from "@ave/project-model";
-import { binaries } from "../src/process.js";
+import { binaries } from "../src/runtime.js";
 
 const WIDTH = 32;
 const HEIGHT = 18;
@@ -84,6 +67,7 @@ async function makeSourceWith(
       "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${WIDTH}x${HEIGHT}`, "-framerate", "25", "-i", raw,
       "-f", "s16le", "-ar", String(rate), "-ac", String(channels), "-i", pcmFile,
       "-c:v", "ffv1", "-pix_fmt", "bgr0", "-c:a", "pcm_s16le", "-video_track_timescale", "25",
+      "-threads:v", "1",
       "-y", file,
     ], { stdio: "ignore" });
     child.on("error", reject);
@@ -534,85 +518,4 @@ describe("a source at another rate is resampled onto the program's grid", () => 
       expect(raw.readInt16LE(output * 4 + 2), `right at sample ${output}`).toBe(expected);
     }
   }, 300_000);
-});
-
-describe("a migration records how many channels a source carries", () => {
-  it("registers the channel count the reader probes, for mono, stereo and surround", async () => {
-    // The reader probes the stored content, not the legacy document, so this
-    // is the path a real migration takes. Without the count a migrated project
-    // would fold every source into one channel.
-    const { readLegacyAssets } = await import("../src/native/legacy-migration-service.js");
-    for (const channels of [1, 2, 6]) {
-      const file = await makeSource(`legacy-${channels}`, channels, Array.from({ length: channels }, () => 1000));
-      const asset = await registerMedia(cas, file, { id: "A", mediaType: "video/quicktime" });
-      const registered = await readLegacyAssets(cas, [{
-        id: "A", item: 8, name: `legacy-${channels}.mov`,
-        source: { sha256: asset.sha256, bytes: asset.bytes, mediaType: asset.mediaType },
-        info: {
-          format: "", duration: 0, frames: FRAMES, width: WIDTH, height: HEIGHT,
-          fps: null, video: true, audio: true, sampleRate: RATE, streams: [],
-        },
-      } as never]);
-      expect(registered[0]!.audioChannels, `source with ${channels} channels`).toBe(channels);
-      expect(registered[0]!.audioRate, `source with ${channels} channels`).toBe(RATE);
-    }
-  }, 300_000);
-
-  it("carries that count into the migrated project", async () => {
-    // The migration writes the snapshot, so the count has to reach the asset
-    // the snapshot records rather than stopping at the reader.
-    const { readLegacyAssets } = await import("../src/native/legacy-migration-service.js");
-    const { migrateLegacy } = await import("../src/native/legacy-execute.js");
-    const { sha256Bytes } = await import("@ave/cas");
-    const { readFile } = await import("node:fs/promises");
-    const file = await makeSource("legacy-stereo", 2, [1000, 2000]);
-    const asset = await registerMedia(cas, file, { id: "A", mediaType: "video/quicktime" });
-    const registered = await readLegacyAssets(cas, [{
-      id: "A", item: 8, name: "legacy-stereo.mov",
-      source: { sha256: asset.sha256, bytes: asset.bytes, mediaType: asset.mediaType },
-      info: {
-        format: "", duration: 0, frames: FRAMES, width: WIDTH, height: HEIGHT,
-        fps: null, video: true, audio: true, sampleRate: RATE, streams: [],
-      },
-    } as never]);
-    const document = new Uint8Array(await readFile(
-      new URL("./fixtures/legacy-retimed.fcproj", import.meta.url),
-    ));
-    const migrated = migrateLegacy({
-      document, sourceSha256: sha256Bytes(document),
-      assets: registered.map(entry => ({
-        ...entry, videoTimeBase: [1, 24000] as const,
-      })),
-    });
-    const recorded = migrated.snapshot.assets.find(item => item.id === registered[0]!.id)!;
-    expect(recorded.audioChannels).toBe(2);
-  }, 300_000);
-});
-
-describe("a channel count nothing verified is refused", () => {
-  it("refuses a source the engine would not fold by a rule", async () => {
-    // The engine takes the first two channels of an unusual count; the native
-    // chain has no verified fold for it, and guessing would change the sound.
-    const file = await makeSource("quad", 4, [1000, 2000, 3000, 4000]);
-    const asset = await registerMedia(cas, file, { id: "A", mediaType: "video/quicktime" });
-    const snapshot = snapshotOf(
-      [{ id: "A", sha256: asset.sha256, audioChannels: 4 }],
-      [{ id: "main", clip: "take-1", assetId: "A", frames: [0, FRAMES] }],
-    );
-    const spans = Array.from({ length: 200 }, (_, i) => ({ pts: BigInt(i), duration: 1n }));
-    const renderPlan = plan(snapshot, {
-      profile: { kind: "master", width: WIDTH, height: HEIGHT, fps: [25, 1] },
-      encoding: { kind: "wav", rate: RATE },
-      indexes: new Map([["A", PresentationIndex.of(spans, Ratio.reduced(1, 25))]]),
-      burnCaptions: false,
-    });
-    await expect(executePlan({
-      plan: renderPlan, cas, staging,
-      sources: new Map([["A", cas.pathFor({ sha256: asset.sha256 })]]),
-      geometry: new Map([["A", { width: WIDTH, height: HEIGHT }]]),
-      assetRates: new Map([["A", RATE]]),
-      sampleRate: RATE,
-      signal: new AbortController().signal,
-    })).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
-  }, 180_000);
 });

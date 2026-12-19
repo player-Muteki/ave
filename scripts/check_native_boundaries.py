@@ -31,6 +31,7 @@ EXTENSIONS = {"send_video", "media_inspect", "ave_inspect", "ave_edit", "pixelwe
 # The native backend's tools are registered from their own module, so they are
 # checked there. The legacy tool set stays exactly as it was.
 NATIVE_EXTENSIONS = {"native_inspect", "native_edit"}
+NATIVE_BUILTINS = {"read", "bash", "edit", "write"}
 STORAGE = {"sqlite", "sqlite3", "node:sqlite", "better-sqlite3", "@ave/sqlite", "@ave/cas", "node:sqlite/promises"}
 
 
@@ -193,59 +194,27 @@ def check() -> list[str]:
         for spec in specs:
             if issue := dependency(name, spec):
                 errors.append(f"{name}: {spec} {issue}")
-    # The native project backend must not be reachable from the default path.
-    # Adopting it is an explicit decision for a later stage, so an import from
-    # anywhere outside the module itself is a gate failure. Tests may import it,
-    # because testing the backend is not adopting it. The match is on the
-    # directory `native/`, never on `native.ts`, which is the unrelated legacy
-    # editor bridge.
-    native_dir = "services/daemon/src/native/"
-    native_adapter = "services/daemon/src/pi/native-tools.ts"
-    # P7 adopts the native backend. It is reachable from the daemon and from
-    # the v3 dispatcher, which is the only path a client has to it. The legacy
-    # v2 dispatcher must still not reach it: a native operation arriving through
-    # a legacy command would be a native edit wearing a legacy disguise.
-    adopted = {"services/daemon/src/studio.ts", "services/daemon/src/native-rpc.ts", "services/daemon/src/pi/assistant.ts"}
-    for name, specs in imports.items():
-        if (name.startswith(native_dir) or name == native_adapter or name in adopted
-                or "test" in name.split("/")):
-            continue
-        for spec in specs:
-            if not spec.startswith("."):
-                continue
-            target = posixpath.normpath(posixpath.join(posixpath.dirname(name), spec))
-            # Only a path inside the directory counts. `native.ts` is the
-            # unrelated legacy editor bridge and must never match. The Pi
-            # adapter counts too: reaching it is reaching the native backend.
-            stem = posixpath.splitext(target)[0]
-            if (target == native_dir + "index" or target.startswith(native_dir)
-                    or stem == "services/daemon/src/pi/native-tools"):
-                errors.append(f"{name}: the native backend is not adopted yet; "
-                              "it must not be reachable from the default path")
-
     pkg = json.loads((ROOT / "services/daemon/package.json").read_text())
     if not PI.issubset(pkg["dependencies"]):
         errors.append("Missing Pi SDK dependency")
     pi = ROOT / "services/daemon/src/pi"
-    tools = (pi / "tools.ts").read_text()
-    extensions = re.findall(r'pi\.registerTool\(\{\s*name:\s*"(\w+)"', tools)
-    if sorted(extensions) != sorted(EXTENSIONS) or 'pi.on("tool_call"' not in tools:
-        errors.append("Pi extension list or tool_call policy drift")
     native_tools = (pi / "native-tools.ts").read_text()
     native_extensions = re.findall(r'pi\.registerTool\(\{\s*name:\s*"(\w+)"', native_tools)
     if sorted(native_extensions) != sorted(NATIVE_EXTENSIONS) or 'pi.on("tool_call"' not in native_tools:
         errors.append("Native Pi extension list or tool_call policy drift")
+    builtin_match = re.search(r"export const NATIVE_BUILTIN_TOOLS = \[([^\]]+)\]", native_tools)
+    builtins = set(re.findall(r'"(\w+)"', builtin_match.group(1))) if builtin_match else set()
+    session_spread = re.search(
+        r"NATIVE_SESSION_TOOLS\s*=\s*\[\.\.\.NATIVE_BUILTIN_TOOLS,\s*\.\.\.NATIVE_TOOLS\]", native_tools)
+    assistant = (pi / "assistant.ts").read_text()
+    if (builtins != NATIVE_BUILTINS or not session_spread
+            or "tools: [...NATIVE_SESSION_TOOLS]" not in assistant):
+        errors.append("Native Pi session whitelist drift")
     # Pi must not be able to adopt a candidate or approve an export through a
     # tool. Both are the user's decisions.
     for forbidden in ("adopt", "approve"):
         if re.search(r'name:\s*"\w*' + forbidden + r'\w*"', native_tools):
             errors.append(f"Pi must not have a tool that can {forbidden}")
-    # The legacy dispatcher serves protocol version 2 and must never reach the
-    # native backend.
-    legacy_dispatch = (ROOT / "services/daemon/src/rpc.ts").read_text()
-    if re.search(r'from\s+"\./native', legacy_dispatch):
-        errors.append("the version 2 dispatcher must not import the native backend")
-
     scratch = (pi / "scratch.ts").read_text()
     for tool in ("Read", "Bash", "Write", "Edit"):
         if f"create{tool}ToolDefinition(" not in scratch:
@@ -255,27 +224,15 @@ def check() -> list[str]:
         if set(re.findall(rf"\b{field}:\s*(\w+)", desktop)) != {value}:
             errors.append(f"Insecure Electron setting {field}")
 
-    # The plan forbids dual writing: a legacy project and a native one keep
-    # separate tables and neither side writes the other's. The two stores are
-    # told apart by the table names they use, so a statement in the wrong module
-    # is the thing to catch.
-    native_tables = ("native_projects", "native_branches", "native_revisions", "native_candidates",
-                     "native_idempotency", "native_redo", "native_migrations", "native_staging", "native_jobs")
-    legacy_tables = ("projects", "revisions", "archived_projects", "turns", "messages", "self_review", "events", "jobs")
-    for path in sorted((ROOT / "services/daemon/src/native").rglob("*.ts")):
+    # Native-only persistence: legacy project/job/migration tables must not be
+    # recreated or written anywhere in production. Shared events are allowed.
+    forbidden_tables = ("projects", "revisions", "archived_projects", "self_review", "jobs",
+                        "turns", "messages", "pi_checkpoints", "native_migrations")
+    for path in sorted((ROOT / "services/daemon/src").rglob("*.ts")):
         text = path.read_text()
-        for table in legacy_tables:
-            # A statement that writes a legacy table from the native backend.
-            if re.search(rf"(?:INSERT INTO|UPDATE|DELETE FROM)\s+{table}\b", text):
-                errors.append(f"{path.relative_to(ROOT)}: the native backend writes the legacy table {table}")
-    for name in ("filmcraft.ts", "cut.ts", "store.ts", "studio.ts", "delivery.ts", "export-document.ts"):
-        path = ROOT / "services/daemon/src" / name
-        if not path.is_file():
-            continue
-        text = path.read_text()
-        for table in native_tables:
-            if re.search(rf"(?:INSERT INTO|UPDATE|DELETE FROM)\s+{table}\b", text):
-                errors.append(f"{path.relative_to(ROOT)}: the legacy path writes the native table {table}")
+        for table in forbidden_tables:
+            if re.search(rf"\b(?:CREATE TABLE IF NOT EXISTS|INSERT INTO|UPDATE|DELETE FROM)\s+{table}\b", text):
+                errors.append(f"{path.relative_to(ROOT)}: legacy table is still used: {table}")
     return errors
 
 

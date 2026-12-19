@@ -94,20 +94,27 @@ describe("creating a native project", () => {
     expect(count.n).toBe(0);
   });
 
-  it("keeps content hash, revision id and version distinct", async () => {
+  it("P1-03 keeps the revision and version for a no-op, including on replay", async () => {
     const view = await createProject();
     expect(view.head.contentHash).not.toBe(view.head.id);
     expect(view.project.version).toBe(1);
-    // Editing to the same content still creates a new revision event.
-    const first = await service.edit({
+    const request = {
       project: view.project.id,
       requestId: "r1",
       baseRevision: view.head.id,
       expectedVersion: 1,
       operations: [{ op: "caption.move", cueId: "line-8", frames: [45, 60] }],
-    });
-    expect(first.view.head.id).not.toBe(view.head.id);
-    expect(first.view.project.version).toBe(2);
+    };
+    const first = await service.edit(request);
+    expect(first.view.head.id).toBe(view.head.id);
+    expect(first.view.project.version).toBe(1);
+    expect(first.apply.diff).toEqual([]);
+    const replay = await service.edit(request);
+    expect(replay.replayed).toBe(true);
+    expect(replay.view.head.id).toBe(view.head.id);
+    await expect(service.edit({
+      ...request, operations: [{ op: "caption.move", cueId: "line-8", frames: [68, 96] }],
+    })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
   });
 });
 

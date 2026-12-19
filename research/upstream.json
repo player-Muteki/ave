@@ -9,13 +9,6 @@
       "source": "release"
     },
     {
-      "path": "filmcraft",
-      "url": "https://github.com/storytold/filmcraft.git",
-      "tag": "v0.21.1",
-      "commit": "b2853f13f27f3bafdaf96666f9c5f121bf98f7df",
-      "source": "release"
-    },
-    {
       "path": "references/orca-upstream",
       "url": "https://github.com/stablyai/orca.git",
       "tag": "v1.4.309",

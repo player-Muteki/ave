@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { connect, type Connection, type Socket, type Status } from "@ave/client-sdk";
-import { AccessSchema, EditorError, editorFailure, type Access, type Params, type StudioEvent } from "@ave/contracts";
+import { AccessSchema, EditorError, editorFailure, type Access, type NativeV4Params, type StudioEvent } from "@ave/contracts";
 
 type Login = { type: "auth_url"; url: string } | { type: "device_code"; verificationUri: string; userCode: string };
 interface Options {
@@ -41,7 +41,7 @@ export class Host {
 
   // The host outlives settings dialogs and renderer reloads. Only a pending
   // flag crosses the status channel. Pi's challenges stay on the native IPC.
-  async login(params: Params<"model.login">) {
+  async login(params: NativeV4Params<"model.login">) {
     if (this.status.signing) editorFailure("WORKER_BUSY", "已有登录进行中");
     const client = this.connection();
     this.update({ signing: true });

@@ -29,20 +29,50 @@ export const EvidenceSchema = z.strictObject({
   revision: z.string().min(1).max(128),
   /** The object this observation is about, when it is about one. */
   subject: z.string().min(1).max(128).optional(),
+  /** The rendered artifact (content hash) this observation was made from. */
+  artifact: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 });
 export type Evidence = z.infer<typeof EvidenceSchema>;
 
 /** What a claim needs before it can be made. */
-export type Claim =
-  | { readonly kind: "frame"; readonly frame: number }
-  | { readonly kind: "motion"; readonly range: readonly [number, number] }
-  | { readonly kind: "audio"; readonly range: readonly [number, number] };
+const ClaimRangeSchema = z.tuple([
+  z.number().int().nonnegative(),
+  z.number().int().positive(),
+]).refine(([start, end]) => end > start, "范围必须非空");
+
+export const ClaimSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("frame"), frame: z.number().int().nonnegative() }),
+  z.strictObject({ kind: z.literal("motion"), range: ClaimRangeSchema }),
+  z.strictObject({ kind: z.literal("audio"), range: ClaimRangeSchema }),
+]);
+export type Claim = z.infer<typeof ClaimSchema>;
 
 export interface ClaimCheck {
   readonly satisfied: boolean;
   readonly reason?: string;
-  /** The evidence that satisfied it, when it is satisfied. */
+  /** The first evidence item that satisfied it, when it is satisfied. */
   readonly by?: string;
+  /** Every evidence item that contributed to the satisfied claim. */
+  readonly byAll?: readonly string[];
+}
+
+function validRange(range: readonly [number, number]): boolean {
+  return Number.isSafeInteger(range[0]) && Number.isSafeInteger(range[1]) &&
+    range[0] >= 0 && range[1] > range[0];
+}
+
+function validObservations(item: Evidence): boolean {
+  if (!validRange(item.frames) || !Array.isArray(item.observed)) return false;
+  return item.observed.every(frame =>
+    Number.isSafeInteger(frame) && frame >= item.frames[0] && frame < item.frames[1]);
+}
+
+function validSampleInterval(samples: readonly [string, string] | undefined): boolean {
+  if (!samples || samples.length !== 2 || samples.some(value =>
+    typeof value !== "string" || !/^[0-9]+$/.test(value))) return false;
+  const start = Number(samples[0]);
+  const end = Number(samples[1]);
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && end > start;
 }
 
 /**
@@ -51,7 +81,7 @@ export interface ClaimCheck {
  * A still can satisfy a claim about one frame and nothing else. A claim about
  * motion needs a sequence that covers the whole range with no missing frame:
  * a sequence with a hole proves the frames it has and says nothing about the
- * hole. A claim about audio needs audio evidence.
+ * hole. A claim about audio needs audio evidence with an actual sample interval.
  */
 export function supports(evidence: readonly Evidence[], claim: Claim, revision: string): ClaimCheck {
   // Evidence from another revision describes a project that no longer exists.
@@ -61,21 +91,43 @@ export function supports(evidence: readonly Evidence[], claim: Claim, revision: 
   }
 
   if (claim.kind === "frame") {
-    const match = current.find(item =>
-      item.kind === "still" &&
+    if (!Number.isSafeInteger(claim.frame) || claim.frame < 0) {
+      return { satisfied: false, reason: "声明的帧号无效" };
+    }
+    const matches = current.filter(item =>
+      item.kind === "still" && validObservations(item) && item.observed.includes(claim.frame) &&
       claim.frame >= item.frames[0] && claim.frame < item.frames[1]);
-    return match
-      ? { satisfied: true, by: match.id }
+    return matches.length
+      ? { satisfied: true, by: matches[0]!.id, byAll: matches.map(item => item.id) }
       : { satisfied: false, reason: `没有覆盖第 ${claim.frame} 帧的静态观察` };
   }
 
+  if (!validRange(claim.range)) {
+    return { satisfied: false, reason: "声明范围必须是非空的安全整数区间" };
+  }
   const [start, end] = claim.range;
 
   if (claim.kind === "motion") {
-    // A still can never support a motion claim, however many of them there are.
     const sequences = current.filter(item => item.kind === "sequence");
-    if (!sequences.length) {
-      const stills = current.filter(item => item.kind === "still").length;
+    // Validate every sequence first: a malformed observation fails closed.
+    for (const item of sequences) {
+      if (!validRange(item.frames) || !Array.isArray(item.observed) || !item.observed.length) {
+        // A sequence that lists no frames claims a range it did not observe.
+        return { satisfied: false, reason: `连续观察 ${item.id} 没有记录实际观察的帧或声明范围无效` };
+      }
+      if (!validObservations(item)) {
+        return {
+          satisfied: false,
+          reason: `连续观察 ${item.id} 的观察帧超出声明范围 [${item.frames[0]},${item.frames[1]})或不是整数`,
+        };
+      }
+    }
+    // Only a genuine run of consecutive frames proves motion. A sequence that
+    // recorded a single distinct frame is a still in disguise: whatever its
+    // label, one observed frame proves that frame and nothing about motion.
+    const runs = sequences.filter(item => new Set(item.observed).size >= 2);
+    if (!runs.length) {
+      const stills = current.filter(item => item.kind === "still").length + (sequences.length - runs.length);
       return {
         satisfied: false,
         reason: stills
@@ -84,13 +136,16 @@ export function supports(evidence: readonly Evidence[], claim: Claim, revision: 
       };
     }
     const covered = new Set<number>();
-    for (const item of sequences) {
-      if (item.observed.length) {
-        for (const frame of item.observed) covered.add(frame);
-      } else {
-        // A sequence that lists no frames claims a range it did not observe.
-        return { satisfied: false, reason: `连续观察 ${item.id} 没有记录实际观察的帧` };
+    const contributors: string[] = [];
+    for (const item of runs) {
+      let contributes = false;
+      for (const frame of item.observed) {
+        if (frame >= start && frame < end) {
+          covered.add(frame);
+          contributes = true;
+        }
       }
+      if (contributes) contributors.push(item.id);
     }
     const missing: number[] = [];
     for (let frame = start; frame < end; frame++) if (!covered.has(frame)) missing.push(frame);
@@ -100,17 +155,23 @@ export function supports(evidence: readonly Evidence[], claim: Claim, revision: 
         reason: `连续观察缺少 ${missing.length} 帧（首缺 ${missing[0]}），不能证明整个区间`,
       };
     }
-    return { satisfied: true, by: sequences[0]!.id };
+    return { satisfied: true, by: contributors[0], byAll: contributors };
   }
 
-  // Audio can only be proven by audio evidence.
+  // Audio can only be proven by audio evidence with a real, non-empty sample interval.
   const audio = current.filter(item => item.kind === "audio");
   if (!audio.length) {
     return { satisfied: false, reason: `没有针对 [${start},${end}) 的音频证据` };
   }
-  const covers = audio.some(item => item.frames[0] <= start && item.frames[1] >= end);
-  return covers
-    ? { satisfied: true, by: audio[0]!.id }
+  const covering: Evidence[] = [];
+  for (const item of audio) {
+    if (!validRange(item.frames) || !validSampleInterval(item.samples)) {
+      return { satisfied: false, reason: `音频证据 ${item.id} 没有有效的整数采样区间或声明范围` };
+    }
+    if (item.frames[0] <= start && item.frames[1] >= end) covering.push(item);
+  }
+  return covering.length
+    ? { satisfied: true, by: covering[0]!.id, byAll: covering.map(item => item.id) }
     : { satisfied: false, reason: `音频证据没有覆盖整个 [${start},${end})` };
 }
 
@@ -126,32 +187,46 @@ export const FindingSchema = z.strictObject({
   text: z.string().min(1).max(16_384),
   /** The evidence that showed the problem. */
   evidence: z.array(z.string().min(1).max(128)).max(256),
+  /** The claim that must be re-proven before this finding can close. */
+  claim: ClaimSchema.optional(),
   resolved: z.boolean().default(false),
   /** The revision that resolved it, when it is resolved. */
   resolvedBy: z.string().min(1).max(128).optional(),
+  /**
+   * Set when the finding was carried across revisions and its subject could
+   * not be relocated to the new time base. Fail closed: such a finding stays
+   * open regardless of evidence until a reviewer explicitly re-binds it.
+   */
+  needsRelocation: z.string().min(1).max(1024).optional(),
 });
 export type Finding = z.infer<typeof FindingSchema>;
+
+/** Whether new, subject-bound evidence proves the finding's claim is resolved. */
+export function supportsFinding(
+  finding: Finding,
+  revision: string,
+  evidence: readonly Evidence[],
+): ClaimCheck {
+  if (finding.needsRelocation) {
+    return { satisfied: false, reason: `打回意见 ${finding.id} 需要重新定位：${finding.needsRelocation}` };
+  }
+  if (!finding.claim) {
+    return { satisfied: false, reason: `打回意见 ${finding.id} 没有声明需要复核的证据类型` };
+  }
+  const original = new Set(finding.evidence);
+  const relevant = evidence.filter(item =>
+    item.revision === revision && item.subject === finding.subject && !original.has(item.id));
+  return supports(relevant, finding.claim, revision);
+}
 
 /**
  * Whether a finding is still open.
  *
- * A finding is cleared only by evidence gathered against the revision being
- * checked, and only about the object it names. A change somewhere else in the
- * project does not clear it, and neither does evidence from an older revision.
+ * Resolved flags are only bookkeeping: a finding closes solely when new
+ * evidence for the same subject and claim supports resolution at this revision.
  */
 export function isOpen(finding: Finding, revision: string, resolved: readonly Evidence[]): boolean {
-  if (finding.resolved && finding.resolvedBy === revision) return false;
-  // Only evidence that names this object can resolve a finding about it.
-  // Evidence that does not say what it is about cannot: it might have looked
-  // somewhere else entirely, and a reviewer must not be able to clear a
-  // problem by observing nothing in particular.
-  const relevant = resolved.filter(item =>
-    item.revision === revision && item.subject === finding.subject);
-  if (!relevant.length) return true;
-  // The finding is cleared only when the object itself was looked at again.
-  const [start, end] = finding.frames;
-  const lookedAt = relevant.some(item => item.frames[0] <= start && item.frames[1] >= end);
-  return !lookedAt;
+  return !supportsFinding(finding, revision, resolved).satisfied;
 }
 
 /** Every finding still open at a revision. */

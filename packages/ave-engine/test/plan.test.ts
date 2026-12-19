@@ -127,6 +127,40 @@ describe("baseline A plan", () => {
   });
 });
 
+describe("source time base conversion", () => {
+  it("maps 30000/1001 output frames to exact source ticks and samples without a fake retime", () => {
+    const snapshot = parseSnapshot({
+      format: "ave",
+      schemaVersion: 1,
+      assets: [{ id: "N", sha256: "a".repeat(64), videoTimeBase: [1, 30000], audioRate: 48000, audioChannels: 1 }],
+      fonts: [],
+      sequence: {
+        id: "seq-n", size: [1920, 1080], fps: [30000, 1001], audioRate: 48000,
+        tracks: [{
+          id: "main", kind: "linked-av",
+          clips: [{ id: "clip-n", assetId: "N", sourcePts: [0, 3003], frames: [0, 3] }],
+        }],
+      },
+      constraints: [], annotations: [],
+    });
+    const spans: FrameSpan[] = Array.from({ length: 3 }, (_, frame) => ({
+      pts: BigInt(frame * 1001), duration: 1001n,
+    }));
+    const indexes = new Map([["N", PresentationIndex.of(spans, Ratio.reduced(1, 30000))]]);
+    const rendered = plan(snapshot, {
+      profile: { kind: "master", width: 1920, height: 1080, fps: [30000, 1001] },
+      encoding: { kind: "lossless", audio: "pcm" }, indexes,
+    });
+    expect(rendered.frameSources.map(frame => frame.sourceFrame)).toEqual([0, 1, 2]);
+    expect(rendered.frameSources.map(frame => frame.sourceStart)).toEqual(["0", "1001", "2002"]);
+    expect(rendered.audio).toHaveLength(1);
+    expect(rendered.audio[0]).toMatchObject({
+      sourceSamples: ["0", "4805"], outputSamples: ["0", "4805"],
+    });
+    expect(rendered.sampleRange).toEqual(["0", "4805"]);
+  });
+});
+
 describe("plan identity", () => {
   it("binds the plan to its inputs through a digest", () => {
     const first = plan(baseline(), { profile: previewProfile, encoding: h264, indexes: indexes() });
@@ -199,9 +233,64 @@ describe("plan refusals", () => {
       .toThrowError(expect.objectContaining({ code: "INVALID_ARGUMENT" }));
   });
 
+  it("refuses overlapping base clips instead of silently dropping the upper track", () => {
+    const raw = JSON.parse(JSON.stringify(baseline())) as Record<string, any>;
+    const main = raw.sequence.tracks.find((track: any) => track.kind === "linked-av");
+    const upper = JSON.parse(JSON.stringify(main));
+    upper.id = "upper";
+    upper.clips = [{ ...upper.clips[0], id: "upper-clip", sourcePts: [0, 25], frames: [0, 25] }];
+    raw.sequence.tracks.push(upper);
+    expect(() => plan(parseSnapshot(raw), {
+      profile: previewProfile, encoding: h264, indexes: indexes(),
+    })).toThrowError(expect.objectContaining({ code: "CAPABILITY_UNAVAILABLE" }));
+  });
+
   it("refuses a project whose asset has no presentation index", () => {
     expect(() => plan(baseline(), { profile: previewProfile, encoding: h264, indexes: new Map() }))
       .toThrowError(expect.objectContaining({ code: "INVALID_ARGUMENT" }));
+  });
+});
+
+describe("transform validation", () => {
+  const rawBaseline = () => JSON.parse(JSON.stringify(baseline())) as Record<string, any>;
+  const firstClip = (raw: Record<string, any>) => raw.sequence.tracks.find((track: any) => track.kind === "linked-av").clips[0];
+
+  it("refuses out-of-range scale, anchor, opacity and gain before a revision is written", () => {
+    for (const transform of [{ scale: [0, 1] }, { anchor: [2, 1] }, { opacity: [-1, 1] }]) {
+      const raw = rawBaseline();
+      firstClip(raw).transform = transform;
+      expect(() => parseSnapshot(raw)).toThrow();
+    }
+    const gain = rawBaseline();
+    firstClip(gain).gain = [-1, 1];
+    expect(() => parseSnapshot(gain)).toThrowError(/增益/);
+    const layer = rawBaseline();
+    layer.sequence.tracks.push({ id: "graphics", kind: "graphic", layers: [{ id: "g", frames: [0, 1], anchor: [2, 1] }] });
+    expect(() => parseSnapshot(layer)).toThrowError(/锚点/);
+  });
+
+  it("preserves exact zero opacity, anchor and gain instead of rejecting them as time ratios", () => {
+    const raw = rawBaseline();
+    firstClip(raw).transform = { opacity: [0, 1], anchor: [0, 1] };
+    firstClip(raw).gain = [0, 1];
+    const rendered = plan(parseSnapshot(raw), { profile: previewProfile, encoding: h264, indexes: indexes() });
+    expect(rendered.layers.find(layer => layer.id === firstClip(raw).id)).toMatchObject({ opacity: "0", anchor: "0" });
+    expect(rendered.audio.find(op => op.clipId === firstClip(raw).id)?.gain).toBe("0");
+  });
+
+  it("carries the executable fit transform and refuses native/fill instead of ignoring them", () => {
+    for (const fitMode of ["native", "fill"]) {
+      const raw = rawBaseline();
+      firstClip(raw).transform = { fitMode };
+      expect(() => plan(parseSnapshot(raw), { profile: previewProfile, encoding: h264, indexes: indexes() }))
+        .toThrowError(/fitMode/);
+    }
+    const raw = rawBaseline();
+    firstClip(raw).transform = { fitMode: "fit", scale: [2, 1], anchor: [0, 1], opacity: [1, 2] };
+    const rendered = plan(parseSnapshot(raw), { profile: previewProfile, encoding: h264, indexes: indexes() });
+    expect(rendered.layers.find(layer => layer.id === firstClip(raw).id)).toMatchObject({
+      fitMode: "fit", scale: "2", anchor: "0", opacity: "1/2",
+    });
   });
 });
 

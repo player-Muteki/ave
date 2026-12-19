@@ -152,6 +152,9 @@ export async function runJob(options: JobOptions): Promise<JobResult> {
   if (!options.authorized) {
     editorFailure("PERMISSION_DENIED", "需要宿主核准 PixelWeave 提交");
   }
+  if (options.expectedRevision !== undefined && options.expectedRevision !== request.revision) {
+    editorFailure("REVISION_CONFLICT", "PixelWeave 作业的工程修订已过期");
+  }
 
   // A request id identifies one submission. A repeat is refused rather than
   // run again, because a second commit would publish a second result for a
@@ -164,7 +167,7 @@ export async function runJob(options: JobOptions): Promise<JobResult> {
   const directory = await staging.create("inspect");
   try {
     const project = "ave";
-    const env = { timeout: 120_000, maxBuffer: 8 << 20, signal: options.signal };
+    const env = { timeout: 120_000, maxBuffer: 8 << 20, signal: options.signal, env: {} };
 
     // The source is imported into the sibling's own ledger, so the edit is
     // bound to the bytes AVE hashed rather than to a path that could change.
@@ -190,10 +193,12 @@ export async function runJob(options: JobOptions): Promise<JobResult> {
     // The source the sibling imported must be the source AVE described. A job
     // based on anything else would edit a picture the project does not have.
     const importedSha = String((state as { sourceSha256?: string }).sourceSha256 ?? "");
-    if (importedSha && importedSha !== request.sourceSha256) {
+    if (!importedSha || importedSha !== request.sourceSha256) {
       editorFailure(
         "ARTIFACT_HASH_MISMATCH",
-        `导入的源 ${importedSha.slice(0, 12)} 与请求的 ${request.sourceSha256.slice(0, 12)} 不一致`,
+        importedSha
+          ? `导入的源 ${importedSha.slice(0, 12)} 与请求的 ${request.sourceSha256.slice(0, 12)} 不一致`
+          : "PixelWeave 没有返回导入源的哈希，无法证明它编辑了请求的源",
       );
     }
     // AVE's revision and the sibling's ledger revision are different names for
@@ -296,8 +301,8 @@ export async function verifyRegions(
   let authorizedChanged = 0;
   for (let y = 0; y < original.height; y++) {
     for (let x = 0; x < original.width; x++) {
-      // Compare the colour channels. The two files may differ in whether they
-      // carry alpha, which is not a pixel change.
+      // An RGB pixel is opaque. An RGBA pixel is equivalent only if its
+      // alpha channel is also opaque.
       const before = original.pixel(x, y);
       const after = edited.pixel(x, y);
       if (before === after) continue;
@@ -312,7 +317,7 @@ export async function verifyRegions(
     outsideChanged,
     protectedChanged,
     authorizedChanged,
-    passed: outsideChanged === 0 && protectedChanged === 0,
+      passed: outsideChanged === 0 && protectedChanged === 0,
   };
 }
 
@@ -342,8 +347,9 @@ async function readPng(file: string): Promise<DecodedImage> {
   let colourType = 0;
   let bitDepth = 0;
   const idat: Buffer[] = [];
-  while (position < data.length) {
+  while (position + 12 <= data.length) {
     const length = data.readUInt32BE(position);
+    if (position + 12 + length > data.length) editorFailure("QA_FAILED", "PNG 数据块被截断");
     const type = data.subarray(position + 4, position + 8).toString("ascii");
     const body = data.subarray(position + 8, position + 8 + length);
     if (type === "IHDR") {
@@ -351,6 +357,7 @@ async function readPng(file: string): Promise<DecodedImage> {
       height = body.readUInt32BE(4);
       bitDepth = body[8];
       colourType = body[9];
+      if (body[12] !== 0) editorFailure("QA_FAILED", "暂不支持交错 PNG 的区域核验");
     } else if (type === "IDAT") {
       idat.push(body);
     } else if (type === "IEND") {
@@ -363,13 +370,19 @@ async function readPng(file: string): Promise<DecodedImage> {
   }
   const channels = colourType === 2 ? 3 : 4;
   const stride = width * channels;
+  const decodedBytes = (stride + 1) * height;
+  if (!width || !height || decodedBytes > 256 * 1024 * 1024) {
+    editorFailure("RESOURCE_EXHAUSTED", "PNG 区域核验尺寸超出上限");
+  }
   const { inflateSync } = await import("node:zlib");
-  const raw = inflateSync(Buffer.concat(idat));
+  const raw = inflateSync(Buffer.concat(idat), { maxOutputLength: decodedBytes });
+  if (raw.length !== decodedBytes) editorFailure("QA_FAILED", "PNG 扫描线长度不正确");
   const rows: Buffer[] = [];
   let previous = Buffer.alloc(stride);
   let offset = 0;
   for (let y = 0; y < height; y++) {
     const filter = raw[offset++];
+    if (filter === undefined || filter > 4) editorFailure("QA_FAILED", "PNG 扫描线滤镜无效");
     const line = Buffer.from(raw.subarray(offset, offset + stride));
     offset += stride;
     for (let i = 0; i < stride; i++) {
@@ -398,7 +411,7 @@ async function readPng(file: string): Promise<DecodedImage> {
     pixel(x: number, y: number) {
       const row = rows[y]!;
       const at = x * channels;
-      return `${row[at]},${row[at + 1]},${row[at + 2]}`;
+      return `${row[at]},${row[at + 1]},${row[at + 2]},${channels === 4 ? row[at + 3] : 255}`;
     },
   };
 }

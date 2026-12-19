@@ -35,7 +35,20 @@ it("exposes status and events without authority and reconnects after a child exi
   onTestFinished(async () => { await host.stop(); await rm(root, { recursive: true, force: true }); });
   host.start();
   await vi.waitFor(() => expect(host.status.connected).toBe(true), { timeout: 15000 });
-  const project = await host.connection().call("project.create", { name: "山路" });
+  const project = await host.connection().call("native.project.create", {
+    name: "山路",
+    snapshot: JSON.stringify({
+      format: "ave", schemaVersion: 1, assets: [],
+      fonts: [{ id: "font", sha256: "b".repeat(64) }],
+      sequence: {
+        id: "sequence", size: [160, 90], fps: [25, 1], audioRate: 48000,
+        tracks: [{ id: "captions", kind: "caption", cues: [
+          { id: "line-1", frames: [0, 1], text: "原生测试", fontId: "font" },
+        ] }],
+      },
+      constraints: [], annotations: [],
+    }),
+  });
   await vi.waitFor(() => expect(event).toHaveBeenCalled());
   const token = host.connection().access.token;
   expect(JSON.stringify(status.mock.calls)).not.toContain(token);
@@ -47,7 +60,7 @@ it("exposes status and events without authority and reconnects after a child exi
     expect(host.status.connected).toBe(true);
   }, { timeout: 15000 });
   expect(host.connection().access.token).not.toBe(token);
-  expect(await host.connection().call("project.get", { project: project.id })).toEqual(project);
+  expect(await host.connection().call("native.project.get", { project: project.id })).toEqual(project);
   await host.stop();
   expect(host.pid).toBeUndefined();
 });

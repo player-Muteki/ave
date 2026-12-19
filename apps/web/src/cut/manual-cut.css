@@ -62,6 +62,20 @@
 .cut-track .cut-join { position:absolute; top:calc(28px + clamp(28px,4.5vh,44px)); transform:translate(-50%,-50%); z-index:1;
   background:var(--base); min-height:24px; width:26px; padding:0; box-shadow:0 1px 4px var(--mask) }
 .cut-join[data-set=true] { background:var(--ink); color:var(--base) }
+/* Caption gestures use the default cursor; preview has its own native controls. */
+.cut-captions .cut-track { cursor:default }
+.cut-captions .cut-subs { height:auto; min-height:26px; margin-bottom:4px }
+.cut-captions footer .muted { line-height:1.5 }
+.native-preview-tools { flex-wrap:wrap; margin-top:5px; gap:6px }
+.native-preview-tools label { display:flex; align-items:center; gap:5px }
+.native-preview-tools input { width:72px; min-height:28px; padding:2px 6px; background:var(--rail); border-radius:8px }
+.native-preview-tools button { min-height:28px; padding:3px 9px; background:var(--selected); border-radius:8px }
+.native-preview { margin:8px 0; padding:8px; background:var(--rail); border-radius:12px }
+.native-preview :is(img,video) { display:block; max-width:100%; max-height:42vh; margin:auto; background:var(--picture); border-radius:8px }
+.native-preview figcaption { margin-top:5px; color:var(--muted); font-size:11px; line-height:1.5 }
+.native-create { display:grid; gap:4px }
+.native-create .cut-form label { display:flex; align-items:center; gap:5px }
+.native-create .cut-form p { flex-basis:100%; line-height:1.5 }
 .cut-subs { margin-top:5px; position:relative; height:26px }
 .cut-subs button { position:absolute; min-height:26px; height:26px; padding:0; font-size:12px; justify-content:flex-start; cursor:grab; touch-action:none;
   background:var(--selected); overflow:hidden; border:1px solid var(--base) }

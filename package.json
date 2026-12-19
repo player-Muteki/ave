@@ -18,7 +18,7 @@
     "vitest": "4.1.6"
   },
   "scripts": {
-    "dev": "npm --prefix apps/web/preview run dev",
+    "dev": "npm run start",
     "references": "python3 scripts/bootstrap_references.py --restore",
     "engines": "python3 scripts/prepare_engines.py",
     "typecheck": "tsc -b",
@@ -27,7 +27,7 @@
     "pack:pi": "node scripts/pi.mjs pack",
     "verify:pi": "node scripts/pi.mjs verify",
     "pi:version": "node scripts/pi_version.mjs",
-    "build": "npm run build:pi && npm run typecheck && npm run build -w @ave/web",
+    "build": "npm run build:pi && npm run typecheck && npm run build -w @ave/web && python3 scripts/check_native_web_bundle.py",
     "start": "npm run build && electron apps/desktop",
     "daemon": "npm run build:pi && node --conditions=ave-source --import tsx services/daemon/src/cli.ts",
     "mobile": "npm run start -w @ave/mobile",
@@ -35,7 +35,7 @@
     "test:desktop": "node scripts/desktop-smoke.mjs",
     "package": "npm run build && python3 scripts/package_desktop.py",
     "package:android": "bash scripts/package_android.sh",
-    "generate:schema": "node packages/contracts/scripts/generate-schema.mjs --write && node packages/contracts/scripts/generate-native-schema.mjs --write",
+    "generate:schema": "node packages/contracts/scripts/generate-native-v4-schema.mjs --write",
     "check:boundaries": "python3 scripts/check_native_boundaries.py",
     "check": "npm run build && python3 scripts/check_project.py && npm test && npm run test:pi -- --skip-build"
   },

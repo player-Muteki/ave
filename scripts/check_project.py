@@ -140,8 +140,7 @@ def main() -> int:
     # Compare against source even when an old dist/ exists. All three checks
     # are required locally and in CI, including when a script was removed.
     gates = [
-        ("node", ROOT / "packages/contracts/scripts/generate-schema.mjs"),
-        ("node", ROOT / "packages/contracts/scripts/generate-native-schema.mjs"),
+        ("node", ROOT / "packages/contracts/scripts/generate-native-v4-schema.mjs"),
         (sys.executable, ROOT / "scripts/check_native_rpc_surface.py"),
         (sys.executable, ROOT / "scripts/check_native_boundaries.py"),
         (sys.executable, ROOT / "scripts/check_pi_source.py"),
@@ -170,7 +169,7 @@ def main() -> int:
         for error in errors:
             print(f"- {error}", file=sys.stderr)
         return 1
-    print(f"项目校验通过：{len(markdown_files())} 份 Markdown、2 份 SVG、团队数据、链接、V2 协议与架构边界一致")
+    print(f"项目校验通过：{len(markdown_files())} 份 Markdown、2 份 SVG、团队数据、链接、V4 协议与原生架构边界一致")
     return 0
 
 

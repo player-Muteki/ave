@@ -5,12 +5,12 @@
  * The machinery is exercised with a synthetic registry, because a code path
  * that has never run is a code path nobody has verified.
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ContentAddressedStore, sha256Bytes } from "@ave/cas";
-import { canonicalBytes, parseSnapshot } from "@ave/project-model";
+import { canonicalBytes, parseSnapshot, type Snapshot } from "@ave/project-model";
 import {
   canMigrate,
   declaredVersion,
@@ -21,6 +21,7 @@ import {
   verifyResources,
   verifySteps,
   type MigrationStep,
+  type PortableResource,
   type StepRegistry,
 } from "../src/native/index.js";
 
@@ -207,6 +208,62 @@ describe("migration", () => {
   });
 });
 
+async function exportPackage(
+  source: Snapshot,
+  includeResources = true,
+  observe?: (chunk: Uint8Array) => void,
+) {
+  const directory = await mkdtemp(join(root, "package-"));
+  directories.push(directory);
+  const pkg = await exportPortable(cas, source, {
+    includeResources,
+    ...(includeResources ? {
+      writeResource: async (resource: PortableResource, contents: AsyncGenerator<Uint8Array, void, undefined>) => {
+        const handle = await open(join(directory, resource.sha256), "wx", 0o600);
+        try {
+          for await (const chunk of contents) {
+            observe?.(chunk);
+            await handle.writeFile(chunk);
+          }
+        } finally {
+          await handle.close();
+        }
+      },
+    } : {}),
+  });
+  return { pkg, directory };
+}
+
+function directoryReader(directory: string, observe?: (chunk: Uint8Array) => void) {
+  return async (resource: PortableResource) => (async function* () {
+    const handle = await open(join(directory, resource.sha256), "r");
+    try {
+      const buffer = Buffer.alloc(64 * 1024);
+      for (;;) {
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+        if (!bytesRead) break;
+        const chunk = Buffer.from(buffer.subarray(0, bytesRead));
+        observe?.(chunk);
+        yield chunk;
+      }
+    } finally {
+      await handle.close();
+    }
+  })();
+}
+
+function payloadReader(payload: Uint8Array) {
+  return async () => (async function* () {
+    for (let offset = 0; offset < payload.length; offset += 5) {
+      yield payload.subarray(offset, Math.min(payload.length, offset + 5));
+    }
+  })();
+}
+
+function descriptor(sha256: string, payload: Uint8Array, mediaType = "application/octet-stream") {
+  return { sha256, mediaType, bytes: String(payload.byteLength) };
+}
+
 describe("portable packages", () => {
   it("round-trips a snapshot with its resources", async () => {
     const bytes = Buffer.from("asset bytes");
@@ -221,14 +278,17 @@ describe("portable packages", () => {
       assets: [{ id: "A", sha256: assetHash, videoTimeBase: [1, 25], audioRate: 48000 }],
       fonts: [{ id: "font", sha256: fontHash }],
     });
-    const pkg = await exportPortable(cas, source, { includeResources: true });
+    const { pkg, directory } = await exportPackage(source);
     expect(pkg.format).toBe("ave-portable");
     expect(pkg.resources).toHaveLength(2);
+    expect(JSON.stringify(pkg)).not.toContain("\"data\"");
 
-    // Import into a different store.
+    // Import into a different store through bounded file chunks.
     const other = new ContentAddressedStore(join(root, "other"));
     await other.initialize();
-    const report = await importPortable(other, JSON.stringify(pkg));
+    const report = await importPortable(other, JSON.stringify(pkg), {
+      readResource: directoryReader(directory),
+    });
     expect(report.imported).toHaveLength(2);
     expect(report.missing).toHaveLength(0);
     expect(report.snapshot.sequence.tracks).toHaveLength(1);
@@ -252,16 +312,13 @@ describe("portable packages", () => {
   it("refuses a payload whose content does not match its declared hash", async () => {
     const source = parseSnapshot(snapshot());
     const pkg = await exportPortable(cas, source);
+    const payload = Buffer.from("not the asset");
     const tampered = {
       ...pkg,
-      resources: [{
-        sha256: SHA,
-        mediaType: "application/octet-stream",
-        data: Buffer.from("not the asset").toString("base64"),
-      }],
+      resources: [descriptor(SHA, payload)],
       manifest: pkg.manifest.map(entry => (entry.sha256 === SHA ? { ...entry, bytes: "0" } : entry)),
     };
-    await expect(importPortable(cas, tampered)).rejects.toMatchObject({
+    await expect(importPortable(cas, tampered, { readResource: payloadReader(payload) })).rejects.toMatchObject({
       code: "ARTIFACT_HASH_MISMATCH",
     });
   });
@@ -278,9 +335,9 @@ describe("portable packages", () => {
     const tampered = {
       ...pkg,
       manifest: pkg.manifest.map(entry => (entry.sha256 === hash ? { ...entry, bytes: "999" } : entry)),
-      resources: [{ sha256: hash, mediaType: "application/octet-stream", data: bytes.toString("base64") }],
+      resources: [descriptor(hash, bytes)],
     };
-    await expect(importPortable(cas, tampered)).rejects.toMatchObject({
+    await expect(importPortable(cas, tampered, { readResource: payloadReader(bytes) })).rejects.toMatchObject({
       code: "ARTIFACT_HASH_MISMATCH",
     });
   });
@@ -288,15 +345,12 @@ describe("portable packages", () => {
   it("refuses a payload the manifest does not list", async () => {
     const source = parseSnapshot(snapshot());
     const pkg = await exportPortable(cas, source);
+    const payload = Buffer.from("stowaway");
     const tampered = {
       ...pkg,
-      resources: [{
-        sha256: "c".repeat(64),
-        mediaType: "application/octet-stream",
-        data: Buffer.from("stowaway").toString("base64"),
-      }],
+      resources: [descriptor("c".repeat(64), payload)],
     };
-    await expect(importPortable(cas, tampered)).rejects.toMatchObject({
+    await expect(importPortable(cas, tampered, { readResource: payloadReader(payload) })).rejects.toMatchObject({
       code: "ARTIFACT_HASH_MISMATCH",
     });
   });
@@ -305,6 +359,15 @@ describe("portable packages", () => {
     const source = parseSnapshot(snapshot());
     const pkg = await exportPortable(cas, source);
     const tampered = { ...pkg, manifest: pkg.manifest.filter(entry => entry.sha256 !== FONT) };
+    await expect(importPortable(cas, tampered)).rejects.toMatchObject({
+      code: "SCHEMA_UNSUPPORTED",
+    });
+  });
+
+  it("refuses ambiguous duplicate manifest entries", async () => {
+    const source = parseSnapshot(snapshot());
+    const pkg = await exportPortable(cas, source);
+    const tampered = { ...pkg, manifest: [...pkg.manifest, pkg.manifest[0]!] };
     await expect(importPortable(cas, tampered)).rejects.toMatchObject({
       code: "SCHEMA_UNSUPPORTED",
     });
@@ -374,5 +437,68 @@ describe("portable packages", () => {
     await writeFile(path, Buffer.from("replaced"));
     const after = await verifyResources(cas, source);
     expect(after.missing).toEqual([hash]);
+  });
+
+  it("streams both directions in bounded chunks without a Base64 payload", async () => {
+    const bytes = Buffer.alloc(1024 * 1024 + 17, 0x5a);
+    const hash = sha256Bytes(bytes);
+    await cas.putBytes(bytes, "application/octet-stream");
+    const source = parseSnapshot({
+      ...snapshot(),
+      assets: [{ id: "A", sha256: hash, videoTimeBase: [1, 25], audioRate: 48000 }],
+      fonts: [],
+    });
+    let maxExportChunk = 0;
+    const { pkg, directory } = await exportPackage(source, true, chunk => {
+      maxExportChunk = Math.max(maxExportChunk, chunk.length);
+    });
+    expect(maxExportChunk).toBeGreaterThan(0);
+    expect(maxExportChunk).toBeLessThanOrEqual(256 * 1024);
+    expect(pkg.resources).toEqual([descriptor(hash, bytes)]);
+
+    const other = new ContentAddressedStore(join(root, "streamed"));
+    await other.initialize();
+    let maxImportChunk = 0;
+    const report = await importPortable(other, pkg, {
+      readResource: directoryReader(directory, chunk => {
+        maxImportChunk = Math.max(maxImportChunk, chunk.length);
+      }),
+    });
+    expect(maxImportChunk).toBeGreaterThan(0);
+    expect(maxImportChunk).toBeLessThanOrEqual(64 * 1024);
+    expect(report.imported).toEqual([hash]);
+    expect((await verifyResources(other, source)).missing).toEqual([]);
+  });
+
+  it("requires explicit stream endpoints instead of silently buffering payloads", async () => {
+    const bytes = Buffer.from("asset bytes");
+    const hash = sha256Bytes(bytes);
+    await cas.putBytes(bytes, "application/octet-stream");
+    const source = parseSnapshot({
+      ...snapshot(),
+      assets: [{ id: "A", sha256: hash, videoTimeBase: [1, 25], audioRate: 48000 }],
+      fonts: [],
+    });
+    await expect(exportPortable(cas, source, { includeResources: true })).rejects.toMatchObject({
+      code: "INVALID_ARGUMENT",
+    });
+    const { pkg } = await exportPackage(source);
+    await expect(importPortable(cas, pkg)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+  });
+
+  it("refuses an oversized input chunk before writing it", async () => {
+    const payload = Buffer.alloc(256 * 1024 + 1, 0x31);
+    const hash = sha256Bytes(payload);
+    const source = parseSnapshot({
+      ...snapshot(),
+      assets: [{ id: "A", sha256: hash, videoTimeBase: [1, 25], audioRate: 48000 }],
+      fonts: [],
+    });
+    const pkg = await exportPortable(cas, source);
+    const tampered = { ...pkg, resources: [descriptor(hash, payload)] };
+    const readResource = async () => (async function* () { yield payload; })();
+    await expect(importPortable(cas, tampered, { readResource })).rejects.toMatchObject({
+      code: "RANGE_NOT_SATISFIABLE",
+    });
   });
 });

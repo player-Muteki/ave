@@ -13,6 +13,7 @@
  * adopting produces a new revision whose parent is the working version at that
  * moment, so an adoption is one ordinary undoable step.
  */
+import type { Store } from "../store.js";
 import { z } from "zod";
 import { editorFailure } from "@ave/contracts";
 import type { DatabaseSync } from "node:sqlite";
@@ -73,7 +74,29 @@ interface StoredRevision {
 export type ObjectReader = (revision: string) => Promise<{ id: string; frames: readonly [number, number] }[]>;
 
 export class CandidateStore {
-  constructor(private readonly db: DatabaseSync) {
+  private record(candidate: Candidate) {
+    this.journal?.record({
+      kind: "project", project: candidate.project, ref: candidate.head, branch: candidate.id,
+    });
+  }
+
+  private transaction<T>(write: () => T): T {
+    if (this.journal) return this.journal.transaction(write);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = write();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly journal?: Pick<Store, "transaction" | "record">,
+  ) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS native_candidates (
         id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES native_projects(id),
@@ -96,6 +119,7 @@ export class CandidateStore {
       CREATE TABLE IF NOT EXISTS native_candidate_idempotency (
         request_id TEXT NOT NULL, candidate TEXT NOT NULL REFERENCES native_candidates(id),
         request_hash TEXT NOT NULL, revision TEXT NOT NULL,
+        no_change INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (request_id, candidate)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS native_candidate_operations (
@@ -104,6 +128,10 @@ export class CandidateStore {
         doc TEXT NOT NULL
       ) STRICT;
     `);
+    const idempotencyColumns = db.prepare("PRAGMA table_info(native_candidate_idempotency)").all() as { name: string }[];
+    if (!idempotencyColumns.some(column => column.name === "no_change")) {
+      db.exec("ALTER TABLE native_candidate_idempotency ADD COLUMN no_change INTEGER NOT NULL DEFAULT 0");
+    }
   }
 
   /**
@@ -111,15 +139,11 @@ export class CandidateStore {
    * created from, which is not copied here: the project already owns it.
    */
   create(candidate: Candidate): void {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.transaction(() => {
       this.db.prepare("INSERT INTO native_candidates VALUES(?,?,?,?)")
         .run(candidate.id, candidate.project, candidate.updatedAt, JSON.stringify(candidate));
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+      this.record(candidate);
+    });
   }
 
   get(project: string, id: string): Candidate {
@@ -164,11 +188,11 @@ export class CandidateStore {
     revision: NativeRevision,
     expectedVersion: number,
     operations: readonly unknown[],
+    idempotency?: { requestId: string; requestHash: string },
   ): Candidate {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.transaction(() => {
       const current = this.getById(candidate.id);
-      if (current.version !== expectedVersion) {
+      if (current.status !== "open" || current.version !== expectedVersion) {
         editorFailure("REVISION_CONFLICT", "候选已更新，请先同步最新版本");
       }
       const next: Candidate = {
@@ -184,36 +208,26 @@ export class CandidateStore {
         .run(revision.id, candidate.id, JSON.stringify(operations));
       this.db.prepare("UPDATE native_candidates SET updated=?, doc=? WHERE id=?")
         .run(next.updatedAt, JSON.stringify(next), candidate.id);
-      this.db.exec("COMMIT");
+      if (idempotency) this.recordIdempotency(idempotency.requestId, candidate.id, idempotency.requestHash, revision.id);
+      this.record(next);
       return next;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    });
   }
 
-  /** Mark a candidate adopted. The adoption itself is recorded by the caller. */
-  markAdopted(id: string, adoptedAs: string): Candidate {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const current = this.getById(id);
-      if (current.status !== "open") {
-        editorFailure("WORKFLOW_STATE", `候选已是 ${current.status} 状态`);
-      }
-      const next: Candidate = { ...current, status: "adopted", adoptedAs, updatedAt: Date.now() };
-      this.db.prepare("UPDATE native_candidates SET updated=?, doc=? WHERE id=?")
-        .run(next.updatedAt, JSON.stringify(next), id);
-      this.db.exec("COMMIT");
-      return next;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
+  /** Called inside the transaction that publishes the working revision. */
+  markAdopted(candidate: Candidate, adoptedAs: string): void {
+    const current = this.getById(candidate.id);
+    if (current.status !== "open" || current.head !== candidate.head || current.version !== candidate.version) {
+      editorFailure("REVISION_CONFLICT", "候选已更新，请重新审查后采纳");
     }
+    const next: Candidate = { ...current, status: "adopted", adoptedAs, updatedAt: Date.now() };
+    this.db.prepare("UPDATE native_candidates SET updated=?, doc=? WHERE id=?")
+      .run(next.updatedAt, JSON.stringify(next), candidate.id);
+    this.record(next);
   }
 
   markDiscarded(id: string): Candidate {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.transaction(() => {
       const current = this.getById(id);
       if (current.status !== "open") {
         editorFailure("WORKFLOW_STATE", `候选已是 ${current.status} 状态`);
@@ -221,12 +235,9 @@ export class CandidateStore {
       const next: Candidate = { ...current, status: "discarded", updatedAt: Date.now() };
       this.db.prepare("UPDATE native_candidates SET updated=?, doc=? WHERE id=?")
         .run(next.updatedAt, JSON.stringify(next), id);
-      this.db.exec("COMMIT");
+      this.record(next);
       return next;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    });
   }
 
   /**
@@ -254,16 +265,17 @@ export class CandidateStore {
    * would be applied twice, and the candidate would advance for a request the
    * user only made once.
    */
-  idempotency(requestId: string, candidate: string): { requestHash: string; revision: string } | undefined {
+  idempotency(requestId: string, candidate: string): { requestHash: string; revision: string; noChange: boolean } | undefined {
     const row = this.db.prepare(
-      "SELECT request_hash, revision FROM native_candidate_idempotency WHERE request_id=? AND candidate=?",
-    ).get(requestId, candidate) as { request_hash: string; revision: string } | undefined;
-    return row ? { requestHash: row.request_hash, revision: row.revision } : undefined;
+      "SELECT request_hash, revision, no_change FROM native_candidate_idempotency WHERE request_id=? AND candidate=?",
+    ).get(requestId, candidate) as { request_hash: string; revision: string; no_change: number } | undefined;
+    return row ? { requestHash: row.request_hash, revision: row.revision, noChange: row.no_change === 1 } : undefined;
   }
 
-  recordIdempotency(requestId: string, candidate: string, requestHash: string, revision: string): void {
-    this.db.prepare("INSERT OR REPLACE INTO native_candidate_idempotency VALUES(?,?,?,?)")
-      .run(requestId, candidate, requestHash, revision);
+  recordIdempotency(requestId: string, candidate: string, requestHash: string, revision: string, noChange = false): void {
+    this.db.prepare(
+      "INSERT INTO native_candidate_idempotency (request_id, candidate, request_hash, revision, no_change) VALUES(?,?,?,?,?)",
+    ).run(requestId, candidate, requestHash, revision, noChange ? 1 : 0);
   }
 
   /** Every revision blob a candidate references, so collection keeps an open candidate. */

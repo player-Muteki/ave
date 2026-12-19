@@ -186,6 +186,22 @@ describe("ripple delete and anchors", () => {
     ]))).toThrowError(expect.objectContaining({ code: "INVALID_ARGUMENT" }));
   });
 
+  it("P1-02 refuses same-length replacement of protected output frames", () => {
+    const raw = structuredClone(baselineA.snapshot);
+    for (const asset of raw.assets) asset.sha256 = "a".repeat(64);
+    raw.fonts = [{ id: "font", sha256: "b".repeat(64) }];
+    const before = parseSnapshot({
+      ...raw, constraints: [{ id: "first-ten", kind: "protectOutput", frames: [0, 10] }],
+    });
+    expect(() => apply(before, request([
+      { op: "clip.trim", clipId: "take-1", frames: [0, 50], sourcePts: [26, 76] },
+      { op: "caption.move", cueId: "line-8", frames: [60, 70] },
+    ]))).toThrow(/first-ten/);
+    expect(apply(before, request([
+      { op: "clip.trim", clipId: "take-2", frames: [50, 125], sourcePts: [11, 86] },
+    ])).diff).toHaveLength(1);
+  });
+
   it("a content constraint survives a ripple that moves the clip", () => {
     const raw = JSON.parse(JSON.stringify(baselineA.snapshot)) as Record<string, any>;
     for (const asset of raw.assets) asset.sha256 = "a".repeat(64);
@@ -307,6 +323,34 @@ describe("placing and deleting", () => {
     const before = baseline();
     expect(() => apply(before, request([{ op: "clip.delete", clipId: "take-1" }])))
       .toThrowError(expect.objectContaining({ code: "INVALID_ARGUMENT" }));
+  });
+});
+
+describe("source time base operations", () => {
+  function ntsc(): Snapshot {
+    return parseSnapshot({
+      format: "ave", schemaVersion: 1,
+      assets: [{ id: "N", sha256: "a".repeat(64), videoTimeBase: [1, 30000], audioRate: 48000 }],
+      fonts: [],
+      sequence: {
+        id: "seq-n", size: [1920, 1080], fps: [30000, 1001], audioRate: 48000,
+        tracks: [{ id: "main", kind: "linked-av", clips: [] }],
+      },
+      constraints: [], annotations: [],
+    });
+  }
+
+  it("places whole source ticks at the exact output frame count", () => {
+    const result = apply(ntsc(), request([
+      { op: "clip.place", assetId: "N", sourcePts: [0, 3003], atFrame: 0, clipId: "placed" },
+    ]));
+    const placed = result.snapshot.sequence.tracks[0]!;
+    expect(placed.kind).toBe("linked-av");
+    if (placed.kind !== "linked-av") return;
+    expect(placed.clips[0]).toMatchObject({
+      id: "placed", sourcePts: [0, 3003], frames: [0, 3],
+    });
+    expect(placed.clips[0]!.speed).toBeUndefined();
   });
 });
 

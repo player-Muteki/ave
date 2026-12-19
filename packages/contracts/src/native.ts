@@ -1,15 +1,4 @@
-/**
- * Native project protocol payloads.
- *
- * These describe the `.ave` backend: a project, its revisions, its candidates
- * and the difference between two versions. They are separate from the legacy
- * payloads on purpose, so a native operation can never be expressed as a
- * legacy command string.
- *
- * Nothing here is reachable from protocol version 2. The native methods live
- * in version 3, and an old client keeps talking version 2 and never sees a
- * payload it cannot parse.
- */
+/** Native-only protocol v4 payloads for `.ave` projects and typed operations. */
 import { z } from "zod";
 
 /**
@@ -24,8 +13,28 @@ const halfOpen = z
 
 /** A positive fraction written as `[numerator, denominator]`. Not an interval. */
 const ratio = z.tuple([z.int().positive(), z.int().positive()]);
+const nativeGeometry = z.strictObject({
+  codedSize: z.tuple([z.int().positive(), z.int().positive()]).optional(),
+  rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
+  pixelAspect: ratio.optional(),
+});
+const nativeColor = z.strictObject({
+  primaries: z.string().min(1).max(64),
+  transfer: z.string().min(1).max(64),
+  matrix: z.string().min(1).max(64).optional(),
+});
 
 export const NativeOperationSchema = z.discriminatedUnion("op", [
+  z.strictObject({
+    op: z.literal("asset.bind"),
+    assetId: z.string().min(1).max(128),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    videoTimeBase: ratio.optional(),
+    audioRate: z.int().positive().optional(),
+    audioChannels: z.int().positive().optional(),
+    geometry: nativeGeometry.optional(),
+    color: nativeColor.optional(),
+  }),
   z.strictObject({
     op: z.literal("clip.place"),
     assetId: z.string().min(1).max(128),
@@ -70,6 +79,8 @@ export const NativeOperationSchema = z.discriminatedUnion("op", [
     clipId: z.string().min(1).max(128),
     scale: ratio.optional(),
     opacity: ratio.optional(),
+    anchor: ratio.optional(),
+    fitMode: z.literal("fit").optional(),
   }),
   z.strictObject({
     op: z.literal("caption.add"),
@@ -90,6 +101,21 @@ export const NativeOperationSchema = z.discriminatedUnion("op", [
     text: z.string().min(1).max(4096),
   }),
   z.strictObject({
+    op: z.literal("layer.place"),
+    layerId: z.string().min(1).max(128).optional(),
+    trackId: z.string().min(1).max(128).optional(),
+    frames: halfOpen,
+    assetId: z.string().min(1).max(128),
+    sourceRevision: z.string().min(1).max(128).optional(),
+    sourceFrame: z.int().nonnegative().optional(),
+    sourceBounds: z.tuple([
+      z.int().nonnegative(), z.int().nonnegative(), z.int().nonnegative(), z.int().nonnegative(),
+    ]).optional(),
+    opacity: ratio.optional(),
+    anchor: ratio.optional(),
+    order: z.int().optional(),
+  }),
+  z.strictObject({
     op: z.literal("layer.transform"),
     layerId: z.string().min(1).max(128),
     opacity: ratio.optional(),
@@ -108,7 +134,7 @@ const interval = halfOpen;
 
 export const NativeDiffEntrySchema = z.strictObject({
   type: z.enum(["add", "remove", "modify"]),
-  kind: z.enum(["clip", "caption", "layer", "marker", "track"]),
+  kind: z.enum(["asset", "clip", "caption", "layer", "marker", "track"]),
   id: z.string().min(1).max(128),
   trackId: z.string().min(1).max(128),
 });
@@ -222,8 +248,8 @@ export type NativeCreateProject = z.infer<typeof NativeCreateProjectSchema>;
 export type NativeVersionRef = z.infer<typeof NativeVersionRefSchema>;
 export type NativeCandidateRef = z.infer<typeof NativeCandidateRefSchema>;
 
-/** What an export produces. Only the specifications that were verified. */
-export const NativeExportFormatSchema = z.enum(["h264", "png", "lossless"]);
+/** What an export produces. Only the specifications that were verified end to end. */
+export const NativeExportFormatSchema = z.enum(["h264", "hevc", "prores", "png", "lossless", "wav", "flac"]);
 export type NativeExportFormat = z.infer<typeof NativeExportFormatSchema>;
 
 export const NativeExportRequestSchema = z.strictObject({
@@ -232,10 +258,12 @@ export const NativeExportRequestSchema = z.strictObject({
   /** The range to render. Omitted means the whole program. */
   range: z.tuple([z.int().nonnegative(), z.int().positive()]).optional(),
   format: NativeExportFormatSchema,
-  /** H.264 quality, when the format takes one. */
+  /** Video quality, when the format takes one (H.264 or HEVC). */
   quality: z.int().min(0).max(100).optional(),
   /** Whether visible captions are drawn into the picture. */
   burnCaptions: z.boolean().optional(),
+  /** Caller idempotency key, scoped by authenticated device and project. */
+  requestId: z.string().min(1).max(128).optional(),
 });
 
 export const NativeExportPendingSchema = z.strictObject({
@@ -248,6 +276,7 @@ export const NativeExportPendingSchema = z.strictObject({
   frames: z.tuple([z.int().nonnegative(), z.int().positive()]),
   expiresAt: z.int().positive(),
 });
+export type NativeExportPending = z.infer<typeof NativeExportPendingSchema>;
 
 export const NativeExportResultSchema = z.strictObject({
   blob: z.strictObject({
@@ -261,13 +290,150 @@ export const NativeExportResultSchema = z.strictObject({
     audio: z.boolean(),
     duration: z.number().nonnegative(),
   }),
+  audioAdjustments: z.array(z.strictObject({
+    clipId: z.string().min(1).max(128),
+    assetId: z.string().min(1).max(128),
+    requestedSourceSamples: z.int().nonnegative(),
+    availableSourceSamples: z.int().nonnegative(),
+    paddedSourceSamples: z.int().nonnegative(),
+    trimmedSourceSamples: z.int().nonnegative(),
+  })).optional(),
 });
+
+export const NativeExportStatusSchema = NativeExportPendingSchema.extend({
+  state: z.enum(["pending", "claimed", "approved", "refused", "expired"]),
+  /** Present only after independent decode QA has approved the artifact. */
+  result: NativeExportResultSchema.optional(),
+});
+export type NativeExportStatus = z.infer<typeof NativeExportStatusSchema>;
 
 export const NativeExportApproveSchema = z.strictObject({
   project: z.uuid(),
   /** The digest the approval was granted against. */
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   allow: z.boolean(),
+});
+
+export const NativeExportDownloadSchema = z.strictObject({
+  project: z.uuid(),
+  /** Only the approved delivery with this exact digest can be read. */
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  offset: z.int().nonnegative(),
+  length: z.int().positive().max(256 * 1024),
+});
+
+export const NativeExportChunkSchema = z.strictObject({
+  project: z.uuid(),
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  /** The revision the approved artifact was rendered from. */
+  revision: z.uuid(),
+  offset: z.int().nonnegative(),
+  length: z.int().positive(),
+  /** Hash of this chunk, not of the whole artifact (which is in blob). */
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  blob: NativeExportResultSchema.shape.blob,
+});
+
+export const NativePreviewRequestSchema = z.strictObject({
+  project: z.uuid(),
+  revision: z.uuid(),
+  /** PNG requires a one-frame range; H.264 is limited to a short interval. */
+  range: z.tuple([z.int().nonnegative(), z.int().positive()]).optional(),
+  format: z.enum(["h264", "png"]),
+  quality: z.int().min(0).max(100).optional(),
+  burnCaptions: z.boolean().optional(),
+  /** Output scale for interactive previews, never larger than the master. */
+  scale: z.number().positive().max(1).optional(),
+});
+export type NativePreviewRequest = z.infer<typeof NativePreviewRequestSchema>;
+
+/** A temporary preview, explicitly distinct from an approved export. */
+export const NativePreviewResultSchema = NativeExportResultSchema.extend({
+  id: z.uuid(),
+  project: z.uuid(),
+  revision: z.uuid(),
+  planDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  expiresAt: z.int().positive(),
+});
+export type NativePreviewResult = z.infer<typeof NativePreviewResultSchema>;
+
+export const NativePreviewDownloadSchema = z.strictObject({
+  id: z.uuid(),
+  project: z.uuid(),
+  offset: z.int().nonnegative(),
+  length: z.int().positive().max(256 * 1024),
+});
+export type NativePreviewDownload = z.infer<typeof NativePreviewDownloadSchema>;
+
+export const NativePreviewChunkSchema = z.strictObject({
+  id: z.uuid(),
+  project: z.uuid(),
+  revision: z.uuid(),
+  offset: z.int().nonnegative(),
+  length: z.int().positive(),
+  /** Hash of this chunk, not of the whole preview (which is in blob). */
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  blob: NativeExportResultSchema.shape.blob,
+});
+
+/** Media registered by the daemon after a verified native upload. */
+export const NativeMediaAssetSchema = z.strictObject({
+  id: z.string().min(1).max(128),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  mediaType: z.string().min(1).max(128),
+  bytes: z.string().regex(/^(0|[1-9]\d{0,12})$/),
+  videoTimeBase: ratio.optional(),
+  audioRate: z.int().positive().optional(),
+  audioChannels: z.int().positive().optional(),
+  geometry: z.strictObject({
+    codedSize: z.tuple([z.int().nonnegative(), z.int().nonnegative()]),
+    rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+    pixelAspect: ratio,
+  }).optional(),
+  color: nativeColor.optional(),
+  frames: z.int().nonnegative().optional(),
+});
+export type NativeMediaAsset = z.infer<typeof NativeMediaAssetSchema>;
+
+/** Create a project by placing every registered asset in full, in array order. */
+export const NativeCreateFromMediaSchema = z.strictObject({
+  name: z.string().trim().min(1).max(180),
+  /** Idempotency is scoped by the authenticated device on the daemon. */
+  requestId: z.string().min(1).max(128),
+  size: z.tuple([z.int().min(16).max(16384), z.int().min(16).max(16384)]),
+  fps: ratio,
+  audioRate: z.int().positive().max(768000),
+  assets: z.array(z.strictObject({
+    id: z.string().min(1).max(128),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    bytes: z.string().regex(/^(0|[1-9]\d{0,12})$/),
+    mediaType: z.string().min(1).max(128),
+  })).min(1).max(64),
+});
+export type NativeCreateFromMedia = z.infer<typeof NativeCreateFromMediaSchema>;
+
+const nativeMediaName = z.string().trim().min(1).max(255)
+  .regex(/^[^\/\\\u0000-\u001f]+$/, "文件名不能包含路径或控制字符");
+const nativeUpload = z.strictObject({ upload: z.uuid() });
+export const NativeMediaUploadReceiptSchema = nativeUpload.extend({
+  offset: z.int().nonnegative().max(2 ** 43),
+  expiresAt: z.int().positive(),
+});
+
+export const NativeMediaUploadBeginSchema = z.strictObject({
+  /** A display name and MIME hint only; the daemon never opens this path. */
+  name: nativeMediaName,
+  bytes: z.int().positive().max(2 ** 43),
+  mediaType: z.string().min(1).max(128).optional(),
+  resume: z.uuid().optional(),
+});
+export const NativeMediaUploadChunkSchema = nativeUpload.extend({
+  offset: z.int().nonnegative().max(2 ** 43),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export const NativeMediaUploadFinishSchema = nativeUpload.extend({
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  assetId: z.string().min(1).max(128),
 });
 
 export const NativeInterchangeFormatSchema = z.enum(["otio", "edl", "csv", "srt", "vtt"]);
@@ -286,133 +452,4 @@ export const NativeInterchangeResultSchema = z.strictObject({
   /** The document itself. It identifies media by content hash, never by path. */
   text: z.string().min(1).max(64 * 1024 * 1024),
   clips: z.int().nonnegative(),
-});
-
-/**
- * A legacy project the migration reads.
- *
- * The migration is addressed by the legacy project's own identifiers, never by
- * a filesystem path: a caller cannot name a file for the daemon to open. The
- * daemon resolves these to the revision it already holds.
- */
-export const NativeMigrationRefSchema = z.strictObject({
-  /** The legacy project, as the version 2 surface knows it. */
-  project: z.uuid(),
-  /** The legacy revision to migrate. Omitted means the active branch head. */
-  revision: z.uuid().optional(),
-});
-
-export const NativeMigrationCategorySchema = z.enum(["exact", "needs_choice", "unsupported"]);
-
-export const NativeMigrationEntrySchema = z.strictObject({
-  /** What this is about, in the legacy project's own terms. */
-  subject: z.string().min(1).max(512),
-  kind: z.enum(["media", "clip", "effect", "caption", "transition", "precision", "reference"]),
-  category: NativeMigrationCategorySchema,
-  reason: z.string().min(1).max(2048),
-  /** What the user would have to decide, when a decision is needed. */
-  decision: z.string().min(1).max(2048).optional(),
-});
-
-export const NativeMigrationReportSchema = z.strictObject({
-  sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
-  schemaVersion: z.int().positive(),
-  generator: z.string().min(1).max(256),
-  /** True when every entry can be carried across without a decision. */
-  lossless: z.boolean(),
-  counts: z.strictObject({
-    exact: z.int().nonnegative(),
-    needsChoice: z.int().nonnegative(),
-    unsupported: z.int().nonnegative(),
-  }),
-  entries: z.array(NativeMigrationEntrySchema).max(1_000_000),
-});
-
-/**
- * A clip the user had rendered in the legacy environment.
- *
- * The plan allows an effect that cannot be converted losslessly to be rendered
- * in the old environment into media that carries its original source. The
- * rendering happens there and is the user's decision; what the migration does is
- * place the result and record what became uneditable.
- */
-export const NativePrerenderedClipSchema = z.strictObject({
-  /** The legacy clip this stands in for. */
-  legacyClip: z.int().positive(),
-  /** The report subject this decision answers, exactly as the report named it. */
-  subject: z.string().min(1).max(512),
-  /** The registered asset that shows the rendered result. */
-  assetId: z.string().min(1).max(128),
-  /** Source interval in the asset's own time base. */
-  sourcePts: z.tuple([z.int().nonnegative(), z.int().positive()]),
-  /** Output interval in sequence frames. */
-  frames: z.tuple([z.int().nonnegative(), z.int().positive()]),
-  /** What was lost, in the user's terms. */
-  lostEditability: z.string().min(1).max(2048),
-});
-
-export const NativeMigrationExecuteSchema = NativeMigrationRefSchema.extend({
-  /** The name the migrated project gets. */
-  name: z.string().trim().min(1).max(180).regex(/^[^\u0000-\u001f]+$/),
-  /** The clips the user had rendered in the legacy environment. */
-  prerendered: z.array(NativePrerenderedClipSchema).max(65536).optional(),
-});
-
-export const NativeMigrationResultSchema = z.strictObject({
-  /** The native project the migration produced. */
-  project: NativeProjectSchema,
-  sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
-  migratorVersion: z.string().min(1).max(64),
-  /** Frames the legacy project had, and frames the native one has. */
-  legacyFrames: z.int().nonnegative(),
-  nativeFrames: z.int().nonnegative(),
-  /** Cut positions on each side, for the comparison the plan requires. */
-  legacyCuts: z.array(z.int().nonnegative()).max(65536),
-  nativeCuts: z.array(z.int().nonnegative()).max(65536),
-  /** Audio length on each side, in samples at the sequence's own rate. */
-  legacySamples: z.int().nonnegative(),
-  nativeSamples: z.int().nonnegative(),
-  /** How many objects the migration looked at, and how many it carried. */
-  mapped: z.int().nonnegative(),
-  /** True when an earlier run of the same migration already produced this project. */
-  resumed: z.boolean(),
-  /** The backup taken before the migration, so an older application can still open the legacy project. */
-  backup: z.strictObject({
-    directory: z.string().min(1).max(4096),
-    media: z.int().nonnegative(),
-  }),
-  /** What each prerendered clip can no longer do. */
-  lostEditability: z.array(z.strictObject({
-    subject: z.string().min(1).max(512),
-    lost: z.string().min(1).max(2048),
-  })).max(65536),
-});
-
-/**
- * The tool history of the legacy project a migration came from.
- *
- * A native project keeps its own conversation, because the legacy one is about
- * objects and revisions that no longer exist. What a reviewer still needs is to
- * see what was done before: so the history is served for reading and never
- * copied, and it carries no approval and no review conclusion.
- */
-export const NativeMigrationHistorySchema = z.strictObject({
-  /** The legacy project this history belongs to; null when there is none. */
-  legacyProject: z.string().min(1).max(128).nullable(),
-  /** True when this native project was not produced by a migration. */
-  absent: z.boolean(),
-  /** The legacy branch the history was recorded on. */
-  branch: z.string().min(1).max(128).nullable(),
-  messages: z.array(z.strictObject({
-    id: z.string().min(1).max(128),
-    at: z.int(),
-    kind: z.enum(["user", "assistant", "tool", "review", "notice"]),
-    text: z.string().max(64_000),
-    /** The tool that produced it, for a tool message. */
-    tool: z.string().max(256).optional(),
-    status: z.string().max(32).optional(),
-    elapsedMs: z.int().optional(),
-  })).max(10_000),
-  /** True when earlier messages exist before this page. */
-  more: z.boolean(),
 });

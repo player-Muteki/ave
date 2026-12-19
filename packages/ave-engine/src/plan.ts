@@ -73,8 +73,12 @@ export interface LayerOp {
   readonly order: number;
   /** Opacity as an exact ratio string, or undefined when fully opaque. */
   readonly opacity?: string;
+  /** Uniform clip scale, or undefined at its original size. */
+  readonly scale?: string;
   /** Anchor as an exact ratio string. */
   readonly anchor?: string;
+  /** How a clip fits the output. Non-default modes are refused below. */
+  readonly fitMode?: "native" | "fit" | "fill";
   /** Transform steps in application order. */
   readonly transformOrder?: readonly string[];
   /** Output frame interval this graphic layer covers, half open. */
@@ -160,6 +164,36 @@ export function plan(snapshot: Snapshot, options: PlanOptions): RenderPlan {
   }
 
   const mappings = clipMappings(snapshot);
+  // Pure audio encodings have no base picture: the executor sums every
+  // overlapping audio operation instead of selecting one clip. For picture
+  // outputs resolveFrame selects only one base clip, so until the executor
+  // composites several base clips an overlap would silently drop the upper
+  // track. Refuse only overlaps that intersect this render range; graphic
+  // layers and captions have their own explicit path.
+  const pictureOutput = options.encoding.kind !== "pcm"
+    && options.encoding.kind !== "wav"
+    && options.encoding.kind !== "flac";
+  if (pictureOutput) {
+    const active: ClipMapping[] = [];
+    for (const mapping of mappings) {
+      for (let i = active.length - 1; i >= 0; i--) {
+        const other = active[i]!;
+        if (other.output.end <= mapping.output.start) {
+          active.splice(i, 1);
+          continue;
+        }
+        const overlapEnd = mapping.output.end < other.output.end ? mapping.output.end : other.output.end;
+        if (mapping.output.start < overlapEnd && overlapEnd > range.start && mapping.output.start < range.end) {
+          throw new ModelError(
+            "CAPABILITY_UNAVAILABLE",
+            `片段 ${other.clip.id} 与 ${mapping.clip.id} 的基础画面在重叠区间尚未实现多轨合成，不会静默丢弃上层轨道`,
+          );
+        }
+      }
+      active.push(mapping);
+    }
+  }
+
   const frameSources: FrameSource[] = [];
   for (let frame = range.start; frame < range.end; frame++) {
     const resolved = resolveFrame(snapshot, frame, options.indexes);
@@ -183,15 +217,26 @@ export function plan(snapshot: Snapshot, options: PlanOptions): RenderPlan {
   for (const mapping of mappings) {
     const output = mapping.output;
     if (output.end <= range.start || output.start >= range.end) continue;
+    const fitMode = mapping.clip.transform?.fitMode;
+    if (fitMode !== undefined && fitMode !== "fit") {
+      throw new ModelError(
+        "CAPABILITY_UNAVAILABLE",
+        `片段 ${mapping.clip.id} 的 fitMode=${fitMode} 尚未实现；当前只执行 fit，不会静默改成其他构图`,
+      );
+    }
     layers.push({
       kind: "clip",
       id: mapping.clip.id,
       order: 0,
+      ...(fitMode ? { fitMode } : {}),
+      ...(mapping.clip.transform?.scale
+        ? { scale: Ratio.reduced(BigInt(mapping.clip.transform.scale[0]), BigInt(mapping.clip.transform.scale[1])).toString() }
+        : {}),
       ...(mapping.clip.transform?.opacity
-        ? { opacity: Ratio.reduced(mapping.clip.transform.opacity[0] as number, mapping.clip.transform.opacity[1] as number).toString() }
+        ? { opacity: Ratio.reducedExact(mapping.clip.transform.opacity[0] as number, mapping.clip.transform.opacity[1] as number).toString() }
         : {}),
       ...(mapping.clip.transform?.anchor
-        ? { anchor: Ratio.reduced(mapping.clip.transform.anchor[0] as number, mapping.clip.transform.anchor[1] as number).toString() }
+        ? { anchor: Ratio.reducedExact(mapping.clip.transform.anchor[0] as number, mapping.clip.transform.anchor[1] as number).toString() }
         : {}),
     });
   }
@@ -204,8 +249,8 @@ export function plan(snapshot: Snapshot, options: PlanOptions): RenderPlan {
         kind: "graphic",
         id: layer.id,
         order: layer.order,
-        opacity: Ratio.reduced(layer.opacity[0] as number, layer.opacity[1] as number).toString(),
-        anchor: Ratio.reduced(layer.anchor[0] as number, layer.anchor[1] as number).toString(),
+        opacity: Ratio.reducedExact(layer.opacity[0] as number, layer.opacity[1] as number).toString(),
+        anchor: Ratio.reducedExact(layer.anchor[0] as number, layer.anchor[1] as number).toString(),
         transformOrder: layer.transformOrder,
         ...(layer.source
           ? {
@@ -254,11 +299,11 @@ export function plan(snapshot: Snapshot, options: PlanOptions): RenderPlan {
     // Source samples come from the source's own rate, output samples from the
     // sequence's rate. Resampling never changes which source samples are used.
     const sourceFrom = mapping.reverse
-      ? mapping.source.end - (to - mapping.output.start) * mapping.speed.num / mapping.speed.den
-      : mapping.source.start + (from - mapping.output.start) * mapping.speed.num / mapping.speed.den;
+      ? mapping.source.end - (to - mapping.output.start) * mapping.step.num / mapping.step.den
+      : mapping.source.start + (from - mapping.output.start) * mapping.step.num / mapping.step.den;
     const sourceTo = mapping.reverse
-      ? mapping.source.end - (from - mapping.output.start) * mapping.speed.num / mapping.speed.den
-      : mapping.source.start + (to - mapping.output.start) * mapping.speed.num / mapping.speed.den;
+      ? mapping.source.end - (from - mapping.output.start) * mapping.step.num / mapping.step.den
+      : mapping.source.start + (to - mapping.output.start) * mapping.step.num / mapping.step.den;
     const perTick = Ratio.of(BigInt(asset.audioRate) * timeBase.num, timeBase.den);
     audio.push({
       clipId: mapping.clip.id,
@@ -273,7 +318,7 @@ export function plan(snapshot: Snapshot, options: PlanOptions): RenderPlan {
       // the snapshot is supposed to state.
       sourceChannels: asset.audioChannels ?? 1,
       ...(mapping.clip.gain
-        ? { gain: Ratio.reduced(mapping.clip.gain[0] as number, mapping.clip.gain[1] as number).toString() }
+        ? { gain: Ratio.reducedExact(mapping.clip.gain[0] as number, mapping.clip.gain[1] as number).toString() }
         : {}),
     });
   }
@@ -299,6 +344,6 @@ export function sourceTable(renderPlan: RenderPlan): Map<number, FrameSource> {
 
 /** Where an output frame sits in its source, for a caller that wants to verify. */
 export function sourcePositionOf(mapping: ClipMapping, offset: bigint): Ratio {
-  const advance = mapping.speed.scale(offset);
+  const advance = mapping.step.scale(offset);
   return mapping.reverse ? Ratio.of(mapping.source.end).sub(advance) : Ratio.of(mapping.source.start).add(advance);
 }

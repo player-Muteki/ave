@@ -14,7 +14,7 @@
  */
 import { z } from "zod";
 import { editorFailure } from "@ave/contracts";
-import type { Snapshot } from "@ave/project-model";
+import type { CaptionCue, Clip, GraphicLayer, Snapshot } from "@ave/project-model";
 
 /** What the user asked for, as the session understands it. */
 export const TurnGoalSchema = z.strictObject({
@@ -158,25 +158,35 @@ export function paginate<T>(
   };
 }
 
-/** Every positioned object in a snapshot, in a stable order. */
-export function objectsOf(snapshot: Snapshot): { id: string; kind: string; frames: readonly [number, number] }[] {
-  const objects: { id: string; kind: string; frames: readonly [number, number] }[] = [];
+export type PositionedObject =
+  | (Clip & { readonly kind: "clip"; readonly trackId: string })
+  | (CaptionCue & { readonly kind: "caption"; readonly trackId: string })
+  | (GraphicLayer & { readonly kind: "layer"; readonly trackId: string });
+
+/** Every complete positioned object in a snapshot, in a stable order. */
+export function objectsOf(snapshot: Snapshot): PositionedObject[] {
+  const objects: PositionedObject[] = [];
   for (const track of snapshot.sequence.tracks) {
     if (track.kind === "linked-av") {
       for (const clip of track.clips) {
-        objects.push({ id: clip.id, kind: "clip", frames: [Number(clip.frames[0]), Number(clip.frames[1])] });
+        objects.push({ ...clip, kind: "clip", trackId: track.id });
       }
     } else if (track.kind === "caption") {
       for (const cue of track.cues) {
-        objects.push({ id: cue.id, kind: "caption", frames: [Number(cue.frames[0]), Number(cue.frames[1])] });
+        objects.push({ ...cue, kind: "caption", trackId: track.id });
       }
     } else {
       for (const layer of track.layers) {
-        objects.push({ id: layer.id, kind: "layer", frames: [Number(layer.frames[0]), Number(layer.frames[1])] });
+        objects.push({ ...layer, kind: "layer", trackId: track.id });
       }
     }
   }
-  return objects.sort((a, b) => (a.frames[0] !== b.frames[0] ? a.frames[0] - b.frames[0] : a.id < b.id ? -1 : 1));
+  return objects.sort((a, b) => {
+    const startA = BigInt(a.frames[0]);
+    const startB = BigInt(b.frames[0]);
+    if (startA !== startB) return startA < startB ? -1 : 1;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
 }
 
 /** The constraints of a snapshot, as the context reports them. */

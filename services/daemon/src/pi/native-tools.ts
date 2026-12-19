@@ -1,11 +1,6 @@
 /**
- * Pi tools for the native backend.
- *
- * These are separate from the legacy tools on purpose. A native project is
- * edited through typed operations on an isolated candidate; a legacy project
- * is edited through command strings on its working branch. Keeping the two
- * apart means a native operation can never arrive disguised as a legacy
- * command, and the legacy flow is untouched by this file.
+ * Pi tools for the native-only backend. Projects are edited through typed
+ * operations on an isolated candidate, never through command strings.
  *
  * The rules the plan sets for Pi are enforced here, not in a prompt:
  *
@@ -29,18 +24,24 @@ import {
   type Cursor,
 } from "../native/context.js";
 import { sequenceFrames } from "@ave/project-model";
+import { scratchRoot, skillPath, type Scratch } from "./scratch.js";
 
-/** The tools this module registers. The gate keeps this list in step. */
+/** Controlled native adapters, kept separate from the opt-in Scratch built-ins. */
 export const NATIVE_TOOLS = ["native_inspect", "native_edit"] as const;
+export const NATIVE_BUILTIN_TOOLS = ["read", "bash", "edit", "write"] as const;
+export const NATIVE_SESSION_TOOLS = [...NATIVE_BUILTIN_TOOLS, ...NATIVE_TOOLS] as const;
 
 export interface NativeToolContext {
   readonly service: NativeProjectService;
   readonly projectId: string;
   readonly mode: Prompt["mode"];
+  /** Production native sessions opt into the virtual /work filesystem. */
+  readonly scratch?: Scratch;
   /** The candidate this turn was assigned. Pi may edit nothing else. */
   readonly candidateId: string;
-  /** Monotonic version of the candidate as this turn last saw it. */
+  /** Monotonic version and head this turn last saw, used for checkpoint binding. */
   candidateVersion: number;
+  candidateHead?: string;
   /** What the user asked for, as the turn began. */
   readonly goal?: string;
   /** Objects the user selected before the turn started. */
@@ -70,18 +71,34 @@ const FrameRange = Type.Object({
  * refused before the tool body runs rather than inside it.
  */
 export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
-  /** Tools that only read. Everything else writes something. */
-  const readOnly = (name: string) => name === "native_inspect";
+  if (ctx.scratch) {
+    for (const tool of ctx.scratch.definitions()) pi.registerTool(tool);
+    pi.on("before_agent_start", ({ systemPromptOptions: prompt }) => {
+      prompt.cwd = scratchRoot;
+      prompt.customPrompt = "You are AVE, editing a native candidate through controlled tools and private /work scratch.";
+      prompt.skills = prompt.skills.map(skill => ({
+        ...skill, baseDir: "/skills/" + skill.name, filePath: skillPath(skill.name),
+      }));
+    });
+  }
+
+  const builtin = (name: string) => (NATIVE_BUILTIN_TOOLS as readonly string[]).includes(name);
+  /** Reads never mutate the candidate or scratch. Everything else is refused in plan mode. */
+  const readOnly = (name: string) => name === "native_inspect" || name === "read";
 
   pi.on("tool_call", event => {
     try {
-      if (!(NATIVE_TOOLS as readonly string[]).includes(event.toolName)) {
+      if (!(NATIVE_SESSION_TOOLS as readonly string[]).includes(event.toolName)) {
         editorFailure("PERMISSION_DENIED", "工具未授权");
       }
       // "Plan only" mode reads and proposes. It never writes a project, a
       // candidate or a file, whatever the tool could otherwise do.
       if (ctx.mode === "plan" && !readOnly(event.toolName)) {
-        editorFailure("PERMISSION_DENIED", "只出方案模式禁止修改工程或候选");
+        editorFailure("PERMISSION_DENIED", "只出方案模式禁止修改工程、候选或文件");
+      }
+      if (builtin(event.toolName)) {
+        if (!ctx.scratch) editorFailure("CAPABILITY_UNAVAILABLE", "原生会话没有隔离工作区");
+        ctx.scratch.check(event.toolName, event.input);
       }
       // A native edit must name the assigned candidate. Pi cannot reach the
       // working version, another candidate, or a candidate it was not given.
@@ -108,6 +125,7 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
       "A cursor from an older revision is refused: the project moved, so the page would no longer describe it.",
     parameters: Type.Object({
       kind: Type.String(),
+      target: Type.Optional(Type.Union([Type.Literal("working"), Type.Literal("candidate")])),
       offset: Type.Optional(Type.Integer({ minimum: 0 })),
       cursor: Type.Optional(Type.Object({
         revision: Type.String(),
@@ -121,7 +139,7 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
       switch (input.kind) {
         case "context": {
           const view = await service.get(ctx.projectId);
-          const snapshot = await service.snapshot(ctx.projectId);
+          const snapshot = await service.snapshot(ctx.projectId, view.head.id);
           const candidate = service.getCandidate(ctx.projectId, ctx.candidateId);
           const status = await service.candidateStatus(ctx.projectId, ctx.candidateId);
           const objects = objectsOf(snapshot);
@@ -160,21 +178,26 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
           });
           return info({
             ...context,
-            next: "Use kind=objects with a cursor to page through the project. "
+            next: "Use kind=objects with target=candidate to inspect your latest edits, or target=working for the user's version. "
               + "Everything here names where it came from; cite those ids rather than describing them.",
           });
         }
         case "objects": {
-          const snapshot = await service.snapshot(ctx.projectId);
-          const revision = (await service.get(ctx.projectId)).head.id;
+          const target = input.target ?? "working";
+          const candidate = target === "candidate" ? service.getCandidate(ctx.projectId, ctx.candidateId) : undefined;
+          const revision = candidate?.head ?? (await service.get(ctx.projectId)).head.id;
+          const snapshot = candidate
+            ? await service.candidateSnapshot(ctx.projectId, candidate.id)
+            : await service.snapshot(ctx.projectId, revision);
           const page = paginate(
-            objectsOf(snapshot), revision, "objects",
+            objectsOf(snapshot), revision, candidate ? `objects:${candidate.id}` : "objects",
             input.cursor as Cursor | undefined, input.size ?? 64,
           );
           return info({
             items: page.items,
             total: page.total,
             revision: page.revision,
+            target,
             ...(page.next ? { next: page.next } : {}),
             ...(page.next ? {} : { next: "This was the last page." }),
           });
@@ -240,25 +263,36 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
     label: "编辑候选",
     description:
       "Apply one atomic batch of typed operations to the assigned candidate. The working version is never touched. " +
-      "Operations: clip.place | clip.trim | clip.split | clip.move | clip.delete | clip.rippleDelete | clip.retime | " +
-      "clip.transform | caption.add | caption.move | caption.edit | layer.transform | audio.gain. " +
+      "Provide either inline operations or batchFile, a relative JSON array inside the isolated /work scratch. " +
+      "Operations: asset.bind | clip.place | clip.trim | clip.split | clip.move | clip.delete | clip.rippleDelete | clip.retime | " +
+      "clip.transform | caption.add | caption.move | caption.edit | layer.place | layer.transform | audio.gain. " +
       "Each takes explicit ids and half-open [start, end) intervals. Any failure rejects the whole batch. " +
       "Check kind=status afterwards: the working version may have moved while you were editing.",
     parameters: Type.Object({
       candidate: Type.String(),
       requestId: Type.String({ maxLength: 128 }),
       label: Type.Optional(Type.String({ maxLength: 180 })),
-      operations: Type.Array(Type.Object({
+      operations: Type.Optional(Type.Array(Type.Object({
         op: Type.String(),
         clipId: Type.Optional(Type.String()),
         cueId: Type.Optional(Type.String()),
         layerId: Type.Optional(Type.String()),
         assetId: Type.Optional(Type.String()),
+        sha256: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
+        videoTimeBase: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { minItems: 2, maxItems: 2 })),
+        audioRate: Type.Optional(Type.Integer({ minimum: 1 })),
+        audioChannels: Type.Optional(Type.Integer({ minimum: 1 })),
+        geometry: Type.Optional(Type.Any()),
+        color: Type.Optional(Type.Any()),
         trackId: Type.Optional(Type.String()),
         fontId: Type.Optional(Type.String()),
         text: Type.Optional(Type.String({ maxLength: 4096 })),
         sourcePts: Type.Optional(FrameRange),
         frames: Type.Optional(FrameRange),
+        sourceRevision: Type.Optional(Type.String()),
+        sourceFrame: Type.Optional(Type.Integer({ minimum: 0 })),
+        sourceBounds: Type.Optional(Type.Array(Type.Integer({ minimum: 0 }), { minItems: 4, maxItems: 4 })),
+        order: Type.Optional(Type.Integer()),
         atFrame: Type.Optional(Type.Integer({ minimum: 0 })),
         atSourcePts: Type.Optional(Type.Integer({ minimum: 0 })),
         speed: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }))),
@@ -269,7 +303,8 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
         reverse: Type.Optional(Type.Boolean()),
         headClipId: Type.Optional(Type.String()),
         tailClipId: Type.Optional(Type.String()),
-      }), { minItems: 1, maxItems: 4096 }),
+      }), { minItems: 1, maxItems: 4096 })),
+      batchFile: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
     }, { additionalProperties: false }),
     async execute(_id, input, signal) {
       // The permission hook refuses a foreign candidate and plan mode before
@@ -284,7 +319,23 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
       // A cancelled turn must not still write. Checking here means a batch
       // that was abandoned mid-flight leaves the candidate where it was.
       signal?.throwIfAborted();
-      const operations = OperationList.parse(input.operations);
+      if ((input.batchFile === undefined) === (input.operations === undefined)) {
+        editorFailure("INVALID_ARGUMENT", "请选择直接操作或 /work 中的操作文件之一");
+      }
+      let raw: unknown = input.operations;
+      if (input.batchFile !== undefined) {
+        if (!ctx.scratch) editorFailure("CAPABILITY_UNAVAILABLE", "原生会话没有隔离工作区");
+        raw = await ctx.scratch.json(input.batchFile);
+      }
+      const operations = OperationList.parse(raw);
+      // The budget belongs to the turn, not to the model's honesty. Refuse an
+      // excess batch before the service can change the candidate version.
+      if (ctx.budget) {
+        if (operations.length > ctx.budget.operations) {
+          editorFailure("RESOURCE_EXHAUSTED", `本轮操作预算不足：还剩 ${ctx.budget.operations}，本批需要 ${operations.length}`);
+        }
+        ctx.budget.operations -= operations.length;
+      }
       const result = await ctx.service.editCandidate({
         project: ctx.projectId,
         candidate: ctx.candidateId,
@@ -295,8 +346,9 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
         signal,
       });
       // The turn's view of the candidate moves with it, so the next batch is
-      // based on what this one produced.
+      // based on what this one produced and checkpoints bind to that exact head.
       ctx.candidateVersion = result.candidate.version;
+      ctx.candidateHead = result.candidate.head;
       const status = await ctx.service.candidateStatus(ctx.projectId, ctx.candidateId);
       return info({
         candidate: { id: result.candidate.id, version: result.candidate.version, head: result.candidate.head },

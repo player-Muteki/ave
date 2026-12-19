@@ -14,9 +14,12 @@
  */
 import type {
   NativeBranch,
-  NativeMethod,
-  NativeParams,
-  NativeResult,
+  NativeCreateFromMedia,
+  NativeExportFormat,
+  NativeV4Method,
+  NativeV4Params,
+  NativePreviewRequest,
+  NativeV4Result,
   NativeRevision,
   NativeStaleReport,
   StudioEvent,
@@ -67,10 +70,10 @@ export interface NativeState {
   readonly refetched: boolean;
 }
 
-export type NativeCall = <M extends NativeMethod>(
+export type NativeCall = <M extends NativeV4Method>(
   method: M,
-  params: NativeParams<M>,
-) => Promise<NativeResult<M>>;
+  params: NativeV4Params<M>,
+) => Promise<NativeV4Result<M>>;
 
 export type EventSource = (afterSeq: number) => Promise<readonly StudioEvent[]>;
 
@@ -221,6 +224,13 @@ export class NativeLibrary {
     this.queue("project", "candidates", "stale");
   }
 
+  /** Create and select a project from media the daemon already registered. */
+  async createFromMedia(params: NativeCreateFromMedia): Promise<NativeProjectView> {
+    const created = await this.call("native.project.createFromMedia", params);
+    await this.select(created.id);
+    return created as NativeProjectView;
+  }
+
   /** Create a candidate from the working version. */
   async createCandidate(name: string): Promise<NativeCandidateView> {
     const project = this.state.project;
@@ -300,12 +310,24 @@ export class NativeLibrary {
     await this.refresh();
   }
 
+  /** Render a temporary preview for the current project revision. */
+  async renderPreview(params: Omit<NativePreviewRequest, "project" | "revision">) {
+    const project = this.state.project;
+    if (!project) throw new Error("未选择工程");
+    return this.call("native.preview.render", {
+      project: project.id,
+      revision: project.revision.id,
+      ...params,
+    });
+  }
+
   /** Request a native export approval digest for the current project revision. */
   async requestExport(params: {
     readonly range?: [number, number];
-    readonly format: "h264" | "png" | "lossless";
+    readonly format: NativeExportFormat;
     readonly quality?: number;
     readonly burnCaptions?: boolean;
+    readonly requestId?: string;
   }) {
     const project = this.state.project;
     if (!project) throw new Error("未选择工程");
@@ -314,6 +336,13 @@ export class NativeLibrary {
       revision: project.revision.id,
       ...params,
     });
+  }
+
+  /** List persistent export state for the selected project, newest first. */
+  async listExports(offset = 0) {
+    const project = this.state.project;
+    if (!project) throw new Error("未选择工程");
+    return this.call("native.export.list", { project: project.id, offset });
   }
 
   /** Approve or reject a pending native export by its approval digest. */

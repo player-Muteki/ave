@@ -105,22 +105,32 @@ export async function probeCapabilities(options: ProbeOptions): Promise<Capabili
     if (!match) {
       return { ...base, reason: `无法识别的版本输出：${text.slice(0, 120)}` };
     }
-    const major = Number(match[1]);
-    if (major !== 0) {
-      return { ...base, version: text, reason: `未实测的主版本 ${major}，适配器只确认过 0.x` };
-    }
     const version = `${match[1]}.${match[2]}.${match[3]}`;
+    if (version !== "0.4.1") {
+      return { ...base, version, reason: `未实测版本 ${version}，适配器只确认 0.4.1` };
+    }
+    const { stdout: help } = await run(options.executable, ["--help"], {
+      timeout: options.timeoutMs ?? 10_000,
+      env: {},
+      maxBuffer: 1 << 20,
+    });
+    const missing = ["import", "mask", "show", "edit", "authorize"]
+      .filter(command => !new RegExp(`\\b${command}\\b`).test(help));
+    if (missing.length) {
+      return { ...base, version, reason: `PixelWeave 缺少所需命令：${missing.join(", ")}` };
+    }
     return {
       available: true,
       version,
-      // Confirmed by exercising the CLI against this version, not by reading
-      // its documentation.
+      // Only the vertical slice exercised by the real 0.4.1 job tests is
+      // advertised. Other operations, precisions and primitives remain deny-
+      // by-default until each has its own positive and negative evidence.
       contract: "pixelweave/direct-edit/0.4",
-      operations: ["capabilities", "observe", "draft", "prepare", "commit", "verify"],
-      precisions: ["srgb8-derived", "srgb8-exact", "native"],
+      operations: ["capabilities", "draft", "prepare", "commit"],
+      precisions: ["srgb8-derived"],
       phases: ["draft", "prepare", "commit"],
       hostAuthorization: true,
-      independentAudit: true,
+      independentAudit: false,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

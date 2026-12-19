@@ -5,16 +5,35 @@
  * and optionally the resources themselves. It exists so a work can move between
  * workstations without carrying the workstation's paths.
  *
+ * The JSON manifest is small and contains no resource payloads. Resource bytes
+ * cross this module as bounded async chunks: export and import never assemble a
+ * whole media file or a Base64 copy in memory. A transport can therefore map
+ * each chunk to a file, a network body, or another content-addressed store
+ * without changing the portability rules.
+ *
  * Importing one trusts nothing in it. Paths inside a package are never used to
  * reach the filesystem, a declared size is only a hint, and every resource is
  * verified against its content hash before anything is linked. A package that
  * lies about any of these is refused rather than partially imported.
  */
+import { createHash, randomUUID } from "node:crypto";
+import { lstat } from "node:fs/promises";
 import { z } from "zod";
 import { canonicalBytes, parseSnapshot, type Snapshot } from "@ave/project-model";
-import { sha256Bytes, type ContentAddressedStore } from "@ave/cas";
-import { editorFailure } from "@ave/contracts";
+import type { ContentAddressedStore } from "@ave/cas";
+import { editorFailure, type BlobRef } from "@ave/contracts";
 import { ManifestEntrySchema, type ManifestEntry } from "./migrate.js";
+
+const PORTABLE_CHUNK_BYTES = 256 * 1024;
+const MAX_MANIFEST_BYTES = 32 * 1024 * 1024;
+const MAX_RESOURCE_BYTES = 4n * 1024n * 1024n * 1024n;
+
+export const PortableResourceSchema = z.strictObject({
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  mediaType: z.string().min(1).max(128),
+  /** Advisory only; the importer counts and hashes the actual stream. */
+  bytes: z.string().regex(/^(0|[1-9]\d{0,15})$/),
+});
 
 export const PortablePackageSchema = z.strictObject({
   format: z.literal("ave-portable"),
@@ -24,17 +43,13 @@ export const PortablePackageSchema = z.strictObject({
   /** Every resource the snapshot references. */
   manifest: z.array(ManifestEntrySchema).max(65536),
   /**
-   * Resource payloads, keyed by content hash. A package may omit them, in which
-   * case the importer relinks to resources it already has.
+   * Descriptors for resource streams carried alongside this manifest. Payload
+   * bytes are supplied separately through PortableImportOptions.readResource.
    */
-  resources: z.array(z.strictObject({
-    sha256: z.string().regex(/^[a-f0-9]{64}$/),
-    mediaType: z.string().min(1).max(128),
-    /** Base64 of the resource bytes. */
-    data: z.string(),
-  })).max(65536).default([]),
+  resources: z.array(PortableResourceSchema).max(65536).default([]),
 });
 
+export type PortableResource = z.infer<typeof PortableResourceSchema>;
 export type PortablePackage = z.infer<typeof PortablePackageSchema>;
 
 export interface ImportReport {
@@ -47,36 +62,85 @@ export interface ImportReport {
   readonly rejected: readonly { sha256: string; reason: string }[];
 }
 
-const MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024;
-const MAX_RESOURCE_BYTES = 4 * 1024 * 1024 * 1024;
+export interface PortableExportOptions {
+  includeResources?: boolean;
+  /**
+   * Consume and durably stage one resource. The callback must not publish the
+   * resource until the async iterator finishes; a hash or size failure throws
+   * from the iterator. Export verifies that the iterator was fully consumed.
+   */
+  writeResource?: (
+    resource: PortableResource,
+    contents: AsyncGenerator<Uint8Array, void, undefined>,
+  ) => Promise<void>;
+}
 
-/**
- * Read an object by content hash alone.
- *
- * The store's `has` and `verifyBlob` require a declared size to match exactly,
- * which a portable package cannot supply: it names a resource by hash. Reading
- * the bytes and hashing them is the only check that works without a declared
- * size, and it is the check that matters.
- */
-async function readByHash(cas: ContentAddressedStore, sha256: string): Promise<Buffer | null> {
-  const path = cas.pathFor({ sha256 });
-  const { readFile } = await import("node:fs/promises");
-  const bytes = await readFile(path).catch(() => null);
-  if (!bytes) return null;
-  return sha256Bytes(bytes) === sha256 ? bytes : null;
+export interface PortableImportOptions {
+  /** Open the payload named by a descriptor, yielding bounded byte chunks. */
+  readResource?: (
+    resource: PortableResource,
+  ) => AsyncIterable<Uint8Array> | Promise<AsyncIterable<Uint8Array>>;
+}
+
+/** Return a verified CAS reference without allocating the object's bytes. */
+async function storedRef(
+  cas: ContentAddressedStore,
+  sha256: string,
+  mediaType: string,
+): Promise<BlobRef | null> {
+  const info = await lstat(cas.pathFor({ sha256 }), { bigint: true }).catch(() => null);
+  if (!info?.isFile()) return null;
+  if (info.size > MAX_RESOURCE_BYTES) {
+    editorFailure("RESOURCE_EXHAUSTED", "便携工程资源超过大小上限");
+  }
+  const ref: BlobRef = { sha256, bytes: info.size.toString(), mediaType };
+  // verifyBlob hashes through a stream and also rejects replaced, writable or
+  // non-regular objects. A damaged object is treated as missing, never linked.
+  return await cas.verifyBlob(ref) ? ref : null;
 }
 
 /** Whether the store already holds an object with exactly this content. */
 async function presentByHash(cas: ContentAddressedStore, sha256: string): Promise<boolean> {
-  return (await readByHash(cas, sha256)) !== null;
+  return (await storedRef(cas, sha256, "application/octet-stream")) !== null;
 }
 
-/** Build a package from a snapshot and whatever resources the store has. */
+function streamStored(
+  cas: ContentAddressedStore,
+  ref: BlobRef,
+  verified: () => void,
+): AsyncGenerator<Uint8Array, void, undefined> {
+  return (async function* () {
+    const digest = createHash("sha256");
+    const size = BigInt(ref.bytes);
+    let offset = 0n;
+    while (offset < size) {
+      const length = size - offset > BigInt(PORTABLE_CHUNK_BYTES)
+        ? BigInt(PORTABLE_CHUNK_BYTES)
+        : size - offset;
+      const bytes = await cas.readChunk(ref, offset, length);
+      if (!bytes.length || BigInt(bytes.length) > length) {
+        editorFailure("ARTIFACT_HASH_MISMATCH", "便携工程资源读取长度不符");
+      }
+      digest.update(bytes);
+      offset += BigInt(bytes.length);
+      yield bytes;
+    }
+    if (offset !== size || digest.digest("hex") !== ref.sha256) {
+      editorFailure("ARTIFACT_HASH_MISMATCH", "便携工程资源内容哈希与声明不符");
+    }
+    verified();
+  })();
+}
+
+/** Build a manifest and optionally stream every available resource to a sink. */
 export async function exportPortable(
   cas: ContentAddressedStore,
   snapshot: Snapshot,
-  options: { includeResources?: boolean } = {},
+  options: PortableExportOptions = {},
 ): Promise<PortablePackage> {
+  if (options.includeResources && !options.writeResource) {
+    editorFailure("INVALID_ARGUMENT", "导出资源必须提供流式写入目标");
+  }
   const manifest: ManifestEntry[] = [
     ...snapshot.assets.map(asset => ({
       sha256: asset.sha256,
@@ -91,17 +155,28 @@ export async function exportPortable(
       kind: "font" as const,
     })),
   ];
-  const resources: PortablePackage["resources"] = [];
+  const resources: PortableResource[] = [];
   for (const entry of manifest) {
-    const bytes = await readByHash(cas, entry.sha256);
-    if (!bytes) continue;
-    entry.bytes = bytes.byteLength.toString();
+    const ref = await storedRef(cas, entry.sha256, entry.mediaType);
+    if (!ref) continue;
+    entry.bytes = ref.bytes;
     if (!options.includeResources) continue;
-    resources.push({
+    const resource: PortableResource = {
       sha256: entry.sha256,
       mediaType: entry.mediaType,
-      data: bytes.toString("base64"),
-    });
+      bytes: ref.bytes,
+    };
+    let verified = false;
+    const contents = streamStored(cas, ref, () => { verified = true; });
+    try {
+      await options.writeResource!(resource, contents);
+      if (!verified) {
+        editorFailure("INTERNAL", "资源写入目标没有消费完整内容流");
+      }
+    } finally {
+      await contents.return(undefined);
+    }
+    resources.push(resource);
   }
   return {
     format: "ave-portable",
@@ -113,21 +188,19 @@ export async function exportPortable(
 }
 
 /**
- * Import a package.
- *
- * Nothing in the package is trusted. The snapshot is parsed under the same
- * rules as any other, each resource is verified against its own hash, and a
- * resource whose bytes do not match is reported rather than linked. A package
- * that carries no resources is valid: the caller relinks to content it already
- * has, still by hash.
+ * Import a manifest and stream any carried resources through CAS staging.
+ * Nothing in the package is trusted. The snapshot is parsed under the ordinary
+ * portability rules, each resource is counted and hashed as it arrives, and a
+ * resource whose bytes do not match is reported rather than linked.
  */
 export async function importPortable(
   cas: ContentAddressedStore,
   input: unknown,
+  options: PortableImportOptions = {},
 ): Promise<ImportReport> {
   if (typeof input === "string") {
-    if (input.length > MAX_PACKAGE_BYTES) {
-      editorFailure("RESOURCE_EXHAUSTED", "便携工程包过大");
+    if (Buffer.byteLength(input, "utf8") > MAX_MANIFEST_BYTES) {
+      editorFailure("RESOURCE_EXHAUSTED", "便携工程清单过大");
     }
     let decoded: unknown;
     try {
@@ -135,7 +208,7 @@ export async function importPortable(
     } catch {
       editorFailure("SCHEMA_UNSUPPORTED", "便携工程包不是有效的 JSON");
     }
-    return importPortable(cas, decoded);
+    return importPortable(cas, decoded, options);
   }
   const parsed = PortablePackageSchema.safeParse(input);
   if (!parsed.success) {
@@ -143,12 +216,22 @@ export async function importPortable(
     editorFailure("SCHEMA_UNSUPPORTED", `便携工程包无效：${issue?.message ?? "结构不符"}`);
   }
   const pkg = parsed.data;
+  if (pkg.resources.length && !options.readResource) {
+    editorFailure("INVALID_ARGUMENT", "导入资源必须提供流式读取来源");
+  }
 
   // The snapshot is held to the ordinary portability rules, so a package is
   // not a way around them.
   const snapshot = parseSnapshot(pkg.snapshot);
 
-  const declared = new Set(pkg.manifest.map(entry => entry.sha256));
+  const manifestByHash = new Map<string, ManifestEntry>();
+  for (const entry of pkg.manifest) {
+    if (manifestByHash.has(entry.sha256)) {
+      editorFailure("SCHEMA_UNSUPPORTED", `资源清单重复声明 ${entry.sha256}`);
+    }
+    manifestByHash.set(entry.sha256, entry);
+  }
+  const declared = new Set(manifestByHash.keys());
   const required = new Set([
     ...snapshot.assets.map(asset => asset.sha256),
     ...snapshot.fonts.map(font => font.sha256),
@@ -163,32 +246,66 @@ export async function importPortable(
 
   const imported: string[] = [];
   const rejected: { sha256: string; reason: string }[] = [];
+  const seen = new Set<string>();
   for (const resource of pkg.resources) {
-    if (!declared.has(resource.sha256)) {
-      // A payload the manifest does not list is not part of this project.
+    const entry = manifestByHash.get(resource.sha256);
+    if (!entry) {
       rejected.push({ sha256: resource.sha256, reason: "资源不在清单中" });
       continue;
     }
-    const bytes = Buffer.from(resource.data, "base64");
-    // The declared size is a hint. The actual bytes decide.
-    const entry = pkg.manifest.find(item => item.sha256 === resource.sha256)!;
-    if (entry.bytes !== "0" && entry.bytes !== bytes.byteLength.toString()) {
-      rejected.push({
-        sha256: resource.sha256,
-        reason: `声明大小 ${entry.bytes} 与实际 ${bytes.byteLength.toString()} 不符`,
-      });
+    if (seen.has(resource.sha256)) {
+      rejected.push({ sha256: resource.sha256, reason: "资源重复出现" });
       continue;
     }
-    if (bytes.byteLength > MAX_RESOURCE_BYTES) {
-      rejected.push({ sha256: resource.sha256, reason: "资源超过大小上限" });
+    seen.add(resource.sha256);
+    if (entry.mediaType !== resource.mediaType) {
+      rejected.push({ sha256: resource.sha256, reason: "资源类型与清单不符" });
       continue;
     }
-    if (sha256Bytes(bytes) !== resource.sha256) {
-      rejected.push({ sha256: resource.sha256, reason: "内容哈希与声明不符" });
-      continue;
+
+    const upload = randomUUID();
+    const digest = createHash("sha256");
+    let offset = 0n;
+    let reason: string | undefined;
+    try {
+      const contents = await options.readResource!(resource);
+      for await (const chunk of contents) {
+        if (!(chunk instanceof Uint8Array) || !chunk.length || chunk.length > PORTABLE_CHUNK_BYTES) {
+          editorFailure("RANGE_NOT_SATISFIABLE", "便携工程资源分块大小无效");
+        }
+        offset += BigInt(chunk.length);
+        if (offset > MAX_RESOURCE_BYTES) {
+          editorFailure("RESOURCE_EXHAUSTED", "资源超过大小上限");
+        }
+        digest.update(chunk);
+        await cas.writeUploadChunk(upload, offset - BigInt(chunk.length), chunk);
+      }
+      const actual = offset.toString();
+      if ((entry.bytes !== "0" && entry.bytes !== actual) ||
+          (resource.bytes !== "0" && resource.bytes !== actual)) {
+        reason = `声明大小与实际 ${actual} 不符`;
+      } else if (digest.digest("hex") !== resource.sha256) {
+        reason = "内容哈希与声明不符";
+      } else if (offset === 0n) {
+        const ref = await cas.putBytes(new Uint8Array(), resource.mediaType);
+        if (ref.sha256 !== resource.sha256) reason = "内容哈希与声明不符";
+        else imported.push(resource.sha256);
+      } else {
+        await cas.commitUpload(upload, resource.sha256, actual, resource.mediaType);
+        imported.push(resource.sha256);
+      }
+    } finally {
+      await cas.removeTemporaryUpload(upload);
     }
-    await cas.putBytes(bytes, resource.mediaType);
-    imported.push(resource.sha256);
+    if (reason) rejected.push({ sha256: resource.sha256, reason });
+  }
+
+  if (rejected.length) {
+    editorFailure(
+      "ARTIFACT_HASH_MISMATCH",
+      `便携工程包中有 ${rejected.length} 个资源未通过校验：` +
+        rejected.map(item => `${item.sha256.slice(0, 12)}（${item.reason}）`).join("、"),
+    );
   }
 
   const present = new Set(imported);
@@ -198,14 +315,6 @@ export async function importPortable(
     // It may already be in the store from another project, still by hash.
     if (await presentByHash(cas, sha256)) continue;
     missing.push(sha256);
-  }
-
-  if (rejected.length) {
-    editorFailure(
-      "ARTIFACT_HASH_MISMATCH",
-      `便携工程包中有 ${rejected.length} 个资源未通过校验：` +
-        rejected.map(item => `${item.sha256.slice(0, 12)}（${item.reason}）`).join("、"),
-    );
   }
 
   return { snapshot, imported, missing, rejected };

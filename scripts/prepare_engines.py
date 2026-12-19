@@ -1,45 +1,27 @@
 #!/usr/bin/env python3
-"""Prepare the pinned Electron, FilmCraft, WASM, FFmpeg/ffprobe and Linux guard."""
+"""Prepare the pinned Electron, FFmpeg/ffprobe and Linux AVE guard."""
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import platform
 import re
 import shutil
-import stat
 import subprocess
 import sys
-import tarfile
 import tempfile
-from zipfile import ZipFile
 
 import bootstrap_references
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE_FILE = ROOT / "research/upstream.json"
-LOCK = json.loads((ROOT / "research/engines.json").read_bytes())
-FC, AV, ASSETS = LOCK["filmcraft"], LOCK["ffmpeg"], LOCK["assets"]
-WEB = f"filmcraft-web-{FC}.zip"
+AV = json.loads((ROOT / "research/engines.json").read_bytes())["ffmpeg"]
 OS = {"linux": "linux", "darwin": "macos", "win32": "windows"}.get(sys.platform, sys.platform)
 MACHINE = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
 SUFFIX = ".exe" if OS == "windows" else ""
-
-
-def archives(system: str, machine: str) -> list[str]:
-    if machine not in {"x86_64", "aarch64"}:
-        raise ValueError(f"Unsupported architecture: {machine}")
-    if system == "linux":
-        return [f"filmcraft-{FC}-linux-{machine}.tar.gz"]
-    if system == "windows":
-        arch = "x64" if machine == "x86_64" else "arm64"
-        return [f"filmcraft-{FC}-windows-{arch}-portable.zip"]
-    if system == "macos":
-        return [f"filmcraft-cli-{FC}-macos-universal.zip", f"filmcraft-{FC}-macos-universal.dmg"]
-    raise ValueError(f"Unsupported platform: {system}")
 
 
 def require(command: str) -> str:
@@ -61,112 +43,6 @@ def digest(file: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def same_bytes(a: Path, b: Path) -> bool:
-    return (all(f.is_file() and not f.is_symlink() for f in (a, b))
-            and a.stat().st_size == b.stat().st_size and digest(a) == digest(b))
-
-
-def artifact(name: str, dest: Path, verify: bool) -> Path:
-    meta = ASSETS[name]
-    target = dest / name
-
-    def matches(file: Path) -> bool:
-        return (file.is_file() and not file.is_symlink() and file.stat().st_size == meta["bytes"]
-                and digest(file) == meta["sha256"])
-
-    if not matches(target):
-        if verify or target.exists() or target.is_symlink():
-            raise RuntimeError(f"Missing or damaged archive, leaving it untouched: {target}")
-        url = f"https://github.com/storytold/filmcraft/releases/download/v{FC}/{name}"
-        with tempfile.TemporaryDirectory(dir=dest) as tmp:
-            part = Path(tmp) / name
-            run(require("curl"), "--proto", "=https", "--proto-redir", "=https", "-fsSL",
-                "--connect-timeout", "45", "--retry", "4", "--retry-all-errors",
-                "--max-time", "900", "--max-filesize", str(meta["bytes"]), "-o", part, url, timeout=4800)
-            if not matches(part):
-                raise RuntimeError(f"Release checksum mismatch for {name}")
-            part.rename(target)
-    return target
-
-
-def extract(archive: Path, dest: Path) -> None:
-    dest.mkdir(parents=True, exist_ok=True)
-    if archive.name.endswith(".zip"):
-        with ZipFile(archive) as bundle:
-            for info in bundle.infolist():
-                file = PurePosixPath(info.filename)
-                if (file.is_absolute() or ".." in file.parts or "\\" in info.filename or ":" in info.filename
-                        or stat.S_ISLNK(info.external_attr >> 16)):
-                    raise ValueError(f"Unsafe archive entry: {file}")
-                item = Path(bundle.extract(info, dest))
-                if not item.is_dir() and info.external_attr >> 16 & 0o111:
-                    item.chmod(0o755)
-    else:
-        with tarfile.open(archive, "r:gz") as bundle:
-            for member in bundle.getmembers():
-                if not (member.isdir() or member.isfile()):
-                    raise ValueError(f"Unsafe archive link or device: {member.name}")
-            bundle.extractall(dest, filter="data")
-
-
-def find_one(folder: Path, filename: str) -> Path:
-    items = [p for p in folder.rglob(filename) if p.is_file() and not p.is_symlink()]
-    if len(items) != 1:
-        raise RuntimeError(f"Expected one {filename} in {folder}")
-    return items[0]
-
-
-def publish(staging: Path, dest: Path, verify: bool) -> None:
-    if not verify and not (dest.exists() or dest.is_symlink()):
-        staging.rename(dest)
-        return
-    if not dest.is_dir() or dest.is_symlink():
-        raise RuntimeError(f"Missing engine directory: {dest}")
-    for file in staging.rglob("*"):
-        if file.is_file():
-            expected = dest / file.relative_to(staging)
-            if not expected.resolve().is_relative_to(dest) or not same_bytes(file, expected):
-                raise RuntimeError(f"Installed file differs from release: {expected}")
-
-
-def unpack_filmcraft(tools: Path, verify: bool, web: bool, *, cli_only: bool = False) -> None:
-    names = [WEB] if web else archives(OS, MACHINE)
-    if cli_only and OS == "macos":
-        names = names[:1]
-    packages = [artifact(name, tools, verify) for name in names]
-    target = f"filmcraft-web-{FC}" if web else f"filmcraft-{FC}-{OS}-{MACHINE}"
-    with tempfile.TemporaryDirectory(dir=tools) as tmp:
-        root = Path(tmp)
-        extract(packages[0], root / "unpack")
-        if web or OS == "linux":
-            tree = root / "unpack" / target
-        else:
-            tree = root / "stage"
-            binary = tree / "bin"
-            binary.mkdir(parents=True)
-            for file in ("filmcraft-cli" + SUFFIX, "filmcraft" + SUFFIX) if OS == "windows" and not cli_only else ("filmcraft-cli" + SUFFIX,):
-                shutil.copy2(find_one(root / "unpack", file), binary / file)
-                (binary / file).chmod(0o755)
-            for pattern in ("LICENSE*", "NOTICE*", "OFL*", "*.dll"):
-                for item in (root / "unpack").rglob(pattern):
-                    if item.is_file():
-                        shutil.copy2(item, binary / item.name)
-            if OS == "macos" and not cli_only:
-                image = require("hdiutil")
-                mount = root / "mounted"
-                run(image, "attach", "-readonly", "-nobrowse", "-mountpoint", mount, packages[1])
-                try:
-                    run(require("ditto"), mount / "FilmCraft.app", tree / "FilmCraft.app")
-                finally:
-                    run(image, "detach", mount)
-        publish(tree, tools / target, verify)
-    if not web:
-        version = run(tools / target / "bin" / ("filmcraft-cli" + SUFFIX), "--version", output=True)
-        if version != f"filmcraft-cli {FC}":
-            raise RuntimeError(f"Unexpected FilmCraft build: {version}")
-    print(f"Verified {target} against the release digest", flush=True)
-
-
 def verify_av(directory: Path) -> None:
     binary = directory / "bin"
     for name in ("ffmpeg", "ffprobe"):
@@ -181,7 +57,7 @@ def verify_av(directory: Path) -> None:
         "-decoders": ["h264", "aac", "hevc", "prores", "rawvideo", "qtrle", "png", "subrip", "webvtt"],
         "-muxers": ["srt"],
         "-demuxers": ["srt", "webvtt"],
-        "-filters": ["scale", "select", "tile", "loudnorm", "silencedetect", "fps",
+        "-filters": ["drawtext", "scale", "select", "tile", "loudnorm", "silencedetect", "fps",
                      "ebur128", "showinfo", "lutrgb", "maskedmerge", "scdet", "settb", "setpts",
                      "sidedata", "metadata", "transpose", "hflip", "vflip"],
     }.items():
@@ -205,7 +81,7 @@ def build_av(tools: Path, ref: dict, jobs: int) -> None:
         flags = ["--prefix=/usr", "--disable-debug", "--disable-doc", "--disable-ffplay", "--disable-autodetect",
                  "--enable-zlib", "--enable-bzlib", "--enable-lzma", "--enable-iconv", "--enable-gpl",
                  "--enable-libx264", "--enable-libx265", "--enable-libopus", "--enable-libvpx", "--enable-libmp3lame",
-                 "--enable-libdav1d", "--extra-version=ave-" + ref["commit"][:12]]
+                 "--enable-libdav1d", "--enable-libfreetype", "--enable-libharfbuzz", "--extra-version=ave-" + ref["commit"][:12]]
         if OS == "windows":
             # Run in an MSYS2 UCRT64 shell with the mingw codec development packages installed.
             posix = lambda path: run(require("cygpath"), "-u", path, output=True)
@@ -235,7 +111,7 @@ def guard(tools: Path, verify: bool) -> None:
         if not verify:
             executable = Path(tmp) / "ave-guard"
             run(require("cc"), "-O2", "-Wall", "-Wextra", "-Werror", "-o", executable,
-                ROOT / "scripts/helpers/filmcraft_guard.c")
+                ROOT / "scripts/helpers/ave_guard.c")
         if not executable.is_file() or not os.access(executable, os.X_OK):
             raise RuntimeError("Missing Linux native guard")
         # Check both success within the workspace and denial outside it.
@@ -258,10 +134,10 @@ def guard(tools: Path, verify: bool) -> None:
                 "batch-test", media, private, tmp, timeout=30)
             if ((Path(tmp) / "snapshot").read_text() != "original\n" or
                     media.read_text() != "original\n" or private.read_text() != "private\n"):
-                raise RuntimeError("FilmCraft CLI read/write isolation failed")
+                raise RuntimeError("Native media read/write isolation failed")
         if not verify:
             os.replace(executable, tools / "ave-guard")
-    print("Verified Linux FilmCraft native and CLI isolation", flush=True)
+    print("Verified Linux AVE workspace and read-only media isolation", flush=True)
 
 
 def electron(*, offline: bool = False, verify: bool = False) -> Path:
@@ -320,7 +196,7 @@ def electron(*, offline: bool = False, verify: bool = False) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true", help="offline check of existing artifacts")
-    parser.add_argument("--only", action="append", choices=["electron", "filmcraft", "web", "ffmpeg", "guard"])
+    parser.add_argument("--only", action="append", choices=["electron", "ffmpeg", "guard"])
     parser.add_argument("--jobs", type=int, default=min(2, os.cpu_count() or 1))
     args = parser.parse_args()
     if args.jobs < 1:
@@ -332,14 +208,12 @@ def main() -> None:
         raise RuntimeError(f"Missing engine directory: {tools}")
     refs = {r["path"]: r for r in json.loads(REFERENCE_FILE.read_bytes())["references"]}
     ref = refs["references/ffmpeg-upstream"]
-    if refs["filmcraft"]["tag"] != "v" + FC or ref["tag"] != "n" + AV:
-        raise RuntimeError("Engine versions differ from upstream lock")
-    only = args.only or ["electron", "filmcraft", "ffmpeg", "guard"]
+    if ref["tag"] != "n" + AV:
+        raise RuntimeError("FFmpeg version differs from upstream lock")
+    only = args.only or ["electron", "ffmpeg", "guard"]
     for part in dict.fromkeys(only):
         if part == "electron":
             electron(verify=args.verify)
-        elif part in ("web", "filmcraft"):
-            unpack_filmcraft(tools, args.verify, part == "web")
         elif part == "guard":
             guard(tools, args.verify)
         else:

@@ -28,20 +28,13 @@ if (process.isMainFrame && location.href === "ave://studio/index.html") {
     status: () => invoke("status"),
     lan: enabled => invoke("lan", enabled),
     call: (method, params) => invoke("call", method, params),
-    media: target => "ave://studio/media/" + encodeURIComponent(JSON.stringify(target)),
-    localProfile: () => invoke("local-profile"),
-    getSources: project => invoke("get-sources", project),
-    workspaceVideos: project => invoke("workspace-videos", project),
-    chooseSource: () => invoke("choose-source"),
-    setSources: (project, folders, memory) => invoke("set-sources", project, folders, memory),
-    selectMedia: (project, audio) => invoke("select-media", project, audio),
-    attach: (ref, token) => invoke("attach", ref, token),
-    importFiles: (ref, dropped) => {
+    nativePreview: target => "ave://studio/native-preview/" + encodeURIComponent(JSON.stringify(target)),
+    createNativeProject: (settings, dropped) => {
       const paths = drop;
       drop = undefined;
-      return invoke("import", ref, dropped ? paths ?? [] : undefined);
+      return invoke("create-native", settings, dropped ? paths ?? [] : undefined);
     },
-    saveFilm: (job, part) => invoke("save-film", job, part),
+    saveNativeExport: target => invoke("save-native-export", target),
     cancelTransfer: () => invoke("cancel"),
     onEvent: listen("event"),
     onStatus: listen("status"),

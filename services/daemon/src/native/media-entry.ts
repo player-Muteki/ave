@@ -12,11 +12,11 @@
  */
 import { z } from "zod";
 import { PresentationIndex, Ratio, type FrameSpan } from "@ave/project-model";
-import { sha256Bytes, type ContentAddressedStore } from "@ave/cas";
-import { editorFailure } from "@ave/contracts";
-import type { BlobRef, MediaInfo } from "@ave/contracts";
-import { probeAsset } from "../media.js";
+import type { ContentAddressedStore } from "@ave/cas";
+import { editorFailure, type BlobRef } from "@ave/contracts/native";
+import { probeAsset, type MediaInfo } from "../media.js";
 import { FrameIndex } from "../frame-index.js";
+import { rejectLegacyProjectContents, rejectLegacyProjectName } from "./input.js";
 
 /** What a native project records about one media file. */
 export interface NativeAsset {
@@ -81,12 +81,12 @@ function aspectRatio(value: string | undefined): readonly [number, number] {
 /**
  * Read the stream details a native project records.
  *
- * The shared probe result summarises a file for the legacy path and drops the
- * colour description and the rotation side data, both of which a native
- * project has to record to mean the same thing everywhere.
+ * The shared probe result summarises basic stream data and drops the colour
+ * description and rotation side data, both of which a native project records
+ * so the same work means the same thing everywhere.
  */
 async function streamDetails(file: string, signal?: AbortSignal): Promise<unknown> {
-  const { run, binaries } = await import("../process.js");
+  const { run, binaries } = await import("../runtime.js");
   const { probeInput } = await import("../media.js");
   const data = await run(binaries.ffprobe, [
     "-v", "error", ...probeInput, "-show_streams", "-of", "json", file,
@@ -135,13 +135,16 @@ export interface RegisterOptions {
  * The file is copied into the store, probed, and described. The caller keeps
  * the returned hash; every later check compares against it.
  */
-export async function registerMedia(
+export async function registerStoredMedia(
   cas: ContentAddressedStore,
-  file: string,
-  options: RegisterOptions,
+  blob: BlobRef,
+  options: Pick<RegisterOptions, "id">,
   signal?: AbortSignal,
 ): Promise<NativeAsset> {
-  const blob = await cas.importFile(file, options.mediaType);
+  if (!await cas.verifyBlob(blob)) {
+    editorFailure("ARTIFACT_HASH_MISMATCH", "存储媒体已丢失或校验失败");
+  }
+  await rejectLegacyProjectContents(cas, blob);
   const path = cas.pathFor(blob);
   const { info } = await probeAsset(path, signal);
   const raw = await streamDetails(path, signal);
@@ -154,6 +157,17 @@ export async function registerMedia(
   };
 }
 
+export async function registerMedia(
+  cas: ContentAddressedStore,
+  file: string,
+  options: RegisterOptions,
+  signal?: AbortSignal,
+): Promise<NativeAsset> {
+  rejectLegacyProjectName(file);
+  const blob = await cas.importFile(file, options.mediaType);
+  return registerStoredMedia(cas, blob, options, signal);
+}
+
 /**
  * Check that the stored media is still the media the project recorded.
  *
@@ -162,12 +176,13 @@ export async function registerMedia(
  * produce a delivery that does not match its own project.
  */
 export async function verifyNativeMedia(cas: ContentAddressedStore, asset: NativeAsset): Promise<boolean> {
-  const path = cas.pathFor({ sha256: asset.sha256 });
-  const { readFile } = await import("node:fs/promises");
-  const bytes = await readFile(path).catch(() => null);
-  if (!bytes) return false;
-  if (bytes.byteLength.toString() !== asset.bytes) return false;
-  return sha256Bytes(bytes) === asset.sha256;
+  // CAS verifies through a bounded stream and rejects writable or replaced
+  // objects. Never read an entire source movie just to compare its hash.
+  return cas.verifyBlob({
+    sha256: asset.sha256,
+    bytes: asset.bytes,
+    mediaType: asset.mediaType,
+  });
 }
 
 /** Build the presentation index a native asset needs for frame selection. */

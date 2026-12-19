@@ -25,7 +25,7 @@ export class Ratio {
     this.den = divisor === 1n ? den : den / divisor;
   }
 
-  static of(num: bigint | number, den: bigint | number = 1n): Ratio {
+  static of(num: bigint | number | string, den: bigint | number | string = 1n): Ratio {
     return new Ratio(BigInt(num), BigInt(den));
   }
 
@@ -34,7 +34,7 @@ export class Ratio {
    * lowest terms: the check runs on the raw input, because the constructor
    * reduces and would otherwise make every pair look reduced.
    */
-  static reduced(num: bigint | number, den: bigint | number): Ratio {
+  static reduced(num: bigint | number | string, den: bigint | number | string): Ratio {
     const rawNum = BigInt(num);
     const rawDen = BigInt(den);
     if (rawNum <= 0n || rawDen <= 0n) {
@@ -42,6 +42,19 @@ export class Ratio {
     }
     if (gcd(rawNum, rawDen) !== 1n) {
       throw new ModelError("INVALID_ARGUMENT", "比值必须是约分后的正整数分数");
+    }
+    return new Ratio(rawNum, rawDen);
+  }
+
+  /** Parse a reduced ratio whose numerator may be zero or negative. */
+  static reducedExact(num: bigint | number | string, den: bigint | number | string): Ratio {
+    const rawNum = BigInt(num);
+    const rawDen = BigInt(den);
+    if (rawDen <= 0n) {
+      throw new ModelError("INVALID_ARGUMENT", "比值的分母必须为正");
+    }
+    if (gcd(abs(rawNum), rawDen) !== 1n) {
+      throw new ModelError("INVALID_ARGUMENT", "比值必须是约分后的整数分数");
     }
     return new Ratio(rawNum, rawDen);
   }

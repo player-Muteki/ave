@@ -53,6 +53,11 @@ function harness(overrides: Partial<Record<string, unknown>> = {}) {
     if (method === "native.candidate.create") return candidate();
     if (method === "native.candidate.adopt") return project(2, REVISION_B);
     if (method === "native.candidate.discard") return { ...candidate(), status: "discarded" };
+    if (method === "native.export.list") return [];
+    if (method === "native.export.request") return {
+      digest: "a".repeat(64), summary: "导出 hevc", planDigest: "b".repeat(64),
+      revision: REVISION_A, frames: [0, 1], expiresAt: 2,
+    };
     throw new Error(`unexpected ${method}`);
   }) as unknown as NativeCall;
   const events = vi.fn(async () => [] as never) as unknown as EventSource;
@@ -271,5 +276,24 @@ describe("undo and redo", () => {
     const { library } = await selected();
     await library.undo();
     expect(library.snapshot.project!.version).toBe(2);
+  });
+});
+
+describe("export", () => {
+  it("lists persistent state for the selected project", async () => {
+    const { library, calls } = await selected();
+    await library.listExports(20);
+    expect(calls.at(-1)).toEqual({
+      method: "native.export.list", params: { project: PROJECT_ID, offset: 20 },
+    });
+  });
+
+  it("accepts every export format in the native contract", async () => {
+    const { library, calls } = await selected();
+    await library.requestExport({ format: "hevc", requestId: "export-hevc" });
+    expect(calls.at(-1)).toEqual({
+      method: "native.export.request",
+      params: { project: PROJECT_ID, revision: REVISION_A, format: "hevc", requestId: "export-hevc" },
+    });
   });
 });

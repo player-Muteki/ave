@@ -3,15 +3,18 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   resolve: {
-    alias: Object.fromEntries(
-      [
-        "packages/contracts", "packages/protocol", "packages/client-sdk",
-        "packages/project-model", "packages/ave-engine",
-        "storage/cas", "services/daemon",
-      ].map(
-        (path) => ["@ave/" + path.split("/")[1], fileURLToPath(new URL("./" + path + "/src/index.ts", import.meta.url))],
+    alias: {
+      "@ave/contracts/native": fileURLToPath(new URL("./packages/contracts/src/native-index.ts", import.meta.url)),
+      ...Object.fromEntries(
+        [
+          "packages/contracts", "packages/protocol", "packages/client-sdk",
+          "packages/project-model", "packages/ave-engine",
+          "storage/cas", "services/daemon",
+        ].map(
+          (path) => ["@ave/" + path.split("/")[1], fileURLToPath(new URL("./" + path + "/src/index.ts", import.meta.url))],
+        ),
       ),
-    ),
+    },
   },
   test: {
     include: ["{packages,storage,services,apps}/*/test/**/*.test.ts"],

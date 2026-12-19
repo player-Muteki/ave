@@ -342,7 +342,8 @@ describe("sample boundary properties", () => {
       fonts: [],
       sequence: {
         id: "seq-1", size: [1920, 1080], fps: [30000, 1001], audioRate: 48000,
-        tracks: [{ id: "main", kind: "linked-av", clips: [{ id: "c", assetId: "X", sourcePts: [0, 100], frames: [0, 100] }] }],
+        // 100 frames at 30000/1001 occupy 100*1001 ticks at 1/30000 s.
+        tracks: [{ id: "main", kind: "linked-av", clips: [{ id: "c", assetId: "X", sourcePts: [0, 100100], frames: [0, 100] }] }],
       },
       constraints: [],
       annotations: [],

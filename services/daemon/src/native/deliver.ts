@@ -6,16 +6,16 @@
  * any of them makes an existing approval unusable rather than quietly applying
  * to something the approver never saw.
  *
- * The produced file is checked by a separate full-stream decode. That check
- * reuses the same timestamp verification the legacy path uses, but this module
- * deliberately does not import the legacy delivery service: the native chain
- * must not depend on the old engine even to verify itself.
+ * The produced file is checked by a separate full-stream decode. Timestamp
+ * verification uses the shared low-level decoder helper; no other engine or
+ * delivery service participates in the native chain or its verification.
  */
 import { z } from "zod";
 import type { RenderPlan } from "@ave/ave-engine";
 import { sha256Bytes } from "@ave/cas";
 import { canonicalBytes } from "@ave/project-model";
-import { editorFailure, type QualityReport } from "@ave/contracts";
+import { editorFailure } from "@ave/contracts/native";
+import type { QualityReport } from "../quality.js";
 import type { ContentAddressedStore } from "@ave/cas";
 import { dirname } from "node:path";
 import { runIsolated } from "./isolated.js";
@@ -23,7 +23,7 @@ import { mediaInput, probe } from "../media.js";
 import { DecodeTiming, timingOptions, type Expected } from "../decode-timing.js";
 import { measureProgram } from "../loudness.js";
 import { guardMemory } from "../resource-budget.js";
-import { executePlan, type ExecuteOptions, type ExecuteResult } from "./execute.js";
+import { executePlan, type AudioTailAdjustment, type ExecuteOptions, type ExecuteResult } from "./execute.js";
 import type { Staging } from "./staging.js";
 
 const decodeTimeout = 24 * 3600_000;
@@ -36,6 +36,9 @@ export interface ApprovalSubject {
   readonly frames: readonly [number, number];
   readonly profile: string;
   readonly encoding: string;
+  /** Authenticated device and caller-supplied id for daemon export requests. */
+  readonly actor?: string | null;
+  readonly requestId?: string | null;
 }
 
 export interface Approval {
@@ -54,6 +57,8 @@ export const ApprovalSchema = z.strictObject({
     frames: z.tuple([z.int().nonnegative(), z.int().positive()]),
     profile: z.string().min(1).max(64),
     encoding: z.string().min(1).max(64),
+    actor: z.string().max(256).nullable().optional(),
+    requestId: z.string().min(1).max(128).nullable().optional(),
   }),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   granted: z.boolean(),
@@ -97,7 +102,8 @@ export function assertApproved(approval: Approval | undefined, subject: Approval
   if (approved.projectId !== subject.projectId || approved.revision !== subject.revision ||
       approved.planDigest !== subject.planDigest || approved.frames[0] !== subject.frames[0] ||
       approved.frames[1] !== subject.frames[1] || approved.profile !== subject.profile ||
-      approved.encoding !== subject.encoding) {
+      approved.encoding !== subject.encoding || approved.actor !== subject.actor ||
+      approved.requestId !== subject.requestId) {
     editorFailure("REVISION_CONFLICT", "审批绑定的是另一个版本或参数，请重新申请审批");
   }
 }
@@ -141,6 +147,43 @@ export function expectedOf(renderPlan: RenderPlan): Expected {
  * wrote a truncated tail, dropped its audio track or shortened the timeline
  * cannot hide that from a check that reads the file back from the start.
  */
+/** Independently decode one PNG and check its frame, geometry and bit depth. */
+async function verifyPng(
+  file: string, renderPlan: RenderPlan, signal?: AbortSignal,
+): Promise<QualityReport> {
+  const { profile, encoding } = renderPlan;
+  if (encoding.kind !== "png" || profile.kind !== "frame" ||
+      renderPlan.frames[1] - renderPlan.frames[0] !== 1 ||
+      profile.frame !== renderPlan.frames[0]) {
+    editorFailure("INVALID_ARGUMENT", "PNG 导出必须明确指定成片中的一帧");
+  }
+  let log = "";
+  await runIsolated({
+    program: "ffmpeg",
+    stage: dirname(file),
+    inputs: [file],
+    args: [
+      "-nostdin", "-nostats", "-hide_banner", "-v", "info", "-xerror", "-err_detect", "explode",
+      ...mediaInput, "-f", "png_pipe", "-i", file, "-map", "0", "-vf", "showinfo", "-f", "null", "-",
+    ],
+    signal,
+    timeout: decodeTimeout,
+    limit: 64 * 1024,
+    onErrorOutput(chunk) { if (log.length < 65_536) log += chunk; },
+  });
+  const frames = [...log.matchAll(/Parsed_showinfo[^\n]*\bn:\s*(\d+)\s+pts:.*?\bfmt:(\w+).*?\bs:(\d+)x(\d+)/g)];
+  const formats = encoding.depth === 16 ? ["rgb48be", "rgba64be"] : ["rgb24", "rgba"];
+  if (frames.length !== 1 || frames[0][1] !== "0" || !formats.includes(frames[0][2]) ||
+      Number(frames[0][3]) !== profile.width || Number(frames[0][4]) !== profile.height) {
+    editorFailure("QA_FAILED", "PNG 帧数、尺寸或位深与审批不一致");
+  }
+  return {
+    width: profile.width, height: profile.height, decodedFrames: 1,
+    video: true, audio: false, streams: 1, duration: 0,
+    still: { frame: profile.frame, depth: encoding.depth }, checkedAt: Date.now(),
+  };
+}
+
 export async function verifyOutput(
   file: string,
   renderPlan: RenderPlan,
@@ -148,6 +191,9 @@ export async function verifyOutput(
 ): Promise<QualityReport> {
   const expected = expectedOf(renderPlan);
   try {
+    // A still image has no container duration. Checking it as a video would
+    // reject every valid PNG, so use the still-specific independent decode.
+    if (renderPlan.encoding.kind === "png") return await verifyPng(file, renderPlan, signal);
     const info = await probe(file, signal);
     const timing = new DecodeTiming(info, expected);
     // The independent decode reads the produced file and writes nothing, so it
@@ -197,6 +243,7 @@ export interface Delivery {
   readonly bytes: number;
   readonly planDigest: string;
   readonly qa: QualityReport;
+  readonly audioAdjustments: readonly AudioTailAdjustment[];
 }
 
 /**
@@ -223,6 +270,7 @@ export async function deliver(options: DeliverOptions): Promise<Delivery> {
       bytes: rendered.bytes,
       planDigest: options.plan.digest,
       qa,
+      audioAdjustments: rendered.audioAdjustments,
     };
   } catch (error) {
     // A failed check must not leave a file that looks deliverable.

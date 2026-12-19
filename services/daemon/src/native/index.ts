@@ -1,17 +1,4 @@
-/**
- * The native project backend.
- *
- * This module is a production entry on purpose, but it is not wired into the
- * daemon's default path. The plan forbids making an unaccepted native backend
- * the default, so nothing in the existing FilmCraft-backed flow imports this
- * file. It exists so the native chain has a real, reachable entry that the
- * boundary gate can account for, and so a later stage can adopt it explicitly
- * rather than by accident.
- *
- * Adopting it means importing this module from the daemon and choosing it for
- * a project by its persisted backend. Until then, a legacy project keeps
- * resolving to the legacy engine and a native project stays native.
- */
+/** Native project, media, candidate and delivery services. */
 export { NativeProjectService } from "./service.js";
 export { NativeProjectStore } from "./project-store.js";
 export { SnapshotStore } from "./snapshot-store.js";
@@ -26,6 +13,7 @@ export type {
 } from "./project-store.js";
 export type { StoredSnapshot } from "./snapshot-store.js";
 
+// `.ave` snapshot-schema upgrades only; this is not a legacy-project migration.
 export {
   migrate,
   canMigrate,
@@ -40,12 +28,18 @@ export {
   type ManifestEntry,
 } from "./migrate.js";
 
+// Internal, bounded-stream `.ave` format library only. The v4 client project-copy
+// workflow is retired: there is deliberately no whole-file buffering or copy RPC.
 export {
   exportPortable,
   importPortable,
   verifyResources,
   PortablePackageSchema,
+  PortableResourceSchema,
   type PortablePackage,
+  type PortableResource,
+  type PortableExportOptions,
+  type PortableImportOptions,
   type ImportReport,
 } from "./portable.js";
 
@@ -156,33 +150,8 @@ export {
   type CacheStats,
 } from "./cache.js";
 
-export {
-  analyseLegacy,
-  type MigrationReport,
-  type MigrationCategory,
-  type ReportEntry,
-} from "./legacy-report.js";
 
-export {
-  DELIVERY_FORMATS,
-  FormatAccountSchema,
-  maySwitch,
-  accountFor,
-  blockingFormats,
-  alternativeFormats,
-  type FormatAccount,
-  type DeliverySupport,
-} from "./delivery-formats.js";
 
-export {
-  planMigration,
-  assertMigratable,
-  canResume,
-  MIGRATOR_VERSION,
-  ObjectMappingSchema,
-  type LegacyMigrationResult,
-  type ObjectMapping,
-} from "./legacy-migrate.js";
 
 export {
   writeOtio,
@@ -198,16 +167,3 @@ export {
   type Isolation,
   type IsolatedOptions,
 } from "./isolated.js";
-
-export {
-  migrateLegacy,
-  readSequence,
-  compareWithEngine,
-  frameOf,
-  assetTicks,
-  LEGACY_TICKS_PER_SECOND,
-  type LegacySequence,
-  type LegacyClip,
-  type MigrateOptions,
-  type MigrateResult,
-} from "./legacy-execute.js";

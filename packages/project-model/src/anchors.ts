@@ -7,7 +7,7 @@
  * either let a protected line be cut or make an unrelated edit look illegal.
  */
 import { ModelError, halfOpen, type HalfOpen } from "./exact.js";
-import { clipMappings, outputRangeOf, type ClipMapping } from "./mapping.js";
+import { clipMappings, outputPositionOf, outputRangeOf, type ClipMapping } from "./mapping.js";
 import type { Snapshot, Constraint, Annotation } from "./model.js";
 
 export type AnchorStatus =
@@ -55,9 +55,8 @@ export function resolveContentAnchor(
         `不再包含锚定区间 [${anchored.start.toString()},${anchored.end.toString()})`,
     };
   }
-  const samePosition =
-    output.start === mapping.output.start + (anchored.start - mapping.source.start) &&
-    mapping.reverse === false;
+  const expected = outputPositionOf(mapping, anchored.start);
+  const samePosition = !mapping.reverse && expected.den === 1n && output.start === expected.num;
   return { state: samePosition ? "intact" : "relocated", output };
 }
 

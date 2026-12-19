@@ -8,7 +8,7 @@ import { Bash, InMemoryFs } from "just-bash";
 import { editorFailure } from "@ave/contracts";
 
 const denied = () => editorFailure("PERMISSION_DENIED", "Pi 只能操作分支内的临时脚本和文本，禁止访问原片、凭据与工程文件");
-const protectedFile = /(?:\.fcproj(?:$|[./\\\s'"])|(?:^|[/\\])(?:\.pi|\.ssh|\.env|auth\.json|credentials|originals|cas|projects|media)(?:$|[/\\]))/i;
+const protectedFile = /(?:\.(?:fcproj|ave)(?:$|[./\\\s'"])|(?:^|[/\\])(?:\.pi|\.ssh|\.env|auth\.json|credentials|originals|cas|projects|media)(?:$|[/\\]))/i;
 export const scratchRoot = "/work";
 export const skillPath = (name: string) => "/skills/" + name + "/SKILL.md";
 
@@ -65,7 +65,7 @@ export class Scratch {
 
   check(tool: string, input: unknown) {
     if (!input || typeof input !== "object") return denied();
-    if (tool === "bash" && (!("command" in input) || typeof input.command !== "string" || /\.fcproj\b/i.test(input.command))) return denied();
+    if (tool === "bash" && (!("command" in input) || typeof input.command !== "string" || /\.(?:fcproj|ave)\b/i.test(input.command))) return denied();
     if (tool !== "read" && tool !== "write" && tool !== "edit") return;
     if (!("path" in input) || typeof input.path !== "string" || /^@?~/.test(input.path)) return denied();
     const absolute = resolve(this.cwd, input.path.replace(/^@/, ""));

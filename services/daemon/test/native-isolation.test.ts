@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { isolationAvailable, runIsolated } from "../src/native/isolated.js";
+import { isolationAvailable, mediaProgram, runIsolated } from "../src/native/isolated.js";
 
 const directories: string[] = [];
 let root: string;
@@ -109,6 +109,22 @@ describe("a native media process is bounded", () => {
       expect(outcome).toContain("format_name");
     }
   }, 120_000);
+
+  it("selects a packaged ELF and its private libraries without using a shell wrapper", async () => {
+    const packageRoot = join(root, "packaged");
+    const wrapper = join(packageRoot, "bin", "ffmpeg");
+    const executable = join(packageRoot, "libexec", "ffmpeg");
+    const library = join(packageRoot, "lib");
+    await mkdir(join(packageRoot, "bin"), { recursive: true });
+    await writeFile(wrapper, "#!/bin/sh\n");
+    expect(mediaProgram(wrapper)).toEqual({ file: wrapper });
+
+    await mkdir(join(packageRoot, "libexec"), { recursive: true });
+    await writeFile(executable, "real ELF placeholder");
+    expect(() => mediaProgram(wrapper)).toThrow(/运行库不完整/);
+    await mkdir(library, { recursive: true });
+    expect(mediaProgram(wrapper)).toEqual({ file: executable, library });
+  });
 
   it("refuses a relative stage or input rather than resolving it", async () => {
     // A relative path would be resolved against whatever the process happens to

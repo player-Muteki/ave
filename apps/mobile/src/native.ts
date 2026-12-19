@@ -9,10 +9,11 @@
  * rather than at the screen, so a new screen cannot leak them by forgetting to.
  */
 import {
-  nativePermitted,
-  type NativeMethod,
-  type NativeParams,
-  type NativeResult,
+  nativeV4Permitted,
+  type NativeExportStatus,
+  type NativeV4Method,
+  type NativeV4Params,
+  type NativeV4Result,
   type NativeStaleReport,
 } from "@ave/contracts";
 
@@ -61,17 +62,19 @@ export interface NativeReviewState {
   readonly project?: NativeProjectView;
   readonly candidates: readonly NativeCandidateView[];
   readonly stale: ReadonlyMap<string, NativeStaleReport>;
+  /** Persistent export requests and their approval state, re-read from the daemon. */
+  readonly exports: readonly NativeExportStatus[];
   readonly error?: string;
   /** True when the view was rebuilt after a gap could not be filled. */
   readonly rebuilt: boolean;
 }
 
-export type NativeCall = <M extends NativeMethod>(
+export type NativeCall = <M extends NativeV4Method>(
   method: M,
-  params: NativeParams<M>,
-) => Promise<NativeResult<M>>;
+  params: NativeV4Params<M>,
+) => Promise<NativeV4Result<M>>;
 
-const empty = (): NativeReviewState => ({ candidates: [], stale: new Map(), rebuilt: false });
+const empty = (): NativeReviewState => ({ candidates: [], stale: new Map(), exports: [], rebuilt: false });
 
 /**
  * A field that must never reach a phone screen or a log.
@@ -79,7 +82,7 @@ const empty = (): NativeReviewState => ({ candidates: [], stale: new Map(), rebu
  * This is a filter on the data, not on the rendering: a screen that forgets to
  * hide something cannot leak what was never handed to it.
  */
-const SENSITIVE_KEY = /(?:path|file|dir|folder|token|secret|credential|password|key|origin|url)$/i;
+const SENSITIVE_KEY = /(?:path|file|dir|directory|folder|token|secret|credential|password|key|origin|url)$/i;
 
 function redact(value: unknown, depth = 0): unknown {
   if (depth > 32 || value === null || typeof value !== "object") return value;
@@ -95,9 +98,18 @@ export class NativeReview {
   private state: NativeReviewState = empty();
   private readonly listeners = new Set<(state: NativeReviewState) => void>();
   private epoch = 0;
-  private lastSeq = 0;
+  private lastSeq: number;
+  private selected?: string;
+  private refreshId = 0;
 
-  constructor(private readonly call: NativeCall, private readonly role: MobileRole) {}
+  /**
+   * @param seq the daemon's global event sequence this view has already
+   * applied (the persisted cursor), so events replayed after a restart at or
+   * below it are redeliveries, not a gap.
+   */
+  constructor(private readonly call: NativeCall, private readonly role: MobileRole, seq = 0) {
+    this.lastSeq = seq;
+  }
 
   get snapshot(): NativeReviewState {
     return this.state;
@@ -122,51 +134,64 @@ export class NativeReview {
    * operation it is not allowed to do would be refused by the daemon anyway,
    * but it should never be sent at all.
    */
-  private async invoke<M extends NativeMethod>(method: M, params: NativeParams<M>): Promise<NativeResult<M>> {
-    if (!nativePermitted(this.role, method)) {
+  private async invoke<M extends NativeV4Method>(method: M, params: NativeV4Params<M>): Promise<NativeV4Result<M>> {
+    if (!nativeV4Permitted(this.role, method)) {
       throw new Error("当前设备仅可审片");
     }
     return this.call(method, params);
   }
 
   async select(projectId: string | undefined) {
-    if (projectId === this.state.project?.id) return;
+    if (projectId === this.selected) return;
+    this.selected = projectId;
     this.epoch++;
-    this.lastSeq = 0;
-    this.set({ project: undefined, candidates: [], stale: new Map(), error: undefined, rebuilt: false });
+    // The sequence cursor is the daemon's global stream position, so it
+    // survives a project switch; the refresh below already reflects everything
+    // at or below it.
+    this.set({ project: undefined, candidates: [], stale: new Map(), exports: [], error: undefined, rebuilt: false });
     if (projectId) await this.refresh(projectId);
   }
 
   /** Fetch the whole view, then filter anything sensitive out of it. */
   async refresh(targetId?: string): Promise<void> {
-    const projectId = targetId ?? this.state.project?.id;
+    const projectId = targetId ?? this.selected;
     if (!projectId) return;
     const epoch = this.epoch;
+    const refresh = ++this.refreshId;
+    const current = () => epoch === this.epoch && refresh === this.refreshId;
     try {
-      const [project, candidates] = await Promise.all([
+      const [project, candidates, exports] = await Promise.all([
         this.invoke("native.project.get", { project: projectId }),
         this.invoke("native.candidate.list", { project: projectId }),
+        // Export state is persistent on the daemon, so the phone re-reads it on
+        // every refresh instead of keeping a local copy that a restart loses.
+        // Project events (including export approvals) trigger this refresh.
+        nativeV4Permitted(this.role, "native.export.list")
+          ? this.invoke("native.export.list", { project: projectId, offset: 0 })
+          : Promise.resolve([] as NativeExportStatus[]),
       ]);
-      if (epoch !== this.epoch) return;
+      if (!current()) return;
       const stale = new Map<string, NativeStaleReport>();
       for (const candidate of candidates) {
         if (candidate.status !== "open") continue;
         const report = await this.invoke("native.candidate.status", {
           project: projectId, candidate: candidate.id,
         });
-        if (epoch !== this.epoch) return;
+        if (!current()) return;
         stale.set(candidate.id, report);
       }
       this.set({
+        error: undefined,
         project: redact(project) as NativeProjectView,
         candidates: (redact(candidates) as readonly NativeCandidateView[]).map(candidate => ({
           ...candidate,
           stale: stale.get(candidate.id)?.stale,
         })),
         stale,
+        exports: redact(exports) as readonly NativeExportStatus[],
       });
     } catch (error) {
-      if (epoch === this.epoch) {
+      if (current()) {
         this.set({ error: error instanceof Error ? error.message : "同步失败" });
       }
     }
@@ -182,26 +207,36 @@ export class NativeReview {
     const project = this.state.project;
     if (!project) return undefined;
     const report = this.state.stale.get(candidateId);
-    if (!report) return undefined;
+    const candidate = this.state.candidates.find(item => item.id === candidateId);
+    if (!report || !candidate) return undefined;
     const changed = [
       ...report.candidateChanges.map(object => ({ id: object.id, kind: "object", type: "modify" as const })),
       ...report.conflicts.map(id => ({ id, kind: "conflict", type: "modify" as const })),
     ];
-    return { from: report.baseRevision, to: report.workingRevision, changed, totalFrames: 0 };
+    return { from: report.workingRevision, to: candidate.head, changed, totalFrames: 0 };
   }
 
-  /** Apply an event. A repeated one changes nothing. */
+  /**
+   * Apply one event from the daemon's global sequence.
+   *
+   * The cursor advances on every event, including other projects', so
+   * interleaved traffic never looks like a gap. A redelivery changes nothing.
+   * A gap cannot be refilled at this layer, so the whole view is re-fetched
+   * and flagged as rebuilt; the next event applied in order proves the view
+   * current and clears the flag.
+   */
   async event(seq: number, projectId: string): Promise<void> {
-    // A redelivery after a reconnect must not trigger another fetch.
-    if (this.state.project?.id !== projectId) return;
-    if (seq <= this.lastSeq) return;
+    if (seq <= this.lastSeq) return; // A redelivery. Already applied.
+    const gap = seq > this.lastSeq + 1;
     this.lastSeq = seq;
+    if (gap) {
+      this.set({ rebuilt: true });
+      await this.refresh();
+      return;
+    }
+    if (this.state.rebuilt) this.set({ rebuilt: false });
+    if (this.selected !== projectId) return;
     await this.refresh();
-  }
-
-  /** Mark that the view was rebuilt because a gap could not be filled. */
-  markRebuilt() {
-    this.set({ rebuilt: true });
   }
 }
 
@@ -221,6 +256,19 @@ export function safeForDisplay(state: NativeReviewState) {
       name: candidate.name,
       status: candidate.status,
       stale: candidate.stale ?? false,
+    })),
+    exports: (state.exports ?? []).map(item => ({
+      digest: item.digest,
+      summary: item.summary,
+      state: item.state,
+      revision: item.revision,
+      frames: item.frames,
+      expiresAt: item.expiresAt,
+      result: item.result ? {
+        bytes: item.result.blob.bytes,
+        mediaType: item.result.blob.mediaType,
+        sha256: item.result.blob.sha256,
+      } : undefined,
     })),
     rebuilt: state.rebuilt,
     error: state.error,

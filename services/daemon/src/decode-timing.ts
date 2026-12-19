@@ -1,10 +1,12 @@
-import { editorFailure, type ExportOptions, type MediaInfo, type QualityReport } from "@ave/contracts";
+import { editorFailure } from "@ave/contracts/native";
+import type { MediaInfo } from "./media.js";
+import type { ExportFormat, QualityReport } from "./quality.js";
 import type { VideoClock } from "./frame-index.js";
 
 type Timing = NonNullable<QualityReport["timing"]>[number];
 export type Expected = {
   frames: number; duration: number; audio: boolean;
-  format?: ExportOptions["format"]; width?: number; height?: number; clock?: VideoClock;
+  format?: ExportFormat; width?: number; height?: number; clock?: VideoClock;
   /**
    * How many channels the audio track must carry.
    *

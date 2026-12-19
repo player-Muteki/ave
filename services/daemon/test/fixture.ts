@@ -4,6 +4,20 @@ import { join } from "node:path";
 import { afterEach } from "vitest";
 import { Studio, type StudioOptions } from "../src/studio.js";
 
+export function nativeSnapshot() {
+  return {
+    format: "ave", schemaVersion: 1, assets: [],
+    fonts: [{ id: "font", sha256: "b".repeat(64) }],
+    sequence: {
+      id: "sequence", size: [160, 90], fps: [25, 1], audioRate: 48000,
+      tracks: [{ id: "captions", kind: "caption", cues: [
+        { id: "line-1", frames: [0, 1], text: "原生测试", fontId: "font" },
+      ] }],
+    },
+    constraints: [], annotations: [],
+  };
+}
+
 const opened: Studio[] = [];
 const roots: string[] = [];
 export async function studio(options: Partial<StudioOptions> = {}) {

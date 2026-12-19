@@ -71,6 +71,11 @@ export class Devices {
     this.store.record({ kind: "devices", project: LOCAL, ref: LOCAL });
   }
 
+  isCurrent(actor: Actor): boolean {
+    if (actor.device === LOCAL) return actor.role === "owner";
+    return !!this.store.db.prepare("SELECT 1 FROM devices WHERE id=? AND role=?").get(actor.device, actor.role);
+  }
+
   list() {
     return this.store.db.prepare("SELECT id,name,role,pairedAt,lastSeen FROM devices ORDER BY pairedAt DESC")
       .all().map(r => DeviceSchema.parse(r));

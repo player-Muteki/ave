@@ -9,7 +9,7 @@
  * The end-to-end cases need the sibling executable. They are skipped when it
  * is absent, and the absence is reported as unavailable rather than assumed.
  */
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -18,7 +18,8 @@ import { deflateSync } from "node:zlib";
 import { probeCapabilities, assertSupported, type Capabilities } from "../src/native/pixelweave.js";
 import { runJob, verifyRegions } from "../src/native/pixelweave-job.js";
 import { Staging } from "../src/native/staging.js";
-import { sha256Bytes } from "@ave/cas";
+import { ContentAddressedStore, sha256Bytes } from "@ave/cas";
+import { NativeProjectService } from "../src/native/service.js";
 
 const EXECUTABLE = process.env.AVE_PIXELWEAVE ?? "/home/kys/code/pixelweave/build/pixelweave";
 const WIDTH = 64;
@@ -29,6 +30,17 @@ let root: string;
 let db: DatabaseSync;
 let staging: Staging;
 let capabilities: Capabilities;
+
+const testedCapabilities = (): Capabilities => ({
+  available: true,
+  version: "0.4.1",
+  contract: "pixelweave/direct-edit/0.4",
+  operations: ["capabilities", "draft", "prepare", "commit"],
+  precisions: ["srgb8-derived"],
+  phases: ["draft", "prepare", "commit"],
+  hostAuthorization: true,
+  independentAudit: false,
+});
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "ave-pw-"));
@@ -110,8 +122,9 @@ async function fixtures() {
 
 /** Run a case only when the sibling is actually present. */
 const itIf = (name: string, body: () => void | Promise<void>, timeout?: number) =>
-  it(name, async () => {
-    if (!capabilities.available) return;
+  it(name, async ({ skip }) => {
+    if (process.env.AVE_PIXELWEAVE) expect(capabilities, capabilities.reason).toMatchObject({ available: true });
+    if (!capabilities.available) skip(capabilities.reason ?? "没有可用的 Pixelweave");
     await body();
   }, timeout);
 
@@ -127,6 +140,41 @@ describe("capability probing", () => {
     const wrong = await probeCapabilities({ executable: "/bin/echo" });
     expect(wrong.available).toBe(false);
     expect(wrong.reason).toContain("无法识别");
+  });
+
+  it("refuses a different version even when it claims the same 0.x major", async () => {
+    const executable = join(root, "future-pixelweave");
+    await writeFile(executable, "#!/bin/sh\nprintf '%s\\n' 'pixelweave 0.99.0'\n");
+    await chmod(executable, 0o755);
+    const future = await probeCapabilities({ executable });
+    expect(future.available).toBe(false);
+    expect(future.reason).toContain("0.4.1");
+    expect(future.operations).toEqual([]);
+    expect(future.precisions).toEqual([]);
+  });
+
+  it("refuses an executable that claims the tested version but lacks the required commands", async () => {
+    const executable = join(root, "incomplete-pixelweave");
+    await writeFile(executable, "#!/bin/sh\nprintf '%s\\n' 'pixelweave 0.4.1'\n");
+    await chmod(executable, 0o755);
+    const incomplete = await probeCapabilities({ executable });
+    expect(incomplete.available).toBe(false);
+    expect(incomplete.reason).toContain("命令");
+    expect(incomplete.operations).toEqual([]);
+  });
+
+  it("propagates a failed probe through the native service as unavailable", async () => {
+    const service = new NativeProjectService(
+      db,
+      new ContentAddressedStore(join(root, "cas")),
+      join(root, "service-staging"),
+      { pixelweaveExecutable: "/nonexistent/pixelweave" },
+    );
+    const result = await service.pixelweaveCapabilities();
+    expect(result.available).toBe(false);
+    expect(result.capabilities?.available).toBe(false);
+    expect(result.reason ?? result.capabilities?.reason).toBeTruthy();
+    await service.drain();
   });
 
   it("does not offer an operation it has not confirmed", async () => {
@@ -145,16 +193,84 @@ describe("capability probing", () => {
     }, limited)).toThrowError(expect.objectContaining({ code: "CAPABILITY_UNAVAILABLE" }));
   });
 
-  itIf("confirms the version and contract of the real executable", () => {
-    expect(capabilities.version).toMatch(/^0\./);
+  itIf("confirms only the version, contract and features actually exercised", () => {
+    expect(capabilities.version).toBe("0.4.1");
     expect(capabilities.contract).toBe("pixelweave/direct-edit/0.4");
+    expect(capabilities.operations).toEqual(["capabilities", "draft", "prepare", "commit"]);
+    expect(capabilities.precisions).toEqual(["srgb8-derived"]);
     expect(capabilities.hostAuthorization).toBe(true);
-    expect(capabilities.independentAudit).toBe(true);
+    expect(capabilities.independentAudit).toBe(false);
     expect(capabilities.phases).toEqual(["draft", "prepare", "commit"]);
   });
 });
 
 describe("a job", () => {
+  it("refuses a revision mismatch before starting the worker", async () => {
+    const { source, mask, protect, sourceSha256 } = await fixtures();
+    const executable = join(root, "must-not-start");
+    await writeFile(executable, "#!/bin/sh\nexit 99\n");
+    await chmod(executable, 0o755);
+    await expect(runJob({
+      executable, staging, capabilities: testedCapabilities(),
+      signal: new AbortController().signal,
+      request: { sourceSha256, revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "画一个标记" },
+      expectedRevision: "r2",
+      source, mask, protect, changes: [],
+      requestId: "job-revision", decisionRef: "dec-1", authorized: true,
+    })).rejects.toMatchObject({ code: "REVISION_CONFLICT" });
+  });
+
+  it("refuses an import that does not prove the requested source hash", async () => {
+    const { source, mask, protect, sourceSha256 } = await fixtures();
+    const executable = join(root, "missing-source-hash");
+    await writeFile(executable, `#!/bin/sh
+case "$1" in
+  import|mask) printf '%s\\n' '{"status":"ok"}' ;;
+  show) printf '%s\\n' '{"status":"ok","revision":"ledger-r1","epoch":7,"project":"ave"}' ;;
+  *) printf '%s\\n' '{"status":"unexpected"}' ;;
+esac
+`);
+    await chmod(executable, 0o755);
+    await expect(runJob({
+      executable, staging, capabilities: testedCapabilities(),
+      signal: new AbortController().signal,
+      request: { sourceSha256, revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "画一个标记" },
+      expectedRevision: "r1",
+      source, mask, protect, changes: [],
+      requestId: "job-hash", decisionRef: "dec-1", authorized: true,
+    })).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+  });
+
+  it("does not inherit daemon credentials in the worker environment", async () => {
+    const { source, mask, protect, sourceSha256 } = await fixtures();
+    const executable = join(root, "scrub-environment");
+    const observed = join(root, "worker-environment");
+    await writeFile(executable, `#!/bin/sh
+case "$1" in
+  import)
+    printf '%s' "\${AVE_PIXELWEAVE_TEST_SECRET:-scrubbed}" > '${observed}'
+    printf '%s\\n' '{"status":"ok"}' ;;
+  mask) printf '%s\\n' '{"status":"ok"}' ;;
+  show) printf '%s\\n' '{"status":"ok","revision":"ledger-r1","epoch":7,"project":"ave"}' ;;
+esac
+`);
+    await chmod(executable, 0o755);
+    process.env.AVE_PIXELWEAVE_TEST_SECRET = "must-not-leak";
+    try {
+      await expect(runJob({
+        executable, staging, capabilities: testedCapabilities(),
+        signal: new AbortController().signal,
+        request: { sourceSha256, revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "画一个标记" },
+        expectedRevision: "r1",
+        source, mask, protect, changes: [],
+        requestId: "job-environment", decisionRef: "dec-1", authorized: true,
+      })).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+      expect(await readFile(observed, "utf8")).toBe("scrubbed");
+    } finally {
+      delete process.env.AVE_PIXELWEAVE_TEST_SECRET;
+    }
+  });
+
   itIf("refuses to run without host authorization", async () => {
     const { source, mask, protect, sourceSha256 } = await fixtures();
     await expect(runJob({

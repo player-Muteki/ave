@@ -206,10 +206,9 @@ describe("renders", () => {
     const second = scheduler.render("k", task);
     await running;
     leaving.abort();
-    // The second subscriber is still waiting, so the render must not stop.
+    await expect(first).rejects.toMatchObject({ code: "CANCELLED" });
     await expect(second).resolves.toBe("rendered");
     expect(observed).toBe(false);
-    await expect(first).resolves.toBe("rendered");
   });
 });
 

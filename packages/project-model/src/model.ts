@@ -28,7 +28,13 @@ export const IdentifierSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,1
 /** A half-open `[start, end)` interval over integer ticks or frames. */
 export const IntervalSchema = z
   .tuple([ExactIntegerSchema, ExactIntegerSchema])
-  .refine(([start, end]) => end > start, "必须是非空的左闭右开区间");
+  .refine(([start, end]) => {
+    try {
+      return BigInt(end) > BigInt(start);
+    } catch {
+      return false;
+    }
+  }, "必须是非空的左闭右开区间");
 
 /** Display direction and pixel geometry. Coordinates are always display pixels. */
 export const GeometrySchema = z.strictObject({

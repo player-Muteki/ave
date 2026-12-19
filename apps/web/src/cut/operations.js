@@ -6,9 +6,15 @@
  * interval is a half-open [start, end) pair of frame numbers.
  */
 
-/** A stable request id for a gesture, so a retry cannot submit it twice. */
+/**
+ * A stable request id for a gesture, so a retry cannot submit it twice.
+ *
+ * The base revision is part of the key: the daemon refuses one request id
+ * used for different bodies, and the same drag repeated over a newer head is
+ * a different body, not a retry of the old one.
+ */
 export function canonicalOperationId(gesture) {
-  const key = JSON.stringify([gesture.kind, gesture.id ?? "", gesture.start ?? "", gesture.end ?? "", gesture.text ?? ""]);
+  const key = JSON.stringify([gesture.kind, gesture.id ?? "", gesture.start ?? "", gesture.end ?? "", gesture.text ?? "", gesture.base ?? ""]);
   let hash = 2166136261;
   for (let i = 0; i < key.length; i++) {
     hash ^= key.charCodeAt(i);
@@ -23,6 +29,34 @@ export function moveCaption(cueId, start, end) {
     throw new Error("字幕区间必须是非空的左闭右开帧区间");
   }
   return [{ op: "caption.move", cueId, frames: [start, end] }];
+}
+
+/**
+ * A caption move as a sidebar gesture. The gesture is local until it is
+ * released; `preview` is the local feedback shown while it is happening, in
+ * whole frames like the operation itself.
+ */
+export function captionMoveGesture(cueId, start, end) {
+  return {
+    kind: "caption.move", id: cueId, start, end,
+    operations: moveCaption(cueId, start, end),
+    preview: { start, end },
+  };
+}
+
+/** Move a caption interval by whole frames, keeping its length inside the timeline. */
+export function clampedCaptionMove(frames, deltaFrames, durationFrames) {
+  const [start, end] = frames;
+  const length = end - start;
+  const furthest = Math.max(0, durationFrames - length);
+  const next = Math.max(0, Math.min(furthest, start + deltaFrames));
+  return [next, next + length];
+}
+
+/** Convert a pointer drag in pixels to whole frames on a track of a given width. */
+export function dragFrameDelta(dxPixels, trackWidthPixels, durationFrames) {
+  if (!(trackWidthPixels > 0) || !Number.isFinite(dxPixels) || !Number.isFinite(durationFrames)) return 0;
+  return Math.round(dxPixels / trackWidthPixels * durationFrames);
 }
 
 /** Change a caption's text without moving it. */

@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { hasBudget, mayPass, stopReport, type Budget, type ReviewRecord } from "../src/review-state.js";
-import type { Evidence, Finding } from "../src/evidence.js";
+import type { Claim, Evidence, Finding } from "../src/evidence.js";
 
 const REVISION = "r12";
 const BUDGET: Budget = { operations: 64, renderSeconds: 600, evidenceFrames: 48 };
@@ -22,9 +22,10 @@ const record = (overrides: Partial<ReviewRecord> = {}): ReviewRecord => ({
   ...overrides,
 });
 
-const finding: Finding = {
+const finding: Finding & { readonly claim: Claim } = {
   id: "f1", subject: "take-2", frames: [50, 60], revision: REVISION,
   text: "切点闪烁", evidence: ["q1"], resolved: false,
+  claim: { kind: "motion", range: [50, 60] },
 };
 
 const sequenceOver = (from: number, to: number, subject: string): Evidence => ({
@@ -48,10 +49,10 @@ describe("stopping is not passing", () => {
   });
 
   it("a model's judgement alone is not a pass", () => {
-    // Saying the picture looks right is not a check.
+    // Saying the picture looks right is not a check or supporting evidence.
     const judged = record({ judgement: "画面看起来没问题" });
-    expect(mayPass(judged, [], [])).toBe(true);
-    // But it does not survive a failing decoder check.
+    expect(mayPass(judged, [], [])).toBe(false);
+    // Nor does it survive a failing decoder check.
     expect(mayPass({ ...judged, checks: [{ name: "全流解码", passed: false }] }, [], [])).toBe(false);
   });
 
@@ -59,9 +60,100 @@ describe("stopping is not passing", () => {
     expect(mayPass(record(), [finding], [])).toBe(false);
   });
 
-  it("a pass needs no open finding and no failing check", () => {
+  it("a pass needs a successful decode, cited claim evidence, and no open finding", () => {
     const resolved: Finding = { ...finding, resolved: true, resolvedBy: REVISION };
-    expect(mayPass(record({ checks: [{ name: "全流解码", passed: true }] }), [resolved], [])).toBe(true);
+    const looked = sequenceOver(45, 65, "take-2");
+    const passing = record({
+      checks: [{
+        name: "全流解码",
+        passed: true,
+        claim: { kind: "motion", range: [50, 60] },
+        subject: "take-2",
+      }],
+      evidence: [looked.id],
+    });
+    expect(mayPass(passing, [resolved], [looked])).toBe(true);
+  });
+
+  it("does not pass with empty checks or empty evidence", () => {
+    const looked = sequenceOver(45, 65, "take-2");
+    const check = {
+      name: "全流解码",
+      passed: true,
+      claim: { kind: "motion", range: [50, 60] } as Claim,
+      subject: "take-2",
+    };
+    expect(mayPass(record({ evidence: [looked.id] }), [], [looked])).toBe(false);
+    expect(mayPass(record({ checks: [check] }), [], [looked])).toBe(false);
+  });
+
+  it("does not pass when a check has no claim or subject", () => {
+    const looked = sequenceOver(45, 65, "take-2");
+    const passing = record({
+      checks: [{ name: "全流解码", passed: true }],
+      evidence: [looked.id],
+    });
+    expect(mayPass(passing, [], [looked])).toBe(false);
+  });
+
+  it("accepts only an explicit boolean successful check", () => {
+    const looked = sequenceOver(45, 65, "take-2");
+    const check = {
+      name: "全流解码",
+      passed: 1 as unknown as boolean,
+      claim: { kind: "motion", range: [50, 60] } as Claim,
+      subject: "take-2",
+    };
+    expect(mayPass(record({ checks: [check], evidence: [looked.id] }), [], [looked])).toBe(false);
+  });
+
+  it("does not pass with dangling, stale, or uncited evidence", () => {
+    const looked = sequenceOver(45, 65, "take-2");
+    const check = {
+      name: "全流解码",
+      passed: true,
+      claim: { kind: "motion", range: [50, 60] } as Claim,
+      subject: "take-2",
+    };
+    expect(mayPass(record({ checks: [check], evidence: ["missing"] }), [], [looked])).toBe(false);
+    const stale = { ...looked, revision: "old" };
+    expect(mayPass(record({ checks: [check], evidence: [looked.id] }), [], [stale])).toBe(false);
+    const otherSubject = { ...looked, id: "other", subject: "take-1" };
+    expect(mayPass(record({ checks: [check], evidence: ["other"] }), [], [looked, otherSubject])).toBe(false);
+  });
+
+  it("does not pass when the cited evidence cannot prove the check's claim", () => {
+    const still: Evidence = {
+      id: "s1", kind: "still", frames: [50, 51], observed: [50], revision: REVISION, subject: "take-2",
+    };
+    const passing = record({
+      checks: [{
+        name: "全流解码",
+        passed: true,
+        claim: { kind: "motion", range: [50, 60] },
+        subject: "take-2",
+      }],
+      evidence: [still.id],
+    });
+    expect(mayPass(passing, [], [still])).toBe(false);
+  });
+
+  it("does not let an uncited observation clear a finding", () => {
+    const resolved: Finding = { ...finding, resolved: true, resolvedBy: REVISION };
+    const checkEvidence: Evidence = {
+      id: "check-still", kind: "still", frames: [50, 51], observed: [50], revision: REVISION, subject: "take-2",
+    };
+    const uncitedResolution = sequenceOver(45, 65, "take-2");
+    const passing = record({
+      checks: [{
+        name: "全流解码",
+        passed: true,
+        claim: { kind: "frame", frame: 50 },
+        subject: "take-2",
+      }],
+      evidence: [checkEvidence.id],
+    });
+    expect(mayPass(passing, [resolved], [checkEvidence, uncitedResolution])).toBe(false);
   });
 });
 

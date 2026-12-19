@@ -30,10 +30,12 @@ describe("the bridge routes a call to the registry it belongs to", () => {
     expect(t.call).not.toHaveBeenCalled();
   });
 
-  it("still sends a version 2 method through", async () => {
+  it("refuses a version 2 method instead of falling through", async () => {
     const t = transport();
-    await routeCall("project.list", { offset: 0 }, t);
-    expect(t.call).toHaveBeenCalledWith("project.list", { offset: 0 });
+    expect(() => routeCall("project.list", { offset: 0 }, t)).toThrowError(
+      expect.objectContaining({ code: "PERMISSION_DENIED" }),
+    );
+    expect(t.call).not.toHaveBeenCalled();
   });
 
   it("keeps the login on the desktop's own path", async () => {
@@ -57,6 +59,19 @@ describe("the bridge refuses what the renderer must not do", () => {
     );
       expect(t.call).not.toHaveBeenCalled();
       expect(t.login).not.toHaveBeenCalled();
+    });
+  }
+
+  for (const method of [
+    "native.media.begin", "native.media.chunk", "native.media.finish", "native.media.abort",
+    "native.preview.download", "native.export.download",
+  ]) {
+    it(`keeps ${method} in the main-process transfer path`, async () => {
+      const t = transport();
+      expect(() => routeCall(method, {}, t)).toThrowError(
+        expect.objectContaining({ code: "PERMISSION_DENIED" }),
+      );
+      expect(t.call).not.toHaveBeenCalled();
     });
   }
 

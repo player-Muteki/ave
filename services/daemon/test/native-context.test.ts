@@ -56,7 +56,7 @@ function snapshot() {
     constraints: [
       { kind: "lockTransform", clipId: "take-1" },
       { kind: "protectContent", clipId: "take-2", sourcePts: [60, 80] },
-      { kind: "protectOutput", frames: [0, 100] },
+      { kind: "protectOutput", frames: [0, 65] },
     ],
     annotations: [],
   };
@@ -161,7 +161,7 @@ describe("the per-turn context", () => {
     expect(content.subject).toBe("take-2");
     expect(content.range).toEqual(["60", "80"]);
     const output = result.details.protections.find((p: { kind: string }) => p.kind === "protectOutput");
-    expect(output.range).toEqual(["0", "100"]);
+    expect(output.range).toEqual(["0", "65"]);
   });
 
   it("carries the budget", async () => {
@@ -218,6 +218,12 @@ describe("revision-bound paging", () => {
     const { pi, view } = await setup();
     const result = await inspect(pi, { kind: "objects", size: 2 });
     expect(result.details.items).toHaveLength(2);
+    expect(result.details.items[0]).toMatchObject({
+      id: "take-1", kind: "clip", trackId: "main-av", assetId: "A", sourcePts: [0, 50], frames: [0, 50],
+    });
+    expect(result.details.items[1]).toMatchObject({
+      id: "line-8", kind: "caption", trackId: "captions", text: "第一句", fontId: "font", frames: [45, 60],
+    });
     expect(result.details.total).toBe(4);
     expect(result.details.revision).toBe(view.head.id);
     expect(result.details.next.revision).toBe(view.head.id);

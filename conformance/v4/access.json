@@ -1,0 +1,50 @@
+{
+  "protocol": 4,
+  "viewer": [
+    "native.project.list",
+    "native.project.get",
+    "native.project.snapshot",
+    "native.project.revisions",
+    "native.candidate.list",
+    "native.candidate.status",
+    "native.chat.page",
+    "native.preview.render",
+    "native.preview.download",
+    "native.interchange"
+  ],
+  "pairedOnly": [
+    "notification.subscribe"
+  ],
+  "operator": [
+    "native.media.begin",
+    "native.media.chunk",
+    "native.media.finish",
+    "native.media.abort",
+    "native.export.request",
+    "native.export.list",
+    "native.export.download"
+  ],
+  "owner": [
+    "workstation.activity",
+    "device.invite",
+    "device.list",
+    "device.revoke",
+    "worker.list",
+    "model.catalog",
+    "model.prefer",
+    "model.login",
+    "model.cancel",
+    "model.logout",
+    "native.project.create",
+    "native.project.createFromMedia",
+    "native.project.edit",
+    "native.project.navigate",
+    "native.candidate.create",
+    "native.candidate.edit",
+    "native.candidate.adopt",
+    "native.candidate.discard",
+    "native.chat.ask",
+    "native.chat.stop",
+    "native.export.approve"
+  ]
+}

@@ -15,9 +15,14 @@
 import {
   ModelError,
   Ratio,
+  canonicalBytes,
+  clipMappings,
   constraintLabel,
   halfOpen,
+  outputPositionOf,
   parseSnapshot,
+  sourceRangeAt,
+  type Asset,
   type Clip,
   type CaptionCue,
   type GraphicLayer,
@@ -36,7 +41,7 @@ export interface AnchorChange {
 
 export interface DiffEntry {
   readonly type: "add" | "remove" | "modify";
-  readonly kind: "clip" | "caption" | "layer" | "marker" | "track";
+  readonly kind: "asset" | "clip" | "caption" | "layer" | "marker" | "track";
   readonly id: string;
   readonly trackId: string;
 }
@@ -67,6 +72,32 @@ export interface ApplyOptions {
 
 function intervalOf(range: readonly [number | string, number | string]): { start: bigint; end: bigint } {
   return { start: BigInt(range[0]), end: BigInt(range[1]) };
+}
+
+function exactInteger(value: bigint): number | string {
+  return value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER)
+    ? Number(value)
+    : value.toString();
+}
+
+/** Output frames occupied by a source interval at the user's normal speed. */
+function placedFrameCount(snapshot: Snapshot, asset: Asset, sourceLength: bigint): bigint {
+  if (!asset.videoTimeBase) {
+    throw new ModelError("INVALID_ARGUMENT", `素材 ${asset.id} 缺少 videoTimeBase，无法放置片段`);
+  }
+  const timeBase = Ratio.reduced(asset.videoTimeBase[0], asset.videoTimeBase[1]);
+  const fps = Ratio.reduced(snapshot.sequence.fps[0], snapshot.sequence.fps[1]);
+  const frames = Ratio.of(
+    sourceLength * timeBase.num * fps.num,
+    timeBase.den * fps.den,
+  );
+  if (frames.den !== 1n) {
+    throw new ModelError(
+      "CAPABILITY_UNAVAILABLE",
+      `素材 ${asset.id} 的源区间对应 ${frames.toString()} 帧，不能静默取整；请显式设置变速与输出区间`,
+    );
+  }
+  return frames.num;
 }
 
 function findClip(snapshot: Snapshot, clipId: string): { clip: Clip; track: Track } {
@@ -185,7 +216,7 @@ function ripple(mutable: Mutable, from: bigint, amount: bigint, reason: string):
         before.set(clip.id, clip);
         const next: Clip = {
           ...clip,
-          frames: [Number(current.start - amount), Number(current.end - amount)] as [number, number],
+          frames: [exactInteger(current.start - amount), exactInteger(current.end - amount)],
         };
         moved.push({ id: clip.id, trackId: track.id, clip: next });
         return next;
@@ -216,17 +247,38 @@ function sequenceEnd(snapshot: Snapshot): bigint {
 function applyOne(mutable: Mutable, operation: Operation, index: number, options: ApplyOptions): void {
   const { snapshot } = mutable;
   switch (operation.op) {
+    case "asset.bind": {
+      if (snapshot.assets.some(asset => asset.id === operation.assetId)) {
+        throw new ModelError("INVALID_ARGUMENT", `素材 ID ${operation.assetId} 已存在`);
+      }
+      const asset: Asset = {
+        id: operation.assetId,
+        sha256: operation.sha256,
+        ...(operation.videoTimeBase ? { videoTimeBase: operation.videoTimeBase } : {}),
+        ...(operation.audioRate !== undefined ? { audioRate: operation.audioRate } : {}),
+        ...(operation.audioChannels !== undefined ? { audioChannels: operation.audioChannels } : {}),
+        ...(operation.geometry ? { geometry: operation.geometry } : {}),
+        ...(operation.color ? { color: operation.color } : {}),
+      };
+      mutable.snapshot = { ...mutable.snapshot, assets: [...snapshot.assets, asset] };
+      mutable.created.push(asset.id);
+      mutable.diff.push({ type: "add", kind: "asset", id: asset.id, trackId: "assets" });
+      return;
+    }
     case "clip.place": {
       const track = clipTrack(snapshot, operation.trackId);
       const id = operation.clipId ?? derivedId(options.requestId, index, "clip");
       assertUnusedId(snapshot, id);
       const source = intervalOf(operation.sourcePts);
       const at = BigInt(operation.atFrame);
+      const asset = snapshot.assets.find(item => item.id === operation.assetId);
+      if (!asset) throw new ModelError("ASSET_NOT_FOUND", `素材 ${operation.assetId} 不存在`);
+      const length = placedFrameCount(snapshot, asset, source.end - source.start);
       const clip: Clip = {
         id,
         assetId: operation.assetId,
-        sourcePts: [Number(source.start), Number(source.end)],
-        frames: [Number(at), Number(at + (source.end - source.start))],
+        sourcePts: [exactInteger(source.start), exactInteger(source.end)],
+        frames: [exactInteger(at), exactInteger(at + length)],
       };
       mutable.snapshot = withTrack(snapshot, track.id, t =>
         t.kind === "linked-av" ? { ...t, clips: [...t.clips, clip] } : t);
@@ -261,6 +313,15 @@ function applyOne(mutable: Mutable, operation: Operation, index: number, options
           `片段 ${clip.id} 带显式时间映射；首版不实现带变速或倒放的分割`,
         );
       }
+      const mapping = clipMappings(snapshot).find(item => item.clip.id === clip.id)!;
+      const cutOutput = outputPositionOf(mapping, cut);
+      if (cutOutput.den !== 1n) {
+        throw new ModelError(
+          "CAPABILITY_UNAVAILABLE",
+          `分割点 ${cut.toString()} 对应片段 ${clip.id} 的输出位置 ${cutOutput.toString()}，不是整数帧；不能静默取整`,
+        );
+      }
+      const cutFrame = cutOutput.num;
       const headId = operation.headClipId ?? derivedId(options.requestId, index, "head");
       const tailId = operation.tailClipId ?? derivedId(options.requestId, index, "tail");
       assertUnusedId(snapshot, headId);
@@ -272,17 +333,19 @@ function applyOne(mutable: Mutable, operation: Operation, index: number, options
         atSourcePts: operation.atSourcePts,
       };
       const head: Clip = {
+        ...clip,
         id: headId,
         assetId: clip.assetId,
-        sourcePts: [Number(source.start), Number(cut)],
-        frames: [Number(output.start), Number(output.start + (cut - source.start))],
+        sourcePts: [exactInteger(source.start), exactInteger(cut)],
+        frames: [exactInteger(output.start), exactInteger(cutFrame)],
         split: lineage,
       };
       const tail: Clip = {
+        ...clip,
         id: tailId,
         assetId: clip.assetId,
-        sourcePts: [Number(cut), Number(source.end)],
-        frames: [Number(output.start + (cut - source.start)), Number(output.end)],
+        sourcePts: [exactInteger(cut), exactInteger(source.end)],
+        frames: [exactInteger(cutFrame), exactInteger(output.end)],
         split: lineage,
       };
       mutable.snapshot = withTrack(snapshot, track.id, t =>
@@ -319,23 +382,44 @@ function applyOne(mutable: Mutable, operation: Operation, index: number, options
       if (clip.speed !== undefined || clip.reverse === true) {
         throw new ModelError("CAPABILITY_UNAVAILABLE", `片段 ${clip.id} 带显式时间映射；首版不实现带变速的波纹删除`);
       }
+      if (clip.split && (remove.start > output.start || remove.end < output.end)) {
+        throw new ModelError(
+          "CAPABILITY_UNAVAILABLE",
+          `片段 ${clip.id} 来自分割，部分波纹删除会改变源区间并使血缘失效；首版不实现此操作`,
+        );
+      }
       const source = intervalOf(clip.sourcePts);
+      const mapping = clipMappings(snapshot).find(item => item.clip.id === clip.id)!;
+      // Explicit retime and reverse are refused above, so this is the exact
+      // forward source boundary at an output-frame boundary.
+      const sourceBoundary = (frame: bigint): bigint => {
+        const position = sourceRangeAt(mapping, frame - output.start).start;
+        if (position.den !== 1n) {
+          throw new ModelError(
+            "CAPABILITY_UNAVAILABLE",
+            `波纹删除边界输出帧 ${frame.toString()} 对应片段 ${clip.id} 的源位置 ${position.toString()}，不是整数 tick；不能静默取整`,
+          );
+        }
+        return position.num;
+      };
       const removed = remove.end - remove.start;
       const pieces: Clip[] = [];
       if (remove.start > output.start) {
+        const sourceEnd = sourceBoundary(remove.start);
         pieces.push({
           ...clip,
           id: `${clip.id}`,
-          sourcePts: [Number(source.start), Number(source.start + (remove.start - output.start))],
-          frames: [Number(output.start), Number(remove.start)],
+          sourcePts: [exactInteger(source.start), exactInteger(sourceEnd)],
+          frames: [exactInteger(output.start), exactInteger(remove.start)],
         });
       }
       if (remove.end < output.end) {
+        const sourceStart = sourceBoundary(remove.end);
         pieces.push({
           ...clip,
           id: pieces.length ? derivedId(options.requestId, index, "tail") : clip.id,
-          sourcePts: [Number(source.start + (remove.end - output.start)), Number(source.end)],
-          frames: [Number(remove.end - removed), Number(output.end - removed)],
+          sourcePts: [exactInteger(sourceStart), exactInteger(source.end)],
+          frames: [exactInteger(remove.end - removed), exactInteger(output.end - removed)],
         });
       }
       mutable.snapshot = withTrack(snapshot, track.id, t =>
@@ -343,7 +427,10 @@ function applyOne(mutable: Mutable, operation: Operation, index: number, options
           ? { ...t, clips: t.clips.flatMap(c => (c.id === clip.id ? pieces : [c])) }
           : t);
       recordClip(mutable, clip, pieces[0], track.id);
-      if (pieces[1]) recordClip(mutable, undefined, pieces[1], track.id);
+      if (pieces[1]) {
+        mutable.created.push(pieces[1].id);
+        recordClip(mutable, undefined, pieces[1], track.id);
+      }
       ripple(mutable, remove.end, removed, `波纹删除片段 ${clip.id}`);
       return;
     }
@@ -368,6 +455,8 @@ function applyOne(mutable: Mutable, operation: Operation, index: number, options
           ...clip.transform,
           ...(operation.scale ? { scale: operation.scale } : {}),
           ...(operation.opacity ? { opacity: operation.opacity } : {}),
+          ...(operation.anchor ? { anchor: operation.anchor } : {}),
+          ...(operation.fitMode ? { fitMode: operation.fitMode } : {}),
         },
       };
       // The operation is applied here. Whether it is allowed is the
@@ -575,6 +664,43 @@ function applyOne(mutable: Mutable, operation: Operation, index: number, options
   }
 }
 
+/** Describe only the material contributing within a protected interval. */
+function outputWithin(snapshot: Snapshot, required: ReturnType<typeof halfOpen>): Uint8Array {
+  function intersection(frames: readonly [number | string | bigint, number | string | bigint]) {
+    const from = BigInt(frames[0]), to = BigInt(frames[1]);
+    const start = from > required.start ? from : required.start;
+    const end = to < required.end ? to : required.end;
+    return start < end ? { start, end } : null;
+  }
+  return canonicalBytes({
+    clips: clipMappings(snapshot).flatMap(mapping => {
+      const span = intersection([mapping.output.start, mapping.output.end]);
+      if (!span) return [];
+      const range = sourceRangeAt(mapping, span.start - mapping.output.start);
+      return [{
+        frames: [span.start.toString(), span.end.toString()],
+        source: [range.start.toString(), range.end.toString()],
+        asset: mapping.asset, reverse: mapping.reverse, speed: mapping.speed.toString(),
+        transform: mapping.clip.transform ?? null, gain: mapping.clip.gain ?? null,
+      }];
+    }),
+    captions: snapshot.sequence.tracks.flatMap(track => track.kind === "caption" ? track.cues.flatMap(cue => {
+      const span = intersection(cue.frames);
+      return span ? [{
+        frames: [span.start.toString(), span.end.toString()], text: cue.text,
+        font: snapshot.fonts.find(font => font.id === cue.fontId)?.sha256 ?? null,
+      }] : [];
+    }) : []),
+    layers: snapshot.sequence.tracks.flatMap(track => track.kind === "graphic" ? track.layers.flatMap(layer => {
+      const span = intersection(layer.frames);
+      return span ? [{
+        ...layer, frames: [span.start.toString(), span.end.toString()],
+        asset: snapshot.assets.find(asset => asset.id === layer.source?.assetId) ?? null,
+      }] : [];
+    }) : []).sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+  });
+}
+
 /** Constraints that must still hold on the result. */
 function assertConstraints(snapshot: Snapshot, before: Snapshot): void {
   for (const constraint of snapshot.constraints) {
@@ -628,6 +754,18 @@ function assertConstraints(snapshot: Snapshot, before: Snapshot): void {
         `约束 ${constraintLabel(constraint)}（protectOutput）未满足：成片只有 ${end.toString()} 帧，` +
           `按输出位置保护的 [${required.start.toString()},${required.end.toString()}) 不再完整存在；整批拒绝`,
       );
+    }
+    const previous = before.constraints.some(existing => existing.kind === "protectOutput" &&
+      BigInt(existing.frames[0]) === required.start && BigInt(existing.frames[1]) === required.end);
+    if (previous) {
+      const original = outputWithin(before, required);
+      const current = outputWithin(snapshot, required);
+      if (original.length !== current.length || original.some((byte, index) => byte !== current[index])) {
+        throw new ModelError(
+          "INVALID_ARGUMENT",
+          `约束 ${constraintLabel(constraint)}（protectOutput）未满足：[${required.start},${required.end}) 的输出已改变；整批拒绝`,
+        );
+      }
     }
   }
 }

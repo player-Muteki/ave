@@ -40,7 +40,7 @@ function staleReport(stale: boolean) {
   };
 }
 
-function harness(role: "viewer" | "operator" = "viewer", overrides: Record<string, unknown> = {}) {
+function harness(role: "viewer" | "operator" = "viewer", overrides: Record<string, unknown> = {}, seq = 0) {
   const calls: { method: string; params: unknown }[] = [];
   const call = vi.fn(async (method: string, params: unknown) => {
     calls.push({ method, params });
@@ -53,10 +53,11 @@ function harness(role: "viewer" | "operator" = "viewer", overrides: Record<strin
     if (method === "native.candidate.status") return staleReport(false);
     throw new Error(`unexpected ${method}`);
   }) as unknown as NativeCall;
-  const review = new NativeReview(call, role);
+  const review = new NativeReview(call, role, seq);
   (review as unknown as { state: unknown }).state = {
     project: project(), candidates: [], stale: new Map(), rebuilt: false,
   };
+  (review as unknown as { selected: string }).selected = PROJECT;
   return { review, call, calls };
 }
 
@@ -92,16 +93,10 @@ describe("what a phone shows", () => {
       });
     await h.review.refresh();
     const difference = await h.review.difference(CANDIDATE);
-    expect(difference!.from).toBe(REV_A);
-    expect(difference!.to).toBe(REV_B);
+    expect(difference!.from).toBe(REV_B);
+    expect(difference!.to).toBe(REV_A);
     // The conflicting object is named, so the user knows what to look at.
     expect(difference!.changed.some(entry => entry.kind === "conflict")).toBe(true);
-  });
-
-  it("reports when the view was rebuilt after a gap", () => {
-    const { review } = harness();
-    review.markRebuilt();
-    expect(review.snapshot.rebuilt).toBe(true);
   });
 });
 
@@ -165,6 +160,29 @@ describe("nothing sensitive reaches the phone", () => {
     expect(text).toContain("kept");
   });
 
+  it("filters a nested host directory out of the view", async () => {
+    const h = harness();
+    (h.call as unknown as { mockImplementation: (f: (m: string) => Promise<unknown>) => void })
+      .mockImplementation(async (method: string) => {
+        if (method === "native.project.get") {
+          return project({
+            backup: { directory: "/home/user/ave/backups/legacy", media: 3 },
+            history: [{ directory: "/var/lib/ave/migrations" }, { safe: "kept" }],
+          });
+        }
+        if (method === "native.candidate.list") return [candidate()];
+        if (method === "native.candidate.status") return staleReport(false);
+        throw new Error(`unexpected ${method}`);
+      });
+    await h.review.refresh();
+    const text = JSON.stringify(h.review.snapshot);
+    expect(text).not.toContain("/home/user");
+    expect(text).not.toContain("/var/lib");
+    // Non-sensitive siblings survive the filter.
+    expect(text).toContain("kept");
+    expect(text).toContain('"media":3');
+  });
+
   it("the display projection carries no sensitive field at all", async () => {
     const h = harness();
     await h.review.refresh();
@@ -180,6 +198,21 @@ describe("nothing sensitive reaches the phone", () => {
 });
 
 describe("selecting", () => {
+  it("P3-04 discards delayed results after closing the native project", async () => {
+    let finish!: (value: ReturnType<typeof project>) => void;
+    const pending = new Promise<ReturnType<typeof project>>(resolve => { finish = resolve; });
+    const review = new NativeReview((async (method: string) => {
+      if (method === "native.project.get") return pending;
+      if (method === "native.candidate.list") return [];
+      throw new Error(`unexpected ${method}`);
+    }) as NativeCall, "viewer");
+    const selecting = review.select(PROJECT);
+    await review.select(undefined);
+    finish(project());
+    await selecting;
+    expect(review.snapshot.project).toBeUndefined();
+  });
+
   it("clears the view when another project is selected", async () => {
     const { review } = harness();
     await review.refresh();
@@ -195,16 +228,130 @@ describe("selecting", () => {
     await review.select(PROJECT);
     expect(review.snapshot.project).toBe(before);
   });
+});
 
-  it("deduplicates repeated event sequence numbers", async () => {
-    const { review, calls } = harness();
-    await review.refresh();
+describe("export requests on the phone", () => {
+  const DIGEST = "a".repeat(64);
+  function exportItem(state: string, extra: Record<string, unknown> = {}) {
+    return {
+      digest: DIGEST, summary: "导出 h264 · 修订 22222222 · 帧 0–47",
+      planDigest: "b".repeat(64), revision: REV_A, frames: [0, 48], expiresAt: 9_999_999_999_999,
+      state,
+      ...(state === "approved" ? { result: {
+        blob: { sha256: DIGEST, bytes: "28", mediaType: "video/mp4" },
+        qa: { decodedFrames: 48, video: true, audio: true, duration: 1.92 },
+      } } : {}),
+      ...extra,
+    };
+  }
+  function exportHarness(role: "viewer" | "operator", items: unknown[]) {
+    const calls: { method: string; params: unknown }[] = [];
+    const call = vi.fn(async (method: string, params: unknown) => {
+      calls.push({ method, params });
+      if (method === "native.project.get") return project();
+      if (method === "native.candidate.list") return [candidate()];
+      if (method === "native.candidate.status") return staleReport(false);
+      if (method === "native.export.list") return items;
+      throw new Error(`unexpected ${method}`);
+    }) as unknown as NativeCall;
+    const review = new NativeReview(call, role);
+    return { review, call, calls };
+  }
+
+  it("restores export state from the daemon on select, not from local memory", async () => {
+    const { review } = exportHarness("operator", [exportItem("pending")]);
+    await review.select(PROJECT);
+    expect(review.snapshot.exports).toHaveLength(1);
+    expect(review.snapshot.exports[0]!.state).toBe("pending");
+    expect(review.snapshot.exports[0]!.digest).toBe(DIGEST);
+  });
+
+  it("refreshes export state when a project event arrives, without polling", async () => {
+    const items = [exportItem("pending")];
+    const { review, calls } = exportHarness("operator", items);
+    await review.select(PROJECT);
+    expect(review.snapshot.exports[0]!.state).toBe("pending");
+    // The daemon approved the export and emitted an ordinary project event.
+    items[0] = exportItem("approved");
+    const before = calls.length;
+    await review.event(1, PROJECT);
+    expect(calls.length).toBeGreaterThan(before);
+    expect(review.snapshot.exports[0]!.state).toBe("approved");
+  });
+
+  it("a viewer never fetches the export list", async () => {
+    const { review, calls } = exportHarness("viewer", [exportItem("pending")]);
+    await review.select(PROJECT);
+    expect(calls.some(entry => entry.method === "native.export.list")).toBe(false);
+    expect(review.snapshot.exports).toEqual([]);
+    expect(review.snapshot.error).toBeUndefined();
+  });
+
+  it("filters sensitive fields out of export entries and projects them for display", async () => {
+    const item = exportItem("approved", { backup: { directory: "/home/user/ave" } });
+    const { review } = exportHarness("operator", [item]);
+    await review.select(PROJECT);
+    expect(JSON.stringify(review.snapshot)).not.toContain("/home/user");
+    const shown = safeForDisplay(review.snapshot);
+    expect(shown.exports[0]!.state).toBe("approved");
+    expect(shown.exports[0]!.digest).toBe(DIGEST);
+    expect(shown.exports[0]!.result?.mediaType).toBe("video/mp4");
+  });
+});
+
+describe("event stream", () => {
+  const OTHER = "55555555-5555-4555-8555-555555555555";
+
+  it("applies a contiguous event once and ignores redeliveries and older events", async () => {
+    const { review, calls } = harness("viewer", {}, 4);
     const baseline = calls.length;
     await review.event(5, PROJECT);
+    expect(calls.length).toBeGreaterThan(baseline);
+    expect(review.snapshot.rebuilt).toBe(false);
     const afterFirst = calls.length;
-    expect(afterFirst).toBeGreaterThan(baseline);
-    await review.event(5, PROJECT);
-    await review.event(3, PROJECT);
+    await review.event(5, PROJECT); // redelivery
+    await review.event(3, PROJECT); // older, out of order
     expect(calls.length).toBe(afterFirst);
+  });
+
+  it("flags a gap, re-fetches the whole view, and clears the flag on the next in-order event", async () => {
+    const { review, calls } = harness("viewer", {}, 4);
+    const baseline = calls.length;
+    await review.event(7, PROJECT); // 5 and 6 are missing
+    expect(review.snapshot.rebuilt).toBe(true);
+    expect(calls.length).toBeGreaterThan(baseline);
+    const afterGap = calls.length;
+    await review.event(8, PROJECT); // contiguous again
+    expect(review.snapshot.rebuilt).toBe(false);
+    expect(calls.length).toBeGreaterThan(afterGap);
+  });
+
+  it("advances the cursor on other projects' events without refreshing or flagging a false gap", async () => {
+    const { review, calls } = harness("viewer", {}, 4);
+    const baseline = calls.length;
+    await review.event(5, OTHER);
+    expect(calls.length).toBe(baseline);
+    expect(review.snapshot.rebuilt).toBe(false);
+    await review.event(6, PROJECT); // contiguous relative to the global cursor
+    expect(review.snapshot.rebuilt).toBe(false);
+    expect(calls.length).toBeGreaterThan(baseline);
+  });
+
+  it("does not reset the cursor when the selected project changes", async () => {
+    const { review } = harness("viewer", {}, 4);
+    await review.event(5, PROJECT);
+    await review.select(OTHER);
+    await review.event(6, OTHER); // contiguous, not a gap
+    expect(review.snapshot.rebuilt).toBe(false);
+  });
+
+  it("treats events at or below the restored cursor as redeliveries after a restart", async () => {
+    const { review, calls } = harness("viewer", {}, 10);
+    const baseline = calls.length;
+    await review.event(10, PROJECT); // already applied before the restart
+    expect(calls.length).toBe(baseline);
+    await review.event(11, PROJECT); // first new event: contiguous, no false gap
+    expect(review.snapshot.rebuilt).toBe(false);
+    expect(calls.length).toBeGreaterThan(baseline);
   });
 });

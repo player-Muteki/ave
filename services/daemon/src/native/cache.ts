@@ -21,6 +21,16 @@ import { canonicalBytes } from "@ave/project-model";
 import type { ContentAddressedStore } from "@ave/cas";
 import type { RenderPlan } from "@ave/ave-engine";
 import type { BlobRef } from "@ave/contracts";
+import type { AudioTailAdjustment } from "./execute.js";
+
+const AudioAdjustmentSchema = z.strictObject({
+  clipId: z.string().min(1).max(128),
+  assetId: z.string().min(1).max(128),
+  requestedSourceSamples: z.int().nonnegative(),
+  availableSourceSamples: z.int().nonnegative(),
+  paddedSourceSamples: z.int().nonnegative(),
+  trimmedSourceSamples: z.int().nonnegative(),
+});
 
 export const CacheEntrySchema = z.strictObject({
   key: z.string().regex(/^[a-f0-9]{64}$/),
@@ -36,6 +46,14 @@ export const CacheEntrySchema = z.strictObject({
     bytes: z.string().regex(/^(0|[1-9]\d{0,15})$/),
     mediaType: z.string().min(1).max(128),
   }),
+  qa: z.strictObject({
+    decodedFrames: z.int().nonnegative(),
+    video: z.boolean(),
+    audio: z.boolean(),
+    duration: z.number().nonnegative(),
+  }).optional(),
+  /** Required so an older entry without tail evidence is re-rendered, not trusted. */
+  audioAdjustments: z.array(AudioAdjustmentSchema),
   createdAt: z.int(),
 });
 export type CacheEntry = z.infer<typeof CacheEntrySchema>;
@@ -62,6 +80,28 @@ export function cacheKey(input: CacheKeyInput): string {
     engineVersion: input.engineVersion,
     specification: input.specification,
   }));
+}
+
+const ENGINE_IDENTITY_FILES = [
+  "package.json",
+  "packages/ave-engine/package.json",
+  "packages/project-model/package.json",
+  "packages/ave-engine/src/apply.ts",
+  "packages/ave-engine/src/plan.ts",
+  "services/daemon/src/native/execute.ts",
+  "services/daemon/src/native/deliver.ts",
+  "research/upstream.json",
+  "research/engines.json",
+  ".tools/engines.json",
+] as const;
+
+/** Identify the code and locked tools that can affect a rendered result. */
+export async function identifyRenderEngine(root: string): Promise<string> {
+  const entries = await Promise.all(ENGINE_IDENTITY_FILES.map(async file => {
+    const bytes = await readFile(join(root, file)).catch(() => null);
+    return `${file}:${bytes ? sha256Bytes(bytes) : "missing"}`;
+  }));
+  return sha256Bytes(new TextEncoder().encode(entries.join("\n")));
 }
 
 export interface CacheStats {
@@ -122,7 +162,9 @@ export class RenderCache {
       this.stats.rejected++;
       return undefined;
     }
-    if (entry.key !== key) {
+    if (entry.key !== key || entry.planDigest !== input.plan.digest ||
+        entry.engineVersion !== this.engineVersion || entry.specification !== input.specification ||
+        JSON.stringify(entry.resources) !== JSON.stringify([...input.resources].sort())) {
       this.stats.rejected++;
       return undefined;
     }
@@ -144,7 +186,12 @@ export class RenderCache {
   }
 
   /** Store a render under its key. */
-  async store(input: Omit<CacheKeyInput, "engineVersion">, blob: BlobRef): Promise<CacheEntry> {
+  async store(
+    input: Omit<CacheKeyInput, "engineVersion">,
+    blob: BlobRef,
+    qa?: CacheEntry["qa"],
+    audioAdjustments: readonly AudioTailAdjustment[] = [],
+  ): Promise<CacheEntry> {
     const key = cacheKey({ ...input, engineVersion: this.engineVersion });
     const entry: CacheEntry = {
       key,
@@ -153,6 +200,8 @@ export class RenderCache {
       engineVersion: this.engineVersion,
       specification: input.specification,
       blob,
+      ...(qa ? { qa } : {}),
+      audioAdjustments: [...audioAdjustments],
       createdAt: Date.now(),
     };
     await mkdir(this.directory, { recursive: true, mode: 0o700 });

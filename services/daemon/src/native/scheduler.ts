@@ -28,8 +28,8 @@ export interface TaskOptions {
 }
 
 interface Entry<T> {
-  readonly key: string;
-  promise: Promise<T>;
+  readonly promise: Promise<T>;
+  subscribe(signal?: AbortSignal): Promise<T>;
 }
 
 /** Bounds a host must not exceed, whatever the callers ask for. */
@@ -143,17 +143,12 @@ export class Scheduler {
    * is waiting for stops decoding instead of finishing a file nobody will read.
    */
   async render<T>(key: string, task: (signal: AbortSignal) => Promise<T>, options: TaskOptions = { key }): Promise<T> {
+    if (options.signal?.aborted) throw new EditorError("CANCELLED", "渲染已取消");
     const priority = options.priority ?? "interactive";
-    const existing = this.rendering.get(key) as (Entry<T> & { subscribe?: (signal?: AbortSignal) => Promise<T> }) | undefined;
-    if (existing?.subscribe) {
-      // Another caller already asked for exactly this render. Share it.
-      return existing.subscribe(options.signal);
-    }
+    const existing = this.rendering.get(key) as Entry<T> | undefined;
+    if (existing) return existing.subscribe(options.signal);
 
     const controller = new AbortController();
-    const entry: Entry<T> = { key, promise: undefined as unknown as Promise<T> };
-    this.rendering.set(key, entry as Entry<unknown>);
-
     const promise = (async () => {
       await this.acquire(priority);
       try {
@@ -163,40 +158,38 @@ export class Scheduler {
         this.release(priority);
       }
     })();
-    entry.promise = promise;
-
-    // Every subscriber counts, including the one that started the render. A
-    // subscriber that goes away is removed, and when none remain the render is
-    // cancelled: a task nobody is waiting for must stop decoding.
-    let subscribers = 1;
-    const track = (signal: AbortSignal | undefined) => {
-      if (!signal) return;
-      if (signal.aborted) { subscribers--; return; }
-      signal.addEventListener("abort", () => {
-        subscribers--;
-        if (subscribers <= 0) controller.abort();
-      }, { once: true });
+    let subscribers = 0;
+    const entry: Entry<T> = {
+      promise,
+      subscribe(signal) {
+        if (controller.signal.aborted || signal?.aborted) {
+          return Promise.reject(new EditorError("CANCELLED", "渲染已取消"));
+        }
+        subscribers++;
+        if (!signal) return promise;
+        return new Promise<T>((resolve, reject) => {
+          function abort() {
+            subscribers--;
+            if (!subscribers) controller.abort();
+            reject(new EditorError("CANCELLED", "渲染已取消"));
+          }
+          signal.addEventListener("abort", abort, { once: true });
+          void promise.then(value => {
+            signal.removeEventListener("abort", abort);
+            resolve(value);
+          }, error => {
+            signal.removeEventListener("abort", abort);
+            reject(error);
+          });
+        });
+      },
     };
-    track(options.signal);
-
-    // Later subscribers share the same execution. Each gets its own promise so
-    // one subscriber leaving cannot reject another, and a promise that is never
-    // awaited is settled rather than left dangling.
-    const join = (signal?: AbortSignal): Promise<T> => {
-      subscribers++;
-      track(signal);
-      return promise;
+    this.rendering.set(key, entry);
+    const finish = () => {
+      if (this.rendering.get(key) === entry) this.rendering.delete(key);
     };
-    (entry as Entry<T> & { subscribe: (signal?: AbortSignal) => Promise<T> }).subscribe = join;
-
-    try {
-      return await promise;
-    } finally {
-      // A promise nobody awaited would otherwise surface as an unhandled
-      // rejection when the render is cancelled.
-      promise.catch(() => undefined);
-      if (this.rendering.get(key) === (entry as Entry<unknown>)) this.rendering.delete(key);
-    }
+    void promise.then(finish, finish);
+    return entry.subscribe(options.signal);
   }
 
   /** How many renders are running, for a caller that reports load. */

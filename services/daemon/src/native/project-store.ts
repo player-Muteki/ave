@@ -1,19 +1,8 @@
 /**
- * Native project persistence.
- *
- * This store is separate from the FilmCraft-backed project tables. A native
- * project is identified by its own ids and never shares a row with a legacy
- * one, so enabling the native backend cannot change what an existing project
- * resolves to.
- *
- * Three identifiers are kept apart on purpose:
- *
- * - `contentHash` describes the work. Equal works share it.
- * - `revisionId` records one historical event. Two revisions of equal content
- *   are still two events.
- * - `version` is a monotonic counter per target. It stops a stale write from
- *   landing after an undo or a concurrent edit.
+ * Native project persistence. Content hashes, revision IDs and monotonic
+ * target versions remain separate so stale writes cannot land after undo.
  */
+import type { Store } from "../store.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { editorFailure } from "@ave/contracts";
@@ -52,7 +41,7 @@ const AnchorSideSchema = z.strictObject({
 export const BatchResultSchema = z.strictObject({
   diff: z.array(z.strictObject({
     type: z.enum(["add", "remove", "modify"]),
-    kind: z.enum(["clip", "caption", "layer", "marker", "track"]),
+    kind: z.enum(["asset", "clip", "caption", "layer", "marker", "track"]),
     id: z.string(),
     trackId: z.string(),
   })),
@@ -98,6 +87,7 @@ export const IdempotencyRecordSchema = z.strictObject({
   /** Hash of the request body, so the same key with different parameters is refused. */
   requestHash: z.string().regex(/^[a-f0-9]{64}$/),
   revision: z.uuid(),
+  noChange: z.literal(true).optional(),
   createdAt: z.int(),
 });
 
@@ -116,6 +106,23 @@ export interface NativeProjectView {
 }
 
 export class NativeProjectStore {
+  private record(project: string, branch: NativeBranch) {
+    this.journal?.record({ kind: "project", project, ref: branch.head, branch: branch.id });
+  }
+
+  private transaction<T>(write: () => T): T {
+    if (this.journal) return this.journal.transaction(write);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = write();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   /**
    * Called inside every write transaction, immediately before it commits.
    * Production leaves this unset; a test uses it to interrupt a transaction
@@ -124,7 +131,10 @@ export class NativeProjectStore {
    */
   beforeCommit?: () => void;
 
-  constructor(private readonly db: DatabaseSync) {
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly journal?: Pick<Store, "transaction" | "record">,
+  ) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS native_projects (
         id TEXT PRIMARY KEY, updated INTEGER NOT NULL, doc TEXT NOT NULL
@@ -212,6 +222,11 @@ export class NativeProjectStore {
     return row ? IdempotencyRecordSchema.parse(JSON.parse(row.doc)) : undefined;
   }
 
+  recordIdempotency(record: IdempotencyRecord): void {
+    this.db.prepare("INSERT INTO native_idempotency VALUES(?,?,?)")
+      .run(record.requestId, record.target, JSON.stringify(record));
+  }
+
   /**
    * Register a project and its first revision. The caller has already published
    * the snapshot content, so this transaction only records what references it.
@@ -222,23 +237,17 @@ export class NativeProjectStore {
     revision: NativeRevision,
     onCommit?: (db: DatabaseSync) => void,
   ): void {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.transaction(() => {
       this.db.prepare("INSERT INTO native_projects VALUES(?,?,?)")
         .run(project.id, project.updatedAt, JSON.stringify(project));
       this.db.prepare("INSERT INTO native_branches VALUES(?,?,?)")
         .run(branch.id, project.id, JSON.stringify(branch));
       this.db.prepare("INSERT INTO native_revisions VALUES(?,?,?,?,?)")
         .run(revision.id, project.id, revision.createdAt, revision.contentHash, JSON.stringify(revision));
-      // A migration record belongs to the project it describes. Writing it
-      // here, in the same transaction, means a project never exists without
-      // the record of where it came from.
+      // Optional bookkeeping is atomic with the project and its first revision.
       onCommit?.(this.db);
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+      this.record(project.id, branch);
+    });
   }
 
   /**
@@ -268,9 +277,9 @@ export class NativeProjectStore {
     branch: NativeBranch,
     revision: NativeRevision,
     idempotency?: IdempotencyRecord,
+    onCommit?: () => void,
   ): NativeProject {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.transaction(() => {
       const next = this.advance(projectId, expectedVersion, {});
       this.db.prepare("INSERT INTO native_revisions VALUES(?,?,?,?,?)")
         .run(revision.id, projectId, revision.createdAt, revision.contentHash, JSON.stringify(revision));
@@ -280,16 +289,13 @@ export class NativeProjectStore {
       // A new edit invalidates whatever could have been redone on this branch.
       this.db.prepare("DELETE FROM native_redo WHERE branch=?").run(branch.id);
       if (idempotency) {
-        this.db.prepare("INSERT INTO native_idempotency VALUES(?,?,?)")
-          .run(idempotency.requestId, idempotency.target, JSON.stringify(idempotency));
+        this.recordIdempotency(idempotency);
       }
+      onCommit?.();
+      this.record(projectId, branch);
       this.beforeCommit?.();
-      this.db.exec("COMMIT");
       return next;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    });
   }
 
   /** Move a branch head without creating a revision, for undo and redo. */
@@ -300,38 +306,30 @@ export class NativeProjectStore {
     redo: readonly string[],
     update: Partial<NativeProject> = {},
   ): NativeProject {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.transaction(() => {
       const next = this.advance(projectId, expectedVersion, update);
       this.db.prepare("UPDATE native_branches SET doc=? WHERE id=?").run(JSON.stringify(branch), branch.id);
       this.db.prepare("UPDATE native_projects SET updated=?, doc=? WHERE id=?")
         .run(next.updatedAt, JSON.stringify(next), projectId);
       this.db.prepare("INSERT INTO native_redo VALUES(?,?) ON CONFLICT(branch) DO UPDATE SET doc=excluded.doc")
         .run(branch.id, JSON.stringify([...redo]));
+      this.record(projectId, branch);
       this.beforeCommit?.();
-      this.db.exec("COMMIT");
       return next;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    });
   }
 
   /** Add a branch without changing the active one. */
   addBranch(projectId: string, expectedVersion: number, branch: NativeBranch): NativeProject {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.transaction(() => {
       const next = this.advance(projectId, expectedVersion, {});
       this.db.prepare("INSERT INTO native_branches VALUES(?,?,?)").run(branch.id, projectId, JSON.stringify(branch));
       this.db.prepare("UPDATE native_projects SET updated=?, doc=? WHERE id=?")
         .run(next.updatedAt, JSON.stringify(next), projectId);
+      this.record(projectId, branch);
       this.beforeCommit?.();
-      this.db.exec("COMMIT");
       return next;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    });
   }
 
   view(project: NativeProject): NativeProjectView {

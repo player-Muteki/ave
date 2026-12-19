@@ -9,6 +9,7 @@
  */
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ContentAddressedStore } from "@ave/cas";
@@ -160,6 +161,49 @@ describe("a candidate never touches the working version", () => {
   });
 });
 
+describe("candidate request replay", () => {
+  it("returns the original diff for a real edit and preserves a distinct no-op result", async () => {
+    const view = await createProject();
+    const { candidate } = await opened.service.createCandidate(view.project.id, 1, "A");
+    const first = await opened.service.editCandidate({
+      project: view.project.id, candidate: candidate.id, requestId: "real-edit",
+      expectedVersion: 1, label: "移动字幕", operations: moveCaption([68, 96]),
+    });
+    expect(first.apply.diff.length).toBeGreaterThan(0);
+    const replayed = await opened.service.editCandidate({
+      project: view.project.id, candidate: candidate.id, requestId: "real-edit",
+      expectedVersion: 2, label: "移动字幕", operations: moveCaption([68, 96]),
+    });
+    expect(replayed.replayed).toBe(true);
+    expect(replayed.apply).toEqual(first.apply);
+    expect(replayed.candidate.version).toBe(2);
+
+    const noop = await opened.service.editCandidate({
+      project: view.project.id, candidate: candidate.id, requestId: "no-op",
+      expectedVersion: 2, operations: moveCaption([68, 96]),
+    });
+    expect(noop.replayed).toBe(false);
+    expect(noop.apply.diff).toEqual([]);
+    expect(noop.candidate.version).toBe(2);
+    const noopReplay = await opened.service.editCandidate({
+      project: view.project.id, candidate: candidate.id, requestId: "no-op",
+      expectedVersion: 2, operations: moveCaption([68, 96]),
+    });
+    expect(noopReplay.replayed).toBe(true);
+    expect(noopReplay.apply.diff).toEqual([]);
+    const realAgain = await opened.service.editCandidate({
+      project: view.project.id, candidate: candidate.id, requestId: "real-edit",
+      expectedVersion: 2, label: "移动字幕", operations: moveCaption([68, 96]),
+    });
+    expect(realAgain.apply).toEqual(first.apply);
+    expect(realAgain.candidate.version).toBe(2);
+    await expect(opened.service.editCandidate({
+      project: view.project.id, candidate: candidate.id, requestId: "real-edit",
+      expectedVersion: 2, label: "另一个标签", operations: moveCaption([68, 96]),
+    })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+  });
+});
+
 describe("staleness", () => {
   it("reports a candidate as current while the working version has not moved", async () => {
     const view = await createProject();
@@ -213,6 +257,29 @@ describe("staleness", () => {
 });
 
 describe("adoption", () => {
+  it("P1-04 rolls back a failed adoption and consumes a successful retry once", async () => {
+    const view = await createProject();
+    const { candidate } = await opened.service.createCandidate(view.project.id, 1, "A");
+    const db = new DatabaseSync(join(root, "ave.sqlite"));
+    try {
+      db.exec("CREATE TRIGGER interrupt_adoption BEFORE UPDATE ON native_candidates BEGIN SELECT RAISE(ABORT, 'interrupted'); END");
+      const adopt = () => opened.service.adoptCandidate(view.project.id, candidate.id, 1, "adoption");
+      await expect(adopt()).rejects.toThrow("interrupted");
+      opened.lease.release();
+      opened = NativeProjectService.open(root, cas);
+      expect((await opened.service.get(view.project.id)).head.id).toBe(view.head.id);
+      expect(opened.service.listCandidates(view.project.id)[0]?.status).toBe("open");
+      db.exec("DROP TRIGGER interrupt_adoption");
+      const adopted = await adopt();
+      const retried = await adopt();
+      expect(retried.view.head.id).toBe(adopted.view.head.id);
+      expect(retried.view.project.version).toBe(2);
+      expect(retried.candidate.status).toBe("adopted");
+    } finally {
+      db.close();
+    }
+  });
+
   it("produces a revision parented on the working version", async () => {
     const view = await createProject();
     const { candidate } = await opened.service.createCandidate(view.project.id, 1, "A");

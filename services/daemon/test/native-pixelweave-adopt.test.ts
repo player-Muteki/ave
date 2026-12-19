@@ -10,6 +10,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { deflateSync } from "node:zlib";
 import { ContentAddressedStore, sha256Bytes } from "@ave/cas";
@@ -18,8 +20,10 @@ import { registerMedia } from "../src/native/media-entry.js";
 import { probeCapabilities } from "../src/native/pixelweave.js";
 import { runJob, verifyRegions } from "../src/native/pixelweave-job.js";
 import { Staging } from "../src/native/staging.js";
+import { binaries } from "../src/runtime.js";
 
-const EXECUTABLE = process.env.AVE_PIXELWEAVE ?? "/home/kys/code/pixelweave/build/pixelweave";
+const EXECUTABLE = process.env.AVE_PIXELWEAVE ??
+  fileURLToPath(new URL("../../../../pixelweave/build/pixelweave", import.meta.url));
 const WIDTH = 64;
 const HEIGHT = 48;
 const AUTHORIZED = { x: 16, y: 12, width: 32, height: 24 };
@@ -87,6 +91,14 @@ afterEach(async () => {
   while (directories.length) await rm(directories.pop()!, { recursive: true, force: true });
 });
 
+/** Real jobs are reported as blocked when the optional sibling is unavailable. */
+const itIf = (name: string, body: () => void | Promise<void>, timeout?: number) =>
+  it(name, async ({ skip }) => {
+    if (process.env.AVE_PIXELWEAVE) expect(capabilities, capabilities.reason).toMatchObject({ available: true });
+    if (!capabilities.available) skip(capabilities.reason ?? "没有可用的 Pixelweave");
+    await body();
+  }, timeout);
+
 function projectSnapshot(assetSha256: string) {
   return {
     format: "ave",
@@ -129,8 +141,25 @@ async function fixtures() {
   return { source, mask, protect };
 }
 
+function decodeFirstFrame(file: string): Buffer {
+  return execFileSync(binaries.ffmpeg, [
+    "-nostdin", "-v", "error", "-i", file, "-frames:v", "1",
+    "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+  ], { maxBuffer: 16 * 1024 * 1024, timeout: 120_000 });
+}
+
+async function renderFirstFrame(project: string, revision: string): Promise<Buffer> {
+  const pending = await opened.service.requestExport({ project, revision, format: "lossless", range: [0, 1] });
+  const output = await opened.service.approveExport({ project, digest: pending.digest, allow: true });
+  if (!output) throw new Error("expected an approved delivery");
+  return decodeFirstFrame(cas.pathFor(output.blob));
+}
+
+const inRegion = (x: number, y: number, region: typeof AUTHORIZED) =>
+  x >= region.x && x < region.x + region.width && y >= region.y && y < region.y + region.height;
+
 describe("adopting a verified result", () => {
-  it("places a layer on a candidate and never touches the working timeline", async () => {
+  itIf("places a layer on a candidate and never touches the working timeline", async () => {
     const { source, mask, protect } = await fixtures();
     const asset = await registerMedia(cas, source, { id: "A", mediaType: "image/png" });
     const view = await opened.service.create({ name: "图层", snapshot: projectSnapshot(asset.sha256) });
@@ -160,18 +189,24 @@ describe("adopting a verified result", () => {
     const bytes = await readFile(edited);
     const blob = await cas.putBytes(bytes, "image/png");
 
-    // The layer is placed with an ordinary native operation, on the candidate.
+    // The verified bytes and the layer placement are one atomic candidate batch.
     const placed = await opened.service.editCandidate({
       project: view.project.id,
       candidate: candidate.id,
       requestId: "place-1",
       expectedVersion: 1,
       operations: [{
+        op: "asset.bind",
+        assetId: "overlay-edited",
+        sha256: blob.sha256,
+        videoTimeBase: [1, 25],
+        geometry: { codedSize: [WIDTH, HEIGHT], rotation: 0, pixelAspect: [1, 1] },
+      }, {
         op: "layer.place",
         layerId: "mark-1",
         trackId: "graphics",
         frames: [0, 100],
-        assetId: "overlay",
+        assetId: "overlay-edited",
         sourceRevision: view.head.id,
         sourceFrame: 0,
         sourceBounds: [0, 0, WIDTH, HEIGHT],
@@ -191,8 +226,9 @@ describe("adopting a verified result", () => {
     const candidateSnapshot = await opened.service.candidateSnapshot(view.project.id, candidate.id);
     const layers = candidateSnapshot.sequence.tracks.flatMap(t => (t.kind === "graphic" ? t.layers : []));
     expect(layers).toHaveLength(1);
-    expect(layers[0]!.source!.assetId).toBe("overlay");
-    expect(blob.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(layers[0]!.source!.assetId).toBe("overlay-edited");
+    expect(candidateSnapshot.assets.find(asset => asset.id === "overlay-edited")?.sha256).toBe(blob.sha256);
+    expect(blob.sha256).not.toBe(asset.sha256);
   }, 180_000);
 
   it("an adopted layer survives after the adapter is gone", async () => {
@@ -228,6 +264,91 @@ describe("adopting a verified result", () => {
     reopened.lease.release();
   }, 180_000);
 
+  it("P5-03 binds the edited asset and renders its pixels after adoption and restart", async () => {
+    const { source } = await fixtures();
+    const original = await registerMedia(cas, source, { id: "A", mediaType: "image/png" });
+    const view = await opened.service.create({ name: "精修成片", snapshot: projectSnapshot(original.sha256) });
+    const before = await renderFirstFrame(view.project.id, view.head.id);
+    const { candidate } = await opened.service.createCandidate(view.project.id, 1, "精修");
+
+    const editedFile = join(root, "edited.png");
+    await writeFile(editedFile, png(WIDTH, HEIGHT, (x, y) => {
+      if (x >= 18 && x < 38 && y >= 14 && y < 30 && !inRegion(x, y, PROTECTED)) {
+        return [255, 0, 0] as [number, number, number];
+      }
+      return [(x * 4) & 255, (y * 5) & 255, 128] as [number, number, number];
+    }));
+    const edited = await registerMedia(cas, editedFile, { id: "overlay-edited", mediaType: "image/png" });
+    const placed = await opened.service.editCandidate({
+      project: view.project.id,
+      candidate: candidate.id,
+      requestId: "bind-and-place-1",
+      expectedVersion: 1,
+      operations: [{
+        op: "asset.bind",
+        assetId: edited.id,
+        sha256: edited.sha256,
+        videoTimeBase: [1, 25],
+        geometry: { codedSize: [WIDTH, HEIGHT], rotation: 0, pixelAspect: [1, 1] },
+      }, {
+        op: "layer.place",
+        layerId: "mark-edited",
+        trackId: "graphics",
+        frames: [0, 100],
+        assetId: edited.id,
+        sourceRevision: view.head.id,
+        sourceFrame: 0,
+        sourceBounds: [0, 0, WIDTH, HEIGHT],
+      }],
+    });
+    expect(placed.candidate.version).toBe(2);
+    expect((await opened.service.get(view.project.id)).project.version).toBe(1);
+
+    const adopted = await opened.service.adoptCandidate(view.project.id, candidate.id, 1, "adopt-p5-03");
+    expect(adopted.view.project.version).toBe(2);
+    opened.lease.release();
+    opened = NativeProjectService.open(root, cas);
+    const snapshot = await opened.service.snapshot(view.project.id, adopted.view.head.id);
+    expect(snapshot.assets.find(asset => asset.id === edited.id)?.sha256).toBe(edited.sha256);
+    expect(snapshot.assets.find(asset => asset.id === edited.id)?.sha256).not.toBe(original.sha256);
+    const layer = snapshot.sequence.tracks.flatMap(track => track.kind === "graphic" ? track.layers : [])
+      .find(layer => layer.id === "mark-edited");
+    expect(layer?.source?.assetId).toBe(edited.id);
+
+    const after = await renderFirstFrame(view.project.id, adopted.view.head.id);
+    const expected = decodeFirstFrame(editedFile);
+    let authorizedChanged = false;
+    let outsideChanged = false;
+    let protectedChanged = false;
+    let differentFromEdited = 0;
+    let maxDelta = 0;
+    let firstDifference = "none";
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < WIDTH; x++) {
+        const offset = (y * WIDTH + x) * 3;
+        const changed = !before.subarray(offset, offset + 3).equals(after.subarray(offset, offset + 3));
+        if (changed) {
+          if (inRegion(x, y, PROTECTED)) protectedChanged = true;
+          else if (!inRegion(x, y, AUTHORIZED)) outsideChanged = true;
+          else authorizedChanged = true;
+        }
+        if (!after.subarray(offset, offset + 3).equals(expected.subarray(offset, offset + 3))) {
+          differentFromEdited += 1;
+          for (let channel = 0; channel < 3; channel++) {
+            maxDelta = Math.max(maxDelta, Math.abs(after[offset + channel]! - expected[offset + channel]!));
+          }
+          if (firstDifference === "none") {
+            firstDifference = `${x},${y}: after=${[...after.subarray(offset, offset + 3)]} expected=${[...expected.subarray(offset, offset + 3)]}`;
+          }
+        }
+      }
+    }
+    expect({ authorizedChanged, outsideChanged, protectedChanged, differentFromEdited, maxDelta, firstDifference }).toEqual({
+      authorizedChanged: true, outsideChanged: false, protectedChanged: false,
+      differentFromEdited: 0, maxDelta: 0, firstDifference: "none",
+    });
+  }, 180_000);
+
   it("refuses a layer whose asset is not in the project", async () => {
     const { source } = await fixtures();
     const asset = await registerMedia(cas, source, { id: "A", mediaType: "image/png" });
@@ -256,7 +377,7 @@ describe("adopting a verified result", () => {
     })).rejects.toThrow();
   }, 120_000);
 
-  it("an unreferenced result is collectable, not leaked", async () => {
+  itIf("an unreferenced result is collectable, not leaked", async () => {
     const { source, mask, protect } = await fixtures();
     const asset = await registerMedia(cas, source, { id: "A", mediaType: "image/png" });
     const view = await opened.service.create({ name: "图层", snapshot: projectSnapshot(asset.sha256) });

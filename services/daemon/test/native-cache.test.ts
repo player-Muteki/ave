@@ -13,6 +13,9 @@ import { ContentAddressedStore, sha256Bytes } from "@ave/cas";
 import { PresentationIndex, Ratio, parseSnapshot, type FrameSpan } from "@ave/project-model";
 import { plan, type RenderPlan } from "@ave/ave-engine";
 import { RenderCache, cacheKey } from "../src/native/cache.js";
+import { studio } from "./fixture.js";
+import { registerMedia } from "../src/native/media-entry.js";
+import { testClip } from "./media-fixture.js";
 
 const directories: string[] = [];
 let root: string;
@@ -164,6 +167,19 @@ describe("a hit is verified, not trusted", () => {
     expect(await cache.lookup({ plan: renderPlan(), resources: [source], specification: "proxy" })).toBeUndefined();
     expect(cache.statistics.rejected).toBe(1);
   });
+
+  it("rejects a legacy entry that has no audio-tail evidence", async () => {
+    const source = await resource("source bytes");
+    const blob = await result("rendered");
+    const entry = await cache.store({ plan: renderPlan(), resources: [source], specification: "proxy" }, blob);
+    const { readFile, writeFile: write } = await import("node:fs/promises");
+    const file = join(root, "cache", entry.key + ".json");
+    const legacy = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+    delete legacy.audioAdjustments;
+    await write(file, JSON.stringify(legacy));
+    expect(await cache.lookup({ plan: renderPlan(), resources: [source], specification: "proxy" })).toBeUndefined();
+    expect(cache.statistics.rejected).toBe(1);
+  });
 });
 
 describe("the cache is derived data", () => {
@@ -186,4 +202,54 @@ describe("the cache is derived data", () => {
     const bytes = await (await import("node:fs/promises")).readFile(cas.pathFor({ sha256: source }));
     expect(sha256Bytes(bytes)).toBe(source);
   });
+});
+
+describe("the production Studio cache", () => {
+  it("P6-04 renders once, hits once and reauthorizes the hit", async () => {
+    const s = await studio();
+    const asset = await registerMedia(s.cas, await testClip(s.root), { id: "A", mediaType: "video/mp4" });
+    expect(asset.videoTimeBase).toEqual([1, 24000]);
+    const view = await s.native.create({
+      name: "生产缓存",
+      snapshot: {
+        format: "ave", schemaVersion: 1,
+        assets: [{
+          id: "A", sha256: asset.sha256, videoTimeBase: asset.videoTimeBase,
+          audioRate: asset.audioRate, geometry: asset.geometry,
+        }],
+        fonts: [],
+        sequence: {
+          id: "seq", size: [320, 180], fps: [24000, 1001], audioRate: 48000,
+          tracks: [{
+            id: "main", kind: "linked-av",
+            // One 24000/1001 output frame is exactly 1001 ticks at 1/24000.
+            // Time-base conversion is not a 1001x user retime.
+            clips: [{ id: "take", assetId: "A", sourcePts: [0, 1001], frames: [0, 1] }],
+          }],
+        },
+        constraints: [], annotations: [],
+      },
+    });
+    const deliver = async (requestId: string, authorize?: () => void) => {
+      const pending = await s.native.requestExport({
+        project: view.project.id, revision: view.head.id, format: "h264", burnCaptions: false, requestId,
+      });
+      return s.native.approveExport({
+        project: view.project.id, digest: pending.digest, allow: true,
+        ...(authorize ? { authorize } : {}),
+      });
+    };
+
+    const first = await deliver("cache-1");
+    expect(first?.qa.decodedFrames).toBe(1);
+    expect(s.native.renderCacheStatistics).toMatchObject({ hits: 0, misses: 1, stored: 1 });
+    let checks = 0;
+    const second = await deliver("cache-2", () => { checks += 1; });
+    expect(second?.blob.sha256).toBe(first?.blob.sha256);
+    expect(first?.audioAdjustments.length).toBeGreaterThan(0);
+    expect(second?.audioAdjustments).toEqual(first?.audioAdjustments);
+    expect(s.native.renderCacheStatistics).toMatchObject({ hits: 1, misses: 1, stored: 1 });
+    // Check at approval, after the cache lookup, and again before publication.
+    expect(checks).toBe(3);
+  }, 180_000);
 });

@@ -12,13 +12,32 @@
  * identifiers.
  */
 import { z } from "zod";
-import { ExactIntegerSchema, IdentifierSchema, IntervalSchema, RatioSchema } from "@ave/project-model";
+import {
+  ColorSchema,
+  ExactIntegerSchema,
+  GeometrySchema,
+  IdentifierSchema,
+  IntervalSchema,
+  RatioSchema,
+  Sha256Schema,
+} from "@ave/project-model";
 
 const clipRef = z.strictObject({ clipId: IdentifierSchema });
 const newClipId = IdentifierSchema.optional();
 
 /** Reference an existing clip. */
 export const ClipRefSchema = clipRef;
+
+export const AssetBindOperationSchema = z.strictObject({
+  op: z.literal("asset.bind"),
+  assetId: IdentifierSchema,
+  sha256: Sha256Schema,
+  videoTimeBase: RatioSchema.optional(),
+  audioRate: z.int().positive().optional(),
+  audioChannels: z.int().positive().optional(),
+  geometry: GeometrySchema.optional(),
+  color: ColorSchema.optional(),
+});
 
 export const PlaceOperationSchema = z.strictObject({
   op: z.literal("clip.place"),
@@ -79,6 +98,9 @@ export const TransformOperationSchema = z.strictObject({
   clipId: IdentifierSchema,
   scale: RatioSchema.optional(),
   opacity: RatioSchema.optional(),
+  anchor: RatioSchema.optional(),
+  /** Only the default fit is executable in this version; native/fill are refused. */
+  fitMode: z.literal("fit").optional(),
 });
 
 export const CaptionAddOperationSchema = z.strictObject({
@@ -161,6 +183,7 @@ export const GainOperationSchema = z.strictObject({
 });
 
 export const OperationSchema = z.discriminatedUnion("op", [
+  AssetBindOperationSchema,
   PlaceOperationSchema,
   TrimOperationSchema,
   SplitOperationSchema,

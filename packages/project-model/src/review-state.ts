@@ -11,7 +11,14 @@
  * a model saying the picture is good.
  */
 import { z } from "zod";
-import { supports, openFindings, type Evidence, type Finding } from "./evidence.js";
+import {
+  ClaimSchema,
+  openFindings,
+  supports,
+  supportsFinding,
+  type Evidence,
+  type Finding,
+} from "./evidence.js";
 
 export const ReviewOutcomeSchema = z.enum(["continue", "reject", "ask_human", "budget_exhausted"]);
 export type ReviewOutcome = z.infer<typeof ReviewOutcomeSchema>;
@@ -26,6 +33,10 @@ export const ReviewRecordSchema = z.strictObject({
     name: z.string().min(1).max(128),
     passed: z.boolean(),
     detail: z.string().max(4096).optional(),
+    /** The claim this decoder check must prove. Earlier records may omit it, but mayPass cannot pass them. */
+    claim: ClaimSchema.optional(),
+    /** The object the claim and its supporting evidence are about. */
+    subject: z.string().min(1).max(128).optional(),
   })).max(256).default([]),
   /** The evidence gathered, with what each can prove. */
   evidence: z.array(z.string().min(1).max(128)).max(4096).default([]),
@@ -83,11 +94,11 @@ export function stopReport(
   const missing: { claim: string; reason: string }[] = [];
   for (const finding of open) {
     const [start, end] = finding.frames;
-    const motion = supports(evidence, { kind: "motion", range: [start, end] }, record.revision);
-    if (!motion.satisfied) {
+    const resolution = supportsFinding(finding, record.revision, evidence);
+    if (!resolution.satisfied) {
       missing.push({
         claim: `对象 ${finding.subject} 在 [${start},${end}) 的问题是否已解决`,
-        reason: motion.reason ?? "证据不足",
+        reason: resolution.reason ?? "证据不足",
       });
     }
   }
@@ -120,12 +131,42 @@ export function stopReport(
 /**
  * Whether a review may be treated as passing.
  *
- * Only an explicit continue, with no open findings and no decoder check
- * failing, counts. Stopping for budget or asking a person is never a pass, and
- * a model's judgement alone never makes one.
+ * A pass needs an explicit continue, at least one successful decoder check,
+ * and non-empty cited evidence. Every check must name its claim and subject,
+ * and the cited current-revision evidence must prove that claim. Findings are
+ * evaluated against the same cited set, so an uncited observation cannot clear
+ * one. Stopping for budget or asking a person is never a pass, and a model's
+ * judgement alone never makes one.
  */
 export function mayPass(record: ReviewRecord, findings: readonly Finding[], evidence: readonly Evidence[]): boolean {
   if (record.outcome !== "continue") return false;
-  if (record.checks.some(check => !check.passed)) return false;
-  return openFindings(findings, record.revision, evidence).length === 0;
+  if (!Array.isArray(record.checks) || !record.checks.length ||
+      !Array.isArray(record.evidence) || !record.evidence.length) return false;
+  if (record.checks.some(check => check.passed !== true || !check.claim || !check.subject)) return false;
+
+  // IDs are capabilities to specific observations, not just decorative
+  // references. Ambiguous, dangling, or stale citations fail closed.
+  const byId = new Map<string, Evidence>();
+  for (const item of evidence) {
+    if (byId.has(item.id)) return false;
+    byId.set(item.id, item);
+  }
+  const cited: Evidence[] = [];
+  const citedIds = new Set<string>();
+  for (const id of record.evidence) {
+    if (citedIds.has(id)) return false;
+    citedIds.add(id);
+    const item = byId.get(id);
+    if (!item || item.revision !== record.revision) return false;
+    cited.push(item);
+  }
+
+  for (const check of record.checks) {
+    const parsedClaim = ClaimSchema.safeParse(check.claim);
+    if (!parsedClaim.success) return false;
+    const relevant = cited.filter(item => item.subject === check.subject);
+    if (!supports(relevant, parsedClaim.data, record.revision).satisfied) return false;
+  }
+
+  return openFindings(findings, record.revision, cited).length === 0;
 }
