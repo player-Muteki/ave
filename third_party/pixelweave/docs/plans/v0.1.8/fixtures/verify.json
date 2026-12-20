@@ -1,0 +1,18 @@
+{
+  "schema": "pixelweave/0.2-draft.2",
+  "project": "demo",
+  "revision": "r0",
+  "candidate": "v2",
+  "authorization": "permit-r0",
+  "diagnostics": {
+    "intent": "repair",
+    "checks": [
+      "copy",
+      "structure",
+      "light",
+      "detail"
+    ],
+    "previewBytes": 524288,
+    "maxFindings": 12
+  }
+}

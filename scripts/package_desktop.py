@@ -171,15 +171,43 @@ def install(app: Path, offline: bool) -> None:
         else:
             copy(notices, target)
     copy(ROOT / "third_party/pi/source.json", app / "licenses/pi/source.json")
+    copy(ROOT / "research/engines.json", app / "research/engines.json")
     (app / "package.json").write_text(json.dumps({
         "name": "ave", "productName": "AVE", "version": VERSION, "type": "module", "main": "apps/desktop/dist/main.js"
     }, indent=2) + "\n", encoding="utf8")
 
 
+def copy_runtime(source: Path, target: Path) -> None:
+    """Copy a verified runtime without following links or packaging caches."""
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError(f"Invalid runtime directory: {source}")
+    if target.exists() or target.is_symlink():
+        raise ValueError(f"Refusing to overwrite runtime: {target}")
+    for path in source.rglob("*"):
+        relative = path.relative_to(source)
+        if path.is_symlink():
+            raise ValueError(f"Refusing indirect runtime file: {path}")
+        if path.is_dir():
+            (target / relative).mkdir(parents=True, exist_ok=True)
+        elif path.is_file():
+            if "__pycache__" in path.parts or path.suffix in {".pyc", ".pyo"}:
+                raise ValueError(f"Generated Python file in runtime: {path}")
+            copy(path, target / relative)
+
+
+def add_pixelweave(tools: Path, dest: Path) -> None:
+    source = tools / f"pixelweave-{engines.PW}"
+    target = dest / f"pixelweave-{engines.PW}"
+    engines.verify_pixelweave(source)
+    copy_runtime(source, target)
+    engines.verify_pixelweave(target)
+
+
 def add_engines(tools: Path, dest: Path) -> None:
     dest.mkdir()
-    # Stage only the AVE guard and the verified media tools.
+    # Stage only the AVE guard and verified, daemon-owned media tools.
     engines.guard(dest, False)
+    add_pixelweave(tools, dest)
     source, target = tools / f"ffmpeg-{AV}", dest / f"ffmpeg-{AV}"
     engines.verify_av(source)
     reference = next(r for r in json.loads(engines.REFERENCE_FILE.read_bytes())["references"]
@@ -249,8 +277,9 @@ def debian(tree: Path, target: Path, dest: Path) -> Path:
     glibc = glibc_minimum(run(require("readelf"), "--version-info", *binaries, output=True))
     if not glibc:
         raise ValueError("Unrecognized Linux binaries")
-    # Electron loads X11 input and the graphics backend at runtime. These
-    # libraries are invisible to the ELF dependency scan.
+    # Electron loads X11 input and the graphics backend at runtime. Pixelweave
+    # also uses system dynamic libraries (and dlopens libturbojpeg); none of
+    # these is claimed as a statically embedded dependency.
     (control / "control").write_text(
         f"Package: ave\nVersion: {VERSION}\nArchitecture: {arch}\nSection: video\nPriority: optional\n"
         "Maintainer: AVE Developers\n"
@@ -258,7 +287,9 @@ def debian(tree: Path, target: Path, dest: Path) -> Path:
         "libnss3, libgbm1, libxss1, libx11-6, libxkbcommon0, libdrm2, libxrandr2, libxdamage1, "
         "libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0, libvulkan1, libegl1, "
         "mesa-vulkan-drivers | vulkan-icd | libgl1-mesa-dri, "
-        "libxcomposite1, libxfixes3, libxcb1, libxext6, libdbus-1-3, libsecret-1-0, libstdc++6, libgcc-s1\n"
+        "libxcomposite1, libxfixes3, libxcb1, libxext6, libdbus-1-3, libsecret-1-0, libstdc++6, libgcc-s1, "
+        "librsvg2-2, libcairo2, libpng16-16t64 | libpng16-16, libjpeg-turbo8 | libjpeg62-turbo, "
+        "libturbojpeg0, zlib1g, libxml2-16 | libxml2, libdeflate0, libssl3t64 | libssl3\n"
         "Description: AVE local video editing and review workstation\n")
     desktop = tree / "usr/share/applications"
     desktop.mkdir(parents=True)

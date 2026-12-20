@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "upstream": {
+    "url": "https://github.com/player-Muteki/pixelweave.git",
+    "version": "0.4.1",
+    "commit": "9f74f0cea0bfd64042aac03c3362f8c8632ca6f4",
+    "archiveSha256": "e6a0d3c3f2d58b5c100fcb213d7b480e12ba485aadd5a3b3c67599ce156c006f"
+  },
+  "packageVersion": "0.4.1-ave.1",
+  "packages": [
+    {
+      "name": "pixelweave",
+      "directory": ".",
+      "build": "cmake",
+      "contract": "pixelweave/direct-edit/0.4"
+    }
+  ],
+  "dependencies": [
+    {
+      "name": "nlohmann_json",
+      "version": "3.12.0",
+      "origin": "Python package nlohmann_json==3.12.0 (upstream CI build dependency)",
+      "path": "vendor/nlohmann_json/include",
+      "license": "vendor/nlohmann_json/LICENSE.MIT",
+      "files": 46,
+      "treeSha256": "d5f47c679a8287d176d2c319c1b609d4aec8324c4e0f4f3a6942e1ef954d6069",
+      "treeHashAlgorithm": "SHA-256 over each sorted relative path, NUL, then file bytes"
+    }
+  ],
+  "build": {
+    "minimumCMake": "3.20",
+    "cppStandard": "C++20",
+    "generator": "Ninja",
+    "buildType": "Release",
+    "jobs": 2,
+    "versionSuffix": "-ave.1"
+  },
+  "runtime": {
+    "binary": "pixelweave",
+    "resourceDirectory": "share/pixelweave"
+  },
+  "closure": {
+    "hashedFiles": 276,
+    "treeSha256": "d9a95a97cd4c95127deea0858db833ec02674b942be4379e8fcfdfeb4671b5d4",
+    "treeHashAlgorithm": "SHA-256 over each sorted relative path, NUL, then file bytes; source.json excluded",
+    "upstreamDerivedFiles": 228,
+    "restoredTestFixtures": 18,
+    "included": [
+      "CMakeLists.txt",
+      "packaging.cmake",
+      "LICENSE",
+      "README.md",
+      "src",
+      "schema",
+      "tests",
+      "tools",
+      "docs",
+      "docs/plans/*/fixtures/*.json"
+    ],
+    "excluded": [
+      ".github",
+      "examples",
+      "docs/plans/**/*.md",
+      "docs/*.csv",
+      "build",
+      "out",
+      "__pycache__",
+      "*.pyc"
+    ]
+  }
+}

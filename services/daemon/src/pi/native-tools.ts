@@ -27,7 +27,7 @@ import { sequenceFrames } from "@ave/project-model";
 import { scratchRoot, skillPath, type Scratch } from "./scratch.js";
 
 /** Controlled native adapters, kept separate from the opt-in Scratch built-ins. */
-export const NATIVE_TOOLS = ["native_inspect", "native_edit"] as const;
+export const NATIVE_TOOLS = ["native_inspect", "native_edit", "native_pixelweave"] as const;
 export const NATIVE_BUILTIN_TOOLS = ["read", "bash", "edit", "write"] as const;
 export const NATIVE_SESSION_TOOLS = [...NATIVE_BUILTIN_TOOLS, ...NATIVE_TOOLS] as const;
 
@@ -64,6 +64,38 @@ const FrameRange = Type.Object({
   end: Type.Integer({ minimum: 1 }),
 });
 
+const PixelRegion = Type.Object({
+  x: Type.Integer({ minimum: 0, maximum: 1024 }),
+  y: Type.Integer({ minimum: 0, maximum: 1024 }),
+  width: Type.Integer({ minimum: 0, maximum: 1024 }),
+  height: Type.Integer({ minimum: 0, maximum: 1024 }),
+}, { additionalProperties: false });
+const PixelBounds = Type.Object({
+  x: Type.Integer({ minimum: 0, maximum: 1024 }),
+  y: Type.Integer({ minimum: 0, maximum: 1024 }),
+  width: Type.Integer({ minimum: 1, maximum: 1024 }),
+  height: Type.Integer({ minimum: 1, maximum: 1024 }),
+}, { additionalProperties: false });
+const PixelObserve = Type.Object({
+  crop: Type.Optional(Type.Array(Type.Integer({ minimum: 0, maximum: 1024 }), { minItems: 4, maxItems: 4 })),
+  zoom: Type.Optional(Type.Number({ minimum: 1, maximum: 4 })),
+  sampleMetrics: Type.Optional(Type.Boolean()),
+  includePixels: Type.Optional(Type.Literal(false)),
+  returnInlineImage: Type.Optional(Type.Literal(false)),
+}, { additionalProperties: false });
+const PixelChange = Type.Object({
+  id: Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$" }),
+  kind: Type.Literal("vector"),
+  guide: Type.Object({
+    svg: Type.String({ minLength: 1, maxLength: 262144 }),
+    opacity: Type.Number({ minimum: 0, maximum: 1 }),
+    featherPx: Type.Optional(Type.Number({ minimum: 0, maximum: 32 })),
+    matchCamera: Type.Optional(Type.Boolean()),
+  }, { additionalProperties: false }),
+}, { additionalProperties: false });
+const pixelSha256 = { pattern: "^[a-f0-9]{64}$" } as const;
+const pixelRequestId = { minLength: 1, maxLength: 96, pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$" } as const;
+
 /**
  * Register the native tools.
  *
@@ -83,8 +115,10 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
   }
 
   const builtin = (name: string) => (NATIVE_BUILTIN_TOOLS as readonly string[]).includes(name);
-  /** Reads never mutate the candidate or scratch. Everything else is refused in plan mode. */
-  const readOnly = (name: string) => name === "native_inspect" || name === "read";
+  /** Only observation is read-only within the Pixelweave adapter. */
+  const readOnly = (name: string, input: unknown) =>
+    name === "native_inspect" || name === "read" ||
+    (name === "native_pixelweave" && (input as { action?: unknown })?.action === "observe");
 
   pi.on("tool_call", event => {
     try {
@@ -93,7 +127,7 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
       }
       // "Plan only" mode reads and proposes. It never writes a project, a
       // candidate or a file, whatever the tool could otherwise do.
-      if (ctx.mode === "plan" && !readOnly(event.toolName)) {
+      if (ctx.mode === "plan" && !readOnly(event.toolName, event.input)) {
         editorFailure("PERMISSION_DENIED", "只出方案模式禁止修改工程、候选或文件");
       }
       if (builtin(event.toolName)) {
@@ -102,7 +136,7 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
       }
       // A native edit must name the assigned candidate. Pi cannot reach the
       // working version, another candidate, or a candidate it was not given.
-      if (event.toolName === "native_edit") {
+      if (event.toolName === "native_edit" || event.toolName === "native_pixelweave") {
         const input = event.input as { candidate?: unknown };
         if (input.candidate !== ctx.candidateId) {
           editorFailure("PERMISSION_DENIED", "只能修改本轮被分配的候选");
@@ -361,6 +395,145 @@ export function registerNativeTools(pi: ExtensionAPI, ctx: NativeToolContext) {
         next: status.stale
           ? "The working version moved. Report the conflicts to the user; your candidate does not apply to it any more."
           : "Inspect the affected ranges, then report what you saw.",
+      });
+    },
+  });
+
+  pi.registerTool({
+    name: "native_pixelweave",
+    label: "PixelWeave 精修",
+    description:
+      "Controlled access to the private PixelWeave 0.4.1-ave.1 runtime; never accepts a host path or executable. " +
+      "action=observe is read-only and allowed in plan mode. action=prepare creates an owner-approval digest without changing the candidate; Pi cannot commit. " +
+      "action=convert converts a project PNG to lossless spans SVG and binds only the asset to the assigned candidate. " +
+      "action=render renders a candidate SVG to PNG, audits it against an independent project PNG reference, and binds only the asset. " +
+      "Edit prepare accepts one verified vector change batch on frame 0, with explicit authorized/protected regions, opacity, featherPx (0..32), and matchCamera. Maximum side: 1024. " +
+      "Owner commit mandatory-runs verify and project audit; render mandatory-runs standalone audit. Reports are sanitized and bounded.",
+    parameters: Type.Object({
+      action: Type.Union([
+        Type.Literal("observe"), Type.Literal("prepare"),
+        Type.Literal("convert"), Type.Literal("render"),
+      ]),
+      candidate: Type.String(),
+      requestId: Type.Optional(Type.String(pixelRequestId)),
+      sourceSha256: Type.String(pixelSha256),
+      referenceSha256: Type.Optional(Type.String(pixelSha256)),
+      observe: Type.Optional(PixelObserve),
+      frame: Type.Optional(Type.Integer({ minimum: 0, maximum: 0 })),
+      bounds: Type.Optional(PixelBounds),
+      protect: Type.Optional(PixelRegion),
+      frames: Type.Optional(Type.Array(Type.Integer({ minimum: 0 }), { minItems: 2, maxItems: 2 })),
+      trackId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+      intent: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
+      changes: Type.Optional(Type.Array(PixelChange, { minItems: 1, maxItems: 16 })),
+      precision: Type.Optional(Type.Literal("srgb8-derived")),
+    }, { additionalProperties: false }),
+    async execute(_id, input, signal) {
+      const action = input.action;
+      if (ctx.mode === "plan" && action !== "observe") {
+        editorFailure("PERMISSION_DENIED", "只出方案模式只能 observe，禁止 PixelWeave 写操作");
+      }
+      if (input.candidate !== ctx.candidateId) {
+        editorFailure("PERMISSION_DENIED", "只能操作本轮被分配的候选");
+      }
+      const common = ["action", "candidate", "sourceSha256"];
+      const allowed = action === "observe" ? [...common, "observe"]
+        : action === "prepare" ? [...common, "requestId", "observe", "frame", "bounds", "protect", "frames", "trackId", "intent", "changes", "precision"]
+          : action === "convert" ? [...common, "requestId"]
+            : [...common, "requestId", "referenceSha256"];
+      if (Object.keys(input).some(key => !allowed.includes(key))) {
+        editorFailure("INVALID_ARGUMENT", "该 PixelWeave 动作包含不适用的参数");
+      }
+      const required = (fields: readonly string[]) => {
+        for (const field of fields) {
+          if ((input as unknown as Record<string, unknown>)[field] === undefined) {
+            editorFailure("INVALID_ARGUMENT", `PixelWeave ${action} 缺少 ${field}`);
+          }
+        }
+      };
+      if (action === "observe") required([]);
+      else if (action === "prepare") {
+        required(["requestId", "frame", "bounds", "protect", "frames", "trackId", "intent", "changes"]);
+      } else if (action === "convert") required(["requestId"]);
+      else if (action === "render") required(["requestId", "referenceSha256"]);
+      else editorFailure("INVALID_ARGUMENT", "Pi 不能提交或执行未验收的 PixelWeave 动作");
+      signal?.throwIfAborted();
+      if (action !== "observe" && ctx.budget) {
+        if (ctx.budget.operations < 1) editorFailure("RESOURCE_EXHAUSTED", "本轮 PixelWeave 操作预算不足");
+        ctx.budget.operations -= 1;
+      }
+      const current = ctx.service.getCandidate(ctx.projectId, ctx.candidateId);
+      const revision = ctx.candidateHead ?? current.head;
+      const base = {
+        project: ctx.projectId,
+        candidate: ctx.candidateId,
+        expectedVersion: ctx.candidateVersion,
+        revision,
+        sourceSha256: input.sourceSha256,
+        actor: { device: "pi", role: "pi" as const },
+        signal: signal ?? new AbortController().signal,
+      };
+      const candidateSummary = (candidate: { id: string; version: number; head: string }) => ({
+        id: candidate.id, version: candidate.version, head: candidate.head,
+      });
+
+      if (action === "observe") {
+        const result = await ctx.service.pixelweaveObserveCandidate({
+          ...base,
+          ...(input.observe ? { observe: input.observe } : {}),
+        });
+        return info({
+          candidate: candidateSummary(result.candidate),
+          observe: result.observe,
+          isolated: result.isolated,
+          next: "Read-only observation; the candidate, working version and CAS were not changed.",
+        });
+      }
+      if (action === "prepare") {
+        const result = await ctx.service.pixelweaveEditCandidate({
+          ...base,
+          requestId: input.requestId!,
+          frame: input.frame!,
+          bounds: input.bounds!,
+          protect: input.protect!,
+          frames: input.frames as [number, number],
+          trackId: input.trackId!,
+          intent: input.intent!,
+          changes: input.changes!,
+          ...(input.precision ? { precision: input.precision } : {}),
+          ...(input.observe ? { observe: input.observe } : {}),
+          stage: "prepare",
+        });
+        if (result.stage !== "prepare") editorFailure("WORKER_FAILED", "PixelWeave 返回了错误的准备阶段");
+        return info({
+          stage: result.stage,
+          approvalDigest: result.approvalDigest,
+          ...(result.preview ? { preview: result.preview } : {}),
+          prepared: result.prepared,
+          draft: result.draft,
+          ...(result.observe !== undefined ? { observe: result.observe } : {}),
+          isolated: result.isolated,
+          next: "Pi cannot commit. The owner must approve the same digest through native.pixelweave.commit.",
+        });
+      }
+
+      const result = await ctx.service.pixelweaveMediaTool({
+        ...base,
+        tool: action,
+        requestId: input.requestId!,
+        ...(action === "render" ? { referenceSha256: input.referenceSha256! } : {}),
+      });
+      ctx.candidateVersion = result.candidate.version;
+      ctx.candidateHead = result.candidate.head;
+      return info({
+        tool: result.tool,
+        candidate: candidateSummary(result.candidate),
+        asset: result.asset,
+        report: result.report,
+        ...(result.audit !== undefined ? { audit: result.audit } : {}),
+        ...(result.size ? { size: result.size } : {}),
+        isolated: result.isolated,
+        next: "Only the asset was bound to this candidate; no timeline layer was placed. Inspect it before any native_edit layer.place.",
       });
     },
   });

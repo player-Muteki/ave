@@ -8,11 +8,15 @@ import prepare_engines as engines
 
 
 class EngineTest(unittest.TestCase):
-    def test_version_lock_contains_only_ffmpeg(self) -> None:
+    def test_version_lock_contains_only_pinned_native_engines(self) -> None:
         refs = {r["path"]: r for r in json.loads(engines.REFERENCE_FILE.read_bytes())["references"]}
         lock = json.loads((engines.ROOT / "research/engines.json").read_bytes())
-        self.assertEqual(lock, {"ffmpeg": engines.AV})
+        self.assertEqual(lock, {"ffmpeg": engines.AV, "pixelweave": engines.PW})
         self.assertEqual("n" + engines.AV, refs["references/ffmpeg-upstream"]["tag"])
+        source = json.loads(engines.PW_SOURCE_FILE.read_bytes())
+        self.assertEqual(source["packageVersion"], engines.PW)
+        self.assertEqual(source["upstream"]["version"], engines.PW.split("-ave.", 1)[0])
+        self.assertRegex(engines.PW, r"-ave\.\d+$")
         self.assertNotIn("filmcraft", refs)
 
     def test_guard_is_built_from_the_ave_source(self) -> None:

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "pixelweave": {
+      "command": "pixelweave",
+      "args": ["serve", "--stdio", "--root", "${WORKSPACE}", "--protocol", "mcp"],
+      "env": {}
+    }
+  }
+}

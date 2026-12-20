@@ -1,0 +1,33 @@
+{
+  "schema": "pixelweave/direct-edit/0.2",
+  "phase": "prepare",
+  "requestId": "icon-gradient-v2-001",
+  "base": {
+    "project": "badge",
+    "revision": "r01",
+    "epoch": 2
+  },
+  "intent": "在原生 Class B 图标局部替换带线性渐变的封闭矢量徽章，保持未触及曲线节点逐字节不变",
+  "selection": {
+    "bounds": [40, 40, 160, 160],
+    "mask": "badge-center",
+    "protect": "outer-ring"
+  },
+  "changes": [
+    {
+      "id": "replace-badge-fill",
+      "kind": "vector",
+      "guide": {
+        "mode": "replace",
+        "rect": [48, 48, 144, 144],
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"240\"><defs><linearGradient id=\"g-badge\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#ff8a4c\"/><stop offset=\"100%\" stop-color=\"#d9462f\"/></linearGradient></defs><path id=\"inner-star\" d=\"M120,56 C155,56 184,85 184,120 C184,155 155,184 120,184 C85,184 56,155 56,120 C56,85 85,56 120,56 Z\" fill=\"url(#g-badge)\"/></svg>"
+      }
+    }
+  ],
+  "candidates": 1,
+  "output": {
+    "format": "svg",
+    "precision": "vector",
+    "privacy": "clean"
+  }
+}

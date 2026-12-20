@@ -142,6 +142,24 @@ export {
 } from "./pixelweave-job.js";
 
 export {
+  callPixelweaveTool,
+  PIXELWEAVE_MCP_TOOLS,
+  type PixelweaveMcpTool,
+  type McpCallOptions,
+} from "./pixelweave-mcp.js";
+
+export {
+  runPixelweaveMediaTool,
+  type PixelweaveMediaTool,
+  type MediaToolOptions,
+} from "./pixelweave-media.js";
+
+export {
+  runPixelweaveObservation,
+  type ObserveJobOptions,
+} from "./pixelweave-observe.js";
+
+export {
   RenderCache,
   cacheKey,
   CacheEntrySchema,

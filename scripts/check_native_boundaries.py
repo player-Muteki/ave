@@ -30,7 +30,7 @@ PI_RUNTIME = {
 EXTENSIONS = {"send_video", "media_inspect", "ave_inspect", "ave_edit", "pixelweave", "vision_gen"}
 # The native backend's tools are registered from their own module, so they are
 # checked there. The legacy tool set stays exactly as it was.
-NATIVE_EXTENSIONS = {"native_inspect", "native_edit"}
+NATIVE_EXTENSIONS = {"native_inspect", "native_edit", "native_pixelweave"}
 NATIVE_BUILTINS = {"read", "bash", "edit", "write"}
 STORAGE = {"sqlite", "sqlite3", "node:sqlite", "better-sqlite3", "@ave/sqlite", "@ave/cas", "node:sqlite/promises"}
 

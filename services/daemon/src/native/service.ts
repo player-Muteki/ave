@@ -11,9 +11,10 @@
  * to another engine, so a failure cannot be disguised as a successful edit.
  */
 import { randomUUID } from "node:crypto";
-import { lstat, readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { sha256Bytes, sha256Json } from "@ave/cas";
+import { constants } from "node:fs";
+import { chmod, copyFile, lstat, readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { sha256Bytes, sha256File, sha256Json } from "@ave/cas";
 import { apply, parseOperations, type ApplyResult, type EditRequest, type Operation } from "@ave/ave-engine";
 import { clipMappings } from "@ave/project-model";
 import { parseSnapshot, type Snapshot } from "@ave/project-model";
@@ -23,7 +24,14 @@ import type { Store } from "../store.js";
 import { DatabaseSync } from "node:sqlite";
 import { Scheduler } from "./scheduler.js";
 import type { CacheStats, RenderCache } from "./cache.js";
-import { probeCapabilities, type Capabilities } from "./pixelweave.js";
+import { probeCapabilities, type Bounds, type Capabilities } from "./pixelweave.js";
+import { runJob, verifyRegions, type JobResult } from "./pixelweave-job.js";
+import { writeRegionMask } from "./pixelweave-mask.js";
+import {
+  runPixelweaveMediaTool,
+  type PixelweaveMediaTool,
+} from "./pixelweave-media.js";
+import { runPixelweaveObservation } from "./pixelweave-observe.js";
 import { SnapshotStore } from "./snapshot-store.js";
 import { WriterLease } from "./writer-lease.js";
 import { CandidateStore, staleReport, type Candidate, type StaleReport } from "./candidates.js";
@@ -40,6 +48,7 @@ import {
   type Asset, type Clip, type FrameSpan,
 } from "@ave/project-model";
 import { FrameIndex } from "../frame-index.js";
+import { probe as probeMedia } from "../media.js";
 import { presentationIndex, registerStoredMedia } from "./media-entry.js";
 import {
   NativeProjectStore,
@@ -78,6 +87,234 @@ export interface NativeEditResult {
   readonly apply: ApplyResult;
   /** True when this call returned an already committed result. */
   readonly replayed: boolean;
+}
+
+/** Internal Pixelweave prepare/commit orchestration. */
+export interface PixelweaveCandidateEdit {
+  readonly project: string;
+  readonly candidate: string;
+  readonly requestId: string;
+  readonly expectedVersion: number;
+  readonly revision: string;
+  readonly sourceSha256: string;
+  readonly frame: number;
+  readonly bounds: Bounds;
+  readonly protect: Bounds;
+  readonly frames: readonly [number, number];
+  readonly trackId: string;
+  readonly intent: string;
+  readonly changes: readonly unknown[];
+  readonly precision?: string;
+  readonly stage?: "prepare" | "commit";
+  /** Digest returned by prepare and rechecked before an approved commit. */
+  readonly approvalDigest?: string;
+  /** Bounded observe view; the service disables inline images and pixel matrices. */
+  readonly observe?: Readonly<Record<string, unknown>>;
+  readonly actor: Actor | { readonly role: "pi"; readonly device: string };
+  /** Recheck the authenticated device at approval and publication boundaries. */
+  readonly authorize?: () => void;
+  readonly signal: AbortSignal;
+}
+
+/** Standalone vector conversion/rendering into an isolated candidate. */
+export interface PixelweaveCandidateMedia {
+  readonly project: string;
+  readonly candidate: string;
+  readonly requestId: string;
+  readonly expectedVersion: number;
+  readonly revision: string;
+  readonly tool: PixelweaveMediaTool;
+  readonly sourceSha256: string;
+  /** Render requires an independent project PNG for the output audit. */
+  readonly referenceSha256?: string;
+  readonly actor: Actor | { readonly role: "pi"; readonly device: string };
+  /** Recheck the authenticated device at approval and publication boundaries. */
+  readonly authorize?: () => void;
+  readonly signal: AbortSignal;
+}
+
+/** Read-only observation of a candidate asset through a disposable import. */
+export interface PixelweaveCandidateObserve {
+  readonly project: string;
+  readonly candidate: string;
+  readonly expectedVersion: number;
+  readonly revision: string;
+  readonly sourceSha256: string;
+  readonly observe?: Readonly<Record<string, unknown>>;
+  readonly actor: Actor | { readonly role: "pi"; readonly device: string };
+  /** Recheck the authenticated device at approval and publication boundaries. */
+  readonly authorize?: () => void;
+  readonly signal: AbortSignal;
+}
+
+/** Only the vector primitive and parameters with real service-level evidence are accepted. */
+function vectorChanges(value: readonly unknown[]): readonly unknown[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 16) {
+    editorFailure("INVALID_ARGUMENT", "PixelWeave 每批需要 1 至 16 项矢量修改");
+  }
+  const changeFields = new Set(["id", "kind", "guide"]);
+  const guideFields = new Set(["svg", "opacity", "featherPx", "matchCamera"]);
+  for (const item of value) {
+    const change = item as Record<string, unknown> | null;
+    const guide = change?.guide as Record<string, unknown> | undefined;
+    const featherPx = guide?.featherPx;
+    if (!change || typeof change !== "object" || Array.isArray(change) ||
+        Object.keys(change).some(key => !changeFields.has(key)) ||
+        change.kind !== "vector" ||
+        typeof change.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(change.id) ||
+        !guide || typeof guide !== "object" || Array.isArray(guide) ||
+        Object.keys(guide).some(key => !guideFields.has(key)) ||
+        typeof guide.svg !== "string" || guide.svg.length < 1 || guide.svg.length > 262_144 ||
+        typeof guide.opacity !== "number" || !Number.isFinite(guide.opacity) ||
+        guide.opacity < 0 || guide.opacity > 1 ||
+        (featherPx !== undefined && (typeof featherPx !== "number" || !Number.isFinite(featherPx) ||
+          featherPx < 0 || featherPx > 32)) ||
+        (guide.matchCamera !== undefined && typeof guide.matchCamera !== "boolean")) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "该 PixelWeave 图元或参数尚未通过 AVE 集成验收");
+    }
+  }
+  return value;
+}
+
+const PIXELWEAVE_VOLATILE_FIELDS = new Set([
+  // Fresh imports receive a random project identity. Timings and span
+  // statistics describe execution, not the edit being approved. Paths and
+  // inline image bytes are not model-facing approval semantics either.
+  "revisionHash", "revisionSha256", "bindingDigest", "recordSha256", "projectId",
+  "elapsedMs", "geometryStats", "data", "path", "dir", "directory", "fullOutputPath",
+]);
+
+function pixelweaveSemantics(value: unknown, depth = 0): unknown {
+  if (depth > 24) editorFailure("RESOURCE_EXHAUSTED", "PixelWeave 报告嵌套过深");
+  if (Array.isArray(value)) return value.map(item => pixelweaveSemantics(item, depth + 1));
+  if (value && typeof value === "object") {
+    const result: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) {
+      if (PIXELWEAVE_VOLATILE_FIELDS.has(key)) continue;
+      result[key] = pixelweaveSemantics((value as Record<string, unknown>)[key], depth + 1);
+    }
+    return result;
+  }
+  return value;
+}
+
+function pixelweaveApprovalDigest(options: PixelweaveCandidateEdit, prepared: unknown): string {
+  return sha256Json({
+    schema: "ave/pixelweave-approval/1",
+    project: options.project,
+    candidate: options.candidate,
+    requestId: options.requestId,
+    expectedVersion: options.expectedVersion,
+    revision: options.revision,
+    sourceSha256: options.sourceSha256,
+    frame: options.frame,
+    bounds: options.bounds,
+    protect: options.protect,
+    frames: options.frames,
+    trackId: options.trackId,
+    intent: options.intent,
+    changes: options.changes,
+    precision: options.precision ?? null,
+    prepared: pixelweaveSemantics(prepared),
+  });
+}
+
+function pixelweaveObserveView(value: Readonly<Record<string, unknown>> | undefined) {
+  if (value === undefined) return undefined;
+  const allowed = new Set(["crop", "zoom", "sampleMetrics", "includePixels", "returnInlineImage"]);
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.keys(value).some(key => !allowed.has(key)) ||
+      (value.includePixels !== undefined && value.includePixels !== false) ||
+      (value.returnInlineImage !== undefined && value.returnInlineImage !== false) ||
+      (value.sampleMetrics !== undefined && typeof value.sampleMetrics !== "boolean") ||
+      (value.zoom !== undefined && (typeof value.zoom !== "number" || !Number.isFinite(value.zoom) ||
+        value.zoom < 1 || value.zoom > 4))) {
+    editorFailure("INVALID_ARGUMENT", "PixelWeave observe 参数超出只读白名单");
+  }
+  if (value.crop !== undefined && (!Array.isArray(value.crop) || value.crop.length !== 4 ||
+      !value.crop.every(item => Number.isSafeInteger(item)) ||
+      (value.crop[0] as number) < 0 || (value.crop[1] as number) < 0 ||
+      (value.crop[2] as number) <= 0 || (value.crop[3] as number) <= 0)) {
+    editorFailure("INVALID_ARGUMENT", "PixelWeave observe 裁剪区域无效");
+  }
+  return {
+    ...(value.crop ? { crop: value.crop } : {}),
+    ...(value.zoom !== undefined ? { zoom: value.zoom } : {}),
+    sampleMetrics: value.sampleMetrics ?? true,
+    includePixels: false,
+    returnInlineImage: false,
+  };
+}
+
+const PIXELWEAVE_PUBLIC_DROP = new Set([
+  "data", "path", "dir", "directory", "fulloutputpath", "output", "outputpath",
+  "input", "inputpath", "sourcepath", "executable", "program", "command", "args",
+  "cwd", "root", "projectdir", "workspace", "image", "inlineimage", "pixels",
+  "pixelvalues", "base64", "content", "svg", "svgz", "credential", "credentials",
+  "token", "secret", "authorization", "projectid", "revisionhash",
+  "revisionsha256", "bindingdigest", "recordsha256", "elapsedms", "geometrystats",
+]);
+
+function pixelweaveHostPath(value: string): boolean {
+  return value.includes("://") || value.includes("file://") ||
+    /(^|[\s"'=(])\/(?:[^/\s]+\/)+/.test(value) ||
+    /(^|[\s"'=(])(?:[A-Za-z]:[\\/]|\\\\)/.test(value);
+}
+
+/** Bounded, model/RPC-safe evidence. Host paths and inline payloads never leave. */
+function pixelweavePublic<T>(value: T): T {
+  let nodes = 0;
+  const visit = (current: unknown, depth: number): unknown => {
+    nodes += 1;
+    if (nodes > 4096 || depth > 24) {
+      editorFailure("RESOURCE_EXHAUSTED", "PixelWeave 报告超出公开证据上限");
+    }
+    if (typeof current === "string") {
+      return current.length <= 4096 && !pixelweaveHostPath(current) ? current : undefined;
+    }
+    if (typeof current === "bigint") return current.toString();
+    if (typeof current === "number" && !Number.isFinite(current)) return undefined;
+    if (Array.isArray(current)) {
+      if (current.length > 512) editorFailure("RESOURCE_EXHAUSTED", "PixelWeave 报告数组过长");
+      const result: unknown[] = [];
+      for (const item of current) {
+        const safe = visit(item, depth + 1);
+        if (safe !== undefined) result.push(safe);
+      }
+      return result;
+    }
+    if (current && typeof current === "object") {
+      const entries = Object.entries(current);
+      if (entries.length > 512) editorFailure("RESOURCE_EXHAUSTED", "PixelWeave 报告字段过多");
+      const result: Record<string, unknown> = {};
+      for (const [key, item] of entries) {
+        const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (PIXELWEAVE_PUBLIC_DROP.has(normalized)) continue;
+        const safe = visit(item, depth + 1);
+        if (safe !== undefined) result[key] = safe;
+      }
+      return result;
+    }
+    return current;
+  };
+  return (visit(value, 0) ?? {}) as T;
+}
+
+function pixelweaveReason(value: unknown, fallback: string): string {
+  const safe = pixelweavePublic(value);
+  return typeof safe === "string" && safe.length <= 512 ? safe : fallback;
+}
+
+function nextGraphicOrder(snapshot: Snapshot): number {
+  let next = 0;
+  for (const track of snapshot.sequence.tracks) {
+    if (track.kind !== "graphic") continue;
+    for (const layer of track.layers) {
+      if (Number.isSafeInteger(layer.order) && layer.order >= next) next = layer.order + 1;
+    }
+  }
+  if (!Number.isSafeInteger(next)) editorFailure("RESOURCE_EXHAUSTED", "图层顺序已耗尽");
+  return next;
 }
 
 function unchanged(snapshot: Snapshot): ApplyResult {
@@ -140,6 +377,13 @@ function exportSubject(pending: PendingExport): ApprovalSubject {
   };
 }
 
+export interface NativeServiceOptions {
+  readonly scheduler?: Scheduler;
+  readonly cache?: RenderCache;
+  readonly pixelweaveExecutable?: string;
+  readonly journal?: Pick<Store, "transaction" | "record">;
+}
+
 export class NativeProjectService {
   private readonly snapshots: SnapshotStore;
   private readonly projects: NativeProjectStore;
@@ -168,12 +412,7 @@ export class NativeProjectService {
     private readonly db: DatabaseSync,
     cas: ContentAddressedStore,
     stagingRoot: string,
-    options: {
-      readonly scheduler?: Scheduler;
-      readonly cache?: RenderCache;
-      readonly pixelweaveExecutable?: string;
-      readonly journal?: Pick<Store, "transaction" | "record">;
-    } = {},
+    options: NativeServiceOptions = {},
   ) {
     this.cas = cas;
     this.scheduler = options.scheduler ?? new Scheduler();
@@ -218,12 +457,416 @@ export class NativeProjectService {
       const capabilities = await probeCapabilities({ executable: this.pixelweaveExecutable });
       return {
         available: capabilities.available,
-        capabilities,
-        ...(!capabilities.available ? { reason: capabilities.reason ?? "PixelWeave 不可用" } : {}),
+        capabilities: pixelweavePublic(capabilities),
+        ...(!capabilities.available ? {
+          reason: pixelweaveReason(capabilities.reason, "PixelWeave 不可用"),
+        } : {}),
       };
     } catch (error) {
-      return { available: false, reason: error instanceof Error ? error.message : String(error) };
+      return {
+        available: false,
+        reason: pixelweaveReason(error instanceof Error ? error.message : String(error), "PixelWeave 探测失败"),
+      };
     }
+  }
+
+  /** Resolve and verify the daemon-owned private runtime, never a caller path. */
+  private async requirePixelweaveRuntime() {
+    if (!this.pixelweaveExecutable) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "PixelWeave 未配置可执行路径");
+    }
+    const executable = this.pixelweaveExecutable;
+    const resources = join(dirname(dirname(executable)), "share", "pixelweave");
+    const capabilities = await probeCapabilities({ executable });
+    if (!capabilities.available || capabilities.maxDimension === undefined) {
+      editorFailure(
+        "CAPABILITY_UNAVAILABLE",
+        pixelweaveReason(capabilities.reason, "PixelWeave 不可用或尺寸上限未知"),
+      );
+    }
+    const provenance = await readFile(join(resources, "source.json"), "utf8")
+      .then(text => JSON.parse(text) as {
+        packageVersion?: string;
+        upstream?: { version?: string };
+      })
+      .catch(() => null);
+    if (!provenance || provenance.packageVersion !== capabilities.packageVersion ||
+        provenance.upstream?.version !== capabilities.version) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "PixelWeave 二进制与私有来源清单不匹配");
+    }
+    return { executable, resources, capabilities, maxDimension: capabilities.maxDimension };
+  }
+
+  /**
+   * Prepare an approval digest, or recompute and place an approved result.
+   * Pi may prepare only its assigned candidate; only owner can commit.
+   */
+  async pixelweaveEditCandidate(options: PixelweaveCandidateEdit) {
+    const prepare = options.stage === "prepare";
+    if (prepare ? options.actor.role !== "owner" && options.actor.role !== "pi" : options.actor.role !== "owner") {
+      editorFailure("PERMISSION_DENIED", prepare
+        ? "只有 owner 或被分配的 Pi 可以准备 PixelWeave 候选"
+        : "只有 owner 可以核准 PixelWeave 提交");
+    }
+    options.authorize?.();
+    if (options.approvalDigest !== undefined && !/^[a-f0-9]{64}$/.test(options.approvalDigest)) {
+      editorFailure("INVALID_ARGUMENT", "PixelWeave 批准摘要无效");
+    }
+    if (!this.pixelweaveExecutable) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "PixelWeave 未配置可执行路径");
+    }
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(options.requestId) ||
+        !/^[a-f0-9]{64}$/.test(options.sourceSha256) ||
+        !Number.isInteger(options.expectedVersion) || options.expectedVersion < 1 ||
+        !Number.isInteger(options.frame) || options.frame < 0 ||
+        options.intent.trim().length < 1 || options.intent.length > 512 ||
+        options.trackId.length < 1 || options.trackId.length > 128 ||
+        !Array.isArray(options.frames) || options.frames.length !== 2 ||
+        !options.frames.every(value => Number.isSafeInteger(value) && value >= 0) ||
+        options.frames[1] <= options.frames[0]) {
+      editorFailure("INVALID_ARGUMENT", "PixelWeave 作业参数无效");
+    }
+    const changes = vectorChanges(options.changes);
+    const observe = pixelweaveObserveView(options.observe);
+    options.signal.throwIfAborted();
+    const candidate = this.candidates.get(options.project, options.candidate);
+    if (candidate.status !== "open" || candidate.version !== options.expectedVersion ||
+        candidate.head !== options.revision) {
+      editorFailure("REVISION_CONFLICT", "PixelWeave 作业的候选版本已过期");
+    }
+    const snapshot = await this.candidateSnapshot(options.project, options.candidate);
+    const sourceAsset = snapshot.assets.find(asset => asset.sha256 === options.sourceSha256);
+    if (!sourceAsset) editorFailure("ASSET_NOT_FOUND", "工程没有引用这份 PixelWeave 源图");
+    if (options.frame !== 0) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "目前只实测 PNG 首帧，视频抽帧尚未开放");
+    }
+
+    const { executable, resources, capabilities, maxDimension } = await this.requirePixelweaveRuntime();
+    const source = this.cas.pathFor({ sha256: options.sourceSha256 });
+    const info = await lstat(source, { bigint: true }).catch(() => null);
+    if (!info?.isFile()) editorFailure("ARTIFACT_HASH_MISMATCH", "PixelWeave 源图已丢失");
+    const sourceBlob = {
+      sha256: options.sourceSha256,
+      bytes: info.size.toString(),
+      mediaType: "image/png",
+    };
+    if (!await this.cas.verifyBlob(sourceBlob)) {
+      editorFailure("ARTIFACT_HASH_MISMATCH", "PixelWeave 源图校验失败");
+    }
+    const media = await probeMedia(source, options.signal);
+    const size: [number, number] = [media.width, media.height];
+    if (!media.format.includes("png") || !media.video || size[0] < 1 || size[1] < 1) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "目前只实测 PNG 源图");
+    }
+    if (size[0] > maxDimension || size[1] > maxDimension) {
+      editorFailure("CAPABILITY_UNAVAILABLE", `源图超过已实测的 ${maxDimension} 像素边长上限`);
+    }
+    if (observe?.crop) {
+      const [x, y, width, height] = observe.crop as [number, number, number, number];
+      if (x + width > size[0] || y + height > size[1]) {
+        editorFailure("INVALID_ARGUMENT", "PixelWeave observe 裁剪区域超出源图");
+      }
+    }
+
+    const maskDirectory = await this.staging.create("inspect");
+    let job: JobResult | undefined;
+    try {
+      // Pixelweave uses the suffix to select an importer. Give it a verified,
+      // read-only .png copy rather than exposing the suffix-less CAS path or
+      // allowing a worker to modify the original object.
+      const stagedSource = join(maskDirectory, "source.png");
+      await copyFile(source, stagedSource, constants.COPYFILE_EXCL);
+      await chmod(stagedSource, 0o444);
+      if (await sha256File(stagedSource) !== options.sourceSha256) {
+        editorFailure("ARTIFACT_HASH_MISMATCH", "PixelWeave 暂存源图校验失败");
+      }
+      const mask = join(maskDirectory, "mask.png");
+      const protect = join(maskDirectory, "protect.png");
+      await writeRegionMask(mask, size, options.bounds);
+      await writeRegionMask(protect, size, options.protect, { allowEmpty: true });
+      job = await runJob({
+        executable,
+        resources,
+        staging: this.staging,
+        capabilities,
+        signal: options.signal,
+        request: {
+          sourceSha256: options.sourceSha256,
+          revision: options.revision,
+          frame: options.frame,
+          bounds: options.bounds,
+          intent: options.intent,
+          ...(options.precision ? { precision: options.precision } : {}),
+        },
+        expectedRevision: options.revision,
+        source: stagedSource,
+        mask,
+        protect,
+        changes,
+        requestId: options.requestId,
+        decisionRef: `ave-${randomUUID()}`,
+        stage: prepare ? "prepare" : "commit",
+        ...(observe ? { observe } : {}),
+        verify: !prepare,
+        audit: !prepare,
+        beforeCommit: async prepared => {
+          options.authorize?.();
+          if (options.approvalDigest !== undefined &&
+              pixelweaveApprovalDigest(options, prepared) !== options.approvalDigest) {
+            editorFailure("REVISION_CONFLICT", "PixelWeave 准备摘要已过期，禁止提交");
+          }
+        },
+        authorized: !prepare,
+      });
+      options.authorize?.();
+      if (await sha256File(stagedSource) !== options.sourceSha256) {
+        editorFailure("ARTIFACT_HASH_MISMATCH", "PixelWeave 作业修改了暂存源图");
+      }
+      await this.staging.release(maskDirectory);
+      if (!await this.cas.verifyBlob(sourceBlob)) {
+        editorFailure("ARTIFACT_HASH_MISMATCH", "PixelWeave 作业改变了只读源图");
+      }
+      const prepared = job.prepared;
+      if (!prepared) editorFailure("WORKER_FAILED", "PixelWeave 没有返回准备报告");
+      if (prepare) {
+        const approvalDigest = pixelweaveApprovalDigest(options, prepared);
+        const previewPath = join(job.directory, "preview", "compare-roi.png");
+        const previewInfo = await lstat(previewPath).catch(() => null);
+        const preview = previewInfo?.isFile() ? await this.cas.importFile(previewPath, "image/png") : undefined;
+        await this.staging.release(job.directory);
+        return {
+          stage: "prepare" as const,
+          approvalDigest,
+          ...(preview ? { preview } : {}),
+          prepared: pixelweavePublic(prepared),
+          draft: pixelweavePublic({
+            status: job.draft.status,
+            candidates: job.draft.candidates,
+            previews: job.draft.previews,
+          }),
+          ...(job.observe !== undefined ? { observe: pixelweavePublic(job.observe) } : {}),
+          isolated: job.isolation.isolated,
+        };
+      }
+      // Compare the delivered pixels with the CAS original itself, not with
+      // an 'original' file the worker could have rewritten alongside its output.
+      const regions = await verifyRegions({ ...job, original: source }, options.bounds, options.protect);
+      if (!regions.passed) {
+        editorFailure("QA_FAILED", "PixelWeave 成品越过授权区或保护区");
+      }
+      if (!job.edited) editorFailure("QA_FAILED", "PixelWeave 没有产出可登记的 PNG");
+      const blob = await this.cas.importFile(job.edited, "image/png");
+      const key = sha256Bytes(Buffer.from(options.requestId, "utf8")).slice(0, 24);
+      const rawTimeBase = sourceAsset.videoTimeBase ??
+        [snapshot.sequence.fps[1], snapshot.sequence.fps[0]];
+      const timeBase: [number, number] = [Number(rawTimeBase[0]), Number(rawTimeBase[1])];
+      if (!timeBase.every(value => Number.isSafeInteger(value) && value > 0)) {
+        editorFailure("INVALID_ARGUMENT", "PixelWeave 源图的时基超出安全整数范围");
+      }
+      options.authorize?.();
+      const placed = await this.editCandidate({
+        project: options.project,
+        candidate: options.candidate,
+        requestId: `pw-place-${key}`,
+        expectedVersion: options.expectedVersion,
+        label: "PixelWeave 精修",
+        signal: options.signal,
+        operations: [{
+          op: "asset.bind",
+          assetId: `pw-${key}`,
+          sha256: blob.sha256,
+          videoTimeBase: timeBase,
+          geometry: { codedSize: size, rotation: 0, pixelAspect: [1, 1] },
+        }, {
+          op: "layer.place",
+          layerId: `pw-layer-${key}`,
+          trackId: options.trackId,
+          frames: [options.frames[0], options.frames[1]],
+          assetId: `pw-${key}`,
+          order: nextGraphicOrder(snapshot),
+          sourceRevision: options.revision,
+          sourceFrame: options.frame,
+          sourceBounds: [0, 0, size[0], size[1]],
+        }],
+      });
+      return {
+        stage: "commit" as const,
+        approvalDigest: pixelweaveApprovalDigest(options, prepared),
+        candidate: placed.candidate,
+        asset: blob,
+        regions,
+        isolated: job.isolation.isolated,
+        draft: pixelweavePublic({
+          status: job.draft.status,
+          candidates: job.draft.candidates,
+          previews: job.draft.previews,
+        }),
+        ...(job.observe !== undefined ? { observe: pixelweavePublic(job.observe) } : {}),
+        ...(job.verify !== undefined ? { verify: pixelweavePublic(job.verify) } : {}),
+        ...(job.audit !== undefined ? { audit: pixelweavePublic(job.audit) } : {}),
+        ...(job.commit ? { commit: { status: job.commit.status, epoch: job.epoch } } : {}),
+      };
+    } catch (error) {
+      await this.staging.release(maskDirectory).catch(() => {});
+      if (job) await this.staging.release(job.directory).catch(() => {});
+      throw error;
+    }
+  }
+
+  /** Observe through MCP without changing a candidate or retaining a ledger. */
+  async pixelweaveObserveCandidate(options: PixelweaveCandidateObserve) {
+    options.authorize?.();
+    if (!/^[a-f0-9]{64}$/.test(options.sourceSha256) ||
+        !Number.isInteger(options.expectedVersion) || options.expectedVersion < 1) {
+      editorFailure("INVALID_ARGUMENT", "PixelWeave observe 参数无效");
+    }
+    const observe = pixelweaveObserveView(options.observe) ?? {
+      sampleMetrics: true, includePixels: false, returnInlineImage: false,
+    };
+    options.signal.throwIfAborted();
+    const candidate = this.candidates.get(options.project, options.candidate);
+    if (candidate.version !== options.expectedVersion || candidate.head !== options.revision) {
+      editorFailure("REVISION_CONFLICT", "PixelWeave observe 的候选版本已过期");
+    }
+    const snapshot = await this.candidateSnapshot(options.project, options.candidate);
+    if (!snapshot.assets.some(asset => asset.sha256 === options.sourceSha256)) {
+      editorFailure("ASSET_NOT_FOUND", "候选工程没有引用这份 PixelWeave 源图");
+    }
+    const { executable, resources, maxDimension } = await this.requirePixelweaveRuntime();
+    const source = this.cas.pathFor({ sha256: options.sourceSha256 });
+    const info = await lstat(source, { bigint: true }).catch(() => null);
+    if (!info?.isFile() || !await this.cas.verifyBlob({
+      sha256: options.sourceSha256, bytes: info.size.toString(), mediaType: "image/png",
+    })) {
+      editorFailure("ARTIFACT_HASH_MISMATCH", "PixelWeave 源图校验失败");
+    }
+    const media = await probeMedia(source, options.signal);
+    const size: [number, number] = [media.width, media.height];
+    if (!media.format.includes("png") || !media.video || size[0] < 1 || size[1] < 1) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "observe 目前只实测 PNG 源图");
+    }
+    if (size[0] > maxDimension || size[1] > maxDimension) {
+      editorFailure("CAPABILITY_UNAVAILABLE", `源图超过已实测的 ${maxDimension} 像素边长上限`);
+    }
+    if (observe.crop) {
+      const [x, y, width, height] = observe.crop as [number, number, number, number];
+      if (x + width > size[0] || y + height > size[1]) {
+        editorFailure("INVALID_ARGUMENT", "PixelWeave observe 裁剪区域超出源图");
+      }
+    }
+    const observed = await runPixelweaveObservation({
+      executable,
+      resources,
+      staging: this.staging,
+      source,
+      sourceSha256: options.sourceSha256,
+      view: observe,
+      signal: options.signal,
+    });
+    options.authorize?.();
+    return {
+      candidate,
+      observe: pixelweavePublic(observed.report),
+      isolated: observed.isolation.isolated,
+    };
+  }
+
+  /**
+   * Run a standalone convert/render job. The output is audited before entering
+   * the CAS, then bound only to this candidate; no timeline layer is placed.
+   */
+  async pixelweaveMediaTool(options: PixelweaveCandidateMedia) {
+    if (options.actor.role !== "owner" && options.actor.role !== "pi") {
+      editorFailure("PERMISSION_DENIED", "只有 owner 或被分配的 Pi 可以运行 PixelWeave 媒体工具");
+    }
+    options.authorize?.();
+    if (!this.pixelweaveExecutable) {
+      editorFailure("CAPABILITY_UNAVAILABLE", "PixelWeave 未配置可执行路径");
+    }
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(options.requestId) ||
+        !/^[a-f0-9]{64}$/.test(options.sourceSha256) ||
+        (options.referenceSha256 !== undefined && !/^[a-f0-9]{64}$/.test(options.referenceSha256)) ||
+        !Number.isInteger(options.expectedVersion) || options.expectedVersion < 1 ||
+        (options.tool !== "convert" && options.tool !== "render") ||
+        (options.tool === "render" && options.referenceSha256 === undefined)) {
+      editorFailure("INVALID_ARGUMENT", "PixelWeave 媒体工具参数无效");
+    }
+    options.signal.throwIfAborted();
+    const candidate = this.candidates.get(options.project, options.candidate);
+    if (candidate.status !== "open" || candidate.version !== options.expectedVersion ||
+        candidate.head !== options.revision) {
+      editorFailure("REVISION_CONFLICT", "PixelWeave 媒体工具的候选版本已过期");
+    }
+    const snapshot = await this.candidateSnapshot(options.project, options.candidate);
+    const sourceAsset = snapshot.assets.find(asset => asset.sha256 === options.sourceSha256);
+    if (!sourceAsset) editorFailure("ASSET_NOT_FOUND", "候选工程没有引用这份 PixelWeave 输入");
+    if (options.referenceSha256 !== undefined &&
+        !snapshot.assets.some(asset => asset.sha256 === options.referenceSha256)) {
+      editorFailure("ASSET_NOT_FOUND", "候选工程没有引用这份独立参考图");
+    }
+    for (const sha256 of new Set([options.sourceSha256, options.referenceSha256])) {
+      if (!sha256) continue;
+      const file = this.cas.pathFor({ sha256 });
+      const info = await lstat(file, { bigint: true }).catch(() => null);
+      if (!info?.isFile() || !await this.cas.verifyBlob({
+        sha256, bytes: info.size.toString(), mediaType: "application/octet-stream",
+      })) {
+        editorFailure("ARTIFACT_HASH_MISMATCH", "PixelWeave 输入不在完整的工程 CAS 中");
+      }
+    }
+
+    const { executable, resources, maxDimension } = await this.requirePixelweaveRuntime();
+    const result = await runPixelweaveMediaTool({
+      tool: options.tool,
+      executable,
+      resources,
+      staging: this.staging,
+      cas: this.cas,
+      source: this.cas.pathFor({ sha256: options.sourceSha256 }),
+      sourceSha256: options.sourceSha256,
+      ...(options.referenceSha256 ? {
+        reference: this.cas.pathFor({ sha256: options.referenceSha256 }),
+        referenceSha256: options.referenceSha256,
+      } : {}),
+      maxDimension,
+      requestId: options.requestId,
+      signal: options.signal,
+    });
+    const key = sha256Bytes(Buffer.from(options.requestId, "utf8")).slice(0, 24);
+    const assetId = `pw-${options.tool}-${key}`;
+    const rawTimeBase = sourceAsset.videoTimeBase ??
+      [snapshot.sequence.fps[1], snapshot.sequence.fps[0]];
+    const timeBase: [number, number] = [Number(rawTimeBase[0]), Number(rawTimeBase[1])];
+    if (!timeBase.every(value => Number.isSafeInteger(value) && value > 0)) {
+      editorFailure("INVALID_ARGUMENT", "PixelWeave 源素材的时基超出安全整数范围");
+    }
+    options.authorize?.();
+    const placed = await this.editCandidate({
+      project: options.project,
+      candidate: options.candidate,
+      requestId: `pw-media-place-${key}`,
+      expectedVersion: options.expectedVersion,
+      label: options.tool === "convert" ? "PixelWeave 矢量转换" : "PixelWeave 独立渲染",
+      signal: options.signal,
+      operations: [{
+        op: "asset.bind",
+        assetId,
+        sha256: result.blob.sha256,
+        videoTimeBase: timeBase,
+        ...(result.size ? {
+          geometry: { codedSize: result.size, rotation: 0, pixelAspect: [1, 1] },
+        } : {}),
+      }],
+    });
+    return {
+      tool: options.tool,
+      candidate: placed.candidate,
+      asset: result.blob,
+      report: pixelweavePublic(result.report),
+      ...(result.audit !== undefined ? { audit: pixelweavePublic(result.audit) } : {}),
+      ...(result.size ? { size: result.size } : {}),
+      isolated: result.isolated,
+    };
   }
 
   /** Create a candidate from the working version, without touching it. */
@@ -1344,12 +1987,17 @@ export class NativeProjectService {
    * lease first. A second daemon on the same directory fails here rather than
    * racing the first one for the same projects.
    */
-  static open(root: string, cas: ContentAddressedStore, file = "ave.sqlite"): { service: NativeProjectService; lease: WriterLease } {
+  static open(
+    root: string,
+    cas: ContentAddressedStore,
+    file = "ave.sqlite",
+    options: NativeServiceOptions = {},
+  ): { service: NativeProjectService; lease: WriterLease } {
     const lease = WriterLease.acquire(root);
     try {
       const db = new DatabaseSync(join(root, file));
       db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;");
-      return { service: new NativeProjectService(db, cas, root), lease };
+      return { service: new NativeProjectService(db, cas, root, options), lease };
     } catch (error) {
       lease.release();
       throw error;

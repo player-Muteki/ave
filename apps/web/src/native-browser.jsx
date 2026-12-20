@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Captions, ChevronRight, MessageSquarePlus, ListChecks, FolderOpen } from "lucide-react";
+import { ArrowLeft, Captions, ChevronRight, MessageSquarePlus, ListChecks, FolderOpen, Paintbrush } from "lucide-react";
 import { IconButton } from "./ui.js";
 import { nativeCall, nativeProjectRows, nativePreviewUrl } from "./native-data.js";
 import { ManualCutCaptions } from "./cut/manual-captions.jsx";
@@ -7,8 +7,12 @@ import { NativeCreate } from "./native-create.jsx";
 import { NativeCandidates } from "./native-candidates.jsx";
 import { NativeChat } from "./native-chat.jsx";
 import { NativeExport } from "./native-export.jsx";
+import { NativePixelweave } from "./native-pixelweave.jsx";
 
-const tabs = [["edit", "剪辑", Captions], ["candidates", "候选", ListChecks], ["chat", "Pi", MessageSquarePlus], ["export", "导出", FolderOpen]];
+const tabs = [
+  ["edit", "剪辑", Captions], ["candidates", "候选", ListChecks],
+  ["pixelweave", "精修", Paintbrush], ["chat", "Pi", MessageSquarePlus], ["export", "导出", FolderOpen],
+];
 
 /** Native-only project browser. Legacy libraries are not consulted in this mode. */
 export function NativeBrowser({ syncKey: externalSync = 0 }) {
@@ -68,6 +72,8 @@ export function NativeBrowser({ syncKey: externalSync = 0 }) {
     {tab === "edit" && <ManualCutCaptions call={nativeCall} projectId={selected}
       previewUrl={nativePreviewUrl} syncKey={syncKey}/>}
     {tab === "candidates" && <NativeCandidates call={nativeCall} projectId={selected}
+      syncKey={syncKey} onChanged={bump}/>}
+    {tab === "pixelweave" && <NativePixelweave call={nativeCall} projectId={selected}
       syncKey={syncKey} onChanged={bump}/>}
     {tab === "chat" && <NativeChat call={nativeCall} projectId={selected} syncKey={syncKey} onChanged={bump}/>}
     {tab === "export" && <NativeExport call={nativeCall} projectId={selected} syncKey={syncKey}/>}

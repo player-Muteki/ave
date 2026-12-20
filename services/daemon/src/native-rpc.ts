@@ -3,6 +3,7 @@
  * dispatch; clients cannot declare a role or reach an unregistered method.
  */
 import {
+  EditorError,
   editorFailure,
   isNativeV4Method as isNativeMethod,
   nativeV4Operations as nativeOperations,
@@ -12,6 +13,7 @@ import {
   type NativeV4Result as NativeResult,
   type Role,
 } from "@ave/contracts";
+import { ModelError } from "@ave/project-model";
 import type { Actor } from "./devices.js";
 import type { Assistant } from "./pi/assistant.js";
 import type { NativeProjectService } from "./native/service.js";
@@ -69,6 +71,12 @@ function candidateOf(candidate: {
   };
 }
 
+function pixelweaveCandidateResult<T extends { readonly candidate: Parameters<typeof candidateOf>[0] }>(
+  result: T,
+) {
+  return { ...result, candidate: candidateOf(result.candidate) };
+}
+
 type NativeHandlers = {
   [M in NativeMethod]: (
     params: NativeInput<M>,
@@ -109,11 +117,14 @@ export function nativeDispatcher(
     if (!assistant) editorFailure("CAPABILITY_UNAVAILABLE", "原生 Pi 会话未接入");
     return assistant;
   }
-  function recheck(actor: Actor) {
+  function recheck(actor: Actor, message = "上传设备授权已失效") {
     if (isCurrentActor && !isCurrentActor(actor)) {
-      editorFailure("PERMISSION_DENIED", "上传设备授权已失效");
+      editorFailure("PERMISSION_DENIED", message);
     }
   }
+  const signalOf = (lifetime?: AbortSignal) => lifetime ?? new AbortController().signal;
+  const pixelweaveAuthorization = (actor: Actor) =>
+    () => recheck(actor, "PixelWeave 设备授权已失效");
   const handlers: NativeHandlers = {
     "workstation.activity": () => generalMethods().activity() as never,
     "notification.subscribe": (p, actor) => generalMethods().subscribe(actor.device, p) as never,
@@ -192,6 +203,9 @@ export function nativeDispatcher(
       })) as never;
     },
     "native.candidate.list": p => service.listCandidates(p.project).map(candidateOf) as never,
+    "native.candidate.snapshot": async p => JSON.stringify(
+      await service.candidateSnapshot(p.project, p.candidate),
+    ) as never,
     "native.candidate.create": async p => {
       const created = await service.createCandidate(p.project, p.version, p.name);
       return candidateOf(created.candidate) as never;
@@ -221,6 +235,54 @@ export function nativeDispatcher(
       return projectOf(adopted.view) as never;
     },
     "native.candidate.discard": async p => candidateOf(await service.discardCandidate(p.project, p.candidate)) as never,
+    "native.pixelweave.capabilities": (_p, actor) => {
+      recheck(actor, "PixelWeave 设备授权已失效");
+      return service.pixelweaveCapabilities() as never;
+    },
+    "native.pixelweave.observe": async (p, actor, lifetime) => pixelweaveCandidateResult(
+      await service.pixelweaveObserveCandidate({
+        ...p,
+        actor,
+        authorize: pixelweaveAuthorization(actor),
+        signal: signalOf(lifetime),
+      }),
+    ) as never,
+    "native.pixelweave.prepare": (p, actor, lifetime) => service.pixelweaveEditCandidate({
+      ...p,
+      stage: "prepare",
+      actor,
+      authorize: pixelweaveAuthorization(actor),
+      signal: signalOf(lifetime),
+    }) as never,
+    "native.pixelweave.commit": async (p, actor, lifetime) => {
+      const result = await service.pixelweaveEditCandidate({
+        ...p,
+        stage: "commit",
+        actor,
+        authorize: pixelweaveAuthorization(actor),
+        signal: signalOf(lifetime),
+      });
+      if (result.stage !== "commit") editorFailure("WORKER_FAILED", "PixelWeave 提交返回了错误的阶段");
+      return pixelweaveCandidateResult(result) as never;
+    },
+    "native.pixelweave.convert": async (p, actor, lifetime) => pixelweaveCandidateResult(
+      await service.pixelweaveMediaTool({
+        ...p,
+        tool: "convert",
+        actor,
+        authorize: pixelweaveAuthorization(actor),
+        signal: signalOf(lifetime),
+      }),
+    ) as never,
+    "native.pixelweave.render": async (p, actor, lifetime) => pixelweaveCandidateResult(
+      await service.pixelweaveMediaTool({
+        ...p,
+        tool: "render",
+        actor,
+        authorize: pixelweaveAuthorization(actor),
+        signal: signalOf(lifetime),
+      }),
+    ) as never,
     "native.chat.ask": p => nativeChat().askNative({
       projectId: p.project, candidateId: p.candidate, candidateVersion: p.version, prompt: p.prompt,
     }),
@@ -338,7 +400,16 @@ export function nativeDispatcher(
     const invoke = handlers[name] as (
       p: typeof input.data, a: Actor, l?: AbortSignal, b?: Uint8Array,
     ) => unknown;
-    const result = await invoke(input.data, actor, lifetime, body);
+    let result: unknown;
+    try {
+      result = await invoke(input.data, actor, lifetime, body);
+    } catch (error) {
+      // The pure model deliberately does not depend on the daemon's contract
+      // package. Translate its public validation failures at this boundary;
+      // unexpected implementation errors still remain INTERNAL.
+      if (error instanceof ModelError) throw new EditorError(error.code, error.message);
+      throw error;
+    }
     if (name === "native.export.download" || name === "native.preview.download") {
       const chunk = result as { metadata: unknown; body: Uint8Array };
       return { value: spec.output.parse(chunk.metadata), body: chunk.body };

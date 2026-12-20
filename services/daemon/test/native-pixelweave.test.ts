@@ -2,12 +2,12 @@
  * P5: the Pixelweave adapter.
  *
  * The plan requires the adapter to probe real capabilities, to describe a job
- * in AVE's terms, to keep the sibling's protocol inside the adapter, to have
+ * in AVE's terms, to keep Pixelweave's protocol inside the adapter, to have
  * the host authorize a commit, and to check independently that nothing outside
  * the authorized area or inside the protected area changed.
  *
- * The end-to-end cases need the sibling executable. They are skipped when it
- * is absent, and the absence is reported as unavailable rather than assumed.
+ * End-to-end cases use the daemon-owned private runtime. A missing or broken
+ * engine fails the suite rather than silently skipping the claimed evidence.
  */
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,8 +20,9 @@ import { runJob, verifyRegions } from "../src/native/pixelweave-job.js";
 import { Staging } from "../src/native/staging.js";
 import { ContentAddressedStore, sha256Bytes } from "@ave/cas";
 import { NativeProjectService } from "../src/native/service.js";
+import { binaries } from "../src/runtime.js";
 
-const EXECUTABLE = process.env.AVE_PIXELWEAVE ?? "/home/kys/code/pixelweave/build/pixelweave";
+const EXECUTABLE = process.env.AVE_PIXELWEAVE ?? binaries.pixelweave;
 const WIDTH = 64;
 const HEIGHT = 48;
 
@@ -35,11 +36,14 @@ const testedCapabilities = (): Capabilities => ({
   available: true,
   version: "0.4.1",
   contract: "pixelweave/direct-edit/0.4",
-  operations: ["capabilities", "draft", "prepare", "commit"],
+  operations: [
+    "capabilities", "observe", "draft", "prepare", "commit",
+    "verify", "convert", "render", "audit",
+  ],
   precisions: ["srgb8-derived"],
   phases: ["draft", "prepare", "commit"],
   hostAuthorization: true,
-  independentAudit: false,
+  independentAudit: true,
 });
 
 beforeEach(async () => {
@@ -120,11 +124,10 @@ async function fixtures() {
   return { source, mask, protect, sourceSha256: sha256Bytes(sourceBytes) };
 }
 
-/** Run a case only when the sibling is actually present. */
-const itIf = (name: string, body: () => void | Promise<void>, timeout?: number) =>
-  it(name, async ({ skip }) => {
-    if (process.env.AVE_PIXELWEAVE) expect(capabilities, capabilities.reason).toMatchObject({ available: true });
-    if (!capabilities.available) skip(capabilities.reason ?? "没有可用的 Pixelweave");
+/** Real runtime cases fail when the required private engine is not prepared. */
+const itRuntime = (name: string, body: () => void | Promise<void>, timeout?: number) =>
+  it(name, async () => {
+    expect(capabilities, capabilities.reason).toMatchObject({ available: true });
     await body();
   }, timeout);
 
@@ -193,13 +196,18 @@ describe("capability probing", () => {
     }, limited)).toThrowError(expect.objectContaining({ code: "CAPABILITY_UNAVAILABLE" }));
   });
 
-  itIf("confirms only the version, contract and features actually exercised", () => {
+  itRuntime("confirms only the version, contract and features actually exercised", () => {
     expect(capabilities.version).toBe("0.4.1");
+    expect(capabilities.packageVersion).toBe("0.4.1-ave.1");
     expect(capabilities.contract).toBe("pixelweave/direct-edit/0.4");
-    expect(capabilities.operations).toEqual(["capabilities", "draft", "prepare", "commit"]);
+    expect(capabilities.operations).toEqual([
+      "capabilities", "observe", "draft", "prepare", "commit",
+      "verify", "convert", "render", "audit",
+    ]);
     expect(capabilities.precisions).toEqual(["srgb8-derived"]);
+    expect(capabilities.maxDimension).toBe(1024);
     expect(capabilities.hostAuthorization).toBe(true);
-    expect(capabilities.independentAudit).toBe(false);
+    expect(capabilities.independentAudit).toBe(true);
     expect(capabilities.phases).toEqual(["draft", "prepare", "commit"]);
   });
 });
@@ -244,12 +252,14 @@ esac
   it("does not inherit daemon credentials in the worker environment", async () => {
     const { source, mask, protect, sourceSha256 } = await fixtures();
     const executable = join(root, "scrub-environment");
-    const observed = join(root, "worker-environment");
     await writeFile(executable, `#!/bin/sh
 case "$1" in
   import)
-    printf '%s' "\${AVE_PIXELWEAVE_TEST_SECRET:-scrubbed}" > '${observed}'
-    printf '%s\\n' '{"status":"ok"}' ;;
+    if [ -n "\${AVE_PIXELWEAVE_TEST_SECRET:-}" ]; then
+      printf '%s\\n' '{"status":"secret-leaked"}'
+    else
+      printf '%s\\n' '{"status":"ok"}'
+    fi ;;
   mask) printf '%s\\n' '{"status":"ok"}' ;;
   show) printf '%s\\n' '{"status":"ok","revision":"ledger-r1","epoch":7,"project":"ave"}' ;;
 esac
@@ -257,6 +267,8 @@ esac
     await chmod(executable, 0o755);
     process.env.AVE_PIXELWEAVE_TEST_SECRET = "must-not-leak";
     try {
+      // A leaked secret changes the import status and fails earlier with
+      // WORKER_FAILED. Reaching the missing-hash check proves it was scrubbed.
       await expect(runJob({
         executable, staging, capabilities: testedCapabilities(),
         signal: new AbortController().signal,
@@ -265,13 +277,37 @@ esac
         source, mask, protect, changes: [],
         requestId: "job-environment", decisionRef: "dec-1", authorized: true,
       })).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
-      expect(await readFile(observed, "utf8")).toBe("scrubbed");
     } finally {
       delete process.env.AVE_PIXELWEAVE_TEST_SECRET;
     }
   });
 
-  itIf("refuses to run without host authorization", async () => {
+  it.skipIf(process.platform !== "linux")("confines worker writes to the job directory", async () => {
+    const { source, mask, protect, sourceSha256 } = await fixtures();
+    const executable = join(root, "outside-write");
+    const observed = join(root, "worker-environment");
+    await writeFile(executable, `#!/bin/sh
+case "$1" in
+  import)
+    printf '%s' 'must-not-escape' > '${observed}'
+    printf '%s\\n' '{"status":"ok"}' ;;
+  mask) printf '%s\\n' '{"status":"ok"}' ;;
+  show) printf '%s\\n' '{"status":"ok","revision":"ledger-r1","epoch":7,"project":"ave"}' ;;
+esac
+`);
+    await chmod(executable, 0o755);
+    await expect(runJob({
+      executable, staging, capabilities: testedCapabilities(),
+      signal: new AbortController().signal,
+      request: { sourceSha256, revision: "r1", frame: 0, bounds: AUTHORIZED, intent: "画一个标记" },
+      expectedRevision: "r1",
+      source, mask, protect, changes: [],
+      requestId: "job-isolation", decisionRef: "dec-1", authorized: true,
+    })).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
+    await expect(readFile(observed, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  itRuntime("refuses to run without host authorization", async () => {
     const { source, mask, protect, sourceSha256 } = await fixtures();
     await expect(runJob({
       executable: EXECUTABLE, staging, capabilities,
@@ -283,7 +319,7 @@ esac
     })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
   });
 
-  itIf("drafts, prepares, authorizes and commits", async () => {
+  itRuntime("drafts, prepares, authorizes and commits", async () => {
     const { source, mask, protect, sourceSha256 } = await fixtures();
     const result = await runJob({
       executable: EXECUTABLE, staging, capabilities,
@@ -305,10 +341,11 @@ esac
     // A draft produced a comparison image, so the change can be looked at.
     expect(result.draft.previews.some(preview => preview.name === "compare-roi")).toBe(true);
     expect(result.commit?.status).toBe("published");
+    expect(result.isolation).toEqual({ isolated: process.platform === "linux", stage: result.directory });
     await staging.release(result.directory);
   }, 120_000);
 
-  itIf("changes nothing outside the authorized area or inside the protected area", async () => {
+  itRuntime("changes nothing outside the authorized area or inside the protected area", async () => {
     const { source, mask, protect, sourceSha256 } = await fixtures();
     const result = await runJob({
       executable: EXECUTABLE, staging, capabilities,
@@ -334,7 +371,7 @@ esac
     await staging.release(result.directory);
   }, 120_000);
 
-  itIf("refuses a change that reaches outside the authorized area", async () => {
+  itRuntime("refuses a change that reaches outside the authorized area", async () => {
     const { source, mask, protect, sourceSha256 } = await fixtures();
     // A shape that covers the whole image, far beyond the authorized area.
     await expect(runJob({
@@ -354,7 +391,7 @@ esac
     })).rejects.toThrow();
   }, 120_000);
 
-  itIf("releases the job directory when a job fails", async () => {
+  itRuntime("releases the job directory when a job fails", async () => {
     const { source, mask, protect, sourceSha256 } = await fixtures();
     await expect(runJob({
       executable: EXECUTABLE, staging, capabilities,
@@ -403,7 +440,7 @@ describe("the plan's acceptance cases", () => {
     `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}">` +
     `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/></svg>`;
 
-  itIf("a static annotation changes only what it drew", async () => {
+  itRuntime("a static annotation changes only what it drew", async () => {
     const result = await draw("static-1", rect(18, 14, 20, 16, "#ff0000"));
     const regions = await verifyRegions(result, AUTHORIZED, PROTECTED);
     expect(regions.passed).toBe(true);
@@ -413,7 +450,7 @@ describe("the plan's acceptance cases", () => {
     await staging.release(result.directory);
   }, 120_000);
 
-  itIf("a moving stroke changes a different area in a second frame", async () => {
+  itRuntime("a moving stroke changes a different area in a second frame", async () => {
     // Two frames of the same stroke at different positions. Each is its own
     // job, because AVE places a layer per frame it can verify.
     const first = await draw("stroke-1", rect(18, 14, 6, 6, "#00ff00"));
@@ -428,7 +465,7 @@ describe("the plan's acceptance cases", () => {
     await staging.release(second.directory);
   }, 180_000);
 
-  itIf("a stroke that crosses the protected area changes nothing inside it", async () => {
+  itRuntime("a stroke that crosses the protected area changes nothing inside it", async () => {
     // The stroke spans the protected area, so it must be clipped rather than
     // painted over it.
     const result = await draw("occlusion-1", rect(14, 12, 24, 20, "#0000ff"));
@@ -439,7 +476,7 @@ describe("the plan's acceptance cases", () => {
     await staging.release(result.directory);
   }, 120_000);
 
-  itIf("a selection that reaches beyond the authorized area is refused", async () => {
+  itRuntime("a selection that reaches beyond the authorized area is refused", async () => {
     const { source, mask, protect, sourceSha256 } = await fixtures();
     await expect(runJob({
       executable: EXECUTABLE, staging, capabilities,
@@ -451,7 +488,7 @@ describe("the plan's acceptance cases", () => {
     })).rejects.toThrow();
   }, 120_000);
 
-  itIf("a job for a source the project does not have is refused", async () => {
+  itRuntime("a job for a source the project does not have is refused", async () => {
     const { source, mask, protect, sourceSha256 } = await fixtures();
     // The request names a source hash that is not what was imported. Editing
     // a different picture than the project holds would produce a layer that
@@ -466,7 +503,7 @@ describe("the plan's acceptance cases", () => {
     })).rejects.toMatchObject({ code: "ARTIFACT_HASH_MISMATCH" });
   }, 120_000);
 
-  itIf("a repeated submission does not publish twice", async () => {
+  itRuntime("a repeated submission does not publish twice", async () => {
     const { source, mask, protect, sourceSha256 } = await fixtures();
     const options = {
       executable: EXECUTABLE, staging, capabilities,

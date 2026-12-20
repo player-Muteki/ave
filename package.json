@@ -33,6 +33,7 @@
     "mobile": "npm run start -w @ave/mobile",
     "test": "npm run build:pi && vitest run",
     "test:desktop": "node scripts/desktop-smoke.mjs",
+    "test:desktop:pixelweave": "node scripts/desktop-pixelweave-smoke.mjs",
     "package": "npm run build && python3 scripts/package_desktop.py",
     "package:android": "bash scripts/package_android.sh",
     "generate:schema": "node packages/contracts/scripts/generate-native-v4-schema.mjs --write",

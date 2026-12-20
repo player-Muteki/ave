@@ -36,6 +36,16 @@ import {
   NativeMediaUploadFinishSchema,
   NativeInterchangeRequestSchema,
   NativeInterchangeResultSchema,
+  NativePixelweaveCapabilitiesResultSchema,
+  NativePixelweaveCommitRequestSchema,
+  NativePixelweaveCommitResultSchema,
+  NativePixelweaveConvertRequestSchema,
+  NativePixelweaveMediaResultSchema,
+  NativePixelweaveObserveRequestSchema,
+  NativePixelweaveObserveResultSchema,
+  NativePixelweavePrepareRequestSchema,
+  NativePixelweavePrepareResultSchema,
+  NativePixelweaveRenderRequestSchema,
 } from "./native.js";
 
 export const NATIVE_ONLY_PROTOCOL_VERSION = 4;
@@ -77,6 +87,7 @@ const nativeProjectOperations = {
   }), NativeProjectSchema),
   "native.project.revisions": op("viewer", projectPage, z.array(NativeRevisionSchema)),
   "native.candidate.list": op("viewer", projectRef, z.array(NativeCandidateSchema)),
+  "native.candidate.snapshot": op("viewer", NativeCandidateRefSchema, z.string().min(1).max(64 * 1024 * 1024)),
   "native.candidate.create": op("owner", NativeVersionRefSchema.extend({ name: z.string().min(1).max(180) }), NativeCandidateSchema),
   "native.candidate.edit": op("owner", NativeCandidateEditRequestSchema, NativeEditResultSchema),
   "native.candidate.status": op("viewer", NativeCandidateRefSchema, NativeStaleReportSchema),
@@ -85,6 +96,15 @@ const nativeProjectOperations = {
     requestId: z.string().min(1).max(128),
   }), NativeProjectSchema),
   "native.candidate.discard": op("owner", NativeCandidateRefSchema, NativeCandidateSchema),
+  // Pixelweave is mediated by the daemon. No caller supplies an executable,
+  // workspace, upstream project ledger or host path. Verify and audit are
+  // mandatory evidence on commit/render rather than raw arbitrary MCP calls.
+  "native.pixelweave.capabilities": op("viewer", EmptySchema, NativePixelweaveCapabilitiesResultSchema),
+  "native.pixelweave.observe": op("viewer", NativePixelweaveObserveRequestSchema, NativePixelweaveObserveResultSchema),
+  "native.pixelweave.prepare": op("owner", NativePixelweavePrepareRequestSchema, NativePixelweavePrepareResultSchema),
+  "native.pixelweave.commit": op("owner", NativePixelweaveCommitRequestSchema, NativePixelweaveCommitResultSchema),
+  "native.pixelweave.convert": op("owner", NativePixelweaveConvertRequestSchema, NativePixelweaveMediaResultSchema),
+  "native.pixelweave.render": op("owner", NativePixelweaveRenderRequestSchema, NativePixelweaveMediaResultSchema),
   "native.chat.ask": op("owner", NativeCandidateRefSchema.extend({
     version: z.int().positive(), prompt: PromptSchema,
   }), TurnSchema),
