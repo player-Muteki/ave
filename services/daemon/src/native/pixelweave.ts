@@ -1,35 +1,36 @@
 /**
  * The Pixelweave adapter.
  *
- * The sibling project's protocol is its own and keeps changing. None of it
- * appears here, in the AVE client protocol or in the model's tool schema: this
- * module translates between AVE's vocabulary and whatever the sibling speaks,
- * and it is the only place that knows the sibling's field names.
+ * Pixelweave's protocol is its own and keeps changing. None of it appears in
+ * the AVE client protocol or in the model's tool schema: this module translates
+ * between AVE's vocabulary and the vendored runtime, and it is the only place
+ * that knows Pixelweave's field names.
  *
  * Capabilities are probed, never assumed. A feature this adapter has not
  * exercised is reported as unavailable rather than offered and failed later,
  * because a tool that claims an ability it does not have costs a user a
  * render.
  */
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { existsSync } from "node:fs";
 import { z } from "zod";
 import { editorFailure } from "@ave/contracts";
+import { run } from "../runtime.js";
 
-const run = promisify(execFile);
-
-/** What AVE asks the adapter to do. The sibling's own vocabulary stays inside. */
+/** What AVE asks the adapter to do. Pixelweave's vocabulary stays inside. */
 export type PixelweaveOperation =
   | "capabilities"
   | "observe"
   | "draft"
   | "prepare"
   | "commit"
-  | "verify";
+  | "verify"
+  | "convert"
+  | "render"
+  | "audit";
 
 /** Operations that never write a project ledger. */
 const READ_ONLY: ReadonlySet<PixelweaveOperation> = new Set<PixelweaveOperation>([
-  "capabilities", "observe", "verify",
+  "capabilities", "observe", "verify", "audit",
 ]);
 
 export function isReadOnly(operation: string): boolean {
@@ -44,12 +45,14 @@ export interface Bounds {
   readonly height: number;
 }
 
-/** What the adapter has actually confirmed about the sibling. */
+/** What the adapter has actually confirmed about the private runtime. */
 export interface Capabilities {
   /** False when the executable is missing, too old, or failed to answer. */
   readonly available: boolean;
-  /** The version string the executable reported, when it answered. */
+  /** The upstream version, when the executable answered. */
   readonly version?: string;
+  /** The full private package version, including the AVE suffix. */
+  readonly packageVersion?: string;
   /** The contract this adapter knows how to speak. */
   readonly contract?: string;
   /** Operations this adapter has exercised against this version. */
@@ -68,7 +71,7 @@ export interface Capabilities {
   readonly independentAudit: boolean;
 }
 
-/** Options that decide where the sibling is and how it is reached. */
+/** Options that decide where the private runtime is and how it is reached. */
 export interface ProbeOptions {
   /** Path to the executable. A caller never supplies this; the daemon does. */
   readonly executable: string;
@@ -76,11 +79,8 @@ export interface ProbeOptions {
 }
 
 /**
- * Probe what the sibling can do.
- *
- * A missing executable, a version this adapter does not know, or a failed
- * invocation all produce an unavailable result with the reason. Nothing is
- * guessed: an adapter that cannot confirm an ability reports that it cannot.
+ * Probe what the runtime can do. Missing executables, unknown versions and
+ * failed invocations all produce an unavailable result with a reason.
  */
 export async function probeCapabilities(options: ProbeOptions): Promise<Capabilities> {
   const base: Capabilities = {
@@ -91,46 +91,50 @@ export async function probeCapabilities(options: ProbeOptions): Promise<Capabili
     hostAuthorization: false,
     independentAudit: false,
   };
+  if (!existsSync(options.executable)) {
+    return { ...base, reason: "PixelWeave 可执行文件不存在" };
+  }
   try {
-    const { stdout } = await run(options.executable, ["--version"], {
+    const text = (await run(options.executable, ["--version"], {
       timeout: options.timeoutMs ?? 10_000,
-      // Nothing from the host environment reaches the sibling.
-      env: {},
-      maxBuffer: 1 << 20,
-    });
-    const text = stdout.trim();
-    // The executable answers `pixelweave <semver>`; anything else is a build
-    // this adapter has not seen.
-    const match = /^pixelweave\s+(\d+)\.(\d+)\.(\d+)/.exec(text);
+      limit: 1 << 20,
+    })).toString("utf8").trim();
+    const match = /^pixelweave\s+(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(text);
     if (!match) {
       return { ...base, reason: `无法识别的版本输出：${text.slice(0, 120)}` };
     }
-    const version = `${match[1]}.${match[2]}.${match[3]}`;
+    const packageVersion = match[1]!;
+    const version = packageVersion.split("-", 1)[0]!;
     if (version !== "0.4.1") {
-      return { ...base, version, reason: `未实测版本 ${version}，适配器只确认 0.4.1` };
+      return { ...base, version, packageVersion, reason: `未实测版本 ${version}，适配器只确认 0.4.1` };
     }
-    const { stdout: help } = await run(options.executable, ["--help"], {
+    const help = (await run(options.executable, ["--help"], {
       timeout: options.timeoutMs ?? 10_000,
-      env: {},
-      maxBuffer: 1 << 20,
-    });
+      limit: 1 << 20,
+    })).toString("utf8");
     const missing = ["import", "mask", "show", "edit", "authorize"]
       .filter(command => !new RegExp(`\\b${command}\\b`).test(help));
     if (missing.length) {
-      return { ...base, version, reason: `PixelWeave 缺少所需命令：${missing.join(", ")}` };
+      return { ...base, version, packageVersion, reason: `PixelWeave 缺少所需命令：${missing.join(", ")}` };
     }
     return {
       available: true,
       version,
-      // Only the vertical slice exercised by the real 0.4.1 job tests is
-      // advertised. Other operations, precisions and primitives remain deny-
-      // by-default until each has its own positive and negative evidence.
+      packageVersion,
+      // Each advertised operation has positive and negative AVE integration
+      // evidence against this private runtime. Anything else stays deny-by-default.
       contract: "pixelweave/direct-edit/0.4",
-      operations: ["capabilities", "draft", "prepare", "commit"],
+      operations: [
+        "capabilities", "observe", "draft", "prepare", "commit",
+        "verify", "convert", "render", "audit",
+      ],
       precisions: ["srgb8-derived"],
+      // Bounded by the real 1024x768 private-runtime service test. Larger
+      // inputs remain refused until separate positive and negative evidence.
+      maxDimension: 1024,
       phases: ["draft", "prepare", "commit"],
       hostAuthorization: true,
-      independentAudit: false,
+      independentAudit: true,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

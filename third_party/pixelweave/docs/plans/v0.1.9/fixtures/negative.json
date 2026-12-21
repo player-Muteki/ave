@@ -1,0 +1,57 @@
+[
+  {
+    "file": "dog.prepare",
+    "path": "/overlay",
+    "value": "tongue.svg"
+  },
+  {
+    "file": "dog.prepare",
+    "path": "/changes/0/kind",
+    "value": "over"
+  },
+  {
+    "file": "dog.prepare",
+    "path": "/selection/bounds",
+    "value": [
+      0,
+      0,
+      0,
+      1
+    ]
+  },
+  {
+    "file": "dog.prepare",
+    "path": "/output/privacy",
+    "value": "layered"
+  },
+  {
+    "file": "dog.prepare",
+    "path": "/candidates",
+    "value": 5
+  },
+  {
+    "file": "dog.prepare",
+    "path": "/selection/mask",
+    "value": "../face"
+  },
+  {
+    "file": "dog.commit",
+    "path": "/approved",
+    "value": true
+  },
+  {
+    "file": "dog.commit",
+    "path": "/changes",
+    "value": []
+  },
+  {
+    "file": "dog.commit",
+    "path": "/base/epoch",
+    "value": -1
+  },
+  {
+    "file": "icon.prepare",
+    "path": "/changes/0/markup",
+    "value": "<image/>"
+  }
+]

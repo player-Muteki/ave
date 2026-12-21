@@ -19,16 +19,16 @@
  * must be identical to the original. That check is done here, in AVE, with a
  * decoder AVE controls.
  */
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { join } from "node:path";
+import { constants, existsSync } from "node:fs";
+import { copyFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { editorFailure } from "@ave/contracts";
 import { sha256Bytes } from "@ave/cas";
 import type { Staging } from "./staging.js";
+import { runIsolated, type Isolation } from "./isolated.js";
+import { callPixelweaveTool } from "./pixelweave-mcp.js";
 import { assertSupported, type Bounds, type Capabilities, type EditRequest } from "./pixelweave.js";
-
-const run = promisify(execFile);
 
 /** What the sibling reports for a candidate. */
 export interface CandidateReport {
@@ -37,9 +37,12 @@ export interface CandidateReport {
   readonly changedPixels: number;
   /** A digest binding the candidate to the prepared request. */
   readonly bindingDigest?: string;
+  readonly hardFailed?: boolean;
+  readonly diagnosticsComplete?: boolean;
   readonly diagnostics?: {
     readonly checkCount: number;
     readonly budgetExceeded: boolean;
+    readonly hardFailed?: boolean;
     readonly checks: readonly { name: string; status: string; reason?: string }[];
   };
 }
@@ -100,6 +103,8 @@ const ReportSchema = z.looseObject({ status: z.string() });
 
 export interface JobOptions {
   readonly executable: string;
+  /** Private share/pixelweave directory; derived beside executable in tests. */
+  readonly resources?: string;
   readonly staging: Staging;
   readonly capabilities: Capabilities;
   readonly signal: AbortSignal;
@@ -125,16 +130,32 @@ export interface JobOptions {
   readonly decisionRef: string;
   /** Whether the host authorized this commit. */
   readonly authorized: boolean;
+  /** Stop after prepare for an approval digest, or run the authorized commit. */
+  readonly stage?: "prepare" | "commit";
+  /** Optional observe view; inline images and pixel matrices stay disabled by the service. */
+  readonly observe?: Readonly<Record<string, unknown>>;
+  /** Verify the published revision through MCP before AVE imports the result. */
+  readonly verify?: boolean;
+  /** Audit the published PNG through MCP before AVE imports the result. */
+  readonly audit?: boolean;
+  /** Recheck an approval digest after prepare and before host authorization. */
+  readonly beforeCommit?: (prepared: DraftResult) => Promise<void>;
 }
 
 export interface JobResult {
   readonly draft: DraftResult;
+  readonly prepared?: DraftResult;
   readonly commit?: CommitResult;
+  readonly observe?: unknown;
+  readonly verify?: unknown;
+  readonly audit?: unknown;
   /** Paths inside the job directory, for AVE's own verification. */
   readonly directory: string;
   readonly edited?: string;
   readonly original?: string;
   readonly epoch: number;
+  /** The boundary actually applied to every worker invocation. */
+  readonly isolation: Isolation;
 }
 
 /**
@@ -149,7 +170,7 @@ export async function runJob(options: JobOptions): Promise<JobResult> {
   if (!capabilities.hostAuthorization) {
     editorFailure("CAPABILITY_UNAVAILABLE", "该版本不要求宿主授权，适配器无法保证提交边界");
   }
-  if (!options.authorized) {
+  if ((options.stage ?? "commit") === "commit" && !options.authorized) {
     editorFailure("PERMISSION_DENIED", "需要宿主核准 PixelWeave 提交");
   }
   if (options.expectedRevision !== undefined && options.expectedRevision !== request.revision) {
@@ -167,7 +188,22 @@ export async function runJob(options: JobOptions): Promise<JobResult> {
   const directory = await staging.create("inspect");
   try {
     const project = "ave";
-    const env = { timeout: 120_000, maxBuffer: 8 << 20, signal: options.signal, env: {} };
+    const env = { timeout: 120_000, maxBuffer: 8 << 20, signal: options.signal };
+    const resources = options.resources ?? join(dirname(dirname(executable)), "share", "pixelweave");
+    const inputs = [
+      options.source, options.mask, options.protect,
+      ...(existsSync(resources) ? [resources] : []),
+    ];
+    let isolation: Isolation = { isolated: false, stage: directory };
+    const run = async (file: string, args: string[], limits: typeof env) => {
+      if (file !== executable) editorFailure("PERMISSION_DENIED", "PixelWeave 只能执行 Daemon 指定的程序");
+      const result = await runIsolated({
+        program: "pixelweave", programPath: file, stage: directory, inputs, args,
+        signal: limits.signal, timeout: limits.timeout, limit: limits.maxBuffer,
+      });
+      isolation = result.isolation;
+      return { stdout: result.output.toString("utf8") };
+    };
 
     // The source is imported into the sibling's own ledger, so the edit is
     // bound to the bytes AVE hashed rather than to a path that could change.
@@ -207,6 +243,17 @@ export async function runJob(options: JobOptions): Promise<JobResult> {
     // caller's own base check, which the service performs before it calls
     // this adapter.
 
+    let observation: unknown;
+    if (options.observe) {
+      const observed = await callPixelweaveTool({
+        executable, stage: directory, inputs, signal: options.signal,
+        tool: "observe",
+        arguments: { project: internalName, view: options.observe },
+      });
+      isolation = observed.isolation;
+      observation = observed.report;
+    }
+
     const draft = draftBody(request, internalName, revision, epoch, `${options.requestId}-draft`, [...options.changes]);
     const draftPath = join(directory, "draft.json");
     const { writeFile } = await import("node:fs/promises");
@@ -233,6 +280,33 @@ export async function runJob(options: JobOptions): Promise<JobResult> {
     if (prepared.candidates[0]?.diagnostics?.budgetExceeded) {
       editorFailure("RESOURCE_EXHAUSTED", "PixelWeave 诊断超出预算");
     }
+    const reviewed = prepared.candidates[0];
+    const checkDiagnostics = () => {
+      if (reviewed?.diagnosticsComplete === false) {
+        editorFailure("QA_FAILED", "PixelWeave 诊断不完整，禁止准备或提交");
+      }
+      if (reviewed?.hardFailed || reviewed?.diagnostics?.hardFailed) {
+        const failed = reviewed.diagnostics?.checks.find(check => check.status === "failed");
+        const detail = failed && /^[A-Za-z0-9_.:-]{1,128}$/.test(failed.name)
+          ? failed.name : "diagnostics";
+        editorFailure("QA_FAILED", `PixelWeave 诊断硬失败（${detail}），禁止准备或提交`);
+      }
+    };
+    if ((options.stage ?? "commit") === "prepare") {
+      checkDiagnostics();
+      return {
+        draft: draftReport,
+        prepared,
+        directory,
+        epoch,
+        isolation,
+        ...(observation !== undefined ? { observe: observation } : {}),
+      };
+    }
+    // Approval semantics are checked before diagnostic or host authorization
+    // failures, so altered parameters always report the approval conflict.
+    await options.beforeCommit?.(prepared);
+    checkDiagnostics();
 
     // The host authorizes here. A model cannot reach this step.
     const authorized = ReportSchema.parse(JSON.parse((await run(executable, [
@@ -257,14 +331,57 @@ export async function runJob(options: JobOptions): Promise<JobResult> {
 
     const original = join(directory, "bundle", "original.png");
     const edited = join(directory, "bundle", "edited.png");
+    const publishedRevision = String(commit.revision || revision);
+    let verification: unknown;
+    if (options.verify) {
+      const verified = await callPixelweaveTool({
+        executable, stage: directory, inputs, signal: options.signal,
+        tool: "verify",
+        arguments: { project: internalName, revision: publishedRevision },
+      });
+      isolation = verified.isolation;
+      verification = verified.report;
+      if ((verification as { status?: string }).status !== "verified") {
+        editorFailure("QA_FAILED", "PixelWeave MCP 未核验已提交版本");
+      }
+    }
+    let audit: unknown;
+    if (options.audit) {
+      // The upstream audit contract accepts a simple asset name, not a nested
+      // path. Copy inside the same disposable stage rather than relaxing it.
+      await copyFile(edited, join(directory, "edited.png"), constants.COPYFILE_EXCL);
+      const audited = await callPixelweaveTool({
+        executable, stage: directory, inputs, signal: options.signal,
+        tool: "audit",
+        arguments: {
+          project: internalName,
+          file: "edited.png",
+          format: "png",
+          precision: request.precision ?? "srgb8-derived",
+          privacy: "clean",
+          revision: publishedRevision,
+        },
+      });
+      isolation = audited.isolation;
+      audit = audited.report;
+      if ((audit as { status?: string }).status !== "verified") {
+        editorFailure("QA_FAILED", "PixelWeave MCP 未通过交付审计");
+      }
+    }
+
     await staging.recordJob(options.requestId, directory);
     return {
       draft: draftReport,
+      prepared,
       commit,
       directory,
       original,
       edited,
       epoch: Number(commit.epoch ?? epoch),
+      isolation,
+      ...(observation !== undefined ? { observe: observation } : {}),
+      ...(verification !== undefined ? { verify: verification } : {}),
+      ...(audit !== undefined ? { audit } : {}),
     };
   } catch (error) {
     await staging.release(directory);

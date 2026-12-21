@@ -1,3 +1,4 @@
 {
-  "ffmpeg": "9.1"
+  "ffmpeg": "9.1",
+  "pixelweave": "0.4.1-ave.1"
 }

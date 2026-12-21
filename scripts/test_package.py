@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import package_desktop as package
 
@@ -45,6 +46,44 @@ class PackageTests(unittest.TestCase):
             }]}))
             with self.assertRaisesRegex(ValueError, "integrity mismatch"):
                 package.release_manifest(root, manifest)
+
+    def test_pixelweave_runtime_is_verified_before_and_after_staging(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            tools = root / "tools"
+            source = tools / f"pixelweave-{package.engines.PW}"
+            binary = source / "bin" / ("pixelweave" + package.SUFFIX)
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"private runtime")
+            share = source / "share/pixelweave"
+            share.mkdir(parents=True)
+            (share / "source.json").write_text("{}\n", encoding="utf8")
+            dest = root / "app/.tools"
+            dest.mkdir(parents=True)
+            with patch.object(package.engines, "verify_pixelweave") as verify:
+                package.add_pixelweave(tools, dest)
+            self.assertEqual(verify.call_count, 2)
+            staged = dest / source.name
+            self.assertEqual((staged / "bin" / binary.name).read_bytes(), b"private runtime")
+            self.assertEqual((staged / "share/pixelweave/source.json").read_text(), "{}\n")
+
+    def test_runtime_copy_rejects_symlinks_and_python_caches(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            source = root / "source"
+            source.mkdir()
+            (source / "binary").write_bytes(b"runtime")
+            target = root / "target"
+            if os.name != "nt":
+                (source / "link").symlink_to(source / "binary")
+                with self.assertRaisesRegex(ValueError, "indirect runtime file"):
+                    package.copy_runtime(source, target)
+                (source / "link").unlink()
+            cache = source / "__pycache__"
+            cache.mkdir()
+            (cache / "tool.pyc").write_bytes(b"cache")
+            with self.assertRaisesRegex(ValueError, "Generated Python file"):
+                package.copy_runtime(source, root / "cached-target")
 
     def test_desktop_worker_contains_only_the_modules_reachable_from_its_entry(self):
         root = package.ROOT / "services/media-worker"
@@ -127,8 +166,12 @@ class PackageTests(unittest.TestCase):
             deb = package.debian(tree, target, root)
             depends = package.run(package.require("dpkg-deb"), "-f", deb, "Depends", output=True)
             libraries = set(depends.split(", "))
-            for name in ("libx11-xcb1", "libxcursor1", "libxi6", "libxkbcommon-x11-0", "libvulkan1", "libegl1"):
+            for name in ("libx11-xcb1", "libxcursor1", "libxi6", "libxkbcommon-x11-0", "libvulkan1", "libegl1",
+                         "librsvg2-2", "libcairo2", "libturbojpeg0", "zlib1g", "libdeflate0"):
                 self.assertIn(name, libraries)
+            for group in ("libpng16-16t64 | libpng16-16", "libjpeg-turbo8 | libjpeg62-turbo",
+                          "libxml2-16 | libxml2", "libssl3t64 | libssl3"):
+                self.assertIn(group, libraries)
             self.assertTrue(any("vulkan-icd" in group and "libgl1-mesa-dri" in group for group in libraries))
 
     def test_glibc_requirement_is_based_on_symbols_and_numeric_versions(self):

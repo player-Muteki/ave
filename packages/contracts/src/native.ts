@@ -453,3 +453,150 @@ export const NativeInterchangeResultSchema = z.strictObject({
   text: z.string().min(1).max(64 * 1024 * 1024),
   clips: z.int().nonnegative(),
 });
+
+/** Bounded JSON evidence after the daemon removes paths and inline payloads. */
+export type NativeJson = string | number | boolean | null | NativeJson[] | { [key: string]: NativeJson };
+export const NativeJsonSchema: z.ZodType<NativeJson> = z.lazy(() => z.union([
+  z.string().max(4096), z.number(), z.boolean(), z.null(),
+  z.array(NativeJsonSchema).max(512),
+  z.record(z.string().min(1).max(128), NativeJsonSchema),
+]));
+
+const pixelSha256 = z.string().regex(/^[a-f0-9]{64}$/);
+const pixelRequestId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/);
+const pixelBlob = z.strictObject({
+  sha256: pixelSha256,
+  bytes: z.string().regex(/^(0|[1-9]\d*)$/),
+  mediaType: z.string().min(1).max(128),
+});
+const pixelCandidate = NativeCandidateRefSchema.extend({
+  expectedVersion: z.int().positive(),
+  revision: z.uuid(),
+  sourceSha256: pixelSha256,
+});
+const pixelRegion = z.strictObject({
+  x: z.int().nonnegative().max(1024),
+  y: z.int().nonnegative().max(1024),
+  width: z.int().nonnegative().max(1024),
+  height: z.int().nonnegative().max(1024),
+});
+const pixelBounds = pixelRegion.extend({
+  width: z.int().positive().max(1024),
+  height: z.int().positive().max(1024),
+});
+
+export const NativePixelweaveObserveViewSchema = z.strictObject({
+  crop: z.tuple([
+    z.int().nonnegative().max(1024), z.int().nonnegative().max(1024),
+    z.int().positive().max(1024), z.int().positive().max(1024),
+  ]).optional(),
+  zoom: z.number().min(1).max(4).optional(),
+  sampleMetrics: z.boolean().optional(),
+  includePixels: z.literal(false).optional(),
+  returnInlineImage: z.literal(false).optional(),
+});
+
+export const NativePixelweaveObserveRequestSchema = pixelCandidate.extend({
+  observe: NativePixelweaveObserveViewSchema.optional(),
+});
+
+const pixelEdit = pixelCandidate.extend({
+  requestId: pixelRequestId,
+  frame: z.literal(0),
+  bounds: pixelBounds,
+  protect: pixelRegion,
+  frames: halfOpen,
+  trackId: z.string().min(1).max(128),
+  intent: z.string().trim().min(1).max(512),
+  changes: z.array(z.strictObject({
+    id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/),
+    kind: z.literal("vector"),
+    guide: z.strictObject({
+      svg: z.string().min(1).max(262_144),
+      opacity: z.number().min(0).max(1),
+      featherPx: z.number().min(0).max(32).optional(),
+      matchCamera: z.boolean().optional(),
+    }),
+  })).min(1).max(16),
+  precision: z.literal("srgb8-derived").optional(),
+  observe: NativePixelweaveObserveViewSchema.optional(),
+});
+export const NativePixelweavePrepareRequestSchema = pixelEdit;
+export const NativePixelweaveCommitRequestSchema = pixelEdit.extend({
+  approvalDigest: pixelSha256,
+});
+
+export const NativePixelweaveConvertRequestSchema = pixelCandidate.extend({
+  requestId: pixelRequestId,
+});
+export const NativePixelweaveRenderRequestSchema = pixelCandidate.extend({
+  requestId: pixelRequestId,
+  referenceSha256: pixelSha256,
+});
+
+export const NativePixelweaveCapabilitiesSchema = z.strictObject({
+  available: z.boolean(),
+  version: z.string().max(64).optional(),
+  packageVersion: z.string().max(64).optional(),
+  contract: z.string().max(128).optional(),
+  operations: z.array(z.enum([
+    "capabilities", "observe", "draft", "prepare", "commit",
+    "verify", "convert", "render", "audit",
+  ])).max(16),
+  precisions: z.array(z.string().min(1).max(64)).max(16),
+  maxDimension: z.int().positive().optional(),
+  reason: z.string().max(512).optional(),
+  phases: z.array(z.string().min(1).max(64)).max(16),
+  hostAuthorization: z.boolean(),
+  independentAudit: z.boolean(),
+});
+export const NativePixelweaveCapabilitiesResultSchema = z.strictObject({
+  available: z.boolean(),
+  capabilities: NativePixelweaveCapabilitiesSchema.optional(),
+  reason: z.string().max(512).optional(),
+});
+
+export const NativePixelweaveObserveResultSchema = z.strictObject({
+  candidate: NativeCandidateSchema,
+  observe: NativeJsonSchema,
+  isolated: z.boolean(),
+});
+export const NativePixelweavePrepareResultSchema = z.strictObject({
+  stage: z.literal("prepare"),
+  approvalDigest: pixelSha256,
+  preview: pixelBlob.optional(),
+  prepared: NativeJsonSchema,
+  draft: NativeJsonSchema,
+  observe: NativeJsonSchema.optional(),
+  isolated: z.boolean(),
+});
+export const NativePixelweaveCommitResultSchema = z.strictObject({
+  stage: z.literal("commit"),
+  approvalDigest: pixelSha256,
+  candidate: NativeCandidateSchema,
+  asset: pixelBlob,
+  regions: z.strictObject({
+    outsideChanged: z.int().nonnegative(),
+    protectedChanged: z.int().nonnegative(),
+    authorizedChanged: z.int().nonnegative(),
+    passed: z.boolean(),
+  }),
+  isolated: z.boolean(),
+  draft: NativeJsonSchema,
+  observe: NativeJsonSchema.optional(),
+  verify: NativeJsonSchema.optional(),
+  audit: NativeJsonSchema.optional(),
+  commit: z.strictObject({
+    status: z.string().min(1).max(128),
+    epoch: z.int().nonnegative(),
+  }).optional(),
+});
+export const NativePixelweaveMediaResultSchema = z.strictObject({
+  tool: z.enum(["convert", "render"]),
+  candidate: NativeCandidateSchema,
+  asset: pixelBlob,
+  report: NativeJsonSchema,
+  audit: NativeJsonSchema.optional(),
+  size: z.tuple([z.int().positive().max(1024), z.int().positive().max(1024)]).optional(),
+  isolated: z.boolean(),
+});

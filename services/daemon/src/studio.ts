@@ -9,6 +9,7 @@ import { PushBroker, expoChannel, type PushChannel } from "./push.js";
 import { Store } from "./store.js";
 import { NativeProjectService } from "./native/service.js";
 import { identifyRenderEngine, RenderCache } from "./native/cache.js";
+import { binaries } from "./runtime.js";
 
 export interface StudioOptions {
   root: string;
@@ -53,7 +54,7 @@ export class Studio {
     this.native = new NativeProjectService(this.store.db, this.cas, root, {
       journal: this.store,
       cache: new RenderCache(join(root, ".artifacts", "native-render-cache"), this.cas, engineVersion),
-      pixelweaveExecutable: process.env.AVE_PIXELWEAVE ?? join(root, "..", "pixelweave", "build", "pixelweave"),
+      pixelweaveExecutable: process.env.AVE_PIXELWEAVE ?? binaries.pixelweave,
     });
     this.assistant = new Assistant(this, this.store, this.cas, options.models);
   }

@@ -10,13 +10,13 @@ AVE 是本地优先的视频编辑工作台。Pi 在隔离候选中提出修改�
 
 | 领域 | 已落地且有本机证据 | 不声明的能力 |
 | --- | --- | --- |
-| 工程与交付 | [v4 注册表](packages/contracts/src/native-rpc.ts) 暴露 39 个方法、[权限矩阵](conformance/v4/access.json) 与 [95 个 Schema 定义](packages/contracts/src/v4.schema.json) 一致。原生链路覆盖创建、编辑、候选、撤销、重启、预览、获批导出和独立解码，见[发布测试](services/daemon/test/native-release.test.ts)。导出开放 H.264、HEVC、ProRes、PNG、无损参考、WAV、FLAC；交换文档开放 OTIO、EDL、CSV、SRT、VTT | LUT 没有原生调色语义，不开放。v4 不提供便携工程副本 RPC；内部 [portable 模块](services/daemon/src/native/portable.ts) 只保留有界流格式能力，不冒充客户端已交付 |
+| 工程与交付 | [v4 注册表](packages/contracts/src/native-rpc.ts) 暴露 46 个方法、[权限矩阵](conformance/v4/access.json) 与 [109 个 Schema 定义](packages/contracts/src/v4.schema.json) 一致。原生链路覆盖创建、编辑、候选、撤销、重启、预览、获批导出和独立解码，见[发布测试](services/daemon/test/native-release.test.ts)。导出开放 H.264、HEVC、ProRes、PNG、无损参考、WAV、FLAC；交换文档开放 OTIO、EDL、CSV、SRT、VTT | LUT 没有原生调色语义，不开放。v4 不提供便携工程副本 RPC；内部 [portable 模块](services/daemon/src/native/portable.ts) 只保留有界流格式能力，不冒充客户端已交付 |
 | 旧格式拒绝 | [输入拒绝层](services/daemon/src/native/input.ts) 检查旧扩展名和内容标记；[回归测试](services/daemon/test/native-media-upload.test.ts) 覆盖改名伪装、直接登记和建工程，并核对原文件字节及 SHA-256 不变 | 不打开、编辑、迁移、恢复或备份旧工程，不启动旧进程，不删除用户原件 |
-| 创作与版本 | [Pi 会话](services/daemon/src/pi/assistant.ts) 只服务原生候选。[原生工具](services/daemon/src/pi/native-tools.ts) 提供 `read`、`bash`、`edit`、`write`、`native_inspect`、`native_edit`；plan 模式只读，编辑只写分配的候选，检查点可跨重启恢复 | 真实在线模型推理尚未验证。当前 Pi 工具不直接提供媒体探测、预览渲染、导出或审批，Skills 明确要求报告证据缺口 |
-| Desktop / Web | [原生工作台](apps/web/src/native-app.jsx) 从媒体创建工程、按 revision 预览、申请导出；[侧栏会话](apps/web/src/cut/daemon-session.js) 提交同一套类型化操作，字幕手调使用 Daemon 确认版本。桌面预览按 ≤256 KiB 分块流式读取并校验 revision 与哈希 | 真实 Electron 窗口 smoke 尚未完成本轮验收；不能把数据层测试写成实机 UI 验收 |
+| 创作与版本 | [Pi 会话](services/daemon/src/pi/assistant.ts) 只服务原生候选。[原生工具](services/daemon/src/pi/native-tools.ts) 提供 `read`、`bash`、`edit`、`write`、`native_inspect`、`native_edit`、`native_pixelweave`；plan 模式只读，编辑只写分配的候选，检查点可跨重启恢复。Pixelweave 的 observe/prepare/convert/render 经 Daemon 中介，Pi 不能 commit、采纳或审批 | 真实在线模型推理尚未验证。当前 Pi 工具不直接提供媒体探测、预览渲染、导出或审批，Skills 明确要求报告证据缺口 |
+| Desktop / Web | [原生工作台](apps/web/src/native-app.jsx) 从媒体创建工程、按 revision 预览、申请导出；[精修面板](apps/web/src/native-pixelweave.jsx) 显式完成 observe、owner prepare/commit、convert/render 和候选 PNG 图层放置；[侧栏会话](apps/web/src/cut/daemon-session.js) 提交同一套类型化操作，字幕手调使用 Daemon 确认版本。桌面预览按 ≤256 KiB 分块流式读取并校验 revision 与哈希 | 开发版与最终 deb 均已覆盖完整精修工具链与重启，标准原生工作流也已在最终 deb 重跑；其他平台、签名安装包和干净机器安装尚未验证，不能把数据层测试写成跨平台实机验收 |
 | 手机与中继 | [手机原生审片视图](apps/mobile/src/native.ts) 展示项目、候选、过期冲突和导出状态，支持导出申请与校验后受控下载。[真实 Rust relay 测试](services/daemon/test/relay.test.ts) 验证配对、原生读取和密文转发 | Android 真机、推送、网络切换和签名安装包尚未验证 |
-| 画面与声音 | [原生执行器](services/daemon/src/native/execute.ts) 和[独立交付检查](services/daemon/src/native/deliver.ts) 覆盖合成、混音、全流解码与响度证据。[Pixelweave 适配器](services/daemon/src/native/pixelweave.ts) 有区域授权、保护区和候选图层采纳测试 | 多帧跟踪、生成模型和真实 GPU 能力不按单帧测试推断为可用 |
-| 构建与门禁 | [引擎准备](scripts/prepare_engines.py) 只处理 Electron、FFmpeg/ffprobe 和 `ave-guard`。[native-only 门禁](scripts/check_native_only.py) 扫描生产源码、Skills、构建输入、锁文件和可选安装 payload | 尚未验证的跨平台签名安装包、干净机器和长片峰值内存仍列入[收口记录](research/closeout-plan.md) |
+| 画面与声音 | [原生执行器](services/daemon/src/native/execute.ts) 和[独立交付检查](services/daemon/src/native/deliver.ts) 覆盖合成、混音、全流解码与响度证据。[私有 Pixelweave 0.4.1-ave.1](third_party/pixelweave/UPSTREAM.md) 经受控适配器提供 observe、prepare/commit、verify、spans convert、render 与独立 audit；PNG 首帧、vector（`svg`、`opacity`、`featherPx`、`matchCamera`）、1024 边长上限，授权区外及保护区零改动，结果只进候选，见 [P5 增量证据](research/acceptance/p5.md) | 不开放视频抽帧、多帧跟踪、生成、mesh/高位深。SVG 只作 render 中间资产，只有审计后的 PNG 可显式放置图层；非 Linux 隔离和真实 GPU 未验证 |
+| 构建与门禁 | [引擎准备](scripts/prepare_engines.py) 处理 Electron、FFmpeg/ffprobe、`ave-guard` 和[私有 Pixelweave](third_party/pixelweave/UPSTREAM.md)，校验源树哈希、22 项 CTest、安装自检及打包前后的运行时。[native-only 门禁](scripts/check_native_only.py) 扫描生产源码、Skills、构建输入、锁文件和可选安装 payload | 尚未验证的跨平台签名安装包、干净机器和长片峰值内存仍列入[收口记录](research/closeout-plan.md) |
 
 ## 架构职责
 
@@ -29,6 +29,7 @@ AVE 是本地优先的视频编辑工作台。Pi 在隔离候选中提出修改�
 | AVE Project Model | 稳定对象 ID、精确时间映射、内容引用、参数和强制约束 | 快照可独立解释，不包含宿主路径、会话或可执行入口 |
 | AVE Engine | 检查操作、求新快照与差异、编排图层及混音、生成渲染计划 | 只处理不可变输入，无数据库、会话或审批权限 |
 | FFmpeg / ffprobe | 探测、解码、编码和独立全流复查 | 由 Daemon 用结构化参数调用，不接受任意滤镜脚本或网络输入 |
+| Pixelweave 0.4.1-ave.1 | 私有源码运行时的区域观察、矢量精修、转换、渲染与审计 | 只执行 Daemon 自有二进制；作业进隔离暂存目录，不直接改主线，硬诊断失败禁止审批 |
 
 ## 编辑、候选与交付语义
 
@@ -47,6 +48,6 @@ AVE 是本地优先的视频编辑工作台。Pi 在隔离候选中提出修改�
 
 ## 验证与尚未验证
 
-常用入口见[运行指南](RUNNING.md)。当前本机证据包括类型检查、v4 Schema/RPC/边界门禁、原生 RPC 与真实 socket、真实 FFmpeg 渲染/独立解码、真实 Rust relay、Pi loopback SDK 和串行 Vitest。真实在线模型、真实 GPU 生成、物理 Android、macOS/Windows、签名安装包、干净机器离线安装和长片峰值内存必须分别验证，不能用本地回放或单帧测试代替。
+常用入口见[运行指南](RUNNING.md)。当前本机证据包括类型检查、v4 Schema/RPC/边界门禁、77 个文件共 789 项通过的串行 Vitest（唯一字体 skip 已单独补跑通过）、58 项 Python 测试、原生 RPC 与真实 socket、真实 FFmpeg 渲染/独立解码、真实 Rust relay、Pi loopback SDK，以及最终 deb 的标准与精修 Electron smoke 和同次 strace/netlog（私有运行时、guarded 作业和仅 loopback 连接）。完整记录见[收口记录](research/closeout-plan.md)。真实在线模型、真实 GPU 生成、物理 Android、macOS/Windows、签名安装包、干净机器离线安装和长片峰值内存必须分别验证，不能用本地回放或单帧测试代替；上游 Pi 全量 suite 的 6 个环境失败也按原文保留，不标为全绿。
 
 旧格式升级路径也明确终止：请在最后一个兼容版本自行导出和备份。新版不提供原地迁移，也不会假装已经完成旧工程备份。

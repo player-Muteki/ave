@@ -1,18 +1,28 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EditorError } from "@ave/contracts";
 
 export const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const tools = resolve(process.env.AVE_ENGINE_DIR ?? join(repository, ".tools"));
+const engineLock = JSON.parse(readFileSync(join(repository, "research/engines.json"), "utf8")) as {
+  readonly ffmpeg: string;
+  readonly pixelweave: string;
+};
 const executable = (name: string) => process.platform === "win32" ? name + ".exe" : name;
 
 /** Only the independent programs used by the native media runtime. */
 export const binaries = {
   guard: join(tools, executable("ave-guard")),
-  ffmpeg: join(tools, "ffmpeg-9.1", "bin", executable("ffmpeg")),
-  ffprobe: join(tools, "ffmpeg-9.1", "bin", executable("ffprobe")),
+  ffmpeg: join(tools, `ffmpeg-${engineLock.ffmpeg}`, "bin", executable("ffmpeg")),
+  ffprobe: join(tools, `ffmpeg-${engineLock.ffmpeg}`, "bin", executable("ffprobe")),
+  pixelweave: join(tools, `pixelweave-${engineLock.pixelweave}`, "bin", executable("pixelweave")),
 };
+
+export const pixelweaveResources = join(
+  tools, `pixelweave-${engineLock.pixelweave}`, "share", "pixelweave",
+);
 
 export function childEnvironment() {
   const env: NodeJS.ProcessEnv = {};

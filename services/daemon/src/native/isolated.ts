@@ -1,21 +1,14 @@
 /**
  * Running a native media process under filesystem isolation.
  *
- * The plan requires the new execution process to keep the isolation the old
- * one had. FFmpeg is the one program the native chain runs, and it is given
- * only the arguments this package builds; but a decoder that reads any file it
- * is handed and writes anywhere it is told still deserves a boundary, because a
- * container can carry a path or a protocol the arguments did not name.
- *
  * The isolation program takes a writable stage, a program, and a list of
- * read-only inputs. A render may write into its own staging directory and read
- * the content-addressed objects it was given, and nothing else.
- *
- * Where the isolation program is unavailable the call still runs, but says so
- * rather than pretending the boundary is there: `isolated` reports what was
- * actually applied.
+ * read-only inputs. A render or Pixelweave job may write only into its own
+ * staging directory and read only the content-addressed objects and private
+ * runtime resources it was given. Where the Linux isolation program is
+ * unavailable the call still runs, but reports `isolated: false` rather than
+ * pretending the boundary is there.
  */
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { run, binaries } from "../runtime.js";
 
@@ -38,6 +31,34 @@ export function mediaProgram(file: string): { file: string; library?: string } {
   return { file: executable, library };
 }
 
+interface SelectedProgram {
+  readonly file: string;
+  readonly library?: string;
+  readonly prefixArgs: readonly string[];
+  readonly inputs: readonly string[];
+}
+
+/** Resolve a script to its interpreter so the guard can execute test adapters too. */
+function pixelweaveProgram(file: string): SelectedProgram {
+  const descriptor = openSync(file, "r");
+  const bytes = Buffer.alloc(256);
+  let count: number;
+  try {
+    count = readSync(descriptor, bytes, 0, bytes.length, 0);
+  } finally {
+    closeSync(descriptor);
+  }
+  if (count < 2 || bytes[0] !== 0x23 || bytes[1] !== 0x21) {
+    return { file, prefixArgs: [], inputs: [] };
+  }
+  const line = bytes.subarray(0, count).toString("utf8").split(/\r?\n/, 1)[0]!;
+  const parts = line.slice(2).trim().split(/\s+/);
+  if (parts.length !== 1 || !isAbsolute(parts[0]!)) {
+    throw new Error("Pixelweave 脚本适配器必须使用不带参数的绝对路径解释器");
+  }
+  return { file: parts[0]!, prefixArgs: [file], inputs: [file] };
+}
+
 /** What a run was actually given. */
 export interface Isolation {
   /** True when the process ran under the isolation program. */
@@ -47,13 +68,17 @@ export interface Isolation {
 }
 
 export interface IsolatedOptions {
-  /** The program to run. Only the pinned toolchain is accepted. */
-  readonly program: "ffmpeg" | "ffprobe";
+  /** The program to run. Other program kinds always use the pinned toolchain. */
+  readonly program: "ffmpeg" | "ffprobe" | "pixelweave";
+  /** Daemon-internal Pixelweave adapter path; never a client-supplied path. */
+  readonly programPath?: string;
   /** The directory this process may write to. */
   readonly stage: string;
   /** Files this process may read besides the system paths. */
   readonly inputs: readonly string[];
   readonly args: readonly string[];
+  /** Optional stdin payload, used only for newline-delimited JSON-RPC. */
+  readonly input?: string;
   readonly signal?: AbortSignal;
   readonly timeout?: number;
   readonly limit?: number;
@@ -74,18 +99,28 @@ export function isolationAvailable(): boolean {
  * to have as its working directory.
  */
 export async function runIsolated(options: IsolatedOptions): Promise<{ output: Buffer; isolation: Isolation }> {
-  const file = options.program === "ffmpeg" ? binaries.ffmpeg : binaries.ffprobe;
+  if (options.program !== "pixelweave" && options.programPath !== undefined) {
+    throw new Error("programPath 只适用于 Pixelweave 适配器");
+  }
+  const file = options.program === "ffmpeg" ? binaries.ffmpeg
+    : options.program === "ffprobe" ? binaries.ffprobe
+      : options.programPath ?? binaries.pixelweave;
   const isolated = isolationAvailable();
-  const program = isolated ? mediaProgram(file) : { file };
-  const inputs = [...options.inputs, ...(program.library ? [program.library] : [])];
-  if (!isAbsolute(options.stage) || inputs.some(input => !isAbsolute(input))) {
-    throw new Error("隔离运行要求暂存目录与输入使用绝对路径");
+  const selected = isolated
+    ? options.program === "pixelweave" ? pixelweaveProgram(file) : { ...mediaProgram(file), prefixArgs: [], inputs: [] }
+    : { file, prefixArgs: [], inputs: [] };
+  const program: SelectedProgram = selected;
+  const inputs = [...options.inputs, ...program.inputs, ...(program.library ? [program.library] : [])];
+  if (!isAbsolute(options.stage) || !isAbsolute(file) || !isAbsolute(program.file) ||
+      inputs.some(input => !isAbsolute(input))) {
+    throw new Error("隔离运行要求程序、暂存目录与输入使用绝对路径");
   }
   if (!isolated) {
     // The isolation program is Linux-only. Saying so keeps the difference
     // visible instead of letting a caller assume a boundary that is not there.
     const output = await run(file, [...options.args], {
       cwd: options.stage,
+      input: options.input,
       signal: options.signal,
       timeout: options.timeout,
       limit: options.limit,
@@ -95,9 +130,11 @@ export async function runIsolated(options: IsolatedOptions): Promise<{ output: B
     return { output, isolation: { isolated: false, stage: options.stage } };
   }
   const output = await run(binaries.guard, [
-    "--cli", options.stage, program.file, ...inputs, "--", program.file, ...options.args,
+    "--cli", options.stage, program.file, ...inputs, "--", program.file,
+    ...program.prefixArgs, ...options.args,
   ], {
     cwd: options.stage,
+    input: options.input,
     signal: options.signal,
     timeout: options.timeout,
     limit: options.limit,

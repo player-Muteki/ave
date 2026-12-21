@@ -1,3 +1,4 @@
+import { NativePixelweave } from "./native-pixelweave.jsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PanelLeft, Monitor, SquarePen, ListChecks, Flame, Library, Puzzle, Smartphone, Folder, Film, MessageCircle, Pin, PinOff, FolderPlus } from "lucide-react";
 import { IconButton } from "./ui.js";
@@ -14,7 +15,7 @@ import { SidebarDivider } from "./sidebar-divider.js";
 import "./review.css";
 import "./studio.css";
 
-const tabs = [["chat","对话"],["edit","监看"],["candidates","候选"],["export","导出"]];
+const tabs = [["chat","对话"],["edit","监看"],["candidates","候选"],["pixelweave","精修"],["export","导出"]];
 const resources = ["热门素材","资料库","插件"];
 
 export function NativeBrowser({ status, syncKey: externalSync = 0 }) {
@@ -144,6 +145,7 @@ export function NativeBrowser({ status, syncKey: externalSync = 0 }) {
           {connected && create}
           {rows?.length>0 && <div className="recent-projects scroll">{rows.slice(0,6).map(r=><button className="rv-project" key={r.id} onClick={()=>open(r.id)}><Folder/><span className="truncate">{r.name}</span><small>v{r.version}</small></button>)}</div>}
         </section>:project && <div key={selected} className="column studio-body">
+          {tab==="pixelweave" && <NativePixelweave call={nativeCall} projectId={selected} syncKey={syncKey} onChanged={bump}/>}
           {tab==="edit" && <ManualCutCaptions call={nativeCall} projectId={selected} previewUrl={nativePreviewUrl} syncKey={syncKey}/>}
           {tab==="candidates" && <NativeCandidates call={nativeCall} projectId={selected} syncKey={syncKey} onChanged={bump}/>}
           {tab==="chat" && !threads.length && <div className="welcome"><MessageCircle size={32}/><h1>想怎么剪这段视频？</h1><button className="primary" disabled={creating||!connected} onClick={newChat}><SquarePen/>新对话</button></div>}

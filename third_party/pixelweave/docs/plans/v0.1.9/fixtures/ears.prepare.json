@@ -1,0 +1,38 @@
+{
+  "schema": "pixelweave/direct-edit/0.1-draft.1",
+  "phase": "prepare",
+  "requestId": "ears-001",
+  "base": {
+    "project": "statue",
+    "revision": "r01",
+    "epoch": 1
+  },
+  "intent": "移除左右耳廓，保持脸颊边界，恢复槽线、石面纹理和单一阴影",
+  "selection": {
+    "bounds": [
+      240,
+      160,
+      800,
+      360
+    ],
+    "mask": "ear-pair",
+    "protect": "face-and-contour"
+  },
+  "changes": [
+    {
+      "kind": "repair",
+      "guide": "grooves-and-light",
+      "material": "stone"
+    },
+    {
+      "kind": "integrate",
+      "guide": "penumbra"
+    }
+  ],
+  "candidates": 3,
+  "output": {
+    "format": "svg",
+    "precision": "srgb8-exact",
+    "privacy": "clean"
+  }
+}

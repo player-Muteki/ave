@@ -125,7 +125,7 @@ describe("registration", () => {
   it("registers the four Scratch tools with the controlled adapters when a sandbox is supplied", async () => {
     const { pi } = await setup("edit", true);
     expect([...pi.tools.keys()].sort()).toEqual([
-      "bash", "edit", "native_edit", "native_inspect", "read", "write",
+      "bash", "edit", "native_edit", "native_inspect", "native_pixelweave", "read", "write",
     ]);
     const prompt = { cwd: "/host/candidate", skills: [] as { name: string }[] };
     pi.hooks.get("before_agent_start")!({ systemPromptOptions: prompt });
@@ -148,6 +148,27 @@ describe("plan-only mode", () => {
     const after = await opened.service.get(view.project.id);
     expect(after.project.version).toBe(1);
     expect(opened.service.getCandidate(view.project.id, candidate.id).version).toBe(1);
+  });
+
+  it("allows only Pixelweave observe in plan mode and always pins the assigned candidate", async () => {
+    const { pi, candidate } = await setup("plan");
+    const observe = {
+      action: "observe", candidate: candidate.id, sourceSha256: SHA,
+      observe: { includePixels: false, returnInlineImage: false },
+    };
+    expect(hookOf(pi)({ toolName: "native_pixelweave", input: observe })).toBeUndefined();
+    for (const action of ["prepare", "convert", "render", "commit"]) {
+      expect(hookOf(pi)({
+        toolName: "native_pixelweave",
+        input: { ...observe, action, requestId: "plan-forbidden" },
+      }), action).toMatchObject({ block: true });
+    }
+    expect(hookOf(pi)({
+      toolName: "native_pixelweave", input: { ...observe, candidate: "foreign" },
+    })).toMatchObject({ block: true });
+    await expect(pi.tools.get("native_pixelweave")!.execute("call-1", {
+      ...observe, action: "prepare", requestId: "plan-body-forbidden",
+    })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
   });
 
   it("may read a candidate and its status", async () => {

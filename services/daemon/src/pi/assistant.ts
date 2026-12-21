@@ -165,7 +165,7 @@ export class Assistant {
           "You edit a native AVE project on an isolated candidate branch. " +
           "Bash and relative paths use private /work scratch, never host candidate directories. " +
           "Always start with native_inspect kind=context, and page objects with kind=objects and the returned revision-bound cursor. " +
-          "Only edit the assigned candidate via native_edit with inline operations or a /work batchFile; never claim to adopt a candidate or approve an export. " +
+          "Edit only the assigned candidate via native_edit or native_pixelweave. Pi may observe/prepare/convert/render but never commit, adopt a candidate or approve an export. " +
           "Mode: " + input.mode + ". Candidate: " + params.candidateId + "." +
           (recovery.status === "restored"
             ? ` Exact checkpoint restored for head ${candidate.head}; /work matches that revision.`

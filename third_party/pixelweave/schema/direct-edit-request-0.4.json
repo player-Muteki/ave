@@ -1,0 +1,1901 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pixelweave:direct-edit-request:0.4",
+  "title": "Pixelweave 0.4 direct-edit request contract",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+    },
+    "bounds": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "prefixItems": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32767
+        },
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32767
+        },
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32767
+        },
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32767
+        }
+      ]
+    },
+    "point": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ]
+    },
+    "base": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/id"
+        },
+        "revision": {
+          "$ref": "#/$defs/id"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "project",
+        "revision",
+        "epoch"
+      ]
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bounds": {
+          "$ref": "#/$defs/bounds"
+        },
+        "mask": {
+          "$ref": "#/$defs/id"
+        },
+        "protect": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "bounds",
+        "mask",
+        "protect"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "enum": [
+            "svg",
+            "svgz",
+            "png"
+          ]
+        },
+        "precision": {
+          "enum": [
+            "srgb8-derived",
+            "srgb8-exact",
+            "native"
+          ]
+        },
+        "privacy": {
+          "enum": [
+            "clean",
+            "redacted"
+          ]
+        },
+        "order": {
+          "enum": [
+            "color",
+            "bands"
+          ]
+        }
+      },
+      "required": [
+        "format"
+      ]
+    },
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "includeStepPreviews": {
+          "type": "boolean"
+        },
+        "includeContext": {
+          "type": "boolean"
+        },
+        "roi": {
+          "$ref": "#/$defs/bounds"
+        },
+        "zoom": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "returnInlineImages": {
+          "type": "boolean"
+        },
+        "maxImageBytes": {
+          "type": "integer",
+          "minimum": 16384,
+          "maximum": 4194304
+        }
+      },
+      "required": []
+    },
+    "guide_pixel_patch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pixels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "rgba": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "minItems": 4,
+                "maxItems": 4
+              },
+              "rgb": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "r": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "g": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "b": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "a": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 65536
+        },
+        "rect": {
+          "$ref": "#/$defs/bounds"
+        },
+        "rgba8": {
+          "type": "string"
+        },
+        "rgb8": {
+          "type": "string"
+        },
+        "blend": {
+          "enum": [
+            "replace",
+            "over"
+          ]
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "lockAlpha": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "anyOf": [
+        {
+          "required": [
+            "pixels"
+          ]
+        },
+        {
+          "required": [
+            "rect"
+          ]
+        }
+      ]
+    },
+    "guide_vector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "svg": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 524288
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "maxItems": 2048
+        },
+        "blendMode": {
+          "enum": [
+            "normal",
+            "multiply",
+            "soft-light",
+            "preserve-luma"
+          ]
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "featherPx": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "matchCamera": {
+          "type": "boolean"
+        },
+        "lockAlpha": {
+          "type": "boolean"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "mode": {
+          "enum": [
+            "replace",
+            "append"
+          ]
+        },
+        "rect": {
+          "$ref": "#/$defs/bounds"
+        }
+      },
+      "required": [],
+      "anyOf": [
+        {
+          "required": [
+            "svg"
+          ]
+        },
+        {
+          "required": [
+            "elements"
+          ]
+        }
+      ]
+    },
+    "guide_diffusion_curves": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "curves": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "points": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/point"
+                },
+                "minItems": 2,
+                "maxItems": 1024
+              },
+              "color": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "leftColor": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "rightColor": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "required": [
+              "points"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 256
+        },
+        "iterations": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000
+        },
+        "blurSigma": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "lockAlpha": {
+          "type": "boolean"
+        },
+        "boundaryMode": {
+          "enum": [
+            "canvas",
+            "curves"
+          ]
+        }
+      },
+      "required": [
+        "curves"
+      ]
+    },
+    "guide_sculpt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "shapes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "points": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/point"
+                },
+                "minItems": 1,
+                "maxItems": 1024
+              },
+              "radius": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 2048
+              },
+              "height": {
+                "type": "number",
+                "minimum": -256,
+                "maximum": 256
+              }
+            },
+            "required": [
+              "points"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "albedo": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "lightDir": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "ambient": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "wrapSss": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "sssColor": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "specular": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "shininess": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 512
+        },
+        "creviceAo": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "lockAlpha": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "shapes"
+      ]
+    },
+    "guide_mesh_warp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "grid",
+            "ribbon",
+            "handles"
+          ]
+        },
+        "cols": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 64
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 64
+        },
+        "nu": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 64
+        },
+        "nv": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 64
+        },
+        "srcPoints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/point"
+          },
+          "minItems": 4,
+          "maxItems": 4096
+        },
+        "dstPoints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/point"
+          },
+          "minItems": 4,
+          "maxItems": 4096
+        },
+        "srcCenterline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/point"
+          },
+          "minItems": 2,
+          "maxItems": 256
+        },
+        "dstCenterline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/point"
+          },
+          "minItems": 2,
+          "maxItems": 256
+        },
+        "srcWidths": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 256
+        },
+        "dstWidths": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 256
+        },
+        "pins": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/point"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "$ref": "#/$defs/point"
+                  },
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "radius": {
+                    "type": "number",
+                    "minimum": 0.001,
+                    "maximum": 32767
+                  }
+                },
+                "required": []
+              }
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 256
+        },
+        "handles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "$ref": "#/$defs/point"
+              },
+              "delta": {
+                "$ref": "#/$defs/point"
+              },
+              "radius": {
+                "type": "number",
+                "minimum": 0.001,
+                "maximum": 32767
+              },
+              "mode": {
+                "enum": [
+                  "push",
+                  "expand"
+                ]
+              },
+              "strength": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "at"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 256
+        },
+        "rect": {
+          "$ref": "#/$defs/bounds"
+        },
+        "foreshortenShade": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "featherPx": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "matchLighting": {
+          "enum": [
+            "none",
+            "local"
+          ]
+        },
+        "sampleSource": {
+          "enum": [
+            "original",
+            "current"
+          ]
+        },
+        "lockAlpha": {
+          "type": "boolean"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "mode"
+      ]
+    },
+    "guide_texture_transfer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "donorRect": {
+          "$ref": "#/$defs/bounds"
+        },
+        "strength": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "blurRadius": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "tileMode": {
+          "enum": [
+            "mirror",
+            "repeat"
+          ]
+        },
+        "lockAlpha": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "donorRect"
+      ]
+    },
+    "guide_repair": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mask": {
+          "$ref": "#/$defs/id"
+        },
+        "exclude": {
+          "$ref": "#/$defs/id"
+        },
+        "excludeRects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/bounds"
+          }
+        },
+        "removal": {
+          "type": "object"
+        },
+        "sensitiveMask": {
+          "$ref": "#/$defs/id"
+        },
+        "marginPx": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "operations": {
+          "type": "array"
+        },
+        "lockAlpha": {
+          "type": "boolean"
+        },
+        "quality": {
+          "enum": [
+            "draft",
+            "preview",
+            "fast",
+            "final"
+          ]
+        },
+        "illumination": {
+          "enum": [
+            "none",
+            "local",
+            "global"
+          ]
+        },
+        "match": {
+          "enum": [
+            "spatial",
+            "color",
+            "patch"
+          ]
+        },
+        "blend": {
+          "enum": [
+            "multiband-screened",
+            "multiband",
+            "poisson",
+            "feather"
+          ]
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "core": {
+          "$ref": "#/$defs/id"
+        },
+        "donorMask": {
+          "$ref": "#/$defs/id"
+        },
+        "guides": {
+          "type": "array"
+        }
+      },
+      "required": []
+    },
+    "guide_adjust": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exposureEv": {
+          "type": "number",
+          "minimum": -3,
+          "maximum": 3
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "tint": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "saturation": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "contrast": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 2.5
+        },
+        "gamma": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 4
+        },
+        "featherPx": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "lockAlpha": {
+          "type": "boolean"
+        }
+      },
+      "required": []
+    },
+    "change": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kind": {
+              "enum": [
+                "erase",
+                "shape",
+                "recolor",
+                "warp",
+                "synthesize",
+                "integrate"
+              ]
+            },
+            "mask": {
+              "$ref": "#/$defs/id"
+            },
+            "guide": {
+              "$ref": "#/$defs/id"
+            },
+            "material": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "kind",
+            "guide"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kind": {
+              "const": "pixel_patch"
+            },
+            "mask": {
+              "$ref": "#/$defs/id"
+            },
+            "guide": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/id"
+                },
+                {
+                  "$ref": "#/$defs/guide_pixel_patch"
+                }
+              ]
+            },
+            "material": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "kind",
+            "guide"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kind": {
+              "const": "vector"
+            },
+            "mask": {
+              "$ref": "#/$defs/id"
+            },
+            "guide": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/id"
+                },
+                {
+                  "$ref": "#/$defs/guide_vector"
+                }
+              ]
+            },
+            "material": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "kind",
+            "guide"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kind": {
+              "const": "diffusion_curves"
+            },
+            "mask": {
+              "$ref": "#/$defs/id"
+            },
+            "guide": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/id"
+                },
+                {
+                  "$ref": "#/$defs/guide_diffusion_curves"
+                }
+              ]
+            },
+            "material": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "kind",
+            "guide"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kind": {
+              "const": "sculpt"
+            },
+            "mask": {
+              "$ref": "#/$defs/id"
+            },
+            "guide": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/id"
+                },
+                {
+                  "$ref": "#/$defs/guide_sculpt"
+                }
+              ]
+            },
+            "material": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "kind",
+            "guide"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kind": {
+              "const": "mesh_warp"
+            },
+            "mask": {
+              "$ref": "#/$defs/id"
+            },
+            "guide": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/id"
+                },
+                {
+                  "$ref": "#/$defs/guide_mesh_warp"
+                }
+              ]
+            },
+            "material": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "kind",
+            "guide"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kind": {
+              "const": "texture_transfer"
+            },
+            "mask": {
+              "$ref": "#/$defs/id"
+            },
+            "guide": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/id"
+                },
+                {
+                  "$ref": "#/$defs/guide_texture_transfer"
+                }
+              ]
+            },
+            "material": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "kind",
+            "guide"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kind": {
+              "const": "repair"
+            },
+            "mask": {
+              "$ref": "#/$defs/id"
+            },
+            "guide": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/id"
+                },
+                {
+                  "$ref": "#/$defs/guide_repair"
+                }
+              ]
+            },
+            "material": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "kind",
+            "guide"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kind": {
+              "const": "adjust"
+            },
+            "mask": {
+              "$ref": "#/$defs/id"
+            },
+            "guide": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/id"
+                },
+                {
+                  "$ref": "#/$defs/guide_adjust"
+                }
+              ]
+            },
+            "material": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "kind",
+            "guide"
+          ]
+        }
+      ]
+    },
+    "draft": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "const": "pixelweave/direct-edit/0.4"
+        },
+        "phase": {
+          "const": "draft"
+        },
+        "requestId": {
+          "$ref": "#/$defs/id"
+        },
+        "base": {
+          "$ref": "#/$defs/base"
+        },
+        "intent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "selection": {
+          "$ref": "#/$defs/selection"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "enum": [
+                      "erase",
+                      "shape",
+                      "recolor",
+                      "warp",
+                      "synthesize",
+                      "integrate"
+                    ]
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "pixel_patch"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_pixel_patch"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "vector"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_vector"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "diffusion_curves"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_diffusion_curves"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "sculpt"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_sculpt"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "mesh_warp"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_mesh_warp"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "texture_transfer"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_texture_transfer"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "repair"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_repair"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "adjust"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_adjust"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              }
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "variant": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "output": {
+          "$ref": "#/$defs/output"
+        },
+        "preview": {
+          "$ref": "#/$defs/preview"
+        }
+      },
+      "required": [
+        "schema",
+        "phase",
+        "requestId",
+        "base",
+        "intent",
+        "selection",
+        "changes",
+        "output"
+      ]
+    },
+    "prepare": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "const": "pixelweave/direct-edit/0.4"
+        },
+        "phase": {
+          "const": "prepare"
+        },
+        "requestId": {
+          "$ref": "#/$defs/id"
+        },
+        "base": {
+          "$ref": "#/$defs/base"
+        },
+        "intent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "selection": {
+          "$ref": "#/$defs/selection"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "enum": [
+                      "erase",
+                      "shape",
+                      "recolor",
+                      "warp",
+                      "synthesize",
+                      "integrate"
+                    ]
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "pixel_patch"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_pixel_patch"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "vector"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_vector"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "diffusion_curves"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_diffusion_curves"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "sculpt"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_sculpt"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "mesh_warp"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_mesh_warp"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "texture_transfer"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_texture_transfer"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "repair"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_repair"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "kind": {
+                    "const": "adjust"
+                  },
+                  "mask": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "guide": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/id"
+                      },
+                      {
+                        "$ref": "#/$defs/guide_adjust"
+                      }
+                    ]
+                  },
+                  "material": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "guide"
+                ]
+              }
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "candidates": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "output": {
+          "$ref": "#/$defs/output"
+        },
+        "preview": {
+          "$ref": "#/$defs/preview"
+        }
+      },
+      "required": [
+        "schema",
+        "phase",
+        "requestId",
+        "base",
+        "intent",
+        "selection",
+        "changes",
+        "candidates",
+        "output"
+      ]
+    },
+    "commit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "const": "pixelweave/direct-edit/0.4"
+        },
+        "phase": {
+          "const": "commit"
+        },
+        "requestId": {
+          "$ref": "#/$defs/id"
+        },
+        "base": {
+          "$ref": "#/$defs/base"
+        },
+        "preparedRequestId": {
+          "$ref": "#/$defs/id"
+        },
+        "candidate": {
+          "$ref": "#/$defs/id"
+        },
+        "decisionRef": {
+          "$ref": "#/$defs/id"
+        },
+        "deliverDir": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "compress": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema",
+        "phase",
+        "requestId",
+        "base",
+        "preparedRequestId",
+        "candidate",
+        "decisionRef"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/draft"
+    },
+    {
+      "$ref": "#/$defs/prepare"
+    },
+    {
+      "$ref": "#/$defs/commit"
+    }
+  ]
+}

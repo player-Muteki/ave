@@ -72,7 +72,7 @@ it("P4-04 drives a native candidate through the real Pi SDK on loopback", async 
   }
   expect(requests).toHaveLength(5);
   expect(requests[0].tools.map((tool: { function: { name: string } }) => tool.function.name).sort()).toEqual([
-    "bash", "edit", "native_edit", "native_inspect", "read", "write",
+    "bash", "edit", "native_edit", "native_inspect", "native_pixelweave", "read", "write",
   ]);
   expect(JSON.stringify(requests)).not.toContain(s.root);
   expect(JSON.stringify(requests[1].messages)).toContain("只出方案");
@@ -139,7 +139,7 @@ it("restores the exact native Scratch checkpoint after restart without moving so
   expect(edited.sequence.tracks.flatMap(track => track.kind === "caption" ? track.cues : [])[0]!.text).toBe("脚本候选");
   expect((await s.native.get(view.project.id)).head.id).toBe(working.head);
   expect(requests[0].tools.map((tool: { function: { name: string } }) => tool.function.name).sort()).toEqual([
-    "bash", "edit", "native_edit", "native_inspect", "read", "write",
+    "bash", "edit", "native_edit", "native_inspect", "native_pixelweave", "read", "write",
   ]);
   const checkpointHead = s.native.getCandidate(view.project.id, candidate.id).head;
   await s.close();
