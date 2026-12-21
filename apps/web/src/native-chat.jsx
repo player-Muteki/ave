@@ -2,8 +2,8 @@ import { ChatFeed } from "./chat-render.jsx";
 import { useEffect, useState } from "react";
 
 /** Pi conversation bound to one isolated native candidate, refreshed by events. */
-export function NativeChat({ call, projectId, syncKey = 0, onChanged, selected, setSelected }) {
-  const [rows, setRows] = useState([]);
+export function NativeChat({ call, projectId, syncKey = 0, onChanged, selected, setSelected, rows, connected }) {
+
   const [conversation, setConversation] = useState(null);
   const [text, setText] = useState("");
   const [mode, setMode] = useState("plan");
@@ -12,13 +12,6 @@ export function NativeChat({ call, projectId, syncKey = 0, onChanged, selected, 
   const [error, setError] = useState("");
 
   useEffect(() => {
-    let live = true;
-    call("native.candidate.list", { project: projectId }).then(candidates => {
-      if (live) setRows(candidates);
-    }, cause => { if (live) setError(cause instanceof Error ? cause.message : "候选同步失败"); });
-    return () => { live = false; };
-  }, [call, projectId, syncKey]);
-  useEffect(() => {
     if (!rows.some(row => row.id === selected && row.status === "open")) {
       setSelected(rows.find(row => row.status === "open")?.id ?? "");
     }
@@ -26,11 +19,12 @@ export function NativeChat({ call, projectId, syncKey = 0, onChanged, selected, 
   useEffect(() => {
     let live = true;
     if (!selected) { setConversation(null); return () => { live = false; }; }
+    if (!connected) return;
     call("native.chat.page", { project: projectId, candidate: selected }).then(page => {
       if (live) { setConversation(page); setError(""); }
     }, cause => { if (live) setError(cause instanceof Error ? cause.message : "会话同步失败"); });
     return () => { live = false; };
-  }, [call, projectId, selected, syncKey]);
+  }, [call, projectId, selected, syncKey, connected]);
 
   async function run(action) {
     if (busy) return;
@@ -56,6 +50,7 @@ export function NativeChat({ call, projectId, syncKey = 0, onChanged, selected, 
       </select></label>
       <label>模型<input placeholder="工作站默认" value={model} onChange={event => setModel(event.target.value)}/></label>
     </div>
+    {candidate && !conversation?.messages?.length && <div className="welcome"><h1>想怎么剪这段视频？</h1></div>}
     <ChatFeed key={selected} messages={conversation?.turn?.branch === selected ? conversation.messages : []}
       call={call} project={projectId} revision={candidate?.head}/>
     <form className="cut-form" onSubmit={event => {
@@ -69,9 +64,14 @@ export function NativeChat({ call, projectId, syncKey = 0, onChanged, selected, 
         setText("");
       });
     }}>
-      <textarea aria-label="Pi 指令" value={text} onChange={event => setText(event.target.value)}
+      <textarea onKeyDown={e=>{
+        if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){
+          e.preventDefault();
+          if(!busy&&connected&&candidate&&!active&&text.trim())e.currentTarget.form.requestSubmit();
+        }
+      }} aria-label="Pi 指令" value={text} onChange={event => setText(event.target.value)}
         placeholder="告诉 Ave 你想怎么剪…" rows={3}/>
-      <button type="submit" disabled={busy || !candidate || active}>发送</button>
+      <button type="submit" disabled={busy || !connected || !candidate || active}>发送</button>
       {active && <button type="button" disabled={busy} onClick={() => void run(async () => {
         await call("native.chat.stop", { project: projectId, candidate: selected, turn: turn.id });
       })}>喊停</button>}

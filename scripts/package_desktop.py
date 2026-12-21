@@ -200,6 +200,8 @@ def add_pixelweave(tools: Path, dest: Path) -> None:
     target = dest / f"pixelweave-{engines.PW}"
     engines.verify_pixelweave(source)
     copy_runtime(source, target)
+    if OS == "macos":
+        mac_av(target)
     engines.verify_pixelweave(target)
 
 

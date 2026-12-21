@@ -147,6 +147,7 @@ try {
   assert.ok(created?.id);
   assert.equal(await hash(source), original, "original media changed during import");
   console.log("smoke: native project created from the real picker");
+  await page.locator(".studio-tabs").getByText("监看", { exact: true }).click();
   await page.getByRole("button", { name: "渲染单帧", exact: true }).click();
   await page.locator(".native-preview img").waitFor({ timeout: 120_000 });
   await page.waitForFunction(() => {
@@ -184,6 +185,7 @@ try {
   });
   await page.getByRole("button", { name: "返回原生工程列表", exact: true }).click();
   await page.locator(".rv-project", { hasText: "字幕烟测" }).click();
+  await page.locator(".studio-tabs").getByText("监看", { exact: true }).click();
   const cue = page.locator('[data-cue-id="cue-a"]');
   await cue.waitFor(deadline);
   await cue.focus();

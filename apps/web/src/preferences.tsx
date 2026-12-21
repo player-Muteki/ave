@@ -22,7 +22,7 @@ function Choice({name,id,values}:{name:string; id:string; values:string[]}) {
     {values.map(v=><option key={v} value={v}>{v==="h264"?"H.264 · MP4":v==="hevc"?"HEVC · MP4":v}</option>)}
   </select></Row>;
 }
-const shortcuts = [["打开设置","⌘ ,"],["键盘快捷键","⌘ /"],["回到对话","⌘ L"],["监看","⌘ 1"],["发送消息","Enter"],["换行","⇧ Enter"],["添加批注","⌘ Enter"]];
+const shortcuts = [["打开设置","⌘ ,"],["键盘快捷键","⌘ /"],["回到对话","⌘ L"],["监看","⌘ 1"],["发送消息","Enter"],["换行","⇧ Enter"]];
 function Row({name, children}: {name:string; children:ReactNode}) {
   return <div className="pref-row"><span>{name}</span>{children}</div>;
 }
@@ -76,7 +76,7 @@ export function Preferences({ initial, profile, avatar, edit, light, setLight, c
         </>}
         {page==="导出预设" && <Choice name="默认视频格式" id="format" values={["h264","hevc"]}/>}
         {page==="字幕与字体" && <p>暂不支持设置全局字幕样式和字体。</p>}
-        {page==="工具与审批" && <p>请在对话中查看待审批的操作。可在「受信任设备」中检查哪些设备拥有审批权限。</p>}
+        {page==="工具与审批" && <p>请在「任务」中审批导出，在「候选」中查看与采纳修改。</p>}
         {page==="个人资料" && <>
           <h2>详细信息</h2>
           <Row name="头像"><button aria-label="更换头像" onClick={edit}>{avatar}<Pencil/></button></Row>

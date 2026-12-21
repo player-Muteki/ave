@@ -39,7 +39,7 @@ export function NativeCreate({ onCreated }) {
     {busy && <span className="muted" role="status">正在只读分块上传并创建工程…</span>}
     {error && <div className="banner" role="alert">{error}</div>}
     {open && <Modal title="新建项目" close={() => { if (!busy) setOpen(false); }}>
-      <form className="cut-form" onSubmit={event => { event.preventDefault(); void create(false); }}>
+      <form className="cut-form native-picker" onSubmit={event => { event.preventDefault(); void create(false); }}>
         <label>名称<input data-focus name="name" value={form.name} maxLength={180} onChange={update} required/></label>
         <label>宽<input name="width" type="number" min="16" max="16384" value={form.width} onChange={update} required/></label>
         <label>高<input name="height" type="number" min="16" max="16384" value={form.height} onChange={update} required/></label>

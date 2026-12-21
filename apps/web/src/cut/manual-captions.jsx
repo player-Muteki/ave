@@ -57,21 +57,29 @@ export function ManualCutCaptions({ call, projectId, previewUrl, syncKey = 0 }) 
     setRenderError("");
     setFrame(0);
   }, [projectId, confirmed?.revision.id]);
-  async function render(format) {
-    if (!confirmed || !previewUrl || rendering) return;
+  const previewEpoch=useRef(0);
+  useEffect(()=>{
+    const epoch=++previewEpoch.current;
+    setRendering(false);
+    if(confirmed && previewUrl && durationFrames>0) void render("png",0,epoch);
+    return ()=>{previewEpoch.current++};
+  },[projectId,confirmed?.revision.id]);
+  async function render(format, at=frame, epoch=previewEpoch.current) {
+    if (!confirmed || !previewUrl) return;
     setRendering(true);
     setRenderError("");
     player.current?.pause();
     try {
       const next = await renderNativePreview(call, previewUrl, {
-        projectId, revision: confirmed.revision.id, frame, format, fps, durationFrames,
+        projectId, revision: confirmed.revision.id, frame:at, format, fps, durationFrames,
       });
-      setRendered(next);
+      if(epoch===previewEpoch.current) setRendered(next);
     } catch (cause) {
+      if(epoch!==previewEpoch.current)return;
       setRendered(null);
       setRenderError(cause instanceof Error ? cause.message : "预览未完成");
     } finally {
-      setRendering(false);
+      if(epoch===previewEpoch.current)setRendering(false);
     }
   }
   // While a gesture is happening the cue shows its local preview; the moment
@@ -144,6 +152,9 @@ export function ManualCutCaptions({ call, projectId, previewUrl, syncKey = 0 }) 
       {state.submitting && <span className="muted" role="status">正在提交…</span>}
     </div>
     <div className="cut-tools native-preview-tools">
+      <input type="range" aria-label="预览位置" min={0} max={Math.max(0,durationFrames-1)} value={frame}
+        disabled={!confirmed||rendering} onChange={e=>setFrame(Number(e.target.value))}
+        onPointerUp={e=>void render("png",Number(e.currentTarget.value))} onKeyUp={()=>void render("png")}/>
       <label>预览帧<input aria-label="预览帧" type="number" min="0" max={Math.max(0, durationFrames - 1)}
         value={frame} disabled={!confirmed || rendering}
         onChange={event => setFrame(Number(event.target.value))}/></label>
@@ -154,6 +165,7 @@ export function ManualCutCaptions({ call, projectId, previewUrl, syncKey = 0 }) 
       {rendering && <span className="muted" role="status">正在渲染并独立复查…</span>}
     </div>
     {renderError && <div className="banner" role="alert">{renderError}</div>}
+    {!rendered && <div className="native-preview">{rendering?"正在准备画面…":"暂无预览"}</div>}
     {rendered && <figure className="native-preview" key={rendered.id} data-revision={confirmed?.revision.id}>
       {rendered.format === "png"
         ? <img src={rendered.url} alt={`第 ${rendered.range[0]} 帧的原生预览`}/>

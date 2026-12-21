@@ -61,8 +61,8 @@ def mac_av(folder: Path) -> None:
             name = source.name
             if name == binary.name and binary.parent == libs:
                 continue
-            if path.startswith("@loader_path/"):
-                source = sources[binary.name].parent / path.removeprefix("@loader_path/")
+            if path.startswith(("@loader_path/", "@rpath/")) and binary.parent == libs:
+                source = sources[binary.name].parent / path.split("/", 1)[1]
             if not source.is_absolute() or not source.is_file():
                 raise ValueError(f"Unresolved dependency of {binary.name}: {path}")
             if name not in sources:

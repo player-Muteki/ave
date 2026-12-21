@@ -7,7 +7,7 @@ const stateText = { pending: "等待审批", claimed: "正在执行", approved: 
 export function NativeExport({ call, projectId, syncKey = 0 }) {
   const [project, setProject] = useState(null);
   const [rows, setRows] = useState([]);
-  const [format, setFormat] = useState("h264");
+  const [format, setFormat] = useState(localStorage.getItem("ave.format")==="hevc"?"hevc":"h264");
   const [quality, setQuality] = useState(80);
   const [frame, setFrame] = useState(0);
   const [burnCaptions, setBurnCaptions] = useState(true);

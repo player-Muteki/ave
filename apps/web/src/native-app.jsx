@@ -15,7 +15,8 @@ export function NativeApp() {
   current.current = { status, progress };
   useEffect(() => {
     let live = true;
-    const update = next => { if (live) setStatus(next); };
+    let received=false;
+    const update = next => { received=true; if (live) setStatus(next); };
     const pause = () => document.querySelectorAll("video").forEach(video => video.pause());
     const off = [
       window.ave.onStatus(update),
@@ -39,7 +40,8 @@ export function NativeApp() {
         }).finally(() => { closePending.current = false; });
       }),
     ];
-    window.ave.status().then(update, cause => {
+    window.ave.status().then(next=>{if(!received)update(next)}, cause => {
+      if(received)return;
       if (live) setStatus(current => ({ ...current, error: cause instanceof Error ? cause.message : "连接失败" }));
     });
     return () => { live = false; off.forEach(unsubscribe => unsubscribe()); };
