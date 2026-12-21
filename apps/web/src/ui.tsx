@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode, type ButtonHTMLAttributes } from "react";
 import { X, type LucideIcon } from "lucide-react";
-import type { JobStatus, ProjectRow } from "@ave/contracts";
-import { statusText } from "@ave/client-sdk";
+import type { JobStatus } from "@ave/contracts/native";
+import { statusText } from "@ave/client-sdk/status";
 
 export function IconButton({ icon: Icon, label, ...props }: { icon: LucideIcon; label: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return <button type="button" aria-label={label} title={label} {...props} className={"icon " + (props.className ?? "")}>
@@ -11,14 +11,6 @@ export function IconButton({ icon: Icon, label, ...props }: { icon: LucideIcon; 
 
 export function StatusLabel({ value }: { value?: JobStatus | null }) {
   return value ? <span className={"status " + value}>{statusText[value]}</span> : null;
-}
-
-export function activity(row?: ProjectRow, branch?: string) {
-  const items = row?.activity.filter(a => !branch || a.branch === branch);
-  if (items?.some(a => a.waiting || a.turn === "waiting")) return "waiting";
-  if (items?.some(a => a.running || a.turn === "running")) return "running";
-  if (items?.some(a => a.queued || a.turn === "queued")) return "queued";
-  return items?.find(a => branch || a.branch === row?.activeBranch)?.turn;
 }
 
 export function Modal({ title, children, close, wide }: {

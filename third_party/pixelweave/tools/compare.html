@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Pixelweave · 矢量化对比</title>
+<style>
+:root{--bg:#edf1f6;--paper:#fff;--ink:#10213b;--muted:#52617a;--blue:#214ed8;--line:#d6deea}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+button,input{font:inherit;cursor:pointer;accent-color:var(--blue)}
+button{border:none;background:none;color:inherit;font-weight:600;min-height:42px;padding:6px 13px;border-radius:7px}
+button:hover{color:var(--blue)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+header{background:var(--paper);border-bottom:1px solid var(--line)}
+.wrap,main{width:min(1140px,94%);margin:auto}
+.wrap,.row,nav,.tools,.brand,.switch,figcaption,.measure{display:flex;align-items:center}
+.wrap,.row,figcaption,.measure{justify-content:space-between}
+.wrap{min-height:78px}
+.brand{font-size:24px;font-weight:800;letter-spacing:-.04em;gap:10px}
+.brand svg{width:34px;color:var(--blue)}
+nav{gap:4px}
+nav img{width:33px;height:33px;object-fit:cover;border-radius:6px}
+nav button{display:flex;align-items:center;gap:8px;border:1px solid transparent}
+nav button[aria-pressed=true]{color:var(--blue);border-color:var(--blue)}
+main{padding:30px 0 44px}
+.workspace{display:grid;grid-template-columns:minmax(0,1fr) 348px;gap:clamp(20px,3vw,48px);align-items:start}
+figure{margin:0;min-width:0}
+#stage{position:relative;isolation:isolate;max-width:min(100%,max(460px,calc(100vh - 186px)));margin:auto;aspect-ratio:1;background:var(--line);border-radius:14px;overflow:hidden;--split:48%}
+canvas{width:100%;height:100%;display:block}
+#stage input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:ew-resize;touch-action:pan-y}
+#stage:focus-within{outline:3px solid var(--blue);outline-offset:4px}
+#seam{position:absolute;inset:0;pointer-events:none}
+#seam::before{content:"";position:absolute;inset:0 auto 0 var(--split);width:2px;background:white;box-shadow:0 0 0 1px #10213b44}
+#seam svg{position:absolute;top:50%;left:clamp(23px,var(--split),calc(100% - 23px));transform:translate(-50%,-50%);background:var(--blue);border:2px solid white;border-radius:50%;width:42px;height:42px;padding:7px;box-shadow:0 3px 14px #10213b40}
+#notice{position:absolute;inset:0;display:grid;place-items:center;background:var(--bg);z-index:1}
+#notice[hidden]{display:none}
+figcaption{max-width:min(100%,max(460px,calc(100vh - 186px)));margin:11px auto;color:var(--muted);font-size:13px}
+aside{padding-top:6px}
+h1,h2,p{margin:0}
+h1{font-size:32px;letter-spacing:-.04em}
+h2{font-size:21px;letter-spacing:-.02em}
+p,small,footer{color:var(--muted)}
+small,footer{font-size:13px}
+.switch{background:var(--paper);padding:4px;border-radius:10px;margin:20px 0 12px;gap:2px}
+.switch button{flex:1;padding-inline:4px}
+.switch [aria-pressed=true]{background:var(--blue);color:white}
+#description{min-height:3.2em}
+.panel{border-top:1px solid #c9d3e1;margin-top:24px;padding-top:20px}
+.tools{gap:6px;flex-wrap:wrap}
+.tools button{background:var(--paper);flex:1}
+.tools button[aria-pressed=true]{color:var(--blue);box-shadow:inset 0 0 0 2px var(--blue)}
+label{display:flex;justify-content:space-between;align-items:center;gap:9px;margin:12px 0}
+label input{height:22px;width:22px;margin:0}
+.measure{margin:11px 0;color:var(--muted)}
+.measure b{font-size:18px;color:var(--ink)}
+#sizes{margin-top:30px;padding:28px 32px;background:var(--paper);border-radius:14px}
+table{width:100%;border-collapse:collapse;text-align:right;margin:12px 0}
+th,td{border-bottom:1px solid var(--line);padding:12px 6px}
+th:first-child,td:first-child{text-align:left}
+th{font-size:13px;color:var(--muted);font-weight:600}
+td{position:relative}
+td i{position:absolute;left:6px;bottom:1px;height:3px;background:var(--line)}
+tr.active td{font-weight:700;color:var(--blue)}
+tr.active i{background:var(--blue)}
+footer{padding:20px 0}
+@media(max-width:880px){
+.workspace{grid-template-columns:1fr 292px;gap:20px}
+.wrap{min-height:68px}
+aside{padding:0}
+}
+@media(max-width:720px){
+.wrap,main{width:92%}
+.wrap{flex-wrap:wrap;padding:10px 0;gap:6px}
+.brand{font-size:19px;gap:5px}.brand svg{width:26px}
+nav button{font-size:13px;padding:4px 6px;gap:5px}nav img{width:24px;height:24px}
+.workspace{display:flex;flex-direction:column;gap:8px}
+figure,aside{width:100%}
+main{padding-top:16px}h1{font-size:24px}
+#stage,figcaption{max-width:100%}
+.panel{margin-top:16px;padding-top:16px}
+.switch{margin-top:10px}
+#sizes{padding:16px 10px}td,th{padding:11px 3px;font-size:13px}
+#sizes small{display:block}
+}
+@media(max-width:374px){nav img{display:none}.brand{font-size:17px}}
+</style>
+<header><div class="wrap">
+<div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true" fill="currentColor"><path d="M1 1h9v9H1zm0 12h9v9H1zm12-12h9v9h-9zM1 25h9v10H1zM25 1h10v9H25z"/><path d="M13 35V13h22a22 22 0 0 1-22 22"/></svg>Pixelweave</div>
+<nav aria-label="选择照片"><button data-pic="cat"><img alt="">暹罗猫</button><button data-pic="dog"><img alt="">拉布拉多</button></nav>
+</div></header>
+<main>
+<div class="workspace">
+<figure>
+<div id="stage">
+<canvas id="view" role="img" aria-label="原图与 SVG 回渲结果对比"></canvas>
+<div id="seam"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l-6 6 6 6m6-12 6 6-6 6" stroke="white" stroke-width="2" fill="none"/></svg></div>
+<input type="range" id="slider" min="0" max="100" value="48" aria-label="左侧原图占比">
+<div id="notice" role="status">正在载入校样<noscript>请在浏览器中启用 JavaScript</noscript></div>
+</div>
+<figcaption><b>原始 PNG</b><span>拖动分界线对比</span><b id="right">SVG 回渲</b></figcaption>
+</figure>
+<aside>
+<h1>矢量化对比</h1>
+<small id="caption"></small>
+<div class="switch" role="group" aria-label="转换方式">
+<button data-mode="exact">精确</button><button data-mode="gradient">渐变</button><button data-mode="trace">描摹</button>
+</div>
+<p id="description"></p>
+<div class="panel">
+<div class="tools" role="group" aria-label="查看区域">
+<button data-zoom="all">全图</button><button data-zoom="eyes">眼睛</button><button data-zoom="detail" id="detail">胡须</button>
+</div>
+<label>显示右侧的像素差异<input id="diff" type="checkbox"></label>
+<small id="legend"></small>
+</div>
+<div id="measures" class="panel" aria-live="polite"></div>
+</aside></div>
+<section id="sizes">
+<div class="row"><h2>三种模式实测</h2><small>文件大小 · MB</small></div>
+<table><thead><tr><th>模式</th><th>SVG</th><th>SVGZ</th><th>误差峰值</th><th>SSIM</th></tr></thead><tbody id="rows"></tbody></table>
+<small>误差峰值是所有像素中最大的 RGB 通道差，范围为 0 到 255。亮度 SSIM 越接近 1，明暗结构越相似。颜色细节请结合局部视图判断。</small>
+</section>
+<footer>校样来自 Inkscape 按原始尺寸导出的 PNG。局部视图放大的是这些像素。SVG 与 SVGZ 分别选取最小合格文件，表中图像指标取自 SVG。</footer>
+</main>
+<script>
+const data=__SAMPLES__;
+const el=id=>document.getElementById(id);
+const modes={exact:['精确','保留原始尺寸的每个像素。放大时可以看到原图的像素边界。'],gradient:['渐变','用渐变重建光影，再补回超出容差的细节。每个颜色通道最多相差 8 级。'],trace:['描摹','将照片简化为色块与可编辑曲线。留意眼睛的高光和毛发的边缘。']};
+const photos={cat:['暹罗猫',[654,222,340],[496,335,218],'胡须'],dog:['拉布拉多',[641,151,360],[641,341,250],'舌头']};
+const state={pic:'cat',mode:'trace',zoom:'all'};
+const ctx=el('view').getContext('2d');
+let serial=0, left, right, heat;
+const mb=n=>(n/1e6).toFixed(3);
+function raster(image,width,height){
+ const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+ const c=canvas.getContext('2d');c.drawImage(image,0,0);return c;
+}
+function difference(){
+ if(heat)return heat;
+ const a=raster(left,left.width,left.height),b=raster(right,left.width,left.height);
+ const pixels=a.getImageData(0,0,left.width,left.height),other=b.getImageData(0,0,left.width,left.height).data;
+ for(let i=0;i<other.length;i+=4){
+  let value=0;
+  for(let k=0;k<3;k++)value=Math.max(value,Math.abs(pixels.data[i+k]-other[i+k]));
+  pixels.data.fill(Math.min(255,value*8),i,i+3);
+ }
+ a.putImageData(pixels,0,0);heat=a.canvas;return heat;
+}
+function draw(){
+ const ratio=el('slider').valueAsNumber;
+ el('stage').style.setProperty('--split',ratio+'%');
+ el('slider').setAttribute('aria-valuetext','原图占 '+ratio+'%');
+ if(!left||!right)return;
+ const [x,y,w]=state.zoom==='all'?[left.width/2,left.height/2,left.width]:photos[state.pic][state.zoom==='eyes'?1:2];
+ const top=Math.max(0,Math.min(left.height-w,Math.round(y-w/2)));
+ const sx=Math.max(0,Math.min(left.width-w,Math.round(x-w/2)));
+ const view=el('view');
+ if(view.width!==w||view.height!==w){view.width=w;view.height=w}
+ view.style.imageRendering=state.zoom==='all'?'auto':'pixelated';
+ const diff=el('diff').checked;
+ view.setAttribute('aria-label',photos[state.pic][0]+'，左侧原图，右侧'+modes[state.mode][0]+(diff?'模式差异图':'模式回渲结果'));
+ el('right').textContent=diff?'差异 × 8':'SVG 回渲';
+ el('legend').textContent=diff?'黑色表示没有差异。各像素的最大通道差放大 8 倍，越亮差异越大。':'全图与局部均使用同一份原尺寸回渲结果。';
+ ctx.drawImage(diff?difference():right,sx,top,w,w,0,0,w,w);
+ const cut=Math.round(w*ratio/100);
+ if(cut)ctx.drawImage(left,sx,top,cut,w,0,0,cut,w);
+}
+function update(){
+ const p=data[state.pic],m=p[state.mode];
+ document.querySelectorAll('button').forEach(b=>{const k=Object.keys(b.dataset)[0];b.setAttribute('aria-pressed',state[k]===b.dataset[k])});
+ el('detail').textContent=photos[state.pic][3];
+ el('caption').textContent=photos[state.pic][0]+' · '+p.width+' × '+p.height+' px';
+ el('description').textContent=modes[state.mode][1];
+ el('measures').innerHTML=[['SVG',mb(m.svg)+' MB'],['SVGZ',mb(m.svgz)+' MB'],['误差峰值',m.peak],['亮度 SSIM',m.ssim.toFixed(4)]].map(([label,v])=>'<div class="measure">'+label+'<b>'+v+'</b></div>').join('');
+ const max=Math.max(...Object.keys(modes).map(k=>p[k].svg));
+ el('rows').innerHTML=Object.keys(modes).map(k=>{
+  const row=p[k],cell=v=>'<td>'+mb(v)+'<i style="width:'+90*v/max+'%"></i></td>';
+  return '<tr class="'+(k===state.mode?'active':'')+'"><td>'+modes[k][0]+'</td>'+cell(row.svg)+cell(row.svgz)+'<td>'+row.peak+'</td><td>'+row.ssim.toFixed(4)+'</td></tr>';
+ }).join('');
+}
+async function load(){
+ const current=++serial, p=data[state.pic];
+ el('notice').hidden=false;el('notice').textContent='正在载入校样';
+ left=right=heat=null;
+ const a=new Image(),b=new Image();a.src=p.src;b.src=p[state.mode].src||p.src;
+ try{
+  await Promise.all([a.decode(),b.decode()]);
+  if(current!==serial)return;
+  left=a;right=b;draw();el('notice').hidden=true;
+ }catch{if(current===serial)el('notice').textContent='校样无法载入，请重新生成对比页。'}
+}
+document.querySelectorAll('button').forEach(b=>{
+ const k=Object.keys(b.dataset)[0];
+ if(k==='pic')b.querySelector('img').src=data[b.dataset.pic].src;
+ b.onclick=()=>{state[k]=b.dataset[k];update();if(k==='zoom')draw();else load()};
+});
+el('slider').oninput=draw;el('diff').onchange=draw;
+update();load();
+</script>
+</html>

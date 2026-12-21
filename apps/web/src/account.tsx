@@ -61,12 +61,13 @@ export function DesktopAccount({ preferences, page, setPage, light, setLight, si
   sign(value: boolean): void; remote(): void;
 }) {
   const [profile, setProfile] = useState(initial);
-  const [panel, show] = useState("");
   useEffect(() => {
-    void window.ave.localProfile().then(info => setProfile(current => ({
-      ...current, photo: info.photo, name: localStorage.getItem(key) ? current.name : info.name,
-    }))).catch(() => {});
+    const desktop = window.ave as typeof window.ave & { profileName?(): Promise<string> };
+    desktop.profileName?.().then(name => {
+      if (!localStorage.getItem(key)) setProfile({ name });
+    }).catch(() => {});
   }, []);
+  const [panel, show] = useState("");
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   function close() { show(""); if (!page) trigger.current?.focus(); }

@@ -1,6 +1,7 @@
-import { editorFailure, type QualityReport } from "@ave/contracts";
+import { editorFailure } from "@ave/contracts/native";
+import type { QualityReport } from "./quality.js";
 import { mediaInput } from "./media.js";
-import { binaries, run } from "./process.js";
+import { binaries, run } from "./runtime.js";
 
 export const meter = "ebur128=peak=true:framelog=verbose";
 type Measurement = NonNullable<QualityReport["loudness"]>;

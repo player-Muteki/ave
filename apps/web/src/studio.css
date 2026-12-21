@@ -1,0 +1,51 @@
+.studio-body,.chat-host,.review-browser .welcome{flex:1;min-height:0}
+.studio-body{overflow:auto}
+.chat-host[hidden]{display:none}
+.native-workbench .work{overflow:hidden}
+.native-workbench .review-browser>header{gap:18px;min-height:56px; -webkit-app-region:drag}
+.native-workbench .review-browser>header strong{font-size:15px;max-width:30%}
+.studio-tabs{display:flex;align-items:center;gap:3px;flex-wrap:wrap;-webkit-app-region:no-drag}
+.native-workbench .studio-tabs button{font-size:14px!important;border-radius:9px;padding:6px 12px!important;color:var(--muted)}
+.studio-tabs button[aria-pressed=true]{background:var(--hover);color:var(--ink)}
+.connection{margin-left:auto;white-space:nowrap;display:flex;align-items:center;gap:7px}
+.connection:before{content:"";width:6px;height:6px;border-radius:100%;background:var(--ok)}
+.connection[data-live=false]:before{background:var(--warn)}
+.native-workbench .welcome h1{font-weight:550;font-size:26px;letter-spacing:-.04em}
+.welcome .native-create .rv-project{background:var(--accent);color:var(--accent-ink);padding:0 24px;min-height:44px;border-radius:24px;gap:8px}
+.welcome .native-create .rv-project svg{color:inherit;width:18px}
+.native-create .rv-project small{display:none}
+.recent-projects{width:min(480px,90%);flex:0 1 auto;max-height:36%;margin-top:25px}
+.recent-projects .rv-project{margin:0;min-height:46px}
+.native-workbench .project-heading>.icon{opacity:0}
+.native-workbench .project-heading:is(:hover,:focus-within)>.icon{opacity:1}
+.native-workbench .rail .conversation{gap:8px;width:100%;justify-content:flex-start;padding-left:24px}
+.native-workbench .rail .conversation[aria-pressed=true]{background:var(--hover);border-radius:9px}
+.native-workbench .pi-chat{width:min(100%,810px);padding:16px 24px 22px}
+.native-workbench .pi-chat>div.cut-form{background:none;padding:0;justify-content:center}
+.native-workbench .pi-chat>form.cut-form{border:1px solid var(--hairline);border-radius:24px;background:var(--raised);padding:12px 14px;box-shadow:0 3px 14px #00000008}
+.native-workbench .pi-chat textarea{border:none;background:none;resize:none;line-height:1.6}
+.native-workbench .pi-chat form button,.native-workbench .cut-form button[type=submit]{border-radius:20px;padding:0 16px;min-height:34px;background:var(--accent);color:var(--accent-ink)}
+.pi-chat>p{text-align:center}
+.studio-body>.cut-decision,.studio-body>.cut-export{width:min(100%,920px);margin:0 auto;padding:32px}
+.native-workbench .cut-form{gap:12px;padding:16px}
+.native-workbench .cut-form label{display:flex;align-items:center;gap:8px;font-size:13px;min-width:0}
+.native-workbench .cut-form :is(input,select){height:34px;border-radius:9px;font-size:13px;padding-inline:10px}
+.native-workbench .modal-body .native-picker{display:grid;grid-template-columns:1fr 1fr;background:none;padding:0}
+.native-picker label{flex-direction:column;align-items:stretch!important}
+.native-picker input{width:100%}
+.native-picker :is(label:first-child,p,button){grid-column:1/-1}
+.native-picker p{font-size:13px;color:var(--muted)}
+.studio-body .cut-captions{display:flex;flex-direction:column;min-height:100%;padding:16px 24px;gap:12px}
+.studio-body .native-preview{order:-1;display:grid;place-items:center;flex:1;min-height:220px;background:#101010;margin:0;border-radius:14px;position:relative;overflow:hidden}
+.native-preview :is(video,img){position:absolute;width:100%;height:100%;object-fit:contain}
+.native-preview figcaption{position:absolute;left:14px;top:12px;color:white;background:#0008;padding:4px 10px;border-radius:12px}
+.native-preview-tools{flex-wrap:wrap;gap:10px}
+.native-preview-tools input{width:100px;margin-left:8px}
+.native-preview-tools button{background:var(--rail);border-radius:16px;padding:6px 14px}
+.native-preview-tools input[type=range]{flex:1;min-width:80px;accent-color:var(--ink)}
+@media(max-width:935px){.native-workbench .connection{display:none}.native-workbench .review-browser>header{flex-wrap:wrap;gap:6px}.native-workbench .studio-tabs button{padding:6px!important}}
+:root[data-theme=light] .native-workbench {--accent-ink:#fff}
+.native-workbench .welcome .native-create .rv-project:hover{background:#4b4b4b;color:white}
+.native-workbench .pi-chat>.welcome{flex:1 1 100%}
+.native-workbench .pi-chat:has(>.welcome) .pi-feed {flex:0 0 auto}
+.native-workbench .pi-chat:has(>.welcome) .pi-feed>div{padding:0}

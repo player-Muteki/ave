@@ -10,6 +10,7 @@
   "dependencies": {
     "@ave/client-sdk": "*",
     "@ave/contracts": "*",
+    "marked": "18.0.11",
     "lucide-react": "1.91.0",
     "qrcode": "1.5.4",
     "react": "19.3.0",

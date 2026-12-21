@@ -1,45 +1,30 @@
 #!/usr/bin/env python3
-"""Prepare the pinned Electron, FilmCraft, WASM, FFmpeg/ffprobe and Linux guard."""
+"""Prepare pinned Electron, FFmpeg/ffprobe, Pixelweave and the Linux AVE guard."""
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import platform
 import re
 import shutil
-import stat
 import subprocess
 import sys
-import tarfile
 import tempfile
-from zipfile import ZipFile
 
 import bootstrap_references
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE_FILE = ROOT / "research/upstream.json"
-LOCK = json.loads((ROOT / "research/engines.json").read_bytes())
-FC, AV, ASSETS = LOCK["filmcraft"], LOCK["ffmpeg"], LOCK["assets"]
-WEB = f"filmcraft-web-{FC}.zip"
+ENGINES = json.loads((ROOT / "research/engines.json").read_bytes())
+AV = ENGINES["ffmpeg"]
+PW = ENGINES["pixelweave"]
+PW_SOURCE_FILE = ROOT / "third_party/pixelweave/source.json"
 OS = {"linux": "linux", "darwin": "macos", "win32": "windows"}.get(sys.platform, sys.platform)
 MACHINE = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
 SUFFIX = ".exe" if OS == "windows" else ""
-
-
-def archives(system: str, machine: str) -> list[str]:
-    if machine not in {"x86_64", "aarch64"}:
-        raise ValueError(f"Unsupported architecture: {machine}")
-    if system == "linux":
-        return [f"filmcraft-{FC}-linux-{machine}.tar.gz"]
-    if system == "windows":
-        arch = "x64" if machine == "x86_64" else "arm64"
-        return [f"filmcraft-{FC}-windows-{arch}-portable.zip"]
-    if system == "macos":
-        return [f"filmcraft-cli-{FC}-macos-universal.zip", f"filmcraft-{FC}-macos-universal.dmg"]
-    raise ValueError(f"Unsupported platform: {system}")
 
 
 def require(command: str) -> str:
@@ -49,8 +34,9 @@ def require(command: str) -> str:
     return executable
 
 
-def run(*args: str | Path, cwd: Path | None = None, timeout: int = 120, output: bool = False) -> str:
-    proc = subprocess.run(list(map(str, args)), cwd=cwd, check=True, timeout=timeout,
+def run(*args: str | Path, cwd: Path | None = None, timeout: int = 120, output: bool = False,
+        env: dict[str, str] | None = None) -> str:
+    proc = subprocess.run(list(map(str, args)), cwd=cwd, check=True, timeout=timeout, env=env,
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if output else None,
                           stderr=subprocess.STDOUT if output else None, text=True, errors="replace")
     return (proc.stdout or "").strip()
@@ -59,112 +45,6 @@ def run(*args: str | Path, cwd: Path | None = None, timeout: int = 120, output: 
 def digest(file: Path) -> str:
     with file.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
-
-
-def same_bytes(a: Path, b: Path) -> bool:
-    return (all(f.is_file() and not f.is_symlink() for f in (a, b))
-            and a.stat().st_size == b.stat().st_size and digest(a) == digest(b))
-
-
-def artifact(name: str, dest: Path, verify: bool) -> Path:
-    meta = ASSETS[name]
-    target = dest / name
-
-    def matches(file: Path) -> bool:
-        return (file.is_file() and not file.is_symlink() and file.stat().st_size == meta["bytes"]
-                and digest(file) == meta["sha256"])
-
-    if not matches(target):
-        if verify or target.exists() or target.is_symlink():
-            raise RuntimeError(f"Missing or damaged archive, leaving it untouched: {target}")
-        url = f"https://github.com/storytold/filmcraft/releases/download/v{FC}/{name}"
-        with tempfile.TemporaryDirectory(dir=dest) as tmp:
-            part = Path(tmp) / name
-            run(require("curl"), "--proto", "=https", "--proto-redir", "=https", "-fsSL",
-                "--connect-timeout", "45", "--retry", "4", "--retry-all-errors",
-                "--max-time", "900", "--max-filesize", str(meta["bytes"]), "-o", part, url, timeout=4800)
-            if not matches(part):
-                raise RuntimeError(f"Release checksum mismatch for {name}")
-            part.rename(target)
-    return target
-
-
-def extract(archive: Path, dest: Path) -> None:
-    dest.mkdir(parents=True, exist_ok=True)
-    if archive.name.endswith(".zip"):
-        with ZipFile(archive) as bundle:
-            for info in bundle.infolist():
-                file = PurePosixPath(info.filename)
-                if (file.is_absolute() or ".." in file.parts or "\\" in info.filename or ":" in info.filename
-                        or stat.S_ISLNK(info.external_attr >> 16)):
-                    raise ValueError(f"Unsafe archive entry: {file}")
-                item = Path(bundle.extract(info, dest))
-                if not item.is_dir() and info.external_attr >> 16 & 0o111:
-                    item.chmod(0o755)
-    else:
-        with tarfile.open(archive, "r:gz") as bundle:
-            for member in bundle.getmembers():
-                if not (member.isdir() or member.isfile()):
-                    raise ValueError(f"Unsafe archive link or device: {member.name}")
-            bundle.extractall(dest, filter="data")
-
-
-def find_one(folder: Path, filename: str) -> Path:
-    items = [p for p in folder.rglob(filename) if p.is_file() and not p.is_symlink()]
-    if len(items) != 1:
-        raise RuntimeError(f"Expected one {filename} in {folder}")
-    return items[0]
-
-
-def publish(staging: Path, dest: Path, verify: bool) -> None:
-    if not verify and not (dest.exists() or dest.is_symlink()):
-        staging.rename(dest)
-        return
-    if not dest.is_dir() or dest.is_symlink():
-        raise RuntimeError(f"Missing engine directory: {dest}")
-    for file in staging.rglob("*"):
-        if file.is_file():
-            expected = dest / file.relative_to(staging)
-            if not expected.resolve().is_relative_to(dest) or not same_bytes(file, expected):
-                raise RuntimeError(f"Installed file differs from release: {expected}")
-
-
-def unpack_filmcraft(tools: Path, verify: bool, web: bool, *, cli_only: bool = False) -> None:
-    names = [WEB] if web else archives(OS, MACHINE)
-    if cli_only and OS == "macos":
-        names = names[:1]
-    packages = [artifact(name, tools, verify) for name in names]
-    target = f"filmcraft-web-{FC}" if web else f"filmcraft-{FC}-{OS}-{MACHINE}"
-    with tempfile.TemporaryDirectory(dir=tools) as tmp:
-        root = Path(tmp)
-        extract(packages[0], root / "unpack")
-        if web or OS == "linux":
-            tree = root / "unpack" / target
-        else:
-            tree = root / "stage"
-            binary = tree / "bin"
-            binary.mkdir(parents=True)
-            for file in ("filmcraft-cli" + SUFFIX, "filmcraft" + SUFFIX) if OS == "windows" and not cli_only else ("filmcraft-cli" + SUFFIX,):
-                shutil.copy2(find_one(root / "unpack", file), binary / file)
-                (binary / file).chmod(0o755)
-            for pattern in ("LICENSE*", "NOTICE*", "OFL*", "*.dll"):
-                for item in (root / "unpack").rglob(pattern):
-                    if item.is_file():
-                        shutil.copy2(item, binary / item.name)
-            if OS == "macos" and not cli_only:
-                image = require("hdiutil")
-                mount = root / "mounted"
-                run(image, "attach", "-readonly", "-nobrowse", "-mountpoint", mount, packages[1])
-                try:
-                    run(require("ditto"), mount / "FilmCraft.app", tree / "FilmCraft.app")
-                finally:
-                    run(image, "detach", mount)
-        publish(tree, tools / target, verify)
-    if not web:
-        version = run(tools / target / "bin" / ("filmcraft-cli" + SUFFIX), "--version", output=True)
-        if version != f"filmcraft-cli {FC}":
-            raise RuntimeError(f"Unexpected FilmCraft build: {version}")
-    print(f"Verified {target} against the release digest", flush=True)
 
 
 def verify_av(directory: Path) -> None:
@@ -181,7 +61,7 @@ def verify_av(directory: Path) -> None:
         "-decoders": ["h264", "aac", "hevc", "prores", "rawvideo", "qtrle", "png", "subrip", "webvtt"],
         "-muxers": ["srt"],
         "-demuxers": ["srt", "webvtt"],
-        "-filters": ["scale", "select", "tile", "loudnorm", "silencedetect", "fps",
+        "-filters": ["drawtext", "scale", "select", "tile", "loudnorm", "silencedetect", "fps",
                      "ebur128", "showinfo", "lutrgb", "maskedmerge", "scdet", "settb", "setpts",
                      "sidedata", "metadata", "transpose", "hflip", "vflip"],
     }.items():
@@ -189,6 +69,192 @@ def verify_av(directory: Path) -> None:
         offered = {line.split()[1] for line in lines if len(line.split()) >= 2}
         if missing := set(required) - offered:
             raise RuntimeError(f"{command} missing: {sorted(missing)}")
+
+
+PIXELWEAVE_TREE_HASH_ALGORITHM = "SHA-256 over each sorted relative path, NUL, then file bytes"
+
+
+def pixelweave_tree(root: Path, excluded: frozenset[str] = frozenset()) -> tuple[int, str]:
+    """Hash every source input, rejecting links and generated Python files."""
+    files: list[tuple[str, Path]] = []
+    for path in root.rglob("*"):
+        relative = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            raise RuntimeError(f"Symbolic link in Pixelweave source closure: {path}")
+        if not path.is_file() or relative in excluded:
+            continue
+        if "__pycache__" in path.parts or path.suffix in {".pyc", ".pyo"}:
+            raise RuntimeError(f"Generated Python file in Pixelweave source closure: {path}")
+        files.append((relative, path))
+    tree = hashlib.sha256()
+    for relative, path in sorted(files):
+        tree.update(relative.encode())
+        tree.update(b"\0")
+        tree.update(path.read_bytes())
+    return len(files), tree.hexdigest()
+
+
+def pixelweave_source() -> dict:
+    source = json.loads(PW_SOURCE_FILE.read_bytes())
+    try:
+        closure = source["closure"]
+        algorithm = PIXELWEAVE_TREE_HASH_ALGORITHM + "; source.json excluded"
+        if closure["treeHashAlgorithm"] != algorithm:
+            raise RuntimeError("Unsupported Pixelweave source tree hash algorithm")
+        count, digest = pixelweave_tree(PW_SOURCE_FILE.parent, frozenset({"source.json"}))
+        if count != closure["hashedFiles"]:
+            raise RuntimeError(f"Pixelweave source file count differs: {count} != {closure['hashedFiles']}")
+        if digest != closure["treeSha256"]:
+            raise RuntimeError("Pixelweave source tree hash differs from source.json")
+        for dependency in source["dependencies"]:
+            if dependency["treeHashAlgorithm"] != PIXELWEAVE_TREE_HASH_ALGORITHM:
+                raise RuntimeError(f"Unsupported Pixelweave dependency hash algorithm: {dependency['name']}")
+            root = PW_SOURCE_FILE.parent / dependency["path"]
+            count, digest = pixelweave_tree(root)
+            if count != dependency["files"]:
+                raise RuntimeError(f"Pixelweave dependency file count differs for {root}")
+            if digest != dependency["treeSha256"]:
+                raise RuntimeError(f"Pixelweave dependency tree hash differs for {root}")
+    except (KeyError, IndexError, TypeError) as error:
+        raise RuntimeError("Invalid Pixelweave source.json integrity metadata") from error
+    return source
+
+
+def pixelweave_notice_candidates(build: dict) -> dict[str, tuple[str, ...]]:
+    """Return notices for dependencies this build actually uses on Debian Linux."""
+    dependencies = build.get("dependencies", {})
+    candidates = {
+        "librsvg": ("librsvg2-2",),
+        "cairo": ("libcairo2",),
+        "libpng": ("libpng16-16t64", "libpng16-16"),
+        "zlib": ("zlib1g",),
+        "libxml2": ("libxml2-16", "libxml2"),
+    }
+    jpeg = dependencies.get("jpeg", "none")
+    if jpeg != "none":
+        candidates["jpeg"] = (("libturbojpeg0", "libjpeg-turbo8", "libjpeg62-turbo")
+                              if "turbojpeg" in jpeg else ("libjpeg-turbo8", "libjpeg62-turbo"))
+    if dependencies.get("compression") == "libdeflate":
+        candidates["libdeflate"] = ("libdeflate0",)
+    if dependencies.get("sha256", "").startswith("OpenSSL"):
+        candidates["openssl"] = ("libssl3t64", "libssl3")
+    return candidates
+
+
+def copy_pixelweave_notices(directory: Path) -> None:
+    if OS != "linux":
+        return
+    share = directory / "share" / "pixelweave"
+    build = json.loads((share / "build-info.json").read_bytes())
+    licenses = share / "licenses"
+    licenses.mkdir(parents=True, exist_ok=True)
+    for name, packages in pixelweave_notice_candidates(build).items():
+        for package in packages:
+            notice = Path("/usr/share/doc") / package / "copyright"
+            if notice.is_file():
+                shutil.copy2(notice, licenses / f"{name}.copyright")
+                break
+        else:
+            raise RuntimeError(f"Missing copyright notice for Pixelweave dependency {name}: {packages}")
+
+
+def verify_pixelweave(directory: Path) -> dict:
+    source = pixelweave_source()
+    expected = source["packageVersion"]
+    if directory.is_symlink():
+        raise RuntimeError(f"Refusing symlink for Pixelweave runtime: {directory}")
+    binary = directory / "bin" / ("pixelweave" + SUFFIX)
+    if not binary.is_file() or binary.is_symlink():
+        raise RuntimeError(f"Missing {binary}")
+    version = run(binary, "--version", output=True).strip()
+    if version != f"pixelweave {expected}":
+        raise RuntimeError(f"Unexpected Pixelweave version: {version}; expected pixelweave {expected}")
+    help_text = run(binary, "--help", output=True)
+    required = ("import", "mask", "show", "edit", "authorize", "convert", "render",
+                "observe", "audit", "serve")
+    missing = [command for command in required if not re.search(rf"\b{command}\b", help_text)]
+    if missing:
+        raise RuntimeError(f"Pixelweave help is missing commands: {missing}")
+    share = directory / "share" / "pixelweave"
+    build_info = json.loads((share / "build-info.json").read_bytes())
+    if build_info.get("version") != expected:
+        raise RuntimeError("Installed Pixelweave build-info.json has the wrong version")
+    notices = pixelweave_notice_candidates(build_info) if OS == "linux" else {}
+    required_files = [
+        "manifest-direct-edit-0.4.json", "manifest-direct-edit-0.2.json", "build-info.json",
+        "LICENSE", "UPSTREAM.md", "source.json", "selfcheck.py", "skill/SKILL.md", "skill/mcp.json",
+        "licenses/nlohmann_json-LICENSE.MIT",
+        *(f"licenses/{name}.copyright" for name in notices),
+    ]
+    for name in required_files:
+        file = share / name
+        if not file.is_file() or file.is_symlink():
+            raise RuntimeError(f"Missing Pixelweave runtime file: {file}")
+    if json.loads((share / "source.json").read_bytes()) != source:
+        raise RuntimeError("Installed Pixelweave source.json differs from the vetted source")
+    if OS == "linux":
+        with binary.open("rb") as stream:
+            elf = stream.read(4) == b"\x7fELF"
+        if elf:
+            linked = run(require("ldd"), binary, output=True)
+            if "not found" in linked:
+                raise RuntimeError(f"Pixelweave has unresolved dynamic libraries:\n{linked}")
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    try:
+        raw = run(require("python3"), share / "selfcheck.py", cwd=directory,
+                  timeout=300, output=True, env=env)
+        report = json.loads(raw)
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(f"Pixelweave selfcheck failed:\n{error.stdout or ''}") from error
+    except json.JSONDecodeError as error:
+        raise RuntimeError(f"Pixelweave selfcheck returned invalid JSON: {raw[:500]}") from error
+    try:
+        if report["status"] != "passed" or report["version"] != expected:
+            raise RuntimeError("Pixelweave selfcheck reported the wrong status or version")
+        if report["executableSha256"] != digest(binary):
+            raise RuntimeError("Pixelweave selfcheck hashed a different executable")
+        capabilities = report["capabilities"]
+        rpc_methods = set(capabilities["direct-edit/0.4"])
+        mcp_tools = set(capabilities["mcpTools"])
+        expected_rpc = {"capabilities", "convert", "observe", "edit", "verify", "render", "audit"}
+        if rpc_methods != expected_rpc or mcp_tools != expected_rpc - {"capabilities"}:
+            raise RuntimeError("Pixelweave selfcheck reported an unexpected tool surface")
+        synthetic = report["synthetic"]
+        for name in ("convertBands", "observe", "draft", "mcpCommitBundle", "mcpAudit",
+                     "mcpNoOverwrite", "recovery"):
+            if synthetic[name] != "passed":
+                raise RuntimeError(f"Pixelweave selfcheck did not pass: {name}")
+        if synthetic["diagnostics"] != 10 or synthetic["jpeg"] not in {"passed", "skipped"}:
+            raise RuntimeError("Pixelweave selfcheck reported incomplete diagnostics")
+    except (KeyError, TypeError) as error:
+        raise RuntimeError("Pixelweave selfcheck report is incomplete") from error
+    return report
+
+
+def build_pixelweave(tools: Path, jobs: int) -> None:
+    source = pixelweave_source()
+    dest = tools / f"pixelweave-{PW}"
+    if dest.exists() or dest.is_symlink():
+        raise RuntimeError(f"Refusing to overwrite Pixelweave runtime: {dest}")
+    jobs = min(jobs, 2)
+    with tempfile.TemporaryDirectory(dir=tools) as tmp:
+        build = Path(tmp) / "build"
+        prefix = Path(tmp) / "prefix"
+        cmake = require("cmake")
+        require("ninja")
+        run(cmake, "-S", PW_SOURCE_FILE.parent, "-B", build, "-G", "Ninja",
+            "-DCMAKE_BUILD_TYPE=Release", f"-DPW_VERSION_SUFFIX={source['build']['versionSuffix']}",
+            cwd=ROOT, timeout=300)
+        run(cmake, "--build", build, "--parallel", str(jobs), cwd=ROOT, timeout=7200)
+        env = os.environ.copy()
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        run(require("ctest"), "--test-dir", build, "--output-on-failure", f"-j{jobs}",
+            cwd=ROOT, timeout=7200, env=env)
+        run(cmake, "--install", build, "--prefix", prefix, cwd=ROOT, timeout=300)
+        copy_pixelweave_notices(prefix)
+        verify_pixelweave(prefix)
+        prefix.rename(dest)
 
 
 def build_av(tools: Path, ref: dict, jobs: int) -> None:
@@ -205,7 +271,7 @@ def build_av(tools: Path, ref: dict, jobs: int) -> None:
         flags = ["--prefix=/usr", "--disable-debug", "--disable-doc", "--disable-ffplay", "--disable-autodetect",
                  "--enable-zlib", "--enable-bzlib", "--enable-lzma", "--enable-iconv", "--enable-gpl",
                  "--enable-libx264", "--enable-libx265", "--enable-libopus", "--enable-libvpx", "--enable-libmp3lame",
-                 "--enable-libdav1d", "--extra-version=ave-" + ref["commit"][:12]]
+                 "--enable-libdav1d", "--enable-libfreetype", "--enable-libharfbuzz", "--extra-version=ave-" + ref["commit"][:12]]
         if OS == "windows":
             # Run in an MSYS2 UCRT64 shell with the mingw codec development packages installed.
             posix = lambda path: run(require("cygpath"), "-u", path, output=True)
@@ -235,7 +301,7 @@ def guard(tools: Path, verify: bool) -> None:
         if not verify:
             executable = Path(tmp) / "ave-guard"
             run(require("cc"), "-O2", "-Wall", "-Wextra", "-Werror", "-o", executable,
-                ROOT / "scripts/helpers/filmcraft_guard.c")
+                ROOT / "scripts/helpers/ave_guard.c")
         if not executable.is_file() or not os.access(executable, os.X_OK):
             raise RuntimeError("Missing Linux native guard")
         # Check both success within the workspace and denial outside it.
@@ -258,10 +324,10 @@ def guard(tools: Path, verify: bool) -> None:
                 "batch-test", media, private, tmp, timeout=30)
             if ((Path(tmp) / "snapshot").read_text() != "original\n" or
                     media.read_text() != "original\n" or private.read_text() != "private\n"):
-                raise RuntimeError("FilmCraft CLI read/write isolation failed")
+                raise RuntimeError("Native media read/write isolation failed")
         if not verify:
             os.replace(executable, tools / "ave-guard")
-    print("Verified Linux FilmCraft native and CLI isolation", flush=True)
+    print("Verified Linux AVE workspace and read-only media isolation", flush=True)
 
 
 def electron(*, offline: bool = False, verify: bool = False) -> Path:
@@ -320,7 +386,7 @@ def electron(*, offline: bool = False, verify: bool = False) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true", help="offline check of existing artifacts")
-    parser.add_argument("--only", action="append", choices=["electron", "filmcraft", "web", "ffmpeg", "guard"])
+    parser.add_argument("--only", action="append", choices=["electron", "ffmpeg", "guard", "pixelweave"])
     parser.add_argument("--jobs", type=int, default=min(2, os.cpu_count() or 1))
     args = parser.parse_args()
     if args.jobs < 1:
@@ -332,16 +398,24 @@ def main() -> None:
         raise RuntimeError(f"Missing engine directory: {tools}")
     refs = {r["path"]: r for r in json.loads(REFERENCE_FILE.read_bytes())["references"]}
     ref = refs["references/ffmpeg-upstream"]
-    if refs["filmcraft"]["tag"] != "v" + FC or ref["tag"] != "n" + AV:
-        raise RuntimeError("Engine versions differ from upstream lock")
-    only = args.only or ["electron", "filmcraft", "ffmpeg", "guard"]
+    if ref["tag"] != "n" + AV:
+        raise RuntimeError("FFmpeg version differs from upstream lock")
+    only = args.only or ["electron", "ffmpeg", "guard", "pixelweave"]
     for part in dict.fromkeys(only):
         if part == "electron":
             electron(verify=args.verify)
-        elif part in ("web", "filmcraft"):
-            unpack_filmcraft(tools, args.verify, part == "web")
         elif part == "guard":
             guard(tools, args.verify)
+        elif part == "pixelweave":
+            dest = tools / f"pixelweave-{PW}"
+            built = False
+            if not (args.verify or dest.exists() or dest.is_symlink()):
+                build_pixelweave(tools, args.jobs)
+                built = True
+            if not built:
+                verify_pixelweave(dest)
+            source = json.loads(PW_SOURCE_FILE.read_bytes())
+            print(f"Verified Pixelweave {source['packageVersion']}, commands and runtime files", flush=True)
         else:
             dest = tools / f"ffmpeg-{AV}"
             if not (args.verify or dest.exists() or dest.is_symlink()):

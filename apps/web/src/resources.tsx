@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Bookmark, Puzzle } from "lucide-react";
-import type { Result } from "@ave/contracts";
+import type { NativeV4Result as Result } from "@ave/contracts";
 import { message } from "./ui.js";
 
 export function Extensions() {

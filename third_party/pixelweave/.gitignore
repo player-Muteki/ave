@@ -1,0 +1,4 @@
+/build*/
+/out/
+*.tmp.*
+__pycache__/

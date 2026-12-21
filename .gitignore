@@ -45,6 +45,10 @@ coverage/
 *.mov
 *.mkv
 *.fcproj
+# The one legacy project committed on purpose: a small document the legacy
+# engine wrote, kept beside what that engine reported for it, so a
+# document-only migration can be compared against the engine without one.
+!services/daemon/test/fixtures/*.fcproj
 *.safetensors
 *.pt
 *.pth

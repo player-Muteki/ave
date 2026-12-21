@@ -1,0 +1,33 @@
+{
+  "schema": "pixelweave/direct-edit/0.1-draft.1",
+  "phase": "prepare",
+  "requestId": "clear-001",
+  "base": {
+    "project": "swatch",
+    "revision": "r01",
+    "epoch": 1
+  },
+  "intent": "擦除中央两格并透明化",
+  "selection": {
+    "bounds": [
+      4,
+      2,
+      2,
+      1
+    ],
+    "mask": "two-cells",
+    "protect": "none"
+  },
+  "changes": [
+    {
+      "kind": "erase",
+      "guide": "alpha-zero"
+    }
+  ],
+  "candidates": 1,
+  "output": {
+    "format": "svg",
+    "precision": "srgb8-exact",
+    "privacy": "clean"
+  }
+}

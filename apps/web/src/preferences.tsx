@@ -1,11 +1,9 @@
-import { type ReactNode, useSyncExternalStore, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type LucideIcon, BookOpen, Gift, ChevronRight, LifeBuoy, ArrowLeft, Bell, Captions, HardDrive, ShieldCheck, FileOutput, Video, Settings2, SlidersHorizontal, CircleUserRound, Cpu, Keyboard, Pencil, Search, Smartphone, Sun } from "lucide-react";
 import { Settings, type Catalog } from "./dialogs.js";
 import type { Status } from "@ave/client-sdk";
-import type { Params } from "@ave/contracts";
-import { versionOf } from "@ave/client-sdk";
-import { library } from "./library.js";
-import { formatBytes, message } from "./ui.js";
+import type { NativeV4Params as Params } from "@ave/contracts";
+import { message } from "./ui.js";
 import "./preferences.css";
 
 type Group = [string, [string, LucideIcon, string][]];
@@ -24,7 +22,7 @@ function Choice({name,id,values}:{name:string; id:string; values:string[]}) {
     {values.map(v=><option key={v} value={v}>{v==="h264"?"H.264 · MP4":v==="hevc"?"HEVC · MP4":v}</option>)}
   </select></Row>;
 }
-const shortcuts = [["打开设置","⌘ ,"],["键盘快捷键","⌘ /"],["回到对话","⌘ L"],["监看","⌘ 1"],["发送消息","Enter"],["换行","⇧ Enter"],["添加批注","⌘ Enter"]];
+const shortcuts = [["打开设置","⌘ ,"],["键盘快捷键","⌘ /"],["回到对话","⌘ L"],["监看","⌘ 1"],["发送消息","Enter"],["换行","⇧ Enter"]];
 function Row({name, children}: {name:string; children:ReactNode}) {
   return <div className="pref-row"><span>{name}</span>{children}</div>;
 }
@@ -34,7 +32,6 @@ type Props = PreferencesData & {
   edit():void; close():void; light:boolean; setLight(value:boolean):void;
 };
 export function Preferences({ initial, profile, avatar, edit, light, setLight, close, status, catalog, update, plan }: Props) {
-  const {project} = useSyncExternalStore(library.subscribe,library.get);
   const root = useRef<HTMLDialogElement>(null);
   const [page, setPage] = useState(initial), [query, search] = useState("");
   const [busy, setBusy] = useState(false), [error, warn] = useState("");
@@ -71,23 +68,15 @@ export function Preferences({ initial, profile, avatar, edit, light, setLight, c
       <div className="pref-content">
         <h1>{page}</h1>
         {page==="常规" && <Choice name="启动时打开" id="start" values={["聊天","监看"]}/>}
+        {page==="通知" && <p>当前版本仅显示工作站内的任务进度。</p>}
+        {page==="存储与缓存" && <p>项目与媒体保存在本机工作站。</p>}
         {page==="项目默认参数" && <>
           <Choice name="新建项目分辨率" id="size" values={["1920×1080","1080×1920","3840×2160","1080×1080"]}/>
           <Choice name="帧率" id="fps" values={["24","25","30","60"]}/>
         </>}
         {page==="导出预设" && <Choice name="默认视频格式" id="format" values={["h264","hevc"]}/>}
-        {page==="通知" && (project ? <Row name="当前项目通知"><input type="checkbox" aria-label="当前项目通知"
-          checked={project.notify} disabled={busy || !status.connected} onChange={async e=>{
-            setBusy(true); warn("");
-            try {
-              const next = await window.ave.call("project.notify",{...versionOf(project),enabled:e.target.checked});
-              if(library.get().selected===next.id) library.adopt(next);
-            } catch(e) { warn(message(e)); } finally { setBusy(false); }
-          }}/></Row> : <p>打开项目后可设置通知。</p>)}
-        {page==="存储与缓存" && <>{project && <Row name="当前项目素材大小">
-          {formatBytes(project.assets.reduce((sum,a)=>sum+Number(a.source.bytes),0))}</Row>}<p>暂不支持手动清理缓存。</p></>}
         {page==="字幕与字体" && <p>暂不支持设置全局字幕样式和字体。</p>}
-        {page==="工具与审批" && <p>请在对话中查看待审批的操作。可在「受信任设备」中检查哪些设备拥有审批权限。</p>}
+        {page==="工具与审批" && <p>请在「任务」中审批导出，在「候选」中查看与采纳修改。</p>}
         {page==="个人资料" && <>
           <h2>详细信息</h2>
           <Row name="头像"><button aria-label="更换头像" onClick={edit}>{avatar}<Pencil/></button></Row>

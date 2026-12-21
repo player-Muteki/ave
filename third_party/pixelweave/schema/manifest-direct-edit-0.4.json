@@ -1,0 +1,32 @@
+{
+  "protocol": "pixelweave/direct-edit/0.4",
+  "report": "pixelweave.direct-edit.report/0.4",
+  "jsonrpc": "2.0",
+  "mcpProtocol": "2025-11-25",
+  "writeTools": [
+    "edit"
+  ],
+  "fileHelperTools": [
+    "convert",
+    "render"
+  ],
+  "readOnlyTools": [
+    "observe",
+    "verify",
+    "audit"
+  ],
+  "schemas": {
+    "direct-edit-request-0.4.json": {
+      "uri": "urn:pixelweave:direct-edit-request:0.4",
+      "sha256": "c1fa50d6037287c757a0b25f56009bc9839438b1325403443a3ab774ae48aa99"
+    },
+    "direct-edit-report-0.4.json": {
+      "uri": "urn:pixelweave:direct-edit-report:0.4",
+      "sha256": "f3a52c7623149bad95d04fdb0526f8677d10fac46da7a25d8a71d0848d522526"
+    },
+    "direct-edit-rpc-0.4.json": {
+      "uri": "urn:pixelweave:direct-edit-rpc:0.4",
+      "sha256": "fa1e46134f9b2e7bec7b06876a3cbc26e6a7757a6a6f0c3ebbe42cafcc4fc3f4"
+    }
+  }
+}
