@@ -105,16 +105,6 @@ code { font-family: var(--mono); font-variant-numeric: tabular-nums }
 .segment button[aria-pressed="true"] { background: var(--hover); color: var(--ink) }
 .spin { animation: spin 1.25s linear infinite }
 @keyframes spin { to { transform: rotate(1turn) } }
-.native-workbench { height:100vh; display:flex; flex-direction:column; min-height:0 }
-.native-app-header { display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid var(--hairline) }
-.native-app-header span { color:var(--muted); font-size:12px }
-.native-workbench > .review-browser { flex:1; min-height:0 }
-.native-workbench .cut-tabs button { display:inline-flex; align-items:center; gap:4px }
-.native-create .rv-project { width:100% }
-.cut-form textarea { width:100%; resize:vertical; background:var(--base); color:var(--ink); border-radius:8px; padding:6px }
-.chat-message-text { white-space:pre-wrap; overflow-wrap:anywhere }
-.cut-export .cut-versions > div { align-items:flex-start; flex-wrap:wrap }
-.cut-export .cut-versions span { min-width:min(100%,280px) }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
 }

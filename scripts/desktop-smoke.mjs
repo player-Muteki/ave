@@ -135,19 +135,20 @@ try {
   console.log("smoke: starting native picker");
 
   // Real picker -> read-only chunk upload -> native create -> independent preview.
-  await page.locator(".native-create > button").click();
+  await page.keyboard.press("ControlOrMeta+Shift+n");
   await page.locator('dialog input[name="name"]').fill("原生烟测");
   await page.locator('dialog input[name="width"]').fill("32");
   await page.locator('dialog input[name="height"]').fill("18");
   await page.locator('dialog input[name="fps"]').fill("25");
   await page.getByRole("button", { name: "选择媒体并创建", exact: true }).click();
-  await page.locator('section[aria-label="原生工程"]').waitFor(deadline);
-  await page.getByText("原生烟测", { exact: true }).first().waitFor(deadline);
+  await page.getByRole("button", { name: "监看", exact: true }).click();
+  await page.locator(".rv-project", { hasText: "原生烟测" }).waitFor(deadline);
+  await page.locator(".rv-project", { hasText: "原生烟测" }).click();
   const created = await projectNamed("原生烟测");
   assert.ok(created?.id);
   assert.equal(await hash(source), original, "original media changed during import");
   console.log("smoke: native project created from the real picker");
-  await page.locator(".studio-tabs").getByText("监看", { exact: true }).click();
+  await page.getByRole("button", { name: "时间线", exact: true }).click();
   await page.getByRole("button", { name: "渲染单帧", exact: true }).click();
   await page.locator(".native-preview img").waitFor({ timeout: 120_000 });
   await page.waitForFunction(() => {
@@ -183,9 +184,9 @@ try {
     };
     return window.ave.call("native.project.create", { name: "字幕烟测", snapshot: JSON.stringify(value) });
   });
-  await page.getByRole("button", { name: "返回原生工程列表", exact: true }).click();
+  await page.getByRole("button", { name: "监看", exact: true }).click();
   await page.locator(".rv-project", { hasText: "字幕烟测" }).click();
-  await page.locator(".studio-tabs").getByText("监看", { exact: true }).click();
+  await page.getByRole("button", { name: "时间线", exact: true }).click();
   const cue = page.locator('[data-cue-id="cue-a"]');
   await cue.waitFor(deadline);
   await cue.focus();

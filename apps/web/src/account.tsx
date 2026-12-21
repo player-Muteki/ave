@@ -61,6 +61,12 @@ export function DesktopAccount({ preferences, page, setPage, light, setLight, si
   sign(value: boolean): void; remote(): void;
 }) {
   const [profile, setProfile] = useState(initial);
+  useEffect(() => {
+    const desktop = window.ave as typeof window.ave & { profileName?(): Promise<string> };
+    desktop.profileName?.().then(name => {
+      if (!localStorage.getItem(key)) setProfile({ name });
+    }).catch(() => {});
+  }, []);
   const [panel, show] = useState("");
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);

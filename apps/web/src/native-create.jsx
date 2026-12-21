@@ -1,13 +1,13 @@
 import { useState } from "react";
-import { Plus } from "lucide-react";
+
 import { Modal } from "./ui.js";
 import { nativeCreateSettings } from "./native-create.js";
 
 const initial = { name: "未命名项目", width: "1920", height: "1080", fps: "25", audioRate: "48000" };
 
 /** Create through the main-process read-only, chunked media picker. */
-export function NativeCreate({ onCreated }) {
-  const [open, setOpen] = useState(false);
+export function NativeCreate({ onCreated, close }) {
+
   const [form, setForm] = useState(() => { const [width,height]=(localStorage.getItem("ave.size") ?? "1920×1080").split("×"); return {...initial,width,height,fps:localStorage.getItem("ave.fps") ?? initial.fps}; });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -21,7 +21,7 @@ export function NativeCreate({ onCreated }) {
       const settings = nativeCreateSettings(form);
       const created = await window.ave.createNativeProject(settings, dropped);
       if (!created) return;
-      setOpen(false);
+      close();
       onCreated(created);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "创建未完成");
@@ -30,15 +30,8 @@ export function NativeCreate({ onCreated }) {
     }
   }
 
-  return <div className="native-create"
-    onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; }}
-    onDrop={event => { event.preventDefault(); void create(true); }}>
-    <button type="button" className="rv-project" disabled={busy} onClick={() => { setError(""); setOpen(true); }}>
-      <Plus/><span>新建项目</span><small>拖入媒体</small>
-    </button>
-    {busy && <span className="muted" role="status">正在只读分块上传并创建工程…</span>}
+  return <Modal title="新建项目" close={() => { if (!busy) close(); }}>
     {error && <div className="banner" role="alert">{error}</div>}
-    {open && <Modal title="新建项目" close={() => { if (!busy) setOpen(false); }}>
       <form className="cut-form native-picker" onSubmit={event => { event.preventDefault(); void create(false); }}>
         <label>名称<input data-focus name="name" value={form.name} maxLength={180} onChange={update} required/></label>
         <label>宽<input name="width" type="number" min="16" max="16384" value={form.width} onChange={update} required/></label>
@@ -48,6 +41,5 @@ export function NativeCreate({ onCreated }) {
         <button type="submit" disabled={busy}>选择媒体并创建</button>
         <p className="muted">将媒体导入本机项目，原文件保持不变。</p>
       </form>
-    </Modal>}
-  </div>;
+    </Modal>;
 }

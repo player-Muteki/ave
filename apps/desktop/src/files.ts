@@ -33,6 +33,11 @@ export class Files {
     settings: Omit<NativeCreateFromMedia, "assets">,
     paths: string[],
   ): Promise<NativeProject> {
+    return this.uploadAssets(client, paths).then(assets =>
+      client.call("native.project.createFromMedia", { ...settings, assets }));
+  }
+
+  uploadAssets(client: Connection, paths: string[]) {
     return this.transfer(async signal => {
       if (!paths.length) editorFailure("INVALID_ARGUMENT", "请至少选择一个媒体文件");
       const assets: NativeCreateFromMedia["assets"] = [];
@@ -62,7 +67,7 @@ export class Files {
           });
         } finally { await file.close(); }
       }
-      return client.call("native.project.createFromMedia", { ...settings, assets });
+      return assets;
     });
   }
 

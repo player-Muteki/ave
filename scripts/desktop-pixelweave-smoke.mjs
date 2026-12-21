@@ -116,13 +116,14 @@ try {
 
   // Use the real picker/upload first, then reference the verified CAS asset in
   // a tiny project that also has the graphic track this workflow needs.
-  await page.locator(".native-create > button").click();
+  await page.keyboard.press("ControlOrMeta+Shift+n");
   await page.locator('dialog input[name="name"]').fill("精修媒体");
   await page.locator('dialog input[name="width"]').fill("64");
   await page.locator('dialog input[name="height"]').fill("48");
   await page.locator('dialog input[name="fps"]').fill("25");
   await page.getByRole("button", { name: "选择媒体并创建", exact: true }).click();
-  await page.locator('section[aria-label="原生工程"]').waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: "监看", exact: true }).click();
+  await page.locator(".rv-project", { hasText: "精修媒体" }).waitFor({ timeout: 30_000 });
   const imported = await projectNamed("精修媒体");
   assert.ok(imported?.id);
   const assetSha = await page.evaluate(async id => {
@@ -159,7 +160,7 @@ try {
     return { project, candidate };
   }, assetSha);
 
-  await page.getByRole("button", { name: "返回原生工程列表", exact: true }).click();
+  await page.getByRole("button", { name: "监看", exact: true }).click();
   await page.locator(".rv-project", { hasText: "精修面板" }).click();
   await page.getByRole("button", { name: "精修", exact: true }).click();
   await page.locator(".pixelweave-panel").waitFor();

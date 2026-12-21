@@ -1,8 +1,8 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, protocol, session, shell } from "electron";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { homedir, userInfo } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
   EditorError, describeEditorError, editorFailure,
@@ -106,6 +106,35 @@ function installActions() {
       call: (m, p) => host.connection().call(m as never, p as never),
       login: p => host.login(p),
     }));
+  bind("profile-name", () => userInfo().username);
+  const chosen = new Map<string,string>();
+  main.webContents.on("did-start-navigation", (_event,_url,inPlace,isMain) => {
+    if (isMain && !inPlace) chosen.clear();
+  });
+  bind("choose-attachments", async (dropped?: string[]) => {
+    const paths = dropped ?? (await dialog.showOpenDialog(main, {
+      title: "上传文件", properties: ["openFile", "multiSelections"],
+    })).filePaths;
+    return paths.map(path => {
+      const token = randomUUID();
+      chosen.set(token,path);
+      return { token, name: basename(path) };
+    });
+  });
+  bind("release-attachments", (tokens: string[]) => {
+    for (const token of tokens) chosen.delete(token);
+  });
+  bind("chat-media", async (settings, tokens: string[]) => {
+    const paths = tokens.map(token => {
+      const path = chosen.get(token);
+      if (!path) throw new Error("附件已过期，请重新选择文件");
+      return path;
+    });
+    const names = paths.map(path => basename(path));
+    if (!settings) return { names, assets: await files.uploadAssets(host.connection(), paths) };
+    const input = NativeCreateFromMediaSchema.omit({ assets: true, requestId: true }).parse(settings);
+    return { names, project: await files.createNative(host.connection(), { ...input, requestId: randomUUID() }, paths) };
+  });
   bind("create-native", async (settings, dropped?: string[]) => {
     const input = NativeCreateFromMediaSchema.omit({ assets: true, requestId: true }).parse(settings);
     const paths = dropped ?? (await dialog.showOpenDialog(main, {
@@ -142,7 +171,6 @@ async function run() {
   protocol.handle("ave", request => handle(request, web, () => host.connection()));
   session.defaultSession.setPermissionRequestHandler((_web, _permission, decide) => decide(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
-  installActions();
   Menu.setApplicationMenu(process.platform === "darwin" ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }]) : null);
   main = new BrowserWindow({
     ...(process.platform === "darwin" ? {
@@ -157,6 +185,7 @@ async function run() {
       spellcheck: false,
     },
   });
+  installActions();
   main.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   main.webContents.on("will-navigate", event => event.preventDefault());
   main.webContents.on("will-frame-navigate", event => event.preventDefault());

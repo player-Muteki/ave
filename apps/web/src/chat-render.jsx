@@ -104,7 +104,7 @@ function tokens(nodes, nav, depth = 0) {
   });
 }
 
-const Reply = memo(function Reply({ text, running, nav }) {
+export const Reply = memo(function Reply({ text, running, nav }) {
   const deferred = useDeferredValue(text);
   const source = running ? deferred : text;
   return useMemo(() => <div className="pi-prose">{tokens(parseReply(source),nav)}</div>,[source,nav]);

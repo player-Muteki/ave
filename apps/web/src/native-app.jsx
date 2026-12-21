@@ -47,7 +47,8 @@ export function NativeApp() {
     return () => { live = false; off.forEach(unsubscribe => unsubscribe()); };
   }, []);
 
-  return <main className="reviewing native-workbench">
+  const [pane, setPane] = useState("chat");
+  return <main className="reviewing" data-pane={pane}>
     {(status.error || !status.connected) && <div className="banner" role="status">
       {status.error ?? "正在连接本机原生工作站…"}
     </div>}
@@ -57,7 +58,7 @@ export function NativeApp() {
       <code>{formatBytes(progress.bytes)} / {formatBytes(progress.total)}</code>
       <IconButton label="取消传输" icon={X} onClick={() => void window.ave.cancelTransfer()}/>
     </div>}
-    <NativeBrowser status={status} syncKey={syncKey}/>
+    <NativeBrowser pane={pane} setPane={setPane} status={status} syncKey={syncKey}/>
     {quitReason && <Modal title="退出工作站？" close={() => setQuitReason("")}>
       <form className="form" onSubmit={event => { event.preventDefault(); void window.ave.close(); }}>
         <p>{quitReason}。退出将中断任务和手机连接。最小化后工作站继续运行。</p>

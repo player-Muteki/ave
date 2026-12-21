@@ -25,6 +25,14 @@ if (process.isMainFrame && location.href === "ave://studio/index.html") {
   }, true);
 
   contextBridge.exposeInMainWorld("ave", {
+    profileName: () => invoke("profile-name"),
+    chatMedia: (settings, tokens) => invoke("chat-media", settings, tokens),
+    releaseAttachments: tokens => invoke("release-attachments", tokens),
+    chooseAttachments: dropped => {
+      const paths = drop;
+      drop = undefined;
+      return invoke("choose-attachments", dropped ? paths ?? [] : undefined);
+    },
     openWeb: href => invoke("open-web", href),
     status: () => invoke("status"),
     lan: enabled => invoke("lan", enabled),
