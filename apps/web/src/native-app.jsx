@@ -55,8 +55,7 @@ export function NativeApp() {
       <code>{formatBytes(progress.bytes)} / {formatBytes(progress.total)}</code>
       <IconButton label="取消传输" icon={X} onClick={() => void window.ave.cancelTransfer()}/>
     </div>}
-    <header className="native-app-header"><strong>Ave</strong><span>原生工作台</span></header>
-    <NativeBrowser syncKey={syncKey}/>
+    <NativeBrowser status={status} syncKey={syncKey}/>
     {quitReason && <Modal title="退出工作站？" close={() => setQuitReason("")}>
       <form className="form" onSubmit={event => { event.preventDefault(); void window.ave.close(); }}>
         <p>{quitReason}。退出将中断任务和手机连接。最小化后工作站继续运行。</p>

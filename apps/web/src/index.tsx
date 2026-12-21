@@ -6,4 +6,6 @@ import "./monitor.css";
 import "./modal.css";
 import "./narrow.css";
 
+if (/Mac/.test(navigator.platform)) document.documentElement.dataset.mac = "";
+document.documentElement.dataset.theme = localStorage.getItem("ave.theme") ?? "light";
 createRoot(document.getElementById("root")!).render(<NativeApp/>);

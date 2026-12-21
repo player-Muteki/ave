@@ -2,9 +2,8 @@ import { ChatFeed } from "./chat-render.jsx";
 import { useEffect, useState } from "react";
 
 /** Pi conversation bound to one isolated native candidate, refreshed by events. */
-export function NativeChat({ call, projectId, syncKey = 0, onChanged }) {
+export function NativeChat({ call, projectId, syncKey = 0, onChanged, selected, setSelected }) {
   const [rows, setRows] = useState([]);
-  const [selected, setSelected] = useState("");
   const [conversation, setConversation] = useState(null);
   const [text, setText] = useState("");
   const [mode, setMode] = useState("plan");
@@ -55,7 +54,7 @@ export function NativeChat({ call, projectId, syncKey = 0, onChanged }) {
       <label>模式<select value={mode} onChange={event => setMode(event.target.value)}>
         <option value="plan">只分析</option><option value="edit">编辑候选</option>
       </select></label>
-      <label>模型（留空用工作站默认）<input value={model} onChange={event => setModel(event.target.value)}/></label>
+      <label>模型<input placeholder="工作站默认" value={model} onChange={event => setModel(event.target.value)}/></label>
     </div>
     <ChatFeed key={selected} messages={conversation?.turn?.branch === selected ? conversation.messages : []}
       call={call} project={projectId} revision={candidate?.head}/>
@@ -71,13 +70,13 @@ export function NativeChat({ call, projectId, syncKey = 0, onChanged }) {
       });
     }}>
       <textarea aria-label="Pi 指令" value={text} onChange={event => setText(event.target.value)}
-        placeholder="先检查当前候选；需要修改时使用编辑候选模式" rows={3}/>
+        placeholder="告诉 Ave 你想怎么剪…" rows={3}/>
       <button type="submit" disabled={busy || !candidate || active}>发送</button>
       {active && <button type="button" disabled={busy} onClick={() => void run(async () => {
         await call("native.chat.stop", { project: projectId, candidate: selected, turn: turn.id });
       })}>喊停</button>}
     </form>
     {error && <div className="banner" role="alert">{error}</div>}
-    <p className="muted">只分析模式零写入；编辑模式也只能写这个候选，不能采纳或审批导出。真实在线推理需要本机模型登录，失败会明确显示。</p>
+    <p className="muted">编辑仅影响当前候选，采纳后才会更新主线。</p>
   </section>;
 }
