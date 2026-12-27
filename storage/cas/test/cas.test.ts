@@ -151,7 +151,22 @@ describe("@ave/cas", () => {
     await expect(cas.readBytes(ref)).rejects.toThrow(/integrity/i);
   });
 
-  it("garbageCollect reclaims unreferenced blobs and expired temp files while preserving referenced blobs", async () => {
+  it("never removes an object the caller did not name as a candidate", async () => {
+    // Original media lives in the same store and is referenced by a project
+    // document, not by a snapshot blob, so it never appears in a reference
+    // set. A collector that removed whatever it did not recognise would delete
+    // a project's source material.
+    const dir = await makeTempDir();
+    const cas = new ContentAddressedStore(path.join(dir, "cas"));
+    await cas.initialize();
+    const original = await cas.putBytes(Buffer.from("original media"), "video/mp4");
+
+    const collected = await cas.garbageCollect(new Set(), {});
+    expect(collected.removedBlobs).toBe(0);
+    expect(await cas.has(original)).toBe(true);
+  });
+
+  it("garbageCollect reclaims the named unreferenced blobs and expired temp files", async () => {
     const dir = await makeTempDir();
     const cas = new ContentAddressedStore(path.join(dir, "cas"));
     await cas.initialize();
@@ -164,6 +179,7 @@ describe("@ave/cas", () => {
       dryRun: true,
       tempMaxAgeMs: 0,
       nowMs: Date.now() + 10_000,
+      candidates: [drop.sha256],
     });
     expect(dry.removedBlobs).toBe(1);
     expect(dry.removedTempFiles).toBe(1);
@@ -172,6 +188,7 @@ describe("@ave/cas", () => {
     const applied = await cas.garbageCollect(new Set([keep.sha256]), {
       tempMaxAgeMs: 0,
       nowMs: Date.now() + 10_000,
+      candidates: [drop.sha256],
     });
     expect(applied.removedBlobs).toBe(1);
     expect(applied.removedTempFiles).toBe(1);

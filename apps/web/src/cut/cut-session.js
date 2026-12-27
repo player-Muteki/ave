@@ -1,4 +1,4 @@
-// Desktop sessions synchronize with the daemon. Each conversation and source keeps its own immutable edit snapshots.
+// Local undo history for each conversation and source.
 import {slicePart} from "./sequence.js";
 const sessions = new Map();
 const recent = new Map();

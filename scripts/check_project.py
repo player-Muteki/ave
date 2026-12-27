@@ -23,6 +23,7 @@ def fail(errors: list[str], message: str) -> None:
 
 def markdown_files() -> list[Path]:
     files = [ROOT / name for name in ("README.md", "AGENTS.md", "RUNNING.md")]
+    files.extend((ROOT / "research").glob("*.md"))
     files.extend((ROOT / "services/daemon/skills").glob("*/SKILL.md"))
     return sorted({path for path in files if path.exists()})
 
@@ -139,11 +140,16 @@ def main() -> int:
     # Compare against source even when an old dist/ exists. All three checks
     # are required locally and in CI, including when a script was removed.
     gates = [
-        ("node", ROOT / "packages/contracts/scripts/generate-schema.mjs"),
+        ("node", ROOT / "packages/contracts/scripts/generate-native-v4-schema.mjs"),
         (sys.executable, ROOT / "scripts/check_native_rpc_surface.py"),
         (sys.executable, ROOT / "scripts/check_native_boundaries.py"),
         (sys.executable, ROOT / "scripts/check_pi_source.py"),
     ]
+    # The P0 baseline gate needs ffmpeg and real generated media, so it runs in
+    # the media-kernel job rather than here. Only its presence is checked.
+    baseline = ROOT / "scripts/check_project_baseline.py"
+    if not baseline.is_file():
+        fail(errors, "缺少 P0 基准校验 scripts/check_project_baseline.py")
     for binary, script in gates:
         if not shutil.which(binary) or not script.is_file():
             fail(errors, f"缺少校验依赖 {binary} 或 {script.relative_to(ROOT)}")
@@ -163,7 +169,7 @@ def main() -> int:
         for error in errors:
             print(f"- {error}", file=sys.stderr)
         return 1
-    print(f"项目校验通过：{len(markdown_files())} 份 Markdown、2 份 SVG、团队数据、链接、V2 协议与架构边界一致")
+    print(f"项目校验通过：{len(markdown_files())} 份 Markdown、2 份 SVG、团队数据、链接、V4 协议与原生架构边界一致")
     return 0
 
 

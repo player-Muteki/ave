@@ -1,0 +1,72 @@
+{
+  "description": "Pixelweave 0.2.0 必须 100% 拒绝的安全与越界负例清单",
+  "cases": [
+    {
+      "name": "vector_with_script_tag",
+      "expectedExitCode": 3,
+      "expectedError": "SVG_UNSAFE_NODE",
+      "payload": {
+        "kind": "vector",
+        "guide": {
+          "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"128\" height=\"128\"><script>alert(1)</script><rect x=\"0\" y=\"0\" width=\"32\" height=\"32\" fill=\"#ff0000\"/></svg>"
+        }
+      }
+    },
+    {
+      "name": "vector_with_embedded_image",
+      "expectedExitCode": 3,
+      "expectedError": "SVG_UNSAFE_NODE",
+      "payload": {
+        "kind": "vector",
+        "guide": {
+          "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"128\" height=\"128\"><image href=\"data:image/png;base64,iVBORw0KGgo=\" width=\"32\" height=\"32\"/></svg>"
+        }
+      }
+    },
+    {
+      "name": "vector_exceeding_node_limit",
+      "expectedExitCode": 3,
+      "expectedError": "SVG_COMPLEXITY_LIMIT",
+      "note": "超过 2,048 个 SVG 节点必须直接拒绝"
+    },
+    {
+      "name": "mesh_warp_inverted_triangle",
+      "expectedExitCode": 4,
+      "expectedError": "WARP_FOLD_INVERTED",
+      "payload": {
+        "kind": "mesh_warp",
+        "guide": {
+          "mode": "grid",
+          "cols": 2,
+          "rows": 2,
+          "srcPoints": [[10, 10], [50, 10], [10, 50], [50, 50]],
+          "dstPoints": [[50, 10], [10, 10], [10, 50], [50, 50]]
+        }
+      }
+    },
+    {
+      "name": "mesh_warp_sampling_redacted_sensitive_pixel",
+      "expectedExitCode": 3,
+      "expectedError": "FORBIDDEN_SAMPLE",
+      "note": "当 privacy=redacted 时，mesh_warp 的 4x4 双三次采样核任意一格落入 sensitiveMask+marginPx 必须拒绝"
+    },
+    {
+      "name": "authorize_a_draft_request",
+      "expectedExitCode": 2,
+      "expectedError": "DRAFT_CANNOT_AUTHORIZE",
+      "note": "对 phase=draft 的 requestId 调用 direct authorize 或 commit 必须拒绝"
+    },
+    {
+      "name": "unregistered_change_submask",
+      "expectedExitCode": 5,
+      "expectedError": "SUBMASK_NOT_REGISTERED",
+      "note": "changes[].mask 引用未由宿主登记的掩码名称必须拒绝"
+    },
+    {
+      "name": "agent_inline_deliver_path_attempt",
+      "expectedExitCode": 2,
+      "expectedError": "INVALID_INPUT",
+      "note": "additionalProperties=false 拒绝在 edit 请求 JSON 中夹带 deliver 或任意文件路径字段"
+    }
+  ]
+}

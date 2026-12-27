@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pixelweave:direct-edit-rpc:0.2",
+  "title": "Pixelweave 0.2.0 direct-edit JSON-RPC 2.0 contract",
+  "$defs": {
+    "capabilities": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "const": "pixelweave"
+        },
+        "version": {
+          "type": "string"
+        },
+        "protocol": {
+          "const": "pixelweave/direct-edit/0.2"
+        },
+        "reportSchema": {
+          "const": "pixelweave.direct-edit.report/0.2"
+        },
+        "contractSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "writeMethods": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "const": "edit"
+          }
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "capabilities",
+              "edit",
+              "observe",
+              "verify",
+              "audit",
+              "classify",
+              "job.status",
+              "job.cancel"
+            ]
+          }
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "protocol",
+        "reportSchema",
+        "contractSha256",
+        "writeMethods",
+        "methods"
+      ]
+    },
+    "request": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "oneOf": [
+            {
+              "const": null
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "string",
+              "maxLength": 256
+            }
+          ]
+        },
+        "method": {
+          "enum": [
+            "capabilities",
+            "edit",
+            "observe",
+            "verify",
+            "audit",
+            "classify",
+            "job.status",
+            "job.cancel"
+          ]
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "method"
+      ]
+    },
+    "response": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "oneOf": [
+                {
+                  "const": null
+                },
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "maxLength": 256
+                }
+              ]
+            },
+            "result": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "id",
+            "result"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "oneOf": [
+                {
+                  "const": null
+                },
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "maxLength": 256
+                }
+              ]
+            },
+            "error": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "minimum": -32768,
+                  "maximum": -32000
+                },
+                "message": {
+                  "type": "string"
+                },
+                "data": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ]
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "id",
+            "error"
+          ]
+        }
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/response"
+    }
+  ]
+}

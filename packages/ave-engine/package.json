@@ -1,0 +1,23 @@
+{
+  "name": "@ave/ave-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "ave-source": "./src/index.ts",
+      "react-native": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@ave/project-model": "*",
+    "zod": "4.6.7"
+  },
+  "scripts": {
+    "build": "tsc -b"
+  }
+}

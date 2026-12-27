@@ -1,8 +1,13 @@
 import {
-  AccessSchema, EditorError, InvitationSchema, ResponseSchema, operations,
-  type Access, type Auth, type EventListener, type Invitation, type Method,
-  type Params, type Result, type Role,
-} from "@ave/contracts";
+  AccessSchema, EditorError, InvitationSchema, ResponseSchema,
+  isNativeV4Method, nativeV4Operations,
+  type Access, type Auth, type EventListener, type Invitation,
+  type NativeV4Method, type NativeV4Params, type NativeV4Result, type Role,
+} from "@ave/contracts/native";
+
+/** The only protocol accepted by this native-only client and daemon. */
+export const CLIENT_PROTOCOL = 4 as const;
+export const NATIVE_ONLY_PROTOCOL = 4 as const;
 import { Records, initiate } from "@ave/protocol";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 
@@ -16,9 +21,9 @@ export interface Socket {
   close(): void;
 }
 export type Transport = { socket(url: string): Socket; random(count: number): Uint8Array };
-type Resume = { afterSeq?: number; onEvent?: EventListener; timeoutMs?: number };
+export type Resume = { afterSeq?: number; onEvent?: EventListener; timeoutMs?: number; protocol?: 4 };
 type Pending = {
-  method: Method;
+  method: NativeV4Method;
   resolve(value: { result: unknown; body: Uint8Array }): void;
   reject(error: Error): void;
   timer: ReturnType<typeof setTimeout>;
@@ -33,9 +38,11 @@ export class Connection {
   private records?: Records;
   private nextId = 1;
   private position: number;
+  private readonly protocol: 4;
   private identity?: { role: Role; device: string; latest: number };
 
   private constructor(readonly access: Access, private readonly socket: Socket, resume: Resume) {
+    this.protocol = resume.protocol ?? CLIENT_PROTOCOL;
     this.position = resume.afterSeq ?? 0;
     if (resume.onEvent) this.listeners.add(resume.onEvent);
   }
@@ -78,7 +85,10 @@ export class Connection {
           if (!this.records) {
             if (packet.length !== 48) throw new Error("Invalid NK reply");
             this.records = new Records(state.finish(packet).channel);
-            this.send({ type: "auth", token: this.access.token, afterSeq: this.seq, pair });
+            this.send({
+              type: "auth", token: this.access.token, afterSeq: this.seq, pair,
+              protocol: this.protocol,
+            });
             return;
           }
           const envelope = this.records.receive(packet);
@@ -106,7 +116,12 @@ export class Connection {
           } else {
             const request = this.take(msg.id);
             if (!request) return; // Response to a timed-out call.
-            const parsed = operations[request.method].output.safeParse(msg.result);
+            const method = request.method as string;
+            if (!isNativeV4Method(method)) {
+              return request.reject(new EditorError("SCHEMA_UNSUPPORTED", "此版本只提供原生方法"));
+            }
+            const output = nativeV4Operations[method].output;
+            const parsed = output.safeParse(msg.result);
             if (!parsed.success) return request.reject(new EditorError("SCHEMA_UNSUPPORTED", "工作站响应格式错误"));
             request.resolve({ result: parsed.data, body: envelope.body });
           }
@@ -126,7 +141,19 @@ export class Connection {
     return call;
   }
 
-  async exchange<M extends Method>(method: M, params: Params<M>, body?: Uint8Array) {
+  async exchange<M extends NativeV4Method>(method: M, params: NativeV4Params<M>, body?: Uint8Array):
+    Promise<{ result: NativeV4Result<M>; body: Uint8Array }>;
+  async exchange(method: NativeV4Method, params: unknown, body?: Uint8Array):
+    Promise<{ result: unknown; body: Uint8Array }> {
+    return this.request(method, params, body);
+  }
+
+  async call<M extends NativeV4Method>(method: M, params: NativeV4Params<M>): Promise<NativeV4Result<M>>;
+  async call(method: NativeV4Method, params: unknown): Promise<unknown> {
+    return (await this.request(method, params)).result;
+  }
+
+  private async request(method: NativeV4Method, params: unknown, body?: Uint8Array) {
     if (this.stopped) throw this.stopped;
     const id = this.nextId++;
     const response = await new Promise<{ result: unknown; body: Uint8Array }>((resolve, reject) => {
@@ -136,11 +163,7 @@ export class Connection {
       try { this.send({ type: "call", id, method, params }, body); }
       catch { this.shutdown(disconnected()); }
     });
-    return { result: response.result as Result<M>, body: response.body };
-  }
-
-  async call<M extends Method>(method: M, params: Params<M>): Promise<Result<M>> {
-    return (await this.exchange(method, params)).result;
+    return response;
   }
 
   subscribe(fn: EventListener) {

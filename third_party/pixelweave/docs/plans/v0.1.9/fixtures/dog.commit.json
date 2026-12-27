@@ -1,0 +1,13 @@
+{
+  "schema": "pixelweave/direct-edit/0.1-draft.1",
+  "phase": "commit",
+  "requestId": "dog-commit-001",
+  "base": {
+    "project": "dog",
+    "revision": "r07",
+    "epoch": 9
+  },
+  "preparedRequestId": "dog-lick-001",
+  "candidate": "candidate-b",
+  "decisionRef": "host-review-014"
+}

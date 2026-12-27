@@ -1,7 +1,6 @@
 import {Wave} from "./studio.jsx";
 import {useMemo,useSyncExternalStore,useState,useEffect,useRef} from "react";
 import {Plus} from "lucide-react";
-import {isStill} from "@ave/contracts";
 import {Modal} from "../ui.js";
 import {placement,applyPlacement} from "./placement.js";
 import "./shelf.css";
@@ -79,10 +78,10 @@ export function Shelf({manual,assets,clip,project,session,time,seek,setManual,im
     return ()=>{panel.removeEventListener("dragleave",leave);panel.removeEventListener("dragover",handle,true);panel.removeEventListener("drop",handle,true)};
   },[drag,time,session]);
   const items=useMemo(()=>assets.map(a=>{
-    const kind=isStill(a)?"image":a.info.video?"video":"audio";
+    const kind=a.info.still?"image":a.info.video?"video":"audio";
     const length=kind==="image"?3:a.info.duration;
     return {reference:{asset:a.id,revision:project.revision},id:a.id,name:a.name,kind,length,from:0,to:length,audio:a.info.audio,
-      url:window.ave.media({kind:"source",project:project.id,revision:project.revision,asset:a.id,rendition:"edit"})};
+      url:a.url};
   }),[assets,project.id,project.revision]);
   return <>
     <div className="media-shelf" data-overlay={!!overlay} onWheel={e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX))e.currentTarget.scrollLeft+=e.deltaY}}>

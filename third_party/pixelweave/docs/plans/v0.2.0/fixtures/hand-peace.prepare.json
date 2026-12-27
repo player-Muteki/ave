@@ -1,0 +1,123 @@
+{
+  "schema": "pixelweave/direct-edit/0.2",
+  "phase": "prepare",
+  "requestId": "hand-peace-v2-001",
+  "base": {
+    "project": "hand",
+    "revision": "r01",
+    "epoch": 5
+  },
+  "intent": "将展开的左手改为自然比耶手势：移除伸出的无名指、小指与拇指背景，用原图真实肤质网格形变折进掌心，并由 Agent 自绘矢量渐变投影与指节折痕",
+  "selection": {
+    "bounds": [150, 395, 1570, 1020],
+    "mask": "mask-peace-all",
+    "protect": "mask-v-protect"
+  },
+  "changes": [
+    {
+      "id": "step-bg-repair",
+      "kind": "repair",
+      "mask": "sub-bg-rm",
+      "guide": {
+        "mask": "sub-bg-rm",
+        "exclude": "mask-hand-excl",
+        "lockAlpha": true,
+        "quality": "final",
+        "illumination": "local",
+        "match": "spatial",
+        "blend": "multiband-screened",
+        "seed": 20261
+      }
+    },
+    {
+      "id": "step-warp-ring",
+      "kind": "mesh_warp",
+      "mask": "sub-palm-fold",
+      "guide": {
+        "mode": "ribbon",
+        "srcCenterline": [[1120, 975], [1230, 810], [1335, 640], [1415, 495]],
+        "srcWidths": [48, 46, 44, 34],
+        "dstCenterline": [[1115, 985], [1070, 1085], [1025, 1170], [985, 1230]],
+        "dstWidths": [46, 48, 45, 36],
+        "foreshortenShade": 0.18,
+        "featherPx": 5.0,
+        "matchLighting": "local",
+        "sampleSource": "original",
+        "lockAlpha": true
+      }
+    },
+    {
+      "id": "step-warp-pinky",
+      "kind": "mesh_warp",
+      "mask": "sub-palm-fold",
+      "guide": {
+        "mode": "ribbon",
+        "srcCenterline": [[1215, 1125], [1340, 1025], [1465, 935], [1575, 855]],
+        "srcWidths": [42, 40, 38, 30],
+        "dstCenterline": [[1200, 1118], [1160, 1192], [1120, 1262], [1086, 1316]],
+        "dstWidths": [38, 40, 38, 30],
+        "foreshortenShade": 0.16,
+        "featherPx": 5.0,
+        "matchLighting": "local",
+        "sampleSource": "original",
+        "lockAlpha": true
+      }
+    },
+    {
+      "id": "step-shadow-folds",
+      "kind": "vector",
+      "mask": "sub-shadow",
+      "guide": {
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1752\" height=\"2336\"><defs><linearGradient id=\"ao1\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#593122\" stop-opacity=\"0.55\"/><stop offset=\"100%\" stop-color=\"#593122\" stop-opacity=\"0\"/></linearGradient></defs><path d=\"M1055,952 C1105,982 1150,1020 1190,1072 L1172,1095 C1132,1045 1090,1008 1042,975 Z\" fill=\"url(#ao1)\"/></svg>",
+        "blendMode": "multiply",
+        "opacity": 0.85,
+        "featherPx": 2.0,
+        "matchCamera": true,
+        "lockAlpha": true,
+        "seed": 20262
+      }
+    },
+    {
+      "id": "step-warp-thumb",
+      "kind": "mesh_warp",
+      "mask": "sub-palm-fold",
+      "guide": {
+        "mode": "ribbon",
+        "srcCenterline": [[415, 1145], [355, 1005], [295, 875], [235, 760]],
+        "srcWidths": [58, 55, 52, 42],
+        "dstCenterline": [[418, 1205], [575, 1208], [760, 1188], [945, 1154]],
+        "dstWidths": [54, 52, 50, 42],
+        "foreshortenShade": 0.12,
+        "featherPx": 5.5,
+        "matchLighting": "local",
+        "sampleSource": "original",
+        "lockAlpha": true
+      }
+    },
+    {
+      "id": "step-thenar-adjust",
+      "kind": "adjust",
+      "mask": "sub-shadow",
+      "guide": {
+        "exposureEv": -0.22,
+        "temperature": 0.06,
+        "saturation": 1.05,
+        "featherPx": 18.0,
+        "lockAlpha": true
+      }
+    }
+  ],
+  "candidates": 2,
+  "output": {
+    "format": "svg",
+    "precision": "srgb8-exact",
+    "privacy": "clean"
+  },
+  "preview": {
+    "includeStepPreviews": true,
+    "roi": [320, 880, 980, 560],
+    "zoom": 2,
+    "returnInlineImages": true,
+    "maxImageBytes": 524288
+  }
+}

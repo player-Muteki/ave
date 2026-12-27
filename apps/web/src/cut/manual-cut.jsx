@@ -8,7 +8,7 @@ import { useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { EffectForm, joins } from "./cut-effects.jsx";
 import { Lock, Captions, Blend, Undo2, Redo2, Scissors, Trash2, MessageSquareQuote, Minus, Plus } from "lucide-react";
 import { IconButton } from "../ui.js";
-import "./manual-cut.css";
+import "./timeline.css";
 
 const pct = n => n * 100 + "%";
 function stamp(n) {
@@ -62,7 +62,7 @@ export function ManualCut({ manual, setManual, count, ...props }) {
 
 function Timeline({ project, branch, player, clip, time, duration:sourceLength, seek, active, quote, transport,setProgramLength,tick,play,muted }) {
   const session=cutSession(branch,clip,sourceLength);
-  useEffect(()=>{connectVersions(session,project,branch,player);},[session,project,branch,player]);
+  useEffect(()=>connectVersions(session,project,branch),[session,project,branch,player]);
   const {history,cursor,candidate,compare}=useSyncExternalStore(session.subscribe,session.read);
   const base=history[cursor];
   const shown=candidate && compare ? {...base,...candidate.patch} : base;

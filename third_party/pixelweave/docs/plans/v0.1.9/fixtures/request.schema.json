@@ -1,0 +1,233 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pixelweave 0.1.9 proposed request shape, no authority or resource checks",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "const": "pixelweave/direct-edit/0.1-draft.1"
+        },
+        "requestId": {
+          "$ref": "#/$defs/id"
+        },
+        "base": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/id"
+            },
+            "revision": {
+              "$ref": "#/$defs/id"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "project",
+            "revision",
+            "epoch"
+          ]
+        },
+        "phase": {
+          "const": "prepare"
+        },
+        "intent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "selection": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "bounds": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 32767
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 32767
+                },
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 32767
+                },
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 32767
+                }
+              ]
+            },
+            "mask": {
+              "$ref": "#/$defs/id"
+            },
+            "protect": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "bounds",
+            "mask",
+            "protect"
+          ]
+        },
+        "changes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "erase",
+                  "repair",
+                  "shape",
+                  "recolor",
+                  "warp",
+                  "synthesize",
+                  "integrate"
+                ]
+              },
+              "guide": {
+                "$ref": "#/$defs/id"
+              },
+              "material": {
+                "$ref": "#/$defs/id"
+              }
+            },
+            "required": [
+              "kind",
+              "guide"
+            ]
+          }
+        },
+        "candidates": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "output": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "format": {
+              "enum": [
+                "svg",
+                "svgz",
+                "png"
+              ]
+            },
+            "precision": {
+              "enum": [
+                "srgb8-exact",
+                "srgb8-derived",
+                "native",
+                "vector"
+              ]
+            },
+            "privacy": {
+              "enum": [
+                "clean",
+                "redacted"
+              ]
+            }
+          },
+          "required": [
+            "format",
+            "precision",
+            "privacy"
+          ]
+        }
+      },
+      "required": [
+        "schema",
+        "requestId",
+        "base",
+        "phase",
+        "intent",
+        "selection",
+        "changes",
+        "candidates",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "const": "pixelweave/direct-edit/0.1-draft.1"
+        },
+        "requestId": {
+          "$ref": "#/$defs/id"
+        },
+        "base": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/id"
+            },
+            "revision": {
+              "$ref": "#/$defs/id"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "project",
+            "revision",
+            "epoch"
+          ]
+        },
+        "phase": {
+          "const": "commit"
+        },
+        "preparedRequestId": {
+          "$ref": "#/$defs/id"
+        },
+        "candidate": {
+          "$ref": "#/$defs/id"
+        },
+        "decisionRef": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "schema",
+        "requestId",
+        "base",
+        "phase",
+        "preparedRequestId",
+        "candidate",
+        "decisionRef"
+      ]
+    }
+  ]
+}

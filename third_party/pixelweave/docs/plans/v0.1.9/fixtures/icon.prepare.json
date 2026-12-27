@@ -1,0 +1,33 @@
+{
+  "schema": "pixelweave/direct-edit/0.1-draft.1",
+  "phase": "prepare",
+  "requestId": "icon-001",
+  "base": {
+    "project": "icon",
+    "revision": "r01",
+    "epoch": 1
+  },
+  "intent": "移动图标上缘曲线控制点，保留内孔与其他对象",
+  "selection": {
+    "bounds": [
+      8,
+      0,
+      48,
+      24
+    ],
+    "mask": "upper-edge",
+    "protect": "hole"
+  },
+  "changes": [
+    {
+      "kind": "shape",
+      "guide": "node-handles"
+    }
+  ],
+  "candidates": 1,
+  "output": {
+    "format": "svg",
+    "precision": "vector",
+    "privacy": "clean"
+  }
+}

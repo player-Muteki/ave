@@ -4,7 +4,7 @@ const fs = require("node:fs");
 
 const config = getDefaultConfig(__dirname);
 const root = path.resolve(__dirname, "../..");
-const excluded = ["paseo", "pi", "filmcraft", "vendor", "references", ".tools", ".git"];
+const excluded = ["paseo", "pi", "vendor", "references", ".tools", ".git"];
 const nativePath = file => file.replace(/[.*+?^\x24{}()|[\]\\]/g, "\\$&");
 const skip = new RegExp("^" + nativePath(root + path.sep) + "(?:" + excluded.map(nativePath).join("|") + ")(?:[/\\\\]|$)");
 const existing = config.resolver.blockList;

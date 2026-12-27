@@ -277,9 +277,19 @@ export class ContentAddressedStore {
     await rm(path.join(this.temporary, `${uploadId}.upload`), { force: true });
   }
 
+  /**
+   * Remove objects nothing references.
+   *
+   * The caller names the candidates. Scanning the whole store and deleting
+   * whatever is not in `referencedSha256s` would delete original media: a
+   * project's source material is referenced by a project document, not by a
+   * snapshot blob, so it never appears in a snapshot's reference set. A
+   * collector that removed it would destroy the very files it was asked to
+   * tidy up.
+   */
   async garbageCollect(
     referencedSha256s: ReadonlySet<string>,
-    options: { dryRun?: boolean; tempMaxAgeMs?: number; nowMs?: number } = {},
+    options: { dryRun?: boolean; tempMaxAgeMs?: number; nowMs?: number; candidates?: readonly string[] } = {},
   ): Promise<{ removedBlobs: number; reclaimedBytes: bigint; removedTempFiles: number }> {
     const dryRun = options.dryRun ?? false;
     const tempMaxAgeMs = options.tempMaxAgeMs ?? 24 * 60 * 60 * 1000;
@@ -288,29 +298,25 @@ export class ContentAddressedStore {
     let reclaimedBytes = 0n;
     let removedTempFiles = 0;
 
-    const shardEntries = await readdir(this.objects, { withFileTypes: true }).catch(() => []);
-    for (const shard of shardEntries) {
-      if (!shard.isDirectory() || !/^[0-9a-f]{2}$/.test(shard.name)) continue;
-      const shardDir = path.join(this.objects, shard.name);
-      const blobEntries = await readdir(shardDir, { withFileTypes: true }).catch(() => []);
-      for (const entry of blobEntries) {
-        if (!entry.isFile() || !entry.name.endsWith(".blob")) continue;
-        const sha256 = `${shard.name}${entry.name.slice(0, -5)}`;
-        if (!/^[0-9a-f]{64}$/.test(sha256) || referencedSha256s.has(sha256)) continue;
-        const blobPath = path.join(shardDir, entry.name);
-        const info = await stat(blobPath).catch(() => null);
-        if (!info?.isFile()) continue;
-        reclaimedBytes += BigInt(info.size);
-        removedBlobs += 1;
-        if (!dryRun) {
-          await rm(blobPath, { force: true });
-        }
-      }
-      if (!dryRun) {
-        const remaining = await readdir(shardDir).catch(() => ["keep"]);
-        if (remaining.length === 0) {
-          await rm(shardDir, { recursive: true, force: true }).catch(() => {});
-        }
+    // Only the named candidates are considered. Without a candidate list there
+    // is nothing this collector may remove, because it cannot tell a published
+    // snapshot from a project's source material.
+    const candidates = (options.candidates ?? [])
+      .filter(sha256 => /^[0-9a-f]{64}$/.test(sha256) && !referencedSha256s.has(sha256));
+    for (const sha256 of candidates) {
+      const shardDir = path.join(this.objects, sha256.slice(0, 2));
+      const blobPath = path.join(shardDir, `${sha256.slice(2)}.blob`);
+      const info = await stat(blobPath).catch(() => null);
+      if (!info?.isFile()) continue;
+      reclaimedBytes += BigInt(info.size);
+      removedBlobs += 1;
+      if (dryRun) continue;
+      await rm(blobPath, { force: true });
+      // An empty shard directory carries nothing; removing it keeps the store
+      // from accumulating directories for content that is gone.
+      const remaining = await readdir(shardDir).catch(() => ["keep"]);
+      if (remaining.length === 0) {
+        await rm(shardDir, { recursive: true, force: true }).catch(() => {});
       }
     }
 
@@ -337,7 +343,7 @@ export class ContentAddressedStore {
     const destination = this.pathFor(ref);
     await ensureDirectory(path.dirname(destination));
     // link(2) is an atomic create-if-absent. rename would replace the inode
-    // already held by readers or linked into FilmCraft's media directory.
+    // already held by readers or linked into AVE's media directory.
     await sealFile(temporary);
     try {
       await link(temporary, destination);

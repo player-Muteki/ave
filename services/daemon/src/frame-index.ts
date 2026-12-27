@@ -1,8 +1,28 @@
 import type { DatabaseSync } from "node:sqlite";
-import { editorFailure, type Asset, type FrameRange } from "@ave/contracts";
+import { editorFailure, type FrameRange, type Rate } from "@ave/contracts/native";
 import { Serial } from "./serial.js";
 import { probeInput } from "./media.js";
-import { binaries, run } from "./process.js";
+import { binaries, run } from "./runtime.js";
+
+export interface ClockAsset {
+  readonly id?: string;
+  readonly name?: string;
+  readonly item?: number;
+  readonly source: { readonly sha256: string; readonly bytes?: string; readonly mediaType?: string };
+  readonly info: {
+    readonly timeBase?: Rate;
+    readonly fps: Rate | null;
+    readonly video: boolean;
+    readonly format?: string;
+    readonly duration?: number;
+    readonly frames?: number | null;
+    readonly width?: number;
+    readonly height?: number;
+    readonly audio?: boolean;
+    readonly sampleRate?: number;
+    readonly streams?: readonly unknown[];
+  };
+}
 
 const pageSize = 1024;
 type Entry = [pts: number | null, duration: number | null, keyframe: boolean, type: string];
@@ -84,7 +104,7 @@ export class FrameIndex {
     }
   }
 
-  async clock(asset: Asset, file: string, range: FrameRange, signal: AbortSignal): Promise<VideoClock> {
+  async clock(asset: ClockAsset, file: string, range: FrameRange, signal: AbortSignal): Promise<VideoClock> {
     const { timeBase, fps } = asset.info;
     if (!timeBase) editorFailure("INVALID_ARGUMENT", "缺少原片时基");
     const { start, end } = range;
@@ -111,23 +131,6 @@ export class FrameIndex {
         ticks.some((t, i) => !Number.isSafeInteger(t) || (i > 0 && t <= ticks[i - 1])))
       editorFailure("QA_FAILED", "原片帧时间戳不完整或未递增");
     return { timescale: timeBase.den, ticks };
-  }
-
-  async timing(asset: Asset, file: string, offset: number, range?: FrameRange, signal?: AbortSignal) {
-    const timeBase = asset.info.timeBase;
-    if (!timeBase || !asset.info.video) editorFailure("INVALID_ARGUMENT", "素材缺少视频时基");
-    const hash = asset.source.sha256;
-    const { frames, first } = await this.ensure(hash, file, signal);
-    const { start, end } = range ?? { start: 0, end: frames };
-    const from = start + offset;
-    if (end > frames || from >= end) editorFailure("INVALID_ARGUMENT", "查询超出解码帧范围");
-    const to = Math.min(end, from + 64);
-    const entries = [];
-    for (const [frame, [pts, durationTicks, keyframe, type]] of this.entries(hash, from, to)) {
-      const seconds = pts === null || first === null ? null : (pts - first) * timeBase.num / timeBase.den;
-      entries.push({ frame, pts, durationTicks, keyframe, type, seconds });
-    }
-    return { details: { timeBase, frames, firstPts: first, entries, next: to < end ? to - start : null } };
   }
 
   drain() { return this.serial.drain(); }

@@ -1,0 +1,42 @@
+{
+  "schema": "pixelweave/direct-edit/0.1-draft.1",
+  "phase": "prepare",
+  "requestId": "dog-lick-001",
+  "base": {
+    "project": "dog",
+    "revision": "r07",
+    "epoch": 9
+  },
+  "intent": "伸舌舔到鼻尖，保留原照片的毛发、光照和神态",
+  "selection": {
+    "bounds": [
+      1020,
+      850,
+      140,
+      130
+    ],
+    "mask": "mouth-nose",
+    "protect": "locked-features"
+  },
+  "changes": [
+    {
+      "kind": "shape",
+      "guide": "lip-gap"
+    },
+    {
+      "kind": "synthesize",
+      "guide": "curled-surface",
+      "material": "wet-soft-tissue"
+    },
+    {
+      "kind": "integrate",
+      "guide": "contact-and-fur"
+    }
+  ],
+  "candidates": 3,
+  "output": {
+    "format": "svg",
+    "precision": "srgb8-exact",
+    "privacy": "clean"
+  }
+}

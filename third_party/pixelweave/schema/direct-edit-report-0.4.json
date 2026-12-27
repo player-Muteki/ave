@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pixelweave:direct-edit-report:0.4",
+  "title": "Pixelweave 0.4 direct-edit report contract",
+  "$defs": {
+    "diagCheck": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "enum": [
+            "copy",
+            "structure",
+            "light",
+            "detail",
+            "contact",
+            "occlusion",
+            "material",
+            "intent",
+            "vector_seam",
+            "warp_distortion"
+          ]
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "warning",
+            "failed",
+            "not_applicable",
+            "incomplete"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "confidence": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "elapsedMs": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "status",
+        "reason"
+      ]
+    },
+    "drafted": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "pixelweave.direct-edit.report/0.4"
+        },
+        "phase": {
+          "const": "draft"
+        },
+        "status": {
+          "const": "drafted"
+        },
+        "publicReady": {
+          "const": false
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+        },
+        "docClass": {
+          "const": "A"
+        },
+        "previews": {
+          "type": "array"
+        },
+        "stepPreviews": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema",
+        "phase",
+        "status",
+        "publicReady",
+        "requestId",
+        "docClass"
+      ]
+    },
+    "prepared": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "pixelweave.direct-edit.report/0.4"
+        },
+        "phase": {
+          "const": "prepare"
+        },
+        "status": {
+          "const": "prepared"
+        },
+        "publicReady": {
+          "const": false
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+        },
+        "docClass": {
+          "const": "A"
+        },
+        "candidates": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4
+        },
+        "previews": {
+          "type": "array"
+        },
+        "stepPreviews": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema",
+        "phase",
+        "status",
+        "publicReady",
+        "requestId",
+        "docClass",
+        "candidates"
+      ]
+    },
+    "committed": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "pixelweave.direct-edit.report/0.4"
+        },
+        "phase": {
+          "const": "commit"
+        },
+        "status": {
+          "enum": [
+            "published",
+            "committed",
+            "unchanged"
+          ]
+        },
+        "publicReady": {
+          "type": "boolean"
+        },
+        "delivery": {
+          "type": "object",
+          "properties": {
+            "delivered": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "delivered"
+          ]
+        },
+        "bundle": {
+          "type": "object"
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+        },
+        "project": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+        },
+        "revisionHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "unchanged": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema",
+        "phase",
+        "status",
+        "publicReady",
+        "requestId",
+        "project",
+        "revision",
+        "epoch",
+        "delivery"
+      ]
+    },
+    "helperOk": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "pixelweave.direct-edit.report/0.4"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "passed",
+            "rendered",
+            "published",
+            "verified"
+          ]
+        },
+        "publicReady": {
+          "type": "boolean"
+        },
+        "pixels": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "pixelValues": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "schema",
+        "status",
+        "publicReady"
+      ]
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "pixelweave.direct-edit.report/0.4"
+        },
+        "status": {
+          "enum": [
+            "failed",
+            "review",
+            "cancelled",
+            "committed_pending_delivery"
+          ]
+        },
+        "publicReady": {
+          "const": false
+        },
+        "exitCode": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "reason": {
+          "enum": [
+            "INVALID_INPUT",
+            "INVALID_SVG",
+            "UNSUPPORTED_VECTOR",
+            "DANGEROUS_INPUT",
+            "AMBIGUOUS_TARGET",
+            "STALE_PARENT",
+            "RESOURCE_CHANGED",
+            "ID_CONFLICT",
+            "OUTSIDE_WRITE",
+            "FORBIDDEN_SAMPLE",
+            "ALPHA_LOCKED",
+            "UNPROVEN_REMOVAL",
+            "HISTORY_PRESENT",
+            "OVERDRAW",
+            "NEEDS_GUIDANCE",
+            "DIAGNOSTIC_INCOMPLETE",
+            "REVIEW_REQUIRED",
+            "LOSSY_TARGET",
+            "OUTPUT_LIMIT",
+            "BUDGET_EXCEEDED",
+            "APPROVAL_MISMATCH",
+            "COMMIT_CONFLICT",
+            "DELIVERY_FAILED",
+            "PRIVACY_UNPROVEN",
+            "NONCANONICAL_SVG",
+            "NONCANONICAL_PNG",
+            "PIXEL_MISMATCH",
+            "VECTOR_MISMATCH",
+            "RENDER_MISMATCH",
+            "CORRUPT_STORE",
+            "INVALID_ARCHIVE",
+            "CANCELLED",
+            "RUNTIME_ERROR",
+            "SVG_UNSAFE_NODE",
+            "SVG_COMPLEXITY_LIMIT",
+            "WARP_FOLD_INVERTED",
+            "SUBMASK_NOT_REGISTERED",
+            "DRAFT_CANNOT_AUTHORIZE"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "status",
+        "publicReady",
+        "exitCode",
+        "reason",
+        "message"
+      ]
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/drafted"
+    },
+    {
+      "$ref": "#/$defs/prepared"
+    },
+    {
+      "$ref": "#/$defs/committed"
+    },
+    {
+      "$ref": "#/$defs/helperOk"
+    },
+    {
+      "$ref": "#/$defs/error"
+    }
+  ]
+}

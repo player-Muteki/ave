@@ -1,13 +1,18 @@
 import { extname } from "node:path";
 import { z } from "zod";
-import { MediaInfoSchema, editorFailure, type Asset, type MediaInfo, type Rate } from "@ave/contracts";
-import type { ContentAddressedStore } from "@ave/cas";
-import { binaries, run } from "./process.js";
+import { RateSchema, editorFailure, type Rate } from "@ave/contracts/native";
+import { binaries, run } from "./runtime.js";
 
-export async function verifyMedia(cas: ContentAddressedStore, asset: Pick<Asset, "source" | "editSource">, linked?: string) {
-  if (asset.editSource && !await cas.verifyBlob(asset.source)) return false;
-  return cas.verifyBlob(asset.editSource ?? asset.source, linked);
-}
+const MediaInfoSchema = z.strictObject({
+  format: z.string(), duration: z.number().nonnegative(), frames: z.int().nonnegative().nullable(),
+  width: z.int().nonnegative(), height: z.int().nonnegative(), fps: RateSchema.nullable(),
+  timeBase: RateSchema.optional(), rotation: z.number().optional(),
+  video: z.boolean(), audio: z.boolean(), sampleRate: z.int().nonnegative(),
+  streams: z.array(z.strictObject({
+    type: z.string(), codec: z.string(), channels: z.int().nonnegative().optional(), sampleRate: z.int().nonnegative().optional(),
+  })),
+});
+export type MediaInfo = z.infer<typeof MediaInfoSchema>;
 
 const stream = z.object({
   index: z.int().optional(), codec_type: z.string(), codec_name: z.string().optional(),

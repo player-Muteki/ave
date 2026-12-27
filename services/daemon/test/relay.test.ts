@@ -4,7 +4,7 @@ import { WebSocket } from "ws";
 import { it, expect, onTestFinished, vi } from "vitest";
 import { connect, pair, type Socket } from "@ave/client-sdk";
 import { listen } from "../src/network.js";
-import { studio } from "./fixture.js";
+import { nativeSnapshot, studio } from "./fixture.js";
 
 it("connects to the real Rust relay outbound, never grants owner access via relay and forwards ciphertext", async () => {
   const url = await startRelay();
@@ -28,11 +28,16 @@ it("connects to the real Rust relay outbound, never grants owner access via rela
   const mobile = await pair(ticket, "地铁", transport);
   await vi.waitFor(() => expect(server.relayReady).toBe(true));
   await expect(connect({ ...server.owner, urls: ticket.urls }, transport)).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
-  const p = await service.createProject({ name: "不能流经明文的工程" });
-  expect(await mobile.call("project.get", { project: p.id })).toEqual(p);
+  const created = await service.native.create({ name: "不能流经明文的工程", snapshot: nativeSnapshot() });
+  const project = created.project;
+  expect(await mobile.call("native.project.get", { project: project.id })).toMatchObject({
+    id: project.id, name: project.name, revision: { id: created.head.id },
+  });
   const wire = Buffer.concat(packets);
   expect(packets.length).toBeGreaterThan(5);
-  for (const data of [ticket.ticket, mobile.access.token, server.owner.token, p.name, p.id, "project.get", "地铁"])
-    expect(wire.includes(data)).toBe(false);
+  for (const data of [
+    ticket.ticket, mobile.access.token, server.owner.token, project.name, project.id,
+    "native.project.get", "地铁",
+  ]) expect(wire.includes(data)).toBe(false);
   mobile.close();
 }, 510_000);

@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pixelweave:direct-edit-request:0.2",
+  "title": "Pixelweave 0.2.0 direct-edit request contract (draft)",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+    },
+    "base": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project": { "$ref": "#/$defs/id" },
+        "revision": { "$ref": "#/$defs/id" },
+        "epoch": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+      },
+      "required": ["project", "revision", "epoch"]
+    },
+    "bounds": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "prefixItems": [
+        { "type": "integer", "minimum": 0, "maximum": 32767 },
+        { "type": "integer", "minimum": 0, "maximum": 32767 },
+        { "type": "integer", "minimum": 1, "maximum": 32767 },
+        { "type": "integer", "minimum": 1, "maximum": 32767 }
+      ]
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bounds": { "$ref": "#/$defs/bounds" },
+        "mask": { "$ref": "#/$defs/id" },
+        "protect": { "$ref": "#/$defs/id" }
+      },
+      "required": ["bounds", "mask", "protect"]
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": {
+          "enum": [
+            "vector",
+            "mesh_warp",
+            "repair",
+            "adjust",
+            "shape",
+            "synthesize",
+            "integrate",
+            "erase",
+            "recolor",
+            "warp"
+          ]
+        },
+        "mask": { "$ref": "#/$defs/id" },
+        "guide": {
+          "oneOf": [
+            { "$ref": "#/$defs/id" },
+            { "type": "object", "minProperties": 1 }
+          ]
+        },
+        "material": { "$ref": "#/$defs/id" }
+      },
+      "required": ["kind", "guide"]
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "format": { "enum": ["svg", "svgz", "png"] },
+        "precision": { "enum": ["srgb8-exact", "srgb8-derived", "native", "vector"] },
+        "privacy": { "enum": ["clean", "redacted"] }
+      },
+      "required": ["format", "precision", "privacy"]
+    },
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "includeStepPreviews": { "type": "boolean" },
+        "roi": { "$ref": "#/$defs/bounds" },
+        "zoom": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "returnInlineImages": { "type": "boolean" },
+        "maxImageBytes": { "type": "integer", "minimum": 16384, "maximum": 4194304 }
+      }
+    },
+    "draft": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "pixelweave/direct-edit/0.2" },
+        "phase": { "const": "draft" },
+        "requestId": { "$ref": "#/$defs/id" },
+        "base": { "$ref": "#/$defs/base" },
+        "intent": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "selection": { "$ref": "#/$defs/selection" },
+        "changes": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/change" } },
+        "variant": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "output": { "$ref": "#/$defs/output" },
+        "preview": { "$ref": "#/$defs/preview" }
+      },
+      "required": ["schema", "phase", "requestId", "base", "intent", "selection", "changes", "output"]
+    },
+    "prepare": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "pixelweave/direct-edit/0.2" },
+        "phase": { "const": "prepare" },
+        "requestId": { "$ref": "#/$defs/id" },
+        "base": { "$ref": "#/$defs/base" },
+        "intent": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "selection": { "$ref": "#/$defs/selection" },
+        "changes": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/change" } },
+        "candidates": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "output": { "$ref": "#/$defs/output" },
+        "preview": { "$ref": "#/$defs/preview" }
+      },
+      "required": ["schema", "phase", "requestId", "base", "intent", "selection", "changes", "candidates", "output"]
+    },
+    "commit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "pixelweave/direct-edit/0.2" },
+        "phase": { "const": "commit" },
+        "requestId": { "$ref": "#/$defs/id" },
+        "base": { "$ref": "#/$defs/base" },
+        "preparedRequestId": { "$ref": "#/$defs/id" },
+        "candidate": { "$ref": "#/$defs/id" },
+        "decisionRef": { "$ref": "#/$defs/id" }
+      },
+      "required": ["schema", "phase", "requestId", "base", "preparedRequestId", "candidate", "decisionRef"]
+    }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/draft" },
+    { "$ref": "#/$defs/prepare" },
+    { "$ref": "#/$defs/commit" }
+  ]
+}

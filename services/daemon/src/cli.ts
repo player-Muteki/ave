@@ -5,8 +5,6 @@ import { z } from "zod";
 import { describeEditorError, editorFailure } from "@ave/contracts";
 import { Studio } from "./studio.js";
 import { listen } from "./network.js";
-import { localWorkers } from "./local-workers.js";
-import { cloudSettings } from "./cloud-workers.js";
 import { installWorkstationProxy } from "./http.js";
 import type { LoginNotice } from "./pi/models.js";
 
@@ -38,15 +36,9 @@ async function main() {
   });
   const [command = "serve", provider] = positionals;
   const root = resolve(values.root ?? process.env.AVE_HOME ?? join(homedir(), ".ave"));
-  const cloud = await cloudSettings(root, process.env.AVE_CLOUD_WORKERS);
-  if (command === "worker-key" || command === "worker-forget") {
-    if (!provider) editorFailure("INVALID_ARGUMENT", "请指定 Worker 标识");
-    await cloud.set(provider, command === "worker-key" ? await readKey() : null);
-    return;
-  }
   const local = process.env.AVE_LOCAL_MODEL;
   const studio = await Studio.open({
-    root, workers: [...localWorkers(), ...cloud.plugins],
+    root,
     models: {
       showLogin, local: local ? {
         id: local, baseUrl: process.env.AVE_LOCAL_URL ?? "http://127.0.0.1:11434/v1",
@@ -66,7 +58,7 @@ async function main() {
       await studio.models.setKey(name, command === "key" ? await readKey() : null);
       return;
     }
-    if (command !== "serve") editorFailure("INVALID_ARGUMENT", "支持的命令为 serve、login、logout、key、key-forget、worker-key 和 worker-forget");
+    if (command !== "serve") editorFailure("INVALID_ARGUMENT", "支持的命令为 serve、login、logout、key 和 key-forget");
     const lan = values.lan || process.env.AVE_LAN === "1";
     const port = z.coerce.number().int().min(0).max(65535).parse(values.port ?? process.env.AVE_PORT ?? (lan || process.send ? 4318 : 0));
     const relay = values.relay || process.env.AVE_RELAY || undefined;

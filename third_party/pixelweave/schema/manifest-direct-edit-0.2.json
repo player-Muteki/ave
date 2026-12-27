@@ -1,0 +1,23 @@
+{
+  "protocol": "pixelweave/direct-edit/0.2",
+  "report": "pixelweave.direct-edit.report/0.2",
+  "jsonrpc": "2.0",
+  "mcpProtocol": "2025-11-25",
+  "writeTools": [
+    "edit"
+  ],
+  "schemas": {
+    "direct-edit-request-0.2.json": {
+      "uri": "urn:pixelweave:direct-edit-request:0.2",
+      "sha256": "50b9935eb3eb69b3843a2e0527c94436cbe6f24b9dc05ac491bb1267ad8c6c9a"
+    },
+    "direct-edit-report-0.2.json": {
+      "uri": "urn:pixelweave:direct-edit-report:0.2",
+      "sha256": "6ca0efe6538d80cbb29ae567a8876800f3c28309722e8fa4db1396d743ac9b95"
+    },
+    "direct-edit-rpc-0.2.json": {
+      "uri": "urn:pixelweave:direct-edit-rpc:0.2",
+      "sha256": "f82fa68d60fa8231672598556078c669f1988db80a89453be4a3974a2560bf1b"
+    }
+  }
+}

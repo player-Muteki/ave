@@ -1,14 +1,69 @@
-import { bytesToHex } from "@noble/hashes/utils.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+import { sha256 } from "@noble/hashes/sha2.js";
 import {
-  EditorError, InvitationSchema, permitted, type Access, type Params, type RemoteMethod,
-  type Result, type StudioEvent, type Subscription, type Target,
-} from "@ave/contracts";
+  EditorError, InvitationSchema, NativeExportFormatSchema, nativeV4Permitted,
+  type Access, type BlobRef, type NativeExportFormat, type NativeV4Method,
+  type NativeV4Params, type NativeV4Result, type StudioEvent, type Subscription,
+} from "@ave/contracts/native";
+import { NativeReview, type NativeReviewState } from "./native.js";
 import {
-  connect, download, Library, pair, stageUpload, upload, type Connection, type DownloadOptions, type Flow,
-  type LibraryState, type MediaSource, type Transport, type UploadOptions, type Version,
+  connect, downloadNativeExport, pair,
+  type Connection, type NativeDownloadOptions, type Transport,
 } from "@ave/client-sdk";
 
 type MobileRole = "viewer" | "operator";
+/** The export formats the v4 contract supports; the phone never keeps a narrower duplicate list. */
+export const NATIVE_EXPORT_FORMATS: readonly NativeExportFormat[] = NativeExportFormatSchema.options;
+
+/**
+ * A stable idempotency key for one logical export request. The daemon scopes
+ * it by device and project and binds it into the approval digest, so a retry
+ * of the same request returns the original pending approval instead of
+ * creating a duplicate.
+ */
+export function nativeExportRequestId(input: {
+  project: string; revision: string; format: NativeExportFormat; burnCaptions?: boolean;
+  /** Previous approval digest when the user explicitly requests a renewal. */
+  attempt?: string;
+}): string {
+  const key = JSON.stringify([
+    input.project, input.revision, input.format, input.burnCaptions ?? null, input.attempt ?? null,
+  ]);
+  return "native-export-" + bytesToHex(sha256(utf8ToBytes(key))).slice(0, 32);
+}
+
+/**
+ * Salt for an explicit renewal, taken from the newest terminal request in the
+ * daemon's newest-first list. Live pending/approved requests do not renew
+ * themselves; expired ones do because the daemon also refuses their download.
+ * Retrying a renewal keeps the same salt and therefore one ID.
+ */
+export function nativeExportRenewalAttempt(
+  items: readonly { revision: string; state: string; digest: string; expiresAt?: number }[],
+  revision: string,
+): string | undefined {
+  const now = Date.now();
+  return items.find(item => {
+    if (item.revision !== revision) return false;
+    if (item.state === "expired" || item.state === "refused") return true;
+    return item.expiresAt !== undefined && item.expiresAt <= now &&
+      (item.state === "pending" || item.state === "claimed" || item.state === "approved");
+  })?.digest;
+}
+
+/**
+ * Where a controlled download goes. The writer stages bytes and publishes
+ * only on commit, after the SDK has verified every chunk and the whole blob;
+ * abort discards the staged bytes on any failure.
+ */
+export interface NativeExportWriter {
+  write(chunk: Uint8Array): Promise<void>;
+  commit(delivery: { blob: BlobRef; revision: string }): Promise<string>;
+  abort(): Promise<void>;
+}
+export interface NativeExportDestination {
+  open(target: { project: string; digest: string }): NativeExportWriter;
+}
 export interface Saved {
   name: string;
   access: Access;
@@ -31,17 +86,15 @@ export interface HostRow {
   connected: boolean;
   subscribed: boolean;
   problem?: string;
-  library: LibraryState;
+  native: NativeReviewState;
 }
 type Observer = (key: string, event: StudioEvent) => void;
 const offline = () => new EditorError("UPSTREAM_UNAVAILABLE", "请先连接工作站", true);
-type Action = Exclude<RemoteMethod, "notification.subscribe" | "download.chunk" | "voice.transcribe" | `upload.${string}`>;
 
 /** Per-host connection, journal cursor and view. Secrets never enter a React snapshot. */
-class Session {
-  readonly library = new Library((method, params) => this.call(method, params), false);
+export class Session {
+  readonly native: NativeReview;
   private client?: Connection;
-  private readonly waiting = new Set<() => void>();
   private problem?: string;
   private retry?: ReturnType<typeof setTimeout>;
   private flush?: ReturnType<typeof setTimeout>;
@@ -49,19 +102,31 @@ class Session {
   private dialing = false;
   private failures = 0;
   private save = Promise.resolve();
-  private off: () => void;
+  private offNative: () => void;
 
   constructor(
     private saved: Saved, private transport: Transport, private secrets: Secrets,
     private observe: Observer, private changed: () => void, private revoke: (key: string) => void,
   ) {
-    this.off = this.library.subscribe(changed);
+    this.native = new NativeReview(
+      (method, params) => this.callNative(method, params),
+      this.saved.role,
+      this.saved.seq,
+    );
+    this.offNative = this.native.subscribe(changed);
+  }
+
+  private callNative<M extends NativeV4Method>(method: M, params: NativeV4Params<M>): Promise<NativeV4Result<M>> {
+    if (!nativeV4Permitted(this.saved.role, method)) {
+      throw new EditorError("PERMISSION_DENIED", "当前设备角色无权执行该原生操作");
+    }
+    return this.connection().call(method, params);
   }
 
   row(): HostRow {
     const { name, access, role, subscribed } = this.saved;
     return { key: access.key, name, role, subscribed, problem: this.problem,
-      connected: !!this.client?.connected, library: this.library.get() };
+      connected: !!this.client?.connected, native: this.native.snapshot };
   }
 
   private persist() {
@@ -75,7 +140,7 @@ class Session {
   private event = (event: StudioEvent) => {
     if (this.closed) return;
     this.saved.seq = event.seq;
-    this.library.event(event);
+    if (event.project) void this.native.event(event.seq, event.project);
     this.observe(this.saved.access.key, event);
     if (!this.flush) this.flush = setTimeout(() => {
       void this.persist().catch(() => { this.problem = "无法保存同步进度"; this.changed(); });
@@ -92,8 +157,7 @@ class Session {
     this.failures = 0; this.problem = undefined;
     client.subscribe(this.event);
     client.onClose(error => this.lost(error));
-    for (const ready of this.waiting) ready();
-    this.library.open();
+    void this.native.refresh();
     this.changed();
   }
 
@@ -117,7 +181,6 @@ class Session {
 
   private lost(error: unknown) {
     if (this.closed) return;
-    this.library.pause();
     this.client = undefined;
     if (error instanceof EditorError && error.code === "UNAUTHENTICATED") {
       this.revoke(this.saved.access.key); return;
@@ -133,37 +196,40 @@ class Session {
     if (!this.client?.connected || this.closed) throw offline();
     return this.client;
   }
-  async call<M extends Action>(method: M, params: Params<M>): Promise<Result<M>> {
-    if (!permitted(this.saved.role, method)) throw new EditorError("PERMISSION_DENIED", "当前设备仅可审片");
-    return this.connection().call(method, params);
+  listNativeProjects(offset = 0) {
+    return this.callNative("native.project.list", { offset });
   }
-  download(target: Target, write: (chunk: Uint8Array) => Promise<void>, flow: DownloadOptions = {}) {
-    return download(this.connection(), target, write, { chunkSize: 64 * 1024, ...flow });
+  listNativeExports(project: string, offset = 0) {
+    return this.callNative("native.export.list", { project, offset });
   }
-  private reconnected(signal?: AbortSignal) {
-    return new Promise<Connection>((resolve, reject) => {
-      const ready = () => {
-        this.waiting.delete(ready);
-        signal?.removeEventListener("abort", ready);
-        if (signal?.aborted || this.closed) reject(new EditorError("CANCELLED", "传输已取消"));
-        else if (this.client?.connected) resolve(this.client);
-        else reject(offline());
-      };
-      if (signal?.aborted || this.closed || this.client?.connected) return ready();
-      this.waiting.add(ready);
-      signal?.addEventListener("abort", ready, { once: true });
+  requestNativeExport(
+    project: string,
+    revision: string,
+    format: NativeExportFormat,
+    burnCaptions?: boolean,
+    attempt?: string,
+  ) {
+    const requestId = nativeExportRequestId({ project, revision, format, burnCaptions, attempt });
+    return this.callNative("native.export.request", {
+      project, revision, format, requestId, ...(burnCaptions !== undefined ? { burnCaptions } : {}),
     });
   }
-
-  upload(project: Version, source: MediaSource, flow: UploadOptions) {
-    return upload(this.connection(), project, source, {
-      chunkSize: 64 * 1024, ...flow, reconnect: () => this.reconnected(flow.signal),
-    });
-  }
-  async transcribe(project: Version, source: MediaSource, flow: Flow) {
-    const client = this.connection();
-    const receipt = await stageUpload(client, project, source, { ...flow, chunkSize: 64 * 1024, place: false });
-    return client.call("voice.transcribe", receipt);
+  async downloadNative(project: string, digest: string,
+    destination: NativeExportDestination, flow: NativeDownloadOptions = {}): Promise<string> {
+    if (!nativeV4Permitted(this.saved.role, "native.export.download")) {
+      throw new EditorError("PERMISSION_DENIED", "当前设备没有下载交付文件的权限");
+    }
+    const writer = destination.open({ project, digest });
+    try {
+      // The SDK verifies every chunk and the whole-object digest before
+      // returning; the destination re-verifies what reached disk on commit.
+      const done = await downloadNativeExport(this.connection(), { project, digest },
+        chunk => writer.write(chunk), { chunkSize: 64 * 1024, ...flow });
+      return await writer.commit(done);
+    } catch (error) {
+      await writer.abort();
+      throw error;
+    }
   }
   async notifications(input: Omit<Subscription, "key"> | null) {
     await this.connection().call("notification.subscribe", input && { ...input, key: this.saved.noticeKey });
@@ -175,11 +241,9 @@ class Session {
   async stop(forget = false) {
     if (this.closed) return;
     this.closed = true;
-    for (const ready of this.waiting) ready();
-    this.off();
+    this.offNative();
     clearTimeout(this.retry); clearTimeout(this.flush);
     this.client?.close();
-    this.library.pause();
     if (!forget) return this.persist();
     await this.save.catch(() => {});
     await this.secrets.remove(this.saved.access.key);

@@ -9,7 +9,8 @@ import {
 import { Records, respond, publicKey } from "@ave/protocol";
 import { identityKey, type Actor } from "./devices.js";
 import { relayAddress, serveRelay } from "./relay.js";
-import { dispatcher } from "./rpc.js";
+import { nativeDispatcher, type NativeGeneral } from "./native-rpc.js";
+import { isNativeV4Method } from "@ave/contracts";
 import type { Studio } from "./studio.js";
 
 interface ListenOptions {
@@ -28,6 +29,8 @@ function lanUrls(port: number) {
 
 type Peer = {
   socket: WebSocket; actor?: Actor; alive: boolean; close(code: number): void;
+  /** The protocol this connection speaks, settled during the handshake. */
+  protocol: 4;
 };
 
 export async function listen(studio: Studio, options: ListenOptions = {}) {
@@ -43,7 +46,7 @@ export async function listen(studio: Studio, options: ListenOptions = {}) {
   const { port } = server.address() as { port: number };
   const key = Buffer.from(publicKey(secret)).toString("hex");
   const owner: Access = {
-    protocol: 2, key, urls: ["ws://127.0.0.1:" + port + "/ave"], token: randomBytes(32).toString("hex"),
+    protocol: 4, key, urls: ["ws://127.0.0.1:" + port + "/ave"], token: randomBytes(32).toString("hex"),
   };
 
   let network: WebSocketServer | undefined;
@@ -72,18 +75,33 @@ export async function listen(studio: Studio, options: ListenOptions = {}) {
     const urls = network ? lanUrls(lanPort()) : relay || options.managed ? [] : [...owner.urls];
     if (relay) urls.push(relay.url);
     if (!urls.length) editorFailure("CAPABILITY_UNAVAILABLE", "本机没有可用的局域网地址");
-    return { protocol: 2, urls, key, name: options.name ?? hostname(), ...studio.devices.invite(role) };
+    return { protocol: 4, urls, key, name: options.name ?? hostname(), ...studio.devices.invite(role) };
   }
   function revoke(device: string) {
     studio.devices.revoke(device);
     for (const peer of peers) if (peer.actor?.device === device) peer.close(4003);
   }
 
-  const dispatch = dispatcher(studio, {
-    invite, revoke,
-    phones: () => new Set([...peers].flatMap(({ actor }) =>
-      actor && actor.role !== "owner" ? [actor.device] : [])).size,
-  });
+  const general: NativeGeneral = {
+    activity: () => ({ ...studio.activity(), phones: [...peers].flatMap(({ actor }) =>
+      actor && actor.role !== "owner" ? [actor.device] : []).length }),
+    invite,
+    revoke,
+    listDevices: () => studio.devices.list(),
+    listWorkers: () => [],
+    catalog: () => studio.models.catalog(),
+    prefer: preferred => studio.models.prefer(preferred),
+    login: (method, signal) => studio.models.login(method, signal),
+    cancelLogin: () => studio.models.cancelLogin(),
+    logout: () => studio.models.logout(),
+    subscribe: (device, subscription) => studio.push.set(device, subscription as never),
+  };
+  const nativeDispatch = nativeDispatcher(
+    studio.native,
+    actor => studio.devices.isCurrent(actor),
+    studio.nativeChat,
+    general,
+  );
   function accept(socket: WebSocket, local: boolean) {
     if (peers.size >= 128) { socket.terminate(); return; }
     const lifetime = new AbortController();
@@ -91,7 +109,7 @@ export async function listen(studio: Studio, options: ListenOptions = {}) {
     let unsubscribe: (() => void) | undefined;
     let sent = 0, acknowledged = 0, pending = 0, lastId = 0;
     const expires = setTimeout(() => close(4000), 10_000);
-    const peer: Peer = { socket, alive: true, close };
+    const peer: Peer = { socket, alive: true, close, protocol: 4 };
     peers.add(peer);
     function close(code: number) {
       if (!peers.delete(peer)) return;
@@ -120,7 +138,15 @@ export async function listen(studio: Studio, options: ListenOptions = {}) {
     }
     async function call(actor: Actor, id: number, method: string, params: unknown, body: Uint8Array) {
       try {
-        const response = await dispatch(actor, method, params, body, lifetime.signal);
+        if (!isNativeV4Method(method)) {
+          editorFailure("SCHEMA_UNSUPPORTED", "原生协议不提供此旧方法");
+        }
+        // Only an upload chunk may carry a request body. Downloads carry
+        // bodies only in responses.
+        if (body.length && method !== "native.media.chunk") {
+          editorFailure("INVALID_ARGUMENT", "请求参数无效");
+        }
+        const response = await nativeDispatch(actor, method, params, lifetime.signal, body);
         send({ type: "ok", id, result: response.value }, response.body);
       } catch (error) {
         send({ type: "error", id, ...describeEditorError(error) });
@@ -144,6 +170,12 @@ export async function listen(studio: Studio, options: ListenOptions = {}) {
         const frame = channel.receive(data, peer.actor ? undefined : 1024);
         if (!frame) return;
         if (!peer.actor) {
+          // Check the version before the v4-only schema so an old client gets
+          // a structured refusal rather than a generic parse/disconnect error.
+          const protocol = (frame.header as { protocol?: unknown } | null)?.protocol;
+          if (protocol !== 4) {
+            editorFailure("SCHEMA_UNSUPPORTED", "此版本只接受原生协议版本 4");
+          }
           const auth = AuthSchema.parse(frame.header);
           if (frame.body.length) return close(4000);
           peer.actor = studio.devices.authenticate(auth, local ? owner.token : undefined);
@@ -151,7 +183,8 @@ export async function listen(studio: Studio, options: ListenOptions = {}) {
           const latest = studio.latest();
           if (auth.afterSeq > latest) editorFailure("NEEDS_RECONCILIATION", "本地进度超过工作站，请重新同步");
           sent = acknowledged = auth.afterSeq;
-          send({ type: "ready", ...peer.actor, latest });
+          peer.protocol = 4;
+          send({ type: "ready", ...peer.actor, latest, protocol: 4 });
           unsubscribe = studio.subscribe(pump);
           pump();
           return;

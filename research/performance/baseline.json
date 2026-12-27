@@ -1,0 +1,73 @@
+{
+  "host": {
+    "platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+    "machine": "x86_64",
+    "cpus": 32,
+    "totalMemoryBytes": 15928692736,
+    "node": "v22.22.2",
+    "python": "3.12.16"
+  },
+  "workloads": [
+    {
+      "name": "short timeline",
+      "frames": 1000,
+      "clips": 20,
+      "elapsedSeconds": 0.31,
+      "samples": 5,
+      "coldStart": {
+        "samples": 5,
+        "p50": 5.233793999999989,
+        "p95": 14.46838600000001,
+        "max": 14.46838600000001,
+        "mean": 6.300406999999995
+      },
+      "firstFrame": {
+        "samples": 5,
+        "p50": 0.19755700000001752,
+        "p95": 1.0386010000000283,
+        "max": 1.0386010000000283,
+        "mean": 0.37327500000001235
+      },
+      "evaluate": {
+        "samples": 5,
+        "p50": 0.7221759999999904,
+        "p95": 2.2075760000000173,
+        "max": 2.2075760000000173,
+        "mean": 0.9874228000000016
+      },
+      "peakRssBytes": 113364992,
+      "heapUsedBytes": 20302016
+    },
+    {
+      "name": "long timeline",
+      "frames": 90000,
+      "clips": 200,
+      "elapsedSeconds": 0.31,
+      "samples": 3,
+      "coldStart": {
+        "samples": 3,
+        "p50": 11.094066999999995,
+        "p95": 23.860985999999997,
+        "max": 23.860985999999997,
+        "mean": 15.109554333333326
+      },
+      "firstFrame": {
+        "samples": 3,
+        "p50": 0.5243130000000065,
+        "p95": 1.3788579999999797,
+        "max": 1.3788579999999797,
+        "mean": 0.8065769999999853
+      },
+      "evaluate": {
+        "samples": 3,
+        "p50": 2.111590000000035,
+        "p95": 4.257175000000018,
+        "max": 4.257175000000018,
+        "mean": 2.598134000000016
+      },
+      "peakRssBytes": 123867136,
+      "heapUsedBytes": 23843376
+    }
+  ],
+  "childrenPeakRssBytes": 123867136
+}

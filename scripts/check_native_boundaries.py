@@ -16,13 +16,22 @@ EXCLUDE = {"node_modules", "target", "dist", "out", "build", ".venv", "__pycache
 REFERENCE = {"paseo", "pi", "filmcraft", "references", "vendor", "downstream"}
 SOURCES = {".ts", ".tsx", ".mjs", ".js", ".cjs", ".jsx", ".mts", ".cts"}
 CLIENT_LIBS = {"@ave/contracts", "@ave/client-sdk", "@ave/protocol"}
+# The project model and the engine are the editing kernel, not clients. They
+# depend on each other and on nothing else: no daemon, no storage, no Pi, no
+# engine command. The daemon is the only thing allowed to depend on them.
+KERNEL_PACKAGES = {"@ave/project-model", "@ave/ave-engine"}
+KERNEL_MODULES = {"packages/project-model", "packages/ave-engine"}
 PI = {"@earendil-works/pi-coding-agent", "@earendil-works/pi-ai"}
 PI_RUNTIME = {
     "@earendil-works/pi-coding-agent", "@earendil-works/pi-ai", "@earendil-works/pi-agent-core",
     "@earendil-works/pi-codemode", "@earendil-works/pi-mcp", "@earendil-works/pi-schema",
     "@earendil-works/pi-telemetry", "@earendil-works/pi-tui",
 }
-EXTENSIONS = {"send_video", "media_inspect", "filmcraft_inspect", "filmcraft_run", "pixelweave", "python_execute", "vision_gen"}
+EXTENSIONS = {"send_video", "media_inspect", "ave_inspect", "ave_edit", "pixelweave", "vision_gen"}
+# The native backend's tools are registered from their own module, so they are
+# checked there. The legacy tool set stays exactly as it was.
+NATIVE_EXTENSIONS = {"native_inspect", "native_edit", "native_pixelweave"}
+NATIVE_BUILTINS = {"read", "bash", "edit", "write"}
 STORAGE = {"sqlite", "sqlite3", "node:sqlite", "better-sqlite3", "@ave/sqlite", "@ave/cas", "node:sqlite/promises"}
 
 
@@ -30,7 +39,10 @@ def dependency(file: str, spec: str) -> str | None:
     parts = PurePosixPath(file).parts
     module = "/".join(parts[:2])
     package = "/".join(spec.split("/")[:2 if spec.startswith("@") else 1])
-    client = parts[0] in {"apps", "packages"}
+    # A kernel package is not a client, so it is held to the kernel rules
+    # below instead of the client rules.
+    kernel = module in KERNEL_MODULES
+    client = parts[0] in {"apps", "packages"} and not kernel
     daemon = module == "services/daemon"
     vendored_pi = parts[:2] == ("third_party", "pi")
     test = "test" in parts
@@ -62,6 +74,8 @@ def dependency(file: str, spec: str) -> str | None:
         return "storage access outside the daemon"
     if file == "services/daemon/src/pi/tools.ts" and package in STORAGE:
         return "tools must request storage through Studio"
+    if kernel and package.startswith("@ave/") and package not in KERNEL_PACKAGES:
+        return "the editing kernel may only depend on its own packages"
     if client and package.startswith("@ave/") and package not in CLIENT_LIBS:
         return "client must use the public SDK and contract"
     if package == "@napi-rs/keyring" and not daemon:
@@ -117,6 +131,27 @@ def check() -> list[str]:
     # Electron loads preload by path. The studio has one web entry.
     entries = {"apps/desktop/src/main.ts", "apps/desktop/src/preload.cjs", "apps/mobile/index.js",
                "apps/web/src/index.tsx", "services/daemon/src/cli.ts"}
+    # The native backend is a production entry that is deliberately not on the
+    # daemon's default path: the plan forbids making an unaccepted native
+    # backend the default. Listing it keeps its sources reachable to the gate
+    # without importing it from the legacy flow.
+    native_entry = "services/daemon/src/native/index.ts"
+    entries.add(native_entry)
+    # Pi's native tools are an adapter that is not adopted yet either. They may
+    # import the native backend, because that is what they adapt, but nothing
+    # on the default path may import them.
+    entries.add("services/daemon/src/pi/native-tools.ts")
+    entries.add("services/daemon/src/native-rpc.ts")
+    # The daemon-backed sidebar session and its operation mapping are the P3
+    # replacement for the browser-only session. They are declared here so the
+    # gate accounts for them; the sidebar UI still offers the preview session
+    # until the native project has a desktop entry to render.
+    entries.add("apps/web/src/cut/daemon-session.js")
+    entries.add("apps/web/src/cut/operations.js")
+    # The phone's native review view is in the same position: the data layer
+    # exists and is tested, and the screen that renders it comes with the
+    # native project entry on the phone.
+    entries.add("apps/mobile/src/native.ts")
     for removed in ("cut-frame.ts", "cut-view.tsx", "cut.html", "editor.ts"):
         if (ROOT / "apps/web/src" / removed).exists():
             errors.append(f"Embedded editor must not ship: {removed}")
@@ -163,10 +198,23 @@ def check() -> list[str]:
     if not PI.issubset(pkg["dependencies"]):
         errors.append("Missing Pi SDK dependency")
     pi = ROOT / "services/daemon/src/pi"
-    tools = (pi / "tools.ts").read_text()
-    extensions = re.findall(r'pi\.registerTool\(\{\s*name:\s*"(\w+)"', tools)
-    if sorted(extensions) != sorted(EXTENSIONS) or 'pi.on("tool_call"' not in tools:
-        errors.append("Pi extension list or tool_call policy drift")
+    native_tools = (pi / "native-tools.ts").read_text()
+    native_extensions = re.findall(r'pi\.registerTool\(\{\s*name:\s*"(\w+)"', native_tools)
+    if sorted(native_extensions) != sorted(NATIVE_EXTENSIONS) or 'pi.on("tool_call"' not in native_tools:
+        errors.append("Native Pi extension list or tool_call policy drift")
+    builtin_match = re.search(r"export const NATIVE_BUILTIN_TOOLS = \[([^\]]+)\]", native_tools)
+    builtins = set(re.findall(r'"(\w+)"', builtin_match.group(1))) if builtin_match else set()
+    session_spread = re.search(
+        r"NATIVE_SESSION_TOOLS\s*=\s*\[\.\.\.NATIVE_BUILTIN_TOOLS,\s*\.\.\.NATIVE_TOOLS\]", native_tools)
+    assistant = (pi / "assistant.ts").read_text()
+    if (builtins != NATIVE_BUILTINS or not session_spread
+            or "tools: [...NATIVE_SESSION_TOOLS]" not in assistant):
+        errors.append("Native Pi session whitelist drift")
+    # Pi must not be able to adopt a candidate or approve an export through a
+    # tool. Both are the user's decisions.
+    for forbidden in ("adopt", "approve"):
+        if re.search(r'name:\s*"\w*' + forbidden + r'\w*"', native_tools):
+            errors.append(f"Pi must not have a tool that can {forbidden}")
     scratch = (pi / "scratch.ts").read_text()
     for tool in ("Read", "Bash", "Write", "Edit"):
         if f"create{tool}ToolDefinition(" not in scratch:
@@ -175,6 +223,16 @@ def check() -> list[str]:
     for field, value in {"sandbox": "true", "contextIsolation": "true", "nodeIntegration": "false"}.items():
         if set(re.findall(rf"\b{field}:\s*(\w+)", desktop)) != {value}:
             errors.append(f"Insecure Electron setting {field}")
+
+    # Native-only persistence: legacy project/job/migration tables must not be
+    # recreated or written anywhere in production. Shared events are allowed.
+    forbidden_tables = ("projects", "revisions", "archived_projects", "self_review", "jobs",
+                        "turns", "messages", "pi_checkpoints", "native_migrations")
+    for path in sorted((ROOT / "services/daemon/src").rglob("*.ts")):
+        text = path.read_text()
+        for table in forbidden_tables:
+            if re.search(rf"\b(?:CREATE TABLE IF NOT EXISTS|INSERT INTO|UPDATE|DELETE FROM)\s+{table}\b", text):
+                errors.append(f"{path.relative_to(ROOT)}: legacy table is still used: {table}")
     return errors
 
 

@@ -1,7 +1,6 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from "react";
 import {ChevronDown,Ellipsis} from "lucide-react";
 import {Modal} from "../ui.js";
-import {library} from "../library.js";
 import {cutSession} from "./cut-session.js";
 import {compositor} from "./sequence.js";
 import {ExportDialog} from "./collaboration.jsx";
@@ -12,7 +11,7 @@ const badges=new Map(), listeners=new Set();
 const subscribe=fn=>{listeners.add(fn);return ()=>listeners.delete(fn)};
 function badgeKey(branch,clip){return JSON.stringify([branch,clip.id??clip.url])}
 export function VersionBadge({clip}){
-  const key=badgeKey(library.get().project?.activeBranch,clip);
+  const key=badgeKey(clip.branch,clip);
   const value=useSyncExternalStore(subscribe,()=>badges.get(key));
   return <>{value??"版本"}</>;
 }
@@ -86,7 +85,7 @@ export function VersionTools({project,clip,duration,seek,pausePreview,openClip})
       const box=el.previousElementSibling.getBoundingClientRect();
       el.style.left=Math.max(4,box.right-el.offsetWidth)+"px";el.style.top=box.bottom+6+"px";
     }}>
-      <small>版本历史 · {remote?"项目版本":"仅本次运行"}</small>
+      <small>版本历史 · {remote?"项目版本":"本机版本"}</small>
       {dirty&&<div className="v-draft">未暂存 · {current.label}</div>}
       {quick&&nodes.map(v=><div key={v.id} className="v-step" data-base={v===active}>
         <button aria-pressed={v===node} onClick={()=>{pausePreview();pick(v.doc);toggle(false);options(false)}}>
@@ -110,7 +109,7 @@ export function VersionTools({project,clip,duration,seek,pausePreview,openClip})
     }}><input aria-label="版本名称" data-focus value={name} maxLength={60} onChange={e=>rename(e.target.value)}/><button className="primary">保存</button></form></Modal>}
     {panel==="save"&&<Modal title="暂存为新版本" close={close}><form className="form" onSubmit={save}>
       <label>版本名称<input data-focus value={name} maxLength={60} onChange={e=>rename(e.target.value)}/></label>
-      <p>基于 {clip.name} · V{active.id}{remote?"，保存到项目。":"，仅本次运行有效。"}</p>
+      <p>基于 {clip.name} · V{active.id}{remote?"，保存到项目。":"，保存在此电脑。"}</p>
       {error&&<p role="alert">{error}</p>}
       <footer><button type="button" onClick={close}>取消</button><button className="primary" disabled={blocked||!name.trim()}>暂存</button></footer>
     </form></Modal>}

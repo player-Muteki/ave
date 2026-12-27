@@ -14,6 +14,12 @@
       "ave-source": "./src/index.ts",
       "react-native": "./src/index.ts",
       "default": "./dist/index.js"
+    },
+    "./status": {
+      "types": "./dist/status.d.ts",
+      "ave-source": "./src/status.ts",
+      "react-native": "./src/status.ts",
+      "default": "./dist/status.js"
     }
   },
   "dependencies": {

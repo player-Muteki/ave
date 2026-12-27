@@ -1,0 +1,93 @@
+{
+  "schema": "pixelweave/0.2-draft.2",
+  "project": "demo",
+  "revision": "r0",
+  "mask": "asset-permit",
+  "protect": "asset-protect",
+  "lockAlpha": true,
+  "threads": 8,
+  "operations": [
+    {
+      "op": "inpaint",
+      "mask": "asset-repair",
+      "core": "asset-core",
+      "exclude": "asset-specks",
+      "donorMask": "asset-donor",
+      "seed": 17,
+      "variants": 3,
+      "quality": "final",
+      "guides": [
+        {
+          "type": "structure",
+          "points": [
+            [
+              90,
+              265
+            ],
+            [
+              200,
+              268
+            ],
+            [
+              305,
+              270
+            ]
+          ]
+        },
+        {
+          "type": "barrier",
+          "points": [
+            [
+              334,
+              0
+            ],
+            [
+              318,
+              352
+            ],
+            [
+              354,
+              768
+            ]
+          ]
+        },
+        {
+          "type": "shadow",
+          "points": [
+            [
+              670,
+              102
+            ],
+            [
+              745,
+              292
+            ],
+            [
+              836,
+              501
+            ]
+          ],
+          "litPoint": [
+            885,
+            290
+          ],
+          "mode": "auto"
+        }
+      ],
+      "illumination": "local",
+      "match": "spatial",
+      "blend": "multiband-screened"
+    }
+  ],
+  "diagnostics": {
+    "intent": "repair",
+    "checks": [
+      "copy",
+      "structure",
+      "light",
+      "detail"
+    ],
+    "previewBytes": 524288,
+    "maxFindings": 12
+  }
+}

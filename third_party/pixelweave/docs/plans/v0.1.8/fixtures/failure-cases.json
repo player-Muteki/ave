@@ -1,0 +1,128 @@
+[
+  {
+    "id": "protect_meets_core",
+    "condition": "保护区与必改核心交叉",
+    "reason": "GUIDE_CONFLICT",
+    "expect": "拒绝，返回冲突位置",
+    "publicReady": false
+  },
+  {
+    "id": "halo_touch",
+    "condition": "供体中心合法，双三次核命中禁采区",
+    "reason": "NO_VALID_DONOR",
+    "expect": "淘汰该候选块，无替代块时停止",
+    "publicReady": false
+  },
+  {
+    "id": "barrier_leak",
+    "condition": "方向传播绕过未闭合材质分界",
+    "reason": "GUIDE_CONFLICT",
+    "expect": "请求将分界线补至两端",
+    "publicReady": false
+  },
+  {
+    "id": "uncertain_light",
+    "condition": "只在一端找到可信光比",
+    "reason": "SHADOW_UNRELIABLE",
+    "expect": "要求补标，不自动采纳",
+    "publicReady": false
+  },
+  {
+    "id": "edit_race",
+    "condition": "两个写入者争用同一父版本",
+    "reason": "STALE_REVISION",
+    "expect": "仅一个采纳，落后请求不得改当前版本",
+    "publicReady": false
+  },
+  {
+    "id": "private_desc",
+    "condition": "成品回渲正确，desc 含可恢复旧稿",
+    "reason": "HISTORY_PRESENT",
+    "expect": "拒绝公开包",
+    "publicReady": false
+  },
+  {
+    "id": "clip_only",
+    "condition": "旧路径仅被裁剪隐藏",
+    "reason": "NONCANONICAL_SVG",
+    "expect": "重新从获批成品编码",
+    "publicReady": false
+  },
+  {
+    "id": "extra_layer",
+    "condition": "同色重复绘制，最终像素相同",
+    "reason": "OVERDRAW",
+    "expect": "拒绝发布并定位首个冲突像素",
+    "publicReady": false
+  },
+  {
+    "id": "unknown_target",
+    "condition": "16 位母版不能无损映射到请求的 SVG 精度",
+    "reason": "LOSSY_TARGET",
+    "expect": "保留母版，拒绝精确导出",
+    "publicReady": false
+  },
+  {
+    "id": "nondeterministic",
+    "condition": "相同种子、线程数变化导致供体选择变化",
+    "reason": "REPLAY_MISMATCH",
+    "expect": "阻断发行",
+    "publicReady": false
+  },
+  {
+    "id": "inexact_undo",
+    "condition": "只存了像素差却请求逐字节恢复 XML",
+    "reason": "UNDO_LEVEL_MISMATCH",
+    "expect": "拒绝并解释可用恢复等级",
+    "publicReady": false
+  },
+  {
+    "id": "unsafe_alpha",
+    "condition": "敏感区域 Alpha 轮廓与锁定要求冲突",
+    "reason": "PRIVACY_UNPROVEN",
+    "expect": "拒绝",
+    "publicReady": false
+  },
+  {
+    "id": "extra_asset",
+    "condition": "包里夹带来源图、原件摘要或旁路文件",
+    "reason": "PACKAGE_CONTAMINATED",
+    "expect": "拒绝整包",
+    "publicReady": false
+  },
+  {
+    "id": "tainted_context",
+    "condition": "金字塔或旧缓存中存在来自移除区的输入",
+    "reason": "PRIVACY_UNPROVEN",
+    "expect": "重建可信依赖或拒绝",
+    "publicReady": false
+  },
+  {
+    "id": "budget_hit",
+    "condition": "要求的诊断未完成",
+    "reason": "BUDGET_EXCEEDED",
+    "expect": "保持待复核",
+    "publicReady": false
+  },
+  {
+    "id": "partial_commit",
+    "condition": "写入旁路后主文件发布失败",
+    "reason": "INCOMPLETE_TRANSACTION",
+    "expect": "回滚或恢复上一致版本",
+    "publicReady": false
+  },
+  {
+    "id": "hash_mismatch",
+    "condition": "重放前源摘要改变",
+    "reason": "STALE_INPUT",
+    "expect": "拒绝使用缓存",
+    "publicReady": false
+  },
+  {
+    "id": "public_fallback",
+    "condition": "纯 SVG 交付超过上限",
+    "reason": "OUTPUT_LIMIT",
+    "expect": "不发布原工程，不擅自改格式",
+    "publicReady": false
+  }
+]

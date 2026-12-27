@@ -1,0 +1,44 @@
+.pi-chat { flex:1; min-height:0; min-width:0; display:flex; flex-direction:column; padding:8px 18px; width:min(100%,960px); margin:auto }
+.pi-chat .cut-form { flex:none; gap:10px; padding:10px 14px; border-radius:16px; align-items:center }
+.pi-chat .cut-form label { display:flex; align-items:center; gap:8px; color:var(--muted); min-width:0 }
+.pi-chat .cut-form textarea { flex:1; min-width:160px; font-size:15px; padding:10px }
+.pi-chat .muted { font-size:12px; margin:4px 0 }
+.pi-feed { flex:1; min-height:0; overflow:auto; scrollbar-gutter:stable; padding:0 12px; user-select:text }
+.pi-feed > div { max-width:780px; margin:auto; padding:20px 0 }
+.pi-message { margin:14px 0; font-size:15px; line-height:1.75; overflow-wrap:anywhere; color:var(--ink) }
+.pi-plain { white-space:pre-wrap }
+.pi-user { text-align:right }
+.pi-user .pi-plain { width:fit-content; text-align:left; margin-left:auto; max-width:85%; background:var(--raised); padding:10px 16px; border-radius:20px }
+.pi-prose :is(p,ul,ol,blockquote,hr) { margin: .75em 0 }
+.pi-prose :is(h1,h2,h3,h4,h5,h6) { font-weight:650; margin:1.1em 0 .45em; font-size:1.1em; line-height:1.4 }
+.pi-prose h1 {font-size:1.48em}
+.pi-prose h2 {font-size:1.28em}
+.pi-prose > :first-child { margin-top:0 }
+.pi-prose > :last-child { margin-bottom:0 }
+.pi-prose :is(ul,ol) {padding-left:1.6em}
+.pi-prose li {margin:.28em 0}
+.pi-prose blockquote {border-left:3px solid var(--strong-stroke); padding-left:14px; color:var(--muted)}
+.pi-prose hr {border:0; border-top:1px solid var(--stroke)}
+.pi-prose :not(pre)>code {background:var(--hover); padding:2px 5px; font-size:.9em; border-radius:5px}
+.pi-table {overflow:auto; margin:14px 0}
+.pi-table table {border-collapse:collapse; width:100%; font-size:14px}
+.pi-table :is(th,td) {padding:8px 12px; border-bottom:1px solid var(--stroke); min-width:7em}
+.pi-table th {background:var(--raised)}
+.pi-feed .pi-link {display:inline; padding:0; min-height:0; height:auto; border:0; color:LinkText; font:inherit; white-space:normal; text-decoration:underline; text-underline-offset:3px}
+.pi-feed .pi-copy {min-height:28px; padding:2px 5px; font-size:12px; color:var(--muted); gap:4px}
+.pi-feed .pi-copy svg {width:15px;height:15px}
+.pi-code {background:var(--raised); border:1px solid var(--stroke); border-radius:12px; margin:10px 0; overflow:hidden}
+.pi-code header {display:flex; align-items:center; justify-content:space-between; padding:6px 12px; font-size:12px; color:var(--muted)}
+.pi-code pre {overflow:auto; max-height:380px; margin:0; padding:8px 15px 15px; font:13px/1.65 var(--mono); white-space:pre; tab-size:2; color:var(--ink)}
+.pi-steps {color:var(--muted); margin:12px 0}
+.pi-steps summary {display:flex; align-items:center; gap:8px; padding:7px 6px; min-height:34px; border-radius:7px; font-size:14px; list-style:none}
+.pi-steps summary::-webkit-details-marker {display:none}
+.pi-steps svg {flex:none; width:16px; height:16px}
+.pi-steps details summary {font-size:13px}
+.pi-steps details summary span.truncate {flex:1; min-width:0}
+.pi-steps summary:focus-visible {outline:2px solid var(--strong-stroke)}
+.pi-steps details[open]>summary>svg:last-child,.pi-steps[open]>summary>svg:last-child {transform:rotate(90deg)}
+.pi-steps>div {margin:6px 0 8px 14px; border-left:1px solid var(--stroke); padding-left:14px}
+.pi-detail {padding:6px 6px 10px; overflow-wrap:anywhere}
+.pi-detail small {display:block}
+.pi-steps time {font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums}

@@ -1,15 +1,11 @@
 import { Shelf,Split } from "./cut/shelf.jsx";
 import { cutSession } from "./cut/cut-session.js";
-import { versionOf } from "@ave/client-sdk";
 import { VersionTools } from "./cut/versions.jsx";
 import { PanelRight } from "lucide-react";
 import { ManualCut } from "./cut/manual-cut.jsx";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, CircleHelp, Film, Fullscreen, FastForward, Rewind, PictureInPicture2, Folder, FolderOpen, MessageSquarePlus, Pause, Pencil, Play, Plus, Send, StepBack, StepForward, Trash2, Volume2, VolumeX } from "lucide-react";
 import { IconButton, Modal } from "./ui.js";
-import { library } from "./library.js";
-import * as desktop from "./review-data.js";
-const adapter = window.ave.reviewAdapter ?? desktop;
 import "./review.css";
 
 function clock(t) {
@@ -38,46 +34,42 @@ function VideoCard({ video, open }) {
   </button>;
 }
 
-export function ReviewBrowser({ chat, model, state, timeline }) {
-  const [projectId, select] = useState("");
-  const [videoId, watch] = useState("");
-  const [revision, refresh] = useState(0);
-  const [loaded, setLoaded] = useState(null);
-  const [error, warn] = useState("");
-  const native = adapter === desktop;
-  useEffect(() => {
-    if (!native || !projectId) return;
-    let live = true;
-    desktop.loadProject(projectId).then(p => { if(live) setLoaded(p); }, e => { if(live) warn(e.message); });
-    return () => {live = false;};
-  }, [projectId,revision,state.rows]);
-  async function add(file) {
-    if (!native) return picker.current.click();
-    try {
-      warn("");
-      const next = await desktop.addVideo(projectId, file);
-      if(next !== undefined) { refresh(n=>n+1); if(file) watch(next); }
-    } catch(e) { warn(e.message); }
+
+const frames=new Map();
+const sentFrames=id=>frames.get(id);
+const videos=new Map();
+function reviewVideo(project,clip){
+  const key=JSON.stringify(["ave.notes",project,clip.id]);
+  if(!videos.has(key)){
+    let notes=[];
+    try{notes=JSON.parse(localStorage.getItem(key))??[]}catch{}
+    videos.set(key,{...clip,key,notes,effects:[]});
   }
-  const picker = useRef(null);
-  const projects = native ? desktop.projectRows(state) : adapter.reviewProjects();
-  const project = native ? loaded : projects.find(p => p.id === projectId);
-  const video = project?.videos.find(v => v.id === videoId);
-  function go(id = "") { warn(""); if (id !== projectId) setLoaded(null); select(id); watch(""); }
+  return Object.assign(videos.get(key),clip);
+}
+export function ReviewBrowser({state,model,timeline,addMedia,sendReview,onProject}){
+  const [projectId,select]=useState("");
+  const [videoId,watch]=useState("");
+  const [error,warn]=useState("");
+  const projects=state.rows.filter(r=>!r.standalone||r.id===state.project?.id);
+  const row=projects.find(r=>r.id===projectId);
+  const project=row&&{...row,active:row.id===state.project?.id?state.project.activeBranch:row.threads[0].id,
+    videos:(row.assets??[]).map(a=>reviewVideo(row.id,a)),sendReview};
+  const video=project?.videos.find(v=>v.id===videoId);
+  async function add(){try{await addMedia(row)}catch(e){warn(e.message)}}
+  function go(id=""){warn("");select(id);onProject(id);watch("")}
   return <section className="review-browser column" aria-label="监看">
     {project && <header>
       <IconButton icon={ArrowLeft} label="返回上一级" onClick={() => go(video ? project.id : "")}/>
       {video && <span className="truncate">{video.name}</span>}
       {!video && <>
-        {native && <button className="rv-timeline" onClick={()=>desktop.openTimeline(project.id).then(timeline,e=>warn(e.message))}>时间线</button>}
-        <input hidden ref={picker} type="file" multiple accept="video/*" onChange={e => {
-          adapter.importVideos(project.id, Array.from(e.target.files)); e.target.value = ""; refresh(n => n+1);
-        }}/>
+        <button className="rv-timeline" onClick={()=>timeline(project.id)}>时间线</button>
+        <input hidden type="file" multiple accept="video/*"/>
         <button className="rv-import" onClick={() => add()}><Plus/>添加视频</button>
       </>}
     </header>}
     {error && <div role="alert" className="banner">{error}</div>}
-    {video ? <Player model={model} key={video.id} project={project} video={video} chat={chat}/> :
+    {video ? <Player model={model} key={video.id} project={project} video={video}/> :
       <div className="scroll rv-library">
         <h2>{project ? "工作区文件" : "项目"}</h2>
         {!project ? projects.map(p => <button className="rv-project" key={p.id} onClick={() => go(p.id)}>
@@ -116,7 +108,7 @@ function captureFrame(el, filter) {
   }
 }
 export function ReviewFrames({ item }) {
-  const frames = item.reviewFrames ?? desktop.framesFor(item.turn);
+  const frames = item.reviewFrames ?? sentFrames(item.turn);
   if (!frames) return null;
   return <div className="rv-frames">{frames.map((n,i)=>n.frame &&
     <div key={i}><img alt={"批注 "+(i+1)} src={n.frame}/>
@@ -124,11 +116,11 @@ export function ReviewFrames({ item }) {
     </div>)}</div>;
 }
 export function ClipReview({ project, clip, model, quote, closePanel, openClip }) {
-  const video = adapter.reviewVideo(project.id, clip);
-  const activity = library.get().rows.find(row => row.id === project.id)?.activity;
+  const video = reviewVideo(project.id, clip);
+  const activity=project.activity;
   const threads = project.branches.map(branch => ({ ...branch, busy:
     ["running", "queued", "waiting"].includes(activity?.find(a => a.branch === branch.id)?.turn) }));
-  return <Player project={{ id: project.id, name: project.name, active: project.activeBranch, threads, source: project }}
+  return <Player project={{ id: project.id, name: project.name, active: project.activeBranch, threads, source: project, sendReview:project.sendReview }}
     openClip={openClip} closePanel={closePanel} video={video} model={model} clip={clip} quote={quote}/>;
 }
 // Carry the video's colours into the controls without covering subtitles or annotation targets.
@@ -206,14 +198,12 @@ function Player({ project, video, chat, model, clip, quote, closePanel, openClip
       document.removeEventListener("fullscreenchange",sync);
     };
   },[clip]);
-  async function importFiles(){
-    try {
-      const result=await window.ave.importFiles(versionOf(project.source),false);
-      if(result&&library.get().selected===project.id)library.adopt(result);
-    }catch(e){warn(e.message)}
+    async function importFiles(){
+      try{await project.source.addMedia(project.source)}catch(e){warn(e.message)}
   }
   const pending = notes.filter(n => !n.sent);
-  function save(next) { video.notes = next; update(next); }
+  function save(next) { video.notes = next; update(next);
+    try{localStorage.setItem(video.key,JSON.stringify(next))}catch{warn("批注未保存，请检查本机存储空间")} }
   const span=programLength || duration;
   function seek(t) {
     if(transport.current)return transport.current.seek(t);
@@ -384,7 +374,8 @@ function Player({ project, video, chat, model, clip, quote, closePanel, openClip
         const text = (clip?.name ?? video.name) + " · " + pending.length + " 条批注\n\n" + pending.map(noteText).join("\n\n");
         if(posting) return;
         post(true);
-        try {await adapter.sendReview(project.id,video,pending,target,text,model);send(false);chat?.();}
+        try {const turn=await project.sendReview(project.id,target,text,model);
+          frames.set(turn.id,pending);save(notes.map(n=>({...n,sent:true})));send(false);chat?.();}
         catch(err){setSendError(err.message);}
         finally {post(false);}
       }}>

@@ -17,11 +17,13 @@
     }
   },
   "dependencies": {
-    "@ave/contracts": "*",
-    "@ave/protocol": "*",
+    "@ave/ave-engine": "*",
     "@ave/cas": "*",
-    "@earendil-works/pi-coding-agent": "1.10.0-ave.1",
+    "@ave/contracts": "*",
+    "@ave/project-model": "*",
+    "@ave/protocol": "*",
     "@earendil-works/pi-ai": "1.10.0-ave.1",
+    "@earendil-works/pi-coding-agent": "1.10.0-ave.1",
     "@napi-rs/keyring": "2.1.2",
     "fast-xml-parser": "5.12.1",
     "just-bash": "3.6.4",
