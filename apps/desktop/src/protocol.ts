@@ -31,9 +31,10 @@ export function route(url: string) {
 }
 
 const failure = (status: number) => new Response(null, { status });
-export async function handle(request: Request, web: string, client: () => Connection) {
+export async function handle(request: Request, web: string, client: () => Connection, home?: string) {
   if (!["GET", "HEAD"].includes(request.method)) return failure(405);
   try {
+    if (home && request.url.startsWith("ave://studio/source/")) return await source(request,client(),home);
     if (request.url.startsWith("ave://studio/native-preview/")) {
       return await serveNativePreview(request, client());
     }
@@ -106,4 +107,34 @@ export async function serveNativePreview(request: Request, client: Connection) {
     cancel() { stopped = true; },
   });
   return new Response(stream, { status: range ? 206 : 200, headers });
+}
+
+// Only stream media bound to this revision. The page never supplies a path.
+import { open } from "node:fs/promises";
+import { constants } from "node:fs";
+import { Readable } from "node:stream";
+async function source(request: Request, client: Connection, home:string) {
+  const [, , project, revision, asset] = new URL(request.url).pathname.split("/");
+  if(!project || !revision || !asset) return failure(400);
+  const snapshot=JSON.parse(await client.call("native.project.snapshot",{project,revision}));
+  const item=snapshot.assets.find((a:{id:string})=>a.id===decodeURIComponent(asset));
+  if(!item?.videoTimeBase || !/^[a-f0-9]{64}$/.test(item.sha256)) return failure(404);
+  const hash:string=item.sha256;
+  const file=await open(join(home,"cas","objects",hash.slice(0,2),hash.slice(2)+".blob"),
+    constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  let streaming=false;
+  try {
+    const info=await file.stat();
+    if(!info.isFile())return failure(404);
+    const range=request.headers.get("Range");
+    const span=interval(range,info.size);
+    if(!span)return failure(416);
+    const [start,end]=span;
+    const headers:Record<string,string>={"Content-Type":"video/mp4","X-Content-Type-Options":"nosniff",
+      "Content-Security-Policy":"default-src 'none'; sandbox","Accept-Ranges":"bytes","Content-Length":String(end-start)};
+    if(range)headers["Content-Range"]="bytes "+start+"-"+(end-1)+"/"+info.size;
+    const body=request.method==="HEAD"?null:Readable.toWeb(file.createReadStream({start,end:end-1})) as ReadableStream<Uint8Array>;
+    streaming=!!body;
+    return new Response(body,{headers,status:range?206:200});
+  } finally { if(!streaming)await file.close(); }
 }

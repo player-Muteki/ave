@@ -168,7 +168,7 @@ function installActions() {
 
 async function run() {
   const web = join(root, "apps/web/dist");
-  protocol.handle("ave", request => handle(request, web, () => host.connection()));
+  protocol.handle("ave", request => handle(request, web, () => host.connection(), home));
   session.defaultSession.setPermissionRequestHandler((_web, _permission, decide) => decide(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
   Menu.setApplicationMenu(process.platform === "darwin" ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }]) : null);

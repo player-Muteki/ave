@@ -139,6 +139,9 @@ export class NativeProjectStore {
       CREATE TABLE IF NOT EXISTS native_projects (
         id TEXT PRIMARY KEY, updated INTEGER NOT NULL, doc TEXT NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS native_archives (
+        project TEXT PRIMARY KEY REFERENCES native_projects(id), archived INTEGER NOT NULL
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS native_branches (
         id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES native_projects(id),
         doc TEXT NOT NULL
@@ -174,9 +177,20 @@ export class NativeProjectStore {
   }
 
   /** Projects newest first. */
+  updateMetadata(id: string, version: number, name?: string): NativeProjectView {
+    return this.transaction(() => {
+      const next = this.advance(id, version, name === undefined ? {} : {name});
+      this.db.prepare("UPDATE native_projects SET updated=?, doc=? WHERE id=?")
+        .run(next.updatedAt, JSON.stringify(next), id);
+      if (name === undefined) this.db.prepare("INSERT INTO native_archives VALUES(?,?)").run(id, next.updatedAt);
+      this.record(id, this.activeBranch(next));
+      return this.view(next);
+    });
+  }
+
   listProjects(offset = 0, limit = 100): NativeProject[] {
     const rows = this.db.prepare(
-      "SELECT doc FROM native_projects ORDER BY updated DESC, id LIMIT ? OFFSET ?",
+      "SELECT doc FROM native_projects WHERE id NOT IN (SELECT project FROM native_archives) ORDER BY updated DESC, id LIMIT ? OFFSET ?",
     ).all(Math.min(1000, Math.max(1, limit)), Math.max(0, offset)) as { doc: string }[];
     return rows.map(row => NativeProjectSchema.parse(JSON.parse(row.doc)));
   }

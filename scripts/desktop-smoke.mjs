@@ -149,6 +149,8 @@ try {
   assert.equal(await hash(source), original, "original media changed during import");
   console.log("smoke: native project created from the real picker");
   await page.getByRole("button", { name: "时间线", exact: true }).click();
+  await page.getByLabel("审片监看",{exact:true}).waitFor();
+  await page.keyboard.press("Control+Shift+1");
   await page.getByRole("button", { name: "渲染单帧", exact: true }).click();
   await page.locator(".native-preview img").waitFor({ timeout: 120_000 });
   await page.waitForFunction(() => {
@@ -187,6 +189,8 @@ try {
   await page.getByRole("button", { name: "监看", exact: true }).click();
   await page.locator(".rv-project", { hasText: "字幕烟测" }).click();
   await page.getByRole("button", { name: "时间线", exact: true }).click();
+  await page.getByLabel("审片监看",{exact:true}).waitFor();
+  await page.keyboard.press("Control+Shift+1");
   const cue = page.locator('[data-cue-id="cue-a"]');
   await cue.waitFor(deadline);
   await cue.focus();

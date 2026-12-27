@@ -78,6 +78,11 @@ const generalOperations = {
 const nativeProjectOperations = {
   "native.project.list": op("viewer", z.strictObject({ offset: z.int().nonnegative().optional() }), z.array(NativeProjectSchema)),
   "native.project.get": op("viewer", projectRef, NativeProjectSchema),
+  "native.project.rename": op("owner", NativeVersionRefSchema.extend({name:z.string().trim().min(1).max(180)}), NativeProjectSchema),
+  "native.project.archive": op("owner", NativeVersionRefSchema, NativeProjectSchema),
+  "native.project.attach": op("owner", NativeVersionRefSchema.extend({
+    assets: NativeCreateFromMediaSchema.shape.assets, requestId: z.uuid(),
+  }), NativeProjectSchema),
   "native.project.create": op("owner", NativeCreateProjectSchema, NativeProjectSchema),
   "native.project.createFromMedia": op("owner", NativeCreateFromMediaSchema, NativeProjectSchema),
   "native.project.snapshot": op("viewer", snapshotRef, z.string().min(1)),

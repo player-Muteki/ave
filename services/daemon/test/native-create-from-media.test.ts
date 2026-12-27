@@ -125,3 +125,23 @@ it("refuses a whole asset whose duration is not an exact output frame count", as
   expect(service.listProjects()).toHaveLength(0);
   expect(db.prepare("SELECT COUNT(*) AS n FROM native_create_requests").get()).toEqual({ n: 0 });
 });
+
+it("renames, appends media and archives the same project with version checks", async () => {
+  const media = await registerNtsc();
+  const original = await create(media);
+  const project = original.id;
+  const renamed = await dispatch(owner, "native.project.rename", { project, version: 1, name: "晨光" });
+  expect(renamed.value).toMatchObject({ id: project, version: 2, name: "晨光" });
+  await expect(dispatch(owner, "native.project.archive", {project,version:1})).rejects.toMatchObject({code:"REVISION_CONFLICT"});
+  const appended=await dispatch(owner,"native.project.attach",{
+    project,version:2,requestId:randomUUID(),
+    assets:[{id:"second",sha256:media.sha256,bytes:media.bytes,mediaType:media.mediaType}],
+  });
+  expect(appended.value).toMatchObject({id:project,version:3});
+  const snapshot=await service.snapshot(project);
+  expect(snapshot.assets).toHaveLength(2);
+  expect(snapshot.sequence.tracks[0]).toMatchObject({clips:[{assetId:"N"},{assetId:"second"}]});
+  await dispatch(owner,"native.project.archive",{project,version:3});
+  expect(service.listProjects()).toHaveLength(0);
+  expect((await service.snapshot(project)).assets).toHaveLength(2);
+});

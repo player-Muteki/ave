@@ -145,6 +145,9 @@ export function nativeDispatcher(
       const view = await service.get(p.project);
       return projectOf(view) as never;
     },
+    "native.project.rename": async p => projectOf(await service.updateMetadata(p.project,p.version,p.name)) as never,
+    "native.project.archive": async p => projectOf(await service.updateMetadata(p.project,p.version)) as never,
+    "native.project.attach": async (p,actor,lifetime) => projectOf(await service.attachMedia(p,actor.device,lifetime)) as never,
     "native.project.create": async p => {
       const view = await service.create({ name: p.name, snapshot: p.snapshot });
       return projectOf(view) as never;

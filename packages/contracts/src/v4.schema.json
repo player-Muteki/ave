@@ -98,6 +98,27 @@
       "input": "urn:ave:v4:native.project.get.input",
       "output": "urn:ave:v4:NativeProject"
     },
+    "native.project.rename": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.project.rename.input",
+      "output": "urn:ave:v4:NativeProject"
+    },
+    "native.project.archive": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:NativeVersionRef",
+      "output": "urn:ave:v4:NativeProject"
+    },
+    "native.project.attach": {
+      "roles": [
+        "owner"
+      ],
+      "input": "urn:ave:v4:native.project.attach.input",
+      "output": "urn:ave:v4:NativeProject"
+    },
     "native.project.create": {
       "roles": [
         "owner"
@@ -5246,6 +5267,98 @@
       },
       "required": [
         "project"
+      ],
+      "additionalProperties": false
+    },
+    "native.project.rename.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.project.rename.input",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "version": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        }
+      },
+      "required": [
+        "project",
+        "version",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "native.project.attach.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:ave:v4:native.project.attach.input",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "version": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "assets": {
+          "minItems": 1,
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "bytes": {
+                "type": "string",
+                "pattern": "^(0|[1-9]\\d{0,12})$"
+              },
+              "mediaType": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "id",
+              "sha256",
+              "bytes",
+              "mediaType"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "project",
+        "version",
+        "assets",
+        "requestId"
       ],
       "additionalProperties": false
     },

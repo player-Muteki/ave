@@ -2172,6 +2172,35 @@ export class NativeProjectService {
     return this.projects.view(project);
   }
 
+  async updateMetadata(id:string, version:number, name?:string) {
+    return this.scheduler.write(id, async () => this.projects.updateMetadata(id,version,name));
+  }
+
+  async attachMedia(input: {project:string; version:number; requestId:string; assets:NativeCreateFromMedia["assets"]}, device:string, signal?:AbortSignal) {
+    const view=await this.get(input.project,input.version);
+    const snapshot=await this.snapshot(input.project,view.head.id);
+    const track=snapshot.sequence.tracks.find(t=>t.kind==="linked-av");
+    if(!track || !("clips" in track)) return editorFailure("CAPABILITY_UNAVAILABLE","工程缺少音视频轨道");
+    let atFrame=track.clips.reduce((end,c)=>Math.max(end,Number(c.frames[1])),0);
+    const operations: unknown[]=[];
+    for (const item of input.assets) {
+      const asset=await registerStoredMedia(this.cas,{sha256:item.sha256,bytes:item.bytes,mediaType:item.mediaType},{id:item.id},signal);
+      if(!asset.videoTimeBase) return editorFailure("CAPABILITY_UNAVAILABLE","请选择带画面的视频");
+      const pts=await presentationIndex(this.frameIndex,asset,this.cas.pathFor(asset),signal);
+      const [n,d]=asset.videoTimeBase;
+      const [f,g]=snapshot.sequence.fps;
+      const duration=Ratio.of((pts.endPts-pts.firstPts)*BigInt(n)*BigInt(f),BigInt(d)*BigInt(g));
+      if(duration.den!==1n) return editorFailure("CAPABILITY_UNAVAILABLE","素材时长与工程帧率不匹配");
+      const {id,sha256,videoTimeBase,audioRate,audioChannels,geometry,color}=asset;
+      operations.push({op:"asset.bind",assetId:id,sha256,videoTimeBase,audioRate,audioChannels,geometry,color},
+        {op:"clip.place",assetId:id,trackId:track.id,clipId:"clip-"+id,atFrame,
+          sourcePts:[formatExactInteger(pts.firstPts),formatExactInteger(pts.endPts)]});
+      atFrame+=Number(duration.num);
+    }
+    return (await this.edit({project:input.project,expectedVersion:input.version,baseRevision:view.head.id,
+      requestId:input.requestId,operations:JSON.parse(JSON.stringify(operations)),device,actor:"owner",label:"导入视频"})).view;
+  }
+
   async get(projectId: string, version?: number): Promise<NativeProjectView> {
     return this.projects.view(this.projects.project(projectId, version));
   }

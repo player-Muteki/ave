@@ -1,3 +1,4 @@
+import { TimelineMonitor } from "./monitor.jsx";
 import { NativePixelweave } from "./native-pixelweave.jsx";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, PanelLeft, Monitor, ChevronRight, ListChecks, Flame, Library, Puzzle, Plus, Folder, Film, Inbox, Sparkles } from "lucide-react";
@@ -7,6 +8,7 @@ import { nativeCall, nativeProjectRows, nativePreviewUrl } from "./native-data.j
 import { ManualCutCaptions } from "./cut/manual-captions.jsx";
 import { NativeCandidates } from "./native-candidates.jsx";
 import { NativeCreate } from "./native-create.jsx";
+import {ReviewBrowser} from "./review.jsx";
 import { Chat } from "./native-chat.jsx";
 import { NativeExport } from "./native-export.jsx";
 
@@ -23,7 +25,7 @@ import "./tasks.css";
 
 const settings = {size:[1920,1080],fps:[25,1],audioRate:48000};
 const blank = JSON.stringify({format:"ave",schemaVersion:1,assets:[],fonts:[],
-  sequence:{id:"sequence",...settings,tracks:[]},constraints:[],annotations:[]});
+  sequence:{id:"sequence",...settings,tracks:[{id:"main-av",kind:"linked-av",clips:[]},{id:"captions",kind:"caption",cues:[]}]},constraints:[],annotations:[]});
 const empty = {messages:[]};
 const storageKey = "ave.desktop.v4.library";
 function draft(name="新聊天",standalone=true,options={}) {
@@ -77,17 +79,33 @@ export function NativeBrowser({status,syncKey,pane,setPane}) {
       const rows=await nativeProjectRows();
       const next=await Promise.all(rows.map(async row=>{
         const threads=await candidates(row.id);
-        return {...row,threads:threads.length?threads:[{id:row.id,name:"主线"}]};
+        const snapshot=JSON.parse(await nativeCall("native.project.snapshot",{project:row.id,revision:row.revision.id}));
+        const assets=snapshot.assets.filter(a=>a.videoTimeBase).map(a=>{
+          const clip=snapshot.sequence.tracks.flatMap(t=>t.clips??[]).find(c=>c.assetId===a.id);
+          const duration=clip?(Number(clip.sourcePts[1])-Number(clip.sourcePts[0]))*a.videoTimeBase[0]/a.videoTimeBase[1]:0;
+          return {id:a.id,name:a.name??a.id,tick:a.videoTimeBase[0]/a.videoTimeBase[1],sha256:a.sha256,reference:{asset:a.id,revision:row.revision.id},
+            url:"ave://studio/source/"+row.id+"/"+row.revision.id+"/"+encodeURIComponent(a.id),
+            info:{video:true,audio:!!a.audioRate,duration}};
+        });
+        const {size,fps,tracks}=snapshot.sequence;
+        const layers=tracks.map(t=>({...t,linked:t.kind==="linked-av",kind:t.kind==="linked-av"?"video":t.kind,
+          clips:(t.clips??[]).map(c=>({...c,original:c,start:Number(c.frames[0]),end:Number(c.frames[1]),enabled:c.enabled!==false,speed:1}))}));
+        const frames=layers.reduce((n,t)=>t.clips.reduce((m,c)=>Math.max(m,c.end),n),0);
+        const timeline={width:size[0],height:size[1],fps:{num:fps[0],den:fps[1]},tracks:layers,frames};
+        return {...row,timeline,cursor:{frame:0,selection:[]},changes:[],assets,threads:threads.length?threads:[{id:row.id,name:"主线"}]};
       }));
       if(live)setProjects(next);
     });
     return ()=>{live=false};
   },[connected,status.generation,syncKey,refresh]);
-  const rows=[...Object.values(meta).filter(m=>m.draft),...projects.map(r=>({...r,...meta[r.id]}))].filter(r=>!r.hidden);
+  const rows=[...Object.values(meta).filter(m=>m.draft),...projects.map(r=>{
+    const m=meta[r.id];
+    return {...m,...r,assets:(r.assets??[]).map((a,i)=>({...a,name:m?.names?.[a.id]??m?.assets?.[i]?.name??a.id}))};
+  })].filter(r=>!r.hidden);
   const row=rows.find(r=>r.id===selected)??rows[0];
   const candidate=row?.threads.find(c=>c.id===thread)??row?.threads[0];
   const id=row?.id, key=candidate?.id;
-  const p=row && {...row,branches:row.threads,activeBranch:key,assets:row.assets??[]};
+  const p=row && {...row,branches:row.threads,activeBranch:key,assets:row.assets??[],addMedia,sendReview};
   const state={rows:rows.map(r=>r.standalone?{...r,threads:r.threads.map((c,i)=>i?c:{...c,name:r.title||"新聊天"})}:r),project:p,conversation:history[key]??empty};
   useEffect(()=>{
     if(!connected||!candidate?.version)return;
@@ -110,6 +128,13 @@ export function NativeBrowser({status,syncKey,pane,setPane}) {
   function create(r){
     save(prev=>({...prev,[r.id]:r}));
     open(r.id,r.id);show("");
+  }
+  async function createProject(data){
+    const name=String(data.get("name")).trim();
+    const next=await nativeCall("native.project.create",{name,snapshot:blank});
+    update(next.id,{options:{folders:data.getAll("folder"),memory:data.get("memory")}});
+    setProjects(prev=>[{...next,threads:[{id:next.id,name:"主线"}]},...prev.filter(r=>r.id!==next.id)]);
+    open(next.id,next.id);show("");sync();
   }
   function update(project,data){
     save(prev=>({...prev,[project]:{...prev[project],...data}}));
@@ -136,11 +161,22 @@ export function NativeBrowser({status,syncKey,pane,setPane}) {
   }
   const actions={
     options:project=>({folders:[],memory:"default",...meta[project]?.options}),
-    save:(project,name,options)=>update(project,{name,options}),
-    remove:project=>{update(project,{hidden:true});if(project===id)create(draft())},
+    save:async(project,name,options)=>{
+      const r=rows.find(r=>r.id===project);
+      if(!r.draft&&r.name!==name)await nativeCall("native.project.rename",{project,version:r.version,name});
+      update(project,{name,options});sync();
+    },
+    remove:async project=>{
+      const r=rows.find(r=>r.id===project);
+      if(!r.draft)await nativeCall("native.project.archive",{project,version:r.version});
+      save(prev=>{const next={...prev};delete next[project];return next});
+      setProjects(prev=>prev.filter(r=>r.id!==project));
+      if(project===id)create(draft());
+      sync();
+    },
     createChat:project=>fork(project),
     removeChat:async(project,branch)=>{
-      if(branch===project){actions.remove(project);return}
+      if(branch===project)throw new Error("主线属于项目，无法单独删除")
       await nativeCall("native.candidate.discard",{project,candidate:branch});sync();
     }
   };
@@ -162,16 +198,34 @@ export function NativeBrowser({status,syncKey,pane,setPane}) {
     const media=await window.ave.chatMedia(source.draft?{name:source.name,...settings}:null,pending.map(f=>f.token));
     const target=await materialize(source,media.project);
     if(media.project)update(target.id,{assets:pending.map(({token,name})=>({id:token,name}))});
-    return {...target,uploads:media.assets};
+    if(!media.assets)return target;
+    const assets=media.assets.map(a=>({...a,id:"media-"+crypto.randomUUID()}));
+    const result=await nativeCall("native.project.attach",{project:target.id,version:target.version,requestId:crypto.randomUUID(),assets});
+    update(target.id,{names:{...source.names,...Object.fromEntries(assets.map((a,i)=>[a.id,pending[i].name]))}});
+    sync();
+    return {...result,uploads:assets};
+  }
+  async function addMedia(source){
+    const picked=await window.ave.chooseAttachments(false);
+    if(!picked.length)return;
+    try{await importFiles(source,picked);sync()}
+    finally{await window.ave.releaseAttachments(picked.map(f=>f.token))}
+  }
+  async function sendReview(project,target,text,model){
+    const current=await nativeCall("native.project.get",{project});
+    const existing=(await candidates(project)).find(c=>c.id===target);
+    const c=existing??await nativeCall("native.candidate.create",{project,version:current.version,name:target==="new"?"新聊天":"主线"});
+    const turn=await nativeCall("native.chat.ask",{project,candidate:c.id,version:c.version,prompt:{text,mode:"edit",...(model?{model}:{})}});
+    open(project,c.id);sync();return turn;
   }
   async function send(prompt){
     lock(true);
     let target=row,c=candidate,applied=false;
     try{
       target=await importFiles(row,files);
-      applied=!!row.draft;
+      applied=true;
       if(!c.version)c=await nativeCall("native.candidate.create",{project:target.id,version:target.version,name:"主线"});
-      const operations=(target.uploads??[]).map(asset=>({op:"asset.bind",assetId:crypto.randomUUID(),sha256:asset.sha256}));
+      const operations=(candidate.version?target.uploads??[]:[]).map(asset=>({op:"asset.bind",assetId:asset.id,sha256:asset.sha256}));
       if(operations.length){
         await nativeCall("native.candidate.edit",{project:target.id,candidate:c.id,requestId:crypto.randomUUID(),expectedVersion:c.version,operations});
         applied=true;
@@ -198,15 +252,18 @@ export function NativeBrowser({status,syncKey,pane,setPane}) {
   useEffect(()=>{
     function shortcut(e){
       if(!(e.metaKey||e.ctrlKey)||document.querySelector("dialog[open]"))return;
+      if(pane==="review"&&review&&e.shiftKey&&/^Digit[123]$/.test(e.code)){
+        e.preventDefault();setTool({Digit1:"时间线",Digit2:"候选",Digit3:"精修"}[e.code]);return;
+      }
       if(e.shiftKey&&e.key.toLowerCase()==="n"){e.preventDefault();show("media")}
       if(e.key==="1"||e.key.toLowerCase()==="l"){e.preventDefault();choose(e.key==="1"?"review":"chat")}
     }
     window.addEventListener("keydown",shortcut);
     return ()=>window.removeEventListener("keydown",shortcut);
-  },[]);
+  },[pane,review]);
   const remote=()=>show("remote");
   const reviewRow=rows.find(r=>r.id===review);
-  function watch(project){choose("review");view(project);setTool("时间线")}
+  function watch(project){choose("review");view(project);setTool("monitor")}
   return <>
   <div className="workspace" data-expanded={expanded} onDragOver={e=>e.preventDefault()} onDrop={e=>{
     e.preventDefault();if(!dialog&&e.dataTransfer.files.length)run(()=>add(true));
@@ -230,34 +287,28 @@ export function NativeBrowser({status,syncKey,pane,setPane}) {
       {p&&(pane==="chat"||pane==="review")&&<Chat key={key} p={p} state={state} active={pane==="chat"} run={run} busy={busy||!connected}
         settings={()=>setPage("账户")} closeLast={()=>choose("empty")} fork={()=>show("fork")} catalog={catalog} model={model} setModel={setModel}
         select={setThread} morePage={morePage} send={send} files={files} changeFiles={removeFiles} add={()=>run(()=>add())} watch={()=>watch(id)}/>}
-      {pane==="review"&&<section className="review-browser column" aria-label="监看">
-        {reviewRow&&<header><IconButton icon={ArrowLeft} label="返回上一级" onClick={()=>tool?setTool(""):view("")}/>
-          {reviewRow.draft&&<button className="rv-import" onClick={()=>run(async()=>{
-            const picked=await window.ave.chooseAttachments(false);
-            if(!picked.length)return;
-            const result=await importFiles(reviewRow,picked);
-            await window.ave.releaseAttachments(picked.map(f=>f.token));
-            sync();watch(result.id);
-          })}><Plus/>添加视频</button>}
-          {!reviewRow.draft&&["时间线","候选","精修","导出"].map(name=><button key={name} className="rv-timeline" onClick={()=>setTool(name)}>{name}</button>)}
-        </header>}
-        {!tool?<div className="scroll rv-library">
-          <h2>{reviewRow?"工作区文件":"项目"}</h2>
-          {!reviewRow?rows.filter(r=>!r.standalone).map(r=><button key={r.id} className="rv-project" onClick={()=>view(r.id)}><Folder/><span className="truncate">{r.name}</span><ChevronRight/></button>):
-          <div className="rv-grid">{(reviewRow.assets??[]).map(a=><button key={a.id} className="rv-card" onClick={()=>watch(review)}><div className="rv-file"><Film/></div><span className="truncate">{a.name}</span></button>)}</div>}
-        </div>:<div className="column studio-body native-workbench">
+      {pane==="review"&&!tool&&<ReviewBrowser onProject={view} state={state} model={model} timeline={watch} addMedia={addMedia} sendReview={sendReview}/>}
+      {pane==="review"&&tool==="monitor"&&reviewRow?.timeline&&<TimelineMonitor key={reviewRow.revision.id}
+        p={reviewRow} run={run} back={()=>choose("review")} importFiles={()=>run(()=>addMedia(reviewRow))}
+        revise={()=>open(review,reviewRow.threads[0].id)} accept={()=>setTool("候选")}
+        tasks={()=>choose("tasks")} openExport={()=>setTool("导出")}/>}
+      {pane==="review"&&tool&&tool!=="monitor"&&<section className="review-browser column" aria-label="监看">
+        <header><IconButton icon={ArrowLeft} label="返回上一级" onClick={()=>setTool("monitor")}/>
+          {["时间线","候选","精修","导出"].map(name=><button key={name} className="rv-timeline" onClick={()=>setTool(name)}>{name}</button>)}
+        </header>
+        <div className="column studio-body native-workbench">
           {tool==="时间线"&&<ManualCutCaptions call={nativeCall} projectId={review} previewUrl={nativePreviewUrl} syncKey={syncKey}/>}
           {tool==="候选"&&<NativeCandidates call={nativeCall} projectId={review} syncKey={syncKey} onChanged={sync}/>}
           {tool==="精修"&&<NativePixelweave call={nativeCall} projectId={review} syncKey={syncKey} onChanged={sync}/>}
           {tool==="导出"&&<NativeExport call={nativeCall} projectId={review} syncKey={syncKey}/>}
-        </div>}
+        </div>
       </section>}
       {pane==="tasks"&&<Tasks projects={rows} back={()=>choose("chat")} open={open} run={run} syncKey={syncKey}/>}
     </div>
   </div>
   {dialog==="remote"&&<Modal title="远程" close={()=>show("")}><Settings remote status={status} catalog={catalog} update={setCatalog} run={run}/></Modal>}
   {dialog==="media"&&<NativeCreate close={()=>show("")} onCreated={r=>{open(r.id,r.id);sync()}}/>}
-  {dialog==="new"&&<CreateProject close={()=>show("")} submit={async data=>create(draft(String(data.get("name")).trim(),false,{folders:data.getAll("folder"),memory:data.get("memory")}))}/>}
+  {dialog==="new"&&<CreateProject close={()=>show("")} submit={createProject}/>}
   {dialog==="fork"&&<Modal title="新建剪辑分支" close={()=>show("")}><form className="form" onSubmit={e=>{e.preventDefault();const name=e.currentTarget.elements.namedItem("name").value.trim();if(name)run(()=>fork(id,name))}}>
     <label>分支名称<input data-focus name="name" required maxLength={180}/></label><p>从当前工程和会话节点分叉，保留原分支。</p><footer><button className="primary">创建分支</button></footer>
   </form></Modal>}

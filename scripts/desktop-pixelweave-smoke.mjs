@@ -162,7 +162,7 @@ try {
 
   await page.getByRole("button", { name: "监看", exact: true }).click();
   await page.locator(".rv-project", { hasText: "精修面板" }).click();
-  await page.getByRole("button", { name: "精修", exact: true }).click();
+  await page.keyboard.press("Control+Shift+3");
   await page.locator(".pixelweave-panel").waitFor();
   await page.getByText(/0\.4\.1-ave\.1/).first().waitFor();
 

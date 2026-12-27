@@ -1,3 +1,16 @@
+import {ClipReview,ReviewFrames} from "./review.jsx";
+import {VersionBadge} from "./cut/versions.jsx";
+import {CirclePlay,History} from "lucide-react";
+function Link({clip,open}) {
+  const menu=useRef(null);
+  return <><button className="clip-link" title={clip.name} onContextMenu={e=>{
+    e.preventDefault();const el=menu.current;
+    el.style.left=Math.min(innerWidth-180,e.clientX)+"px";el.style.top=Math.min(innerHeight-60,e.clientY)+"px";el.showPopover();
+  }} onClick={e => open(clip, e.currentTarget)}>
+    <CirclePlay size={16}/><span className="truncate">{clip.name}</span>
+  </button><button className="version-badge" title="查看版本历史" onClick={e=>open({...clip,historyOpen:Date.now()},e.currentTarget)}><VersionBadge clip={clip}/></button>
+  <div className="version-menu" popover="auto" ref={menu}><button onClick={e=>{menu.current?.hidePopover();open({...clip,historyOpen:Date.now()},e.currentTarget)}}><History/>查看版本历史</button></div></>;
+}
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PanelRight, Activity, Aperture, ArrowUp, Bot, Check, Ellipsis, X, ChevronDown, Clapperboard, Atom, ChevronRight, Plus, Square, Terminal, Copy, Reply } from "lucide-react";
 import { IconButton, StatusLabel, clock } from "./ui.js";
@@ -48,7 +61,11 @@ function Message({ item, state, jump, reply, run, open, preview }) {
     const split = kind === "user" && text.startsWith("> ") ? text.indexOf("\n\n") : -1;
     return <article className={"message " + kind} aria-label={kind === "user" ? "你" : kind === "assistant" ? "AVE" : "工作站"}>
     {kind !== "user" && kind !== "assistant" && <header><Bot /><strong>工作站</strong></header>}
-    <div className="prose" dir="auto">{kind === "assistant" ? <RichReply text={text} running={item.status === "running"} nav={nav}/> : split < 0 ? text : <><blockquote>{text.slice(0, split).replace(/^> /gm, "")}</blockquote>{text.slice(split + 2)}</>}</div>
+    {kind==="user"&&<ReviewFrames item={item}/>}
+    <div className="prose" dir="auto">{kind === "assistant" ? <RichReply text={text} running={item.status === "running"} nav={nav}/> : split < 0 ? text.split("\n").map((line,i)=>{
+       const a=state.project.assets.find(a=>line==="📎 "+a.name);
+       return <span key={i}>{i>0&&"\n"}{a?<Link clip={{...a,branch:state.project.activeBranch}} open={open}/>:line}</span>;
+    }) : <><blockquote>{text.slice(0, split).replace(/^> /gm, "")}</blockquote>{text.slice(split + 2)}</>}</div>
     <MessageActions item={item} reply={reply} run={run}/>
   </article>;
 }
@@ -314,10 +331,11 @@ export function VideoPanel({ watch, clip, close, project, model, quote, open }) 
         return () => document.removeEventListener("keydown", escape);
     }, [close]);
     return <><PreviewDivider /><aside className="clip-panel" aria-label="视频预览" ref={panel}>
+      {clip.url?<ClipReview project={project} clip={clip} model={model} quote={quote} closePanel={close} openClip={open}/>:<>
       <header><strong>选择视频</strong><span /><IconButton className="compact-close" icon={PanelRight} label="收起视频" onClick={close}/></header>
       <div className="scroll video-picker"><p>点击对话中的视频，或选择项目素材</p>
-    {project.assets.map(a => <button key={a.id} onClick={watch}><Clapperboard />{a.name}</button>)}
-    </div>
+    {project.assets.map(a => <Link key={a.id} open={open} clip={{...a,branch:project.activeBranch}}/>)}
+    </div></>}
   </aside></>;
 }
 const splitKey = "ave.preview.chatPercent";
